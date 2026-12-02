@@ -1,0 +1,490 @@
+@layer components {
+  /* Default flat pill controls — layered cleanly so feature styles can customize radii/borders without !important. */
+  :where(
+    button,
+    select,
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not(
+      [type="range"]
+    )
+  ) {
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    box-shadow: none;
+  }
+
+  :where(textarea:not(.canvas-editor)) {
+    border: 1px solid transparent;
+    border-radius: var(--radius-lg);
+    box-shadow: none;
+    padding-inline: 14px;
+  }
+
+  /* Filled inputs and secondary buttons inside panels & cards. */
+  :where(.modal, .agent-card, .tool-component, .text-format-toolbar, .pdf-page-controls)
+    :where(
+      input:not([type="color"]):not([type="checkbox"]):not([type="radio"]):not(
+        [type="range"]
+      ):not([type="file"]),
+      select,
+      textarea
+    ):not(.canvas-editor) {
+    background-color: var(--glass-field);
+    -webkit-backdrop-filter: var(--glass-field-filter);
+    backdrop-filter: var(--glass-field-filter);
+  }
+
+  :where(.modal, .tool-component, .agent-card)
+    button:where(
+      :not([aria-pressed="true"]):not([aria-checked="true"]):not(.primary):not(
+        .agent-primary
+      ):not(.cloud-primary):not(.cloud-login):not(.cloud-icon-button):not(.cloud-switch)
+    ) {
+    background-color: var(--glass-field);
+  }
+
+  :where(.modal, .tool-component, .agent-card)
+    button:where(:not(.primary):not(.agent-primary):not(.cloud-primary):not(.cloud-login)):enabled:hover {
+    background-color: var(--accent-tint);
+    color: var(--accent-strong);
+  }
+
+  /* Modal text inputs share consistent height, radius, and subtle edge. */
+  .modal
+    :is(
+      input:not([type]),
+      input[type="password"],
+      input[type="url"],
+      input[type="text"],
+      input[type="email"]
+    ):not(.mind-label-editor, .mind-edge-editor) {
+    min-height: max(40px, var(--action-height));
+    border-radius: var(--radius-md);
+    border-color: var(--float-edge);
+  }
+
+  .modal input:focus-visible {
+    border-color: var(--focus-color);
+  }
+
+  :is(input, textarea):focus,
+  :is(button, input, textarea, select):is(
+    :focus-visible,
+    .active,
+    [aria-pressed="true"],
+    [aria-checked="true"]
+  ) {
+    border-color: var(--accent);
+  }
+
+  /* Primary & Standard Button Variants */
+  .button {
+    border-color: var(--float-edge);
+    background: var(--surface-muted);
+    color: var(--ink);
+  }
+
+  :is(button.primary, button.agent-primary, button.cloud-primary, .primary) {
+    background: var(--accent);
+    color: var(--primary-ink);
+  }
+
+  :is(button.primary, button.agent-primary, button.cloud-primary, .primary):enabled:hover {
+    background: var(--accent-strong);
+    color: var(--primary-ink);
+  }
+
+  /* Checkboxes & Radios */
+  input:is([type="checkbox"], [type="radio"]) {
+    appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    background: var(--glass-field);
+    box-shadow: none;
+    cursor: pointer;
+    transition: background-color var(--motion-micro) var(--ease-state);
+  }
+
+  input:is([type="checkbox"], [type="radio"]):checked {
+    background: var(--accent);
+  }
+
+  input[type="checkbox"]:checked::after {
+    content: "";
+    width: 5px;
+    height: 8px;
+    border: solid var(--primary-ink);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+
+  input[type="radio"]:checked::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--primary-ink);
+  }
+
+  /* Color Inputs */
+  input[type="color"]::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  input[type="color"]::-webkit-color-swatch,
+  input[type="color"]::-moz-color-swatch {
+    border: 0;
+    border-radius: var(--radius-pill);
+  }
+
+  /* Range Sliders */
+  input[type="range"]:not(.preference-range) {
+    appearance: none;
+    height: 5px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--glass-field);
+    box-shadow: none;
+  }
+  input[type="range"]:not(.preference-range)::-webkit-slider-thumb {
+    appearance: none;
+    width: 15px;
+    height: 15px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    box-shadow: none;
+  }
+  input[type="range"]:not(.preference-range)::-moz-range-thumb {
+    width: 15px;
+    height: 15px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    box-shadow: none;
+  }
+
+  /* Segmented Preference Slider */
+  .preferences-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--action-gap);
+    flex-shrink: 0;
+  }
+
+  .preference-slider {
+    --segment: 42px;
+    position: relative;
+    flex-shrink: 0;
+    height: var(--action-height);
+    width: calc(var(--segments) * var(--segment) + 8px);
+    padding: 4px;
+    border: 1px solid transparent;
+    background: var(--glass-field);
+    border-radius: var(--radius-pill);
+    box-shadow: var(--control-shadow);
+    isolation: isolate;
+    touch-action: none;
+  }
+
+  .preference-slider-thumb {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    left: 4px;
+    width: var(--segment);
+    border-radius: var(--radius-pill);
+    background: var(--glass-thumb);
+    transform: translateX(calc(var(--position) * 100%));
+    transition: transform 200ms var(--ease-morph);
+    pointer-events: none;
+  }
+
+  .preference-slider-labels {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .preference-slider-labels > span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--segment);
+    color: var(--preference-label);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    transition: color var(--motion-state) ease;
+  }
+
+  .preference-slider-labels > .active {
+    color: var(--preference-active-label);
+  }
+
+  .preference-slider input[type="range"] {
+    position: absolute;
+    z-index: 2;
+    inset: -1px 4px;
+    width: calc(100% - 8px);
+    height: calc(100% + 2px);
+    margin: 0;
+    padding: 0;
+    opacity: 0;
+    cursor: pointer;
+    appearance: none;
+    touch-action: none;
+  }
+
+  .preference-slider input::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--segment);
+    height: 100%;
+  }
+
+  .preference-slider input::-moz-range-thumb {
+    width: var(--segment);
+    height: 100%;
+    border: 0;
+  }
+
+  .settings-popover .preference-slider {
+    --segment: 38px;
+    background: color-mix(in srgb, var(--preference-track-surface) 85%, transparent);
+    box-shadow: none;
+  }
+
+  .settings-popover .preference-slider-thumb {
+    background: color-mix(in srgb, var(--preference-thumb-surface) 85%, transparent);
+  }
+
+  .share-viewer > header .preference-slider {
+    box-shadow: none;
+  }
+
+  /* Toggle Switch (shared by Cloud panels & server rows) */
+  .cloud-switch {
+    position: relative;
+    display: inline-block;
+    flex: 0 0 max(40px, var(--action-height));
+    width: max(40px, var(--action-height));
+    height: var(--action-height);
+    min-height: var(--action-height);
+    padding: 0;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+  }
+
+  .cloud-switch::before {
+    content: "";
+    position: absolute;
+    left: calc(50% - 19px);
+    top: calc(50% - 11px);
+    width: 38px;
+    height: 22px;
+    border-radius: var(--radius-pill);
+    background: var(--switch-track);
+    transition: background-color var(--motion-state) var(--ease-state);
+  }
+
+  .cloud-switch > span {
+    position: absolute;
+    left: calc(50% - 16px);
+    top: calc(50% - 8px);
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--switch-thumb);
+    transition: transform 140ms var(--ease-state);
+  }
+
+  .cloud-switch[aria-checked="true"]::before {
+    background: var(--accent);
+  }
+
+  .cloud-switch[aria-checked="true"] > span {
+    transform: translateX(16px);
+  }
+
+  .cloud-switch:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+
+  /* Custom Select Field (SelectField.tsx — unified from cloud.css & typography.css) */
+  .app-select {
+    position: relative;
+    display: grid;
+    gap: var(--action-gap);
+  }
+
+  .app-select-label {
+    color: var(--muted);
+    font-size: var(--text-base);
+  }
+
+  .app-select > button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: var(--action-height);
+    text-align: left;
+    padding: 4px var(--action-pad-x);
+    font-size: var(--text-font-size);
+    background: var(--surface-muted);
+    color: var(--ink);
+  }
+
+  .app-select-options {
+    display: grid;
+    gap: 2px;
+    padding: 4px;
+    background: var(--float-surface);
+    border: 1px solid var(--float-edge);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--panel-shadow);
+  }
+
+  .app-select-options > button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    text-align: left;
+    min-height: var(--action-height);
+    padding: 4px 10px;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--text-font-size);
+  }
+
+  .app-select-options > button[data-active="true"]:not([aria-selected="true"]) {
+    background: var(--surface-muted);
+    color: var(--ink);
+  }
+
+  .app-select-options > button[aria-selected="true"] {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
+  }
+
+  /* Control Tooltips */
+  .control-tooltip {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 5px 10px;
+    max-width: calc(100vw - 16px);
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--ink);
+    color: var(--surface);
+    font-weight: 500;
+    font-family: inherit;
+    font-size: var(--text-sm);
+    line-height: 18px;
+    pointer-events: none;
+    box-shadow: var(--control-shadow);
+  }
+
+  /* Toast Notification */
+  .toast {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    top: max(24px, calc(env(safe-area-inset-top) + 12px));
+    padding: 10px 16px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    font-size: var(--text-sm);
+    z-index: var(--z-toast);
+    max-width: min(90vw, 560px);
+  }
+
+  .toast.toast-error {
+    color: var(--danger);
+  }
+
+  .toast.toast-error > svg {
+    flex-shrink: 0;
+    color: var(--danger);
+  }
+
+  .toast button {
+    color: var(--muted);
+    padding: 0;
+  }
+
+  .toast .copy-download {
+    color: var(--accent-strong);
+    border: 1px solid var(--accent-border);
+    border-radius: var(--radius-pill);
+    padding: 4px 10px;
+    white-space: nowrap;
+  }
+
+  /* Responsive & Accessibility overrides for controls */
+  @media (max-width: 600px) {
+    .preference-slider {
+      --segment: 30px;
+    }
+    .preferences-controls {
+      gap: 5px;
+    }
+  }
+
+  @media (max-width: 360px) {
+    .preference-slider {
+      --segment: 27px;
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+    .settings-popover .preference-slider {
+      background: var(--preference-track-surface);
+    }
+    .settings-popover .preference-slider-thumb {
+      background: var(--preference-thumb-surface);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .preference-slider-thumb,
+    .preference-slider-labels > span,
+    .cloud-switch::before,
+    .cloud-switch > span {
+      transition: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    :is(button, input, select, textarea),
+    .preference-slider {
+      border: 1px solid ButtonText !important;
+    }
+    .preference-slider-thumb,
+    .settings-popover .preference-slider-thumb {
+      background: Highlight;
+    }
+    .settings-popover .preference-slider {
+      background: Canvas;
+    }
+    .settings-popover .preference-slider-labels > span {
+      color: CanvasText;
+    }
+    .preference-slider-labels > .active,
+    .settings-popover .preference-slider-labels > .active {
+      color: HighlightText;
+    }
+  }
+}

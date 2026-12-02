@@ -1,0 +1,395 @@
+@layer features {
+  .mind-layout {
+    --mind-focus: var(--focus-color);
+    position: relative;
+    flex: none;
+    width: max-content;
+    padding: 12px;
+  }
+
+  .mind-branch,
+  .mind-node {
+    display: flex;
+    align-items: center;
+    position: relative;
+  }
+
+  .mind-node {
+    min-width: 98px;
+    max-width: 260px;
+    min-height: 42px;
+    padding: 8px 16px;
+    gap: var(--action-gap);
+    border: 1px solid #151827;
+    border-radius: var(--radius-sm);
+    cursor: inherit;
+  }
+
+  /* Keep the layout transparent between the independently styled topics. */
+  .mind-layout:where([data-view="map"]) {
+    padding: 16px 30px 16px 16px;
+  }
+
+  .mind-links {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .mind-branch > .mind-node {
+    flex: none;
+    min-width: 0;
+    min-height: 0;
+    border: 0 solid;
+    transition:
+      box-shadow var(--motion-state),
+      outline-color var(--motion-state);
+  }
+
+  .mind-node[tabindex] {
+    cursor: pointer;
+  }
+
+  .mind-branch > [data-depth="0"] {
+    max-width: 380px;
+    padding: 14px 28px;
+    border-width: 2px;
+    border-radius: var(--radius-card);
+    box-shadow: 0 6px 16px rgb(15 23 42 / 15%);
+  }
+
+  .mind-branch > [data-depth="1"] {
+    max-width: 300px;
+    padding: 10px 20px;
+    border-radius: var(--radius-md);
+  }
+
+  .mind-branch > [data-depth="2"] {
+    max-width: 270px;
+    padding: 7px 14px;
+    border-width: 1px;
+    border-radius: var(--radius-sm);
+  }
+
+  .mind-branch > [data-depth="3"] {
+    max-width: 296px;
+    padding: 4px 8px;
+    border-bottom-width: 1.5px;
+    border-radius: 0;
+  }
+
+  .mind-branch > [data-depth="4"] {
+    max-width: 320px;
+    padding: 2px 6px;
+    border-radius: 0;
+  }
+
+  .mind-branch > [data-depth="4"]::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: -2px;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--mind-accent);
+    transform: translateY(-50%);
+  }
+
+  .mind-branch > .mind-node[data-custom-border] {
+    border-width: 1.5px;
+  }
+
+  .mind-branch > [data-depth="0"][data-custom-border] {
+    border-width: 2px;
+  }
+
+  .mind-node[data-selected] {
+    z-index: var(--z-connection);
+    outline: 2px solid var(--mind-focus);
+  }
+
+  .mind-branch > .mind-node[data-selected] {
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px rgb(37 99 235 / 16%);
+  }
+
+  .mind-table .mind-node[data-selected] {
+    outline-offset: -2px;
+  }
+
+  .mind-branch > .mind-node:has(.mind-label-editor) {
+    cursor: text;
+    box-shadow:
+      0 0 0 6px rgb(37 99 235 / 20%),
+      0 4px 14px rgb(15 23 42 / 15%);
+  }
+
+  @media (hover: hover) {
+    .mind-branch > .mind-node[tabindex]:hover:not([data-selected]) {
+      box-shadow: 0 2px 8px rgb(15 23 42 / 14%);
+    }
+    .mind-branch
+      > :is([data-depth="3"], [data-depth="4"])[tabindex]:hover:not(
+        [data-selected]
+      ) {
+      box-shadow: inset 0 0 0 40px
+        color-mix(in srgb, var(--mind-accent) 7%, transparent);
+    }
+  }
+
+  .mind-label {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .mind-node .mind-label-editor {
+    appearance: none;
+    width: 9em;
+    max-width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    text-align: inherit;
+    caret-color: currentColor;
+    cursor: text;
+  }
+
+  @supports (field-sizing: content) {
+    .mind-node .mind-label-editor {
+      field-sizing: content;
+      width: auto;
+      min-width: 3ch;
+    }
+  }
+
+  .mind-node input[type="checkbox"] {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    accent-color: var(--mind-accent);
+  }
+
+  .mind-children {
+    position: relative;
+    padding-left: 44px;
+  }
+
+  .mind-tree > .mind-branch > .mind-children {
+    padding-left: 60px;
+  }
+
+  .mind-children > .mind-branch {
+    padding-block: 6px;
+  }
+
+  .mind-tree > .mind-branch > .mind-children > .mind-branch {
+    padding-block: 9px;
+  }
+
+  .mind-table {
+    border-collapse: separate;
+    border-spacing: 0;
+    color: #111118;
+    border-top: 1px solid #151827;
+    border-left: 1px solid #151827;
+  }
+
+  .mind-table td {
+    padding: 0;
+    height: 1px;
+    vertical-align: middle;
+  }
+
+  .mind-table .mind-node {
+    height: 100%;
+    max-width: none;
+    border-width: 0 1px 1px 0;
+    border-radius: 0;
+  }
+
+  .mind-table [data-depth="0"] {
+    min-width: 210px;
+    padding-inline: 24px;
+  }
+
+  .mind-table [data-depth="1"] {
+    min-width: 150px;
+  }
+
+  .mind-table [data-depth="2"] {
+    min-width: 110px;
+  }
+
+  .mind-table [data-depth="3"] {
+    min-width: 210px;
+  }
+
+  .mind-table .mind-label {
+    max-width: 235px;
+  }
+
+  .mind-table [data-leaf]:not([data-depth="0"]) {
+    justify-content: flex-end;
+    text-align: right;
+  }
+
+  .mind-format .text-format-toolbar {
+    position: static;
+    flex-wrap: wrap;
+  }
+
+  .mind-add-child {
+    position: absolute;
+    left: calc(100% + 5px);
+    top: 50%;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--mind-accent);
+    color: #ffffff;
+  }
+
+  .mind-branch .mind-add-child {
+    left: 100%;
+    width: 24px;
+    height: 24px;
+    border: 3px solid transparent;
+    background-clip: padding-box;
+    cursor: pointer;
+    visibility: hidden;
+  }
+
+  .mind-branch > .mind-node:is(:hover, :focus-within, [data-selected]) .mind-add-child {
+    visibility: visible;
+  }
+
+  .mind-table [data-leaf] .mind-add-child {
+    left: auto;
+    right: 2px;
+    top: 0;
+  }
+
+  .mind-table [data-depth="0"][data-selected] {
+    border-radius: var(--radius-xs);
+  }
+
+  .mind-table [data-depth="0"] .mind-label {
+    text-wrap: balance;
+  }
+
+  .card[data-diagram-frame].selected::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1.5px dashed var(--accent);
+    border-radius: var(--radius-sm);
+    pointer-events: none;
+  }
+
+  .card[data-diagram-frame]:not(.selected) > .connection-port {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .card[data-diagram-frame].selected > .connection-port {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .mind-tree {
+    position: relative;
+    width: max-content;
+  }
+
+  .mind-tree :is(.mind-branch, .mind-children) {
+    pointer-events: none;
+  }
+
+  .mind-tree .mind-node {
+    pointer-events: auto;
+  }
+
+  [data-mind-active] .mind-tree .mind-node {
+    cursor: grab;
+    touch-action: none;
+  }
+
+  [data-mind-active] .mind-tree .mind-node:active {
+    cursor: grabbing;
+  }
+
+  .mind-link-hit {
+    stroke: transparent;
+    stroke-width: 14;
+    fill: none;
+    pointer-events: stroke;
+    cursor: text;
+  }
+
+  .mind-link-hit:focus-visible {
+    stroke: var(--accent);
+    stroke-opacity: 0.25;
+  }
+
+  .mind-edge-label,
+  .mind-edge-editor {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    z-index: var(--z-card);
+    font: var(--text-sm) / 1.4 var(--font-sans);
+    color: var(--ink);
+    text-align: center;
+  }
+
+  .mind-edge-label {
+    max-width: 180px;
+    overflow-wrap: anywhere;
+    background: var(--canvas-bg);
+    padding: 1px 4px;
+    border-radius: var(--radius-xs);
+  }
+
+  [data-mind-active] .mind-edge-label {
+    cursor: text;
+  }
+
+  .mind-edge-editor {
+    width: 130px;
+    padding: 3px 7px;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+  }
+
+  :root[data-theme="dark"] .mind-table {
+    color: var(--ink);
+    border-top-color: var(--border);
+    border-left-color: var(--border);
+  }
+
+  :root[data-theme="dark"] .mind-node {
+    border-color: var(--border);
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .mind-branch > .mind-node .mind-add-child {
+      visibility: visible;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mind-branch > .mind-node {
+      transition: none;
+    }
+  }
+}

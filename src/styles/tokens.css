@@ -1,0 +1,345 @@
+@layer tokens {
+  :root {
+    /* Typography */
+    --font-sans:
+      Inter,
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      "PingFang SC",
+      "Microsoft YaHei",
+      sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --text-2xs: 10px;
+    --text-xs: 11px;
+    --text-sm: 12px;
+    --text-base: 13px;
+    --text-md: 14px;
+    --text-lg: 16px;
+    --text-xl: 18px;
+    --text-font-size: var(--text-base);
+
+    /* Surfaces & Neutrals */
+    --canvas-bg: #f6f8fb;
+    --canvas-dot: #cbd5e1;
+    --surface: #ffffff;
+    --surface-muted: #f1f5f9;
+    --surface-subtle: #e7eaf1;
+    --float-surface: #ffffff;
+    --float-edge: rgb(15 23 42 / 8%);
+    --border: #d5dae4;
+    --border-subtle: rgb(15 23 42 / 8%);
+    --card-border: #cfd4df;
+    --card-outline: rgba(15, 23, 42, 0.06);
+    --card-outline-hover: var(--accent-border);
+    --connection-color: #d1d5db;
+    --ink: #0f172a;
+    --muted: #64748b;
+
+    /* Brand & Interactive */
+    --accent: #2563eb;
+    --accent-strong: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --accent-border: #93c5fd;
+    --accent-tint: rgb(37 99 235 / 10%);
+    --primary-ink: #ffffff;
+    --focus-color: #2563eb;
+    --focus-gap: #ffffff;
+    --focus-width: 2px;
+    --focus-inset: -3px;
+
+    /* Semantic Status */
+    --success-ink: #177047;
+    --success-surface: #e6f5eb;
+    --status-ok: #15803d;
+    --status-warn: #d97706;
+    --status-warn-ink: #b45309;
+    --status-warn-surface: #fff7ed;
+    --status-warn-border: #fed7aa;
+    --danger: #b91c1c;
+    --danger-tint: rgb(220 38 38 / 10%);
+    --danger-surface: #fef2f2;
+    --danger-border: #fca5a5;
+    --info-ink: #1d4ed8;
+    --info-surface: #eff6ff;
+    --info-border: #93c5fd;
+    --remark-surface: var(--float-surface);
+    --remark-ink: var(--muted);
+    --remark-border: var(--float-edge);
+
+    /* Disabled & Control Track States */
+    --disabled-surface: #d1d5db;
+    --disabled-ink: #4b5563;
+    --pin-ink: #4b5563;
+    --switch-track: #71717a;
+    --switch-thumb: #ffffff;
+    --todo-marker: #b8c2cf40;
+    --level-current: #626262;
+    --level-idle: #a5afbd;
+    --preference-track-surface: #f1f5f9;
+    --preference-thumb-surface: #ffffff;
+    --preference-label: #475569;
+    --preference-active-label: #1d4ed8;
+
+    /* Mask & Overlay */
+    --mask-surface: #eeeef0;
+    --mask-stripe: #e8e8eb;
+    --mask-ink: #64748b;
+    --backdrop-scrim: rgb(15 23 42 / 42%);
+    --backdrop-scrim-soft: rgb(15 23 42 / 32%);
+    --backdrop-blur: blur(8px);
+
+    /* Glass Materials */
+    --glass-surface: color-mix(in srgb, var(--float-surface) 92%, transparent);
+    --glass-field: color-mix(in srgb, var(--surface-muted) 88%, transparent);
+    --glass-thumb: color-mix(in srgb, var(--surface) 67%, transparent);
+    --glass-filter: blur(12px);
+    --glass-field-filter: blur(8px);
+
+    /* Scrollbars */
+    --scrollbar-thumb: #94a3b8;
+    --scrollbar-thumb-hover: #64748b;
+    --scrollbar-clearance: 12px;
+
+    /* Syntax Highlighting */
+    --syntax-keyword: #a626a4;
+    --syntax-string: #407d26;
+    --syntax-number: #b75b08;
+    --syntax-title: #2263a5;
+    --syntax-comment: #64748b;
+    --syntax-builtin: #bc3747;
+    --syntax-attr: #815c10;
+
+    /* Canvas 3D & Minimap */
+    --stage-3d-bg: #edf1f5;
+    --layer-3d-surface: #e2eaf260;
+    --layer-3d-border: #b9c8db;
+    --layer-3d-grid: #a4b6ca1c;
+    --minimap-surface: var(--glass-surface);
+    --minimap-card-fill: var(--surface);
+    --minimap-card-stroke: #aeb9c9;
+    --minimap-group-fill: #eff6ff66;
+    --minimap-group-stroke: var(--accent-border);
+    --creation-preview-bg: rgb(236 240 248 / 74%);
+
+    /* Radii */
+    --radius-xs: 4px;
+    --radius-sm: 8px;
+    --radius-md: 10px;
+    --radius-lg: 12px;
+    --radius-menu: 14px;
+    --radius-card: 16px;
+    --radius-panel: 20px;
+    --radius-pill: 999px;
+    --element-radius: var(--radius-card);
+
+    /* Shadows */
+    --card-rest-shadow: 0 2px 4px rgba(15, 23, 42, 0.04);
+    --card-hover-shadow:
+      0 3px 6px rgba(15, 23, 42, 0.04), 0 12px 28px rgba(15, 23, 42, 0.1);
+    --control-shadow: 0 4px 16px rgb(15 23 42 / 8%);
+    --panel-shadow: 0 8px 28px #25344d16, 0 24px 64px #25344d0c;
+
+    /* Sizing & Spacing */
+    --action-height: 32px;
+    --action-pad-x: 12px;
+    --action-gap: 8px;
+    --toolbar-button-size: 32px;
+    --toolbar-inset: 4px;
+    --toolbar-gap: 2px;
+    --toolbar-button-radius: 12px;
+    --port-hit: 28px;
+    --port-inset: 5px;
+
+    /* Motion */
+    --motion-micro: 90ms;
+    --motion-state: 150ms;
+    --motion-overlay: 180ms;
+    --motion-morph: 240ms;
+    --motion-spatial: 360ms;
+    --ease-state: cubic-bezier(0.2, 0, 0, 1);
+    --ease-morph: cubic-bezier(0.22, 1, 0.36, 1);
+
+    /* Z-Index Scale */
+    --z-group: 0;
+    --z-connection: 1;
+    --z-card: 2;
+    --z-card-handle: 3;
+    --z-group-chrome: 4;
+    --z-card-action: 5;
+    --z-port: 6;
+    --z-card-elevated: 7;
+    --z-touch-resize: 8;
+    --z-connection-edit: 10;
+    --z-miniature-edit: 11;
+    --z-hud: 20;
+    --z-submenu: 21;
+    --z-menu: 30;
+    --z-modal: 40;
+    --z-modal-nested: 45;
+    --z-toast: 50;
+    --z-preview: 60;
+    --z-editing: 80;
+    --z-marquee: 90;
+    --z-paint: 1000;
+  }
+
+  :root[data-theme="dark"] {
+    /* Surfaces & Neutrals */
+    --canvas-bg: #0b111e;
+    --canvas-dot: #24324a;
+    --surface: #131c2e;
+    --surface-muted: #22304a;
+    --surface-subtle: #1e2a40;
+    --float-surface: #1a253a;
+    --float-edge: rgb(255 255 255 / 10%);
+    --border: #454e5e;
+    --border-subtle: rgb(255 255 255 / 10%);
+    --card-border: #454e5e;
+    --card-outline: rgba(226, 232, 240, 0.1);
+    --card-outline-hover: var(--accent-border);
+    --connection-color: #788497;
+    --ink: #f8fafc;
+    --muted: #94a3b8;
+
+    /* Brand & Interactive */
+    --accent: #3b82f6;
+    --accent-strong: #a3bfff;
+    --accent-soft: #283956;
+    --accent-border: #5572a6;
+    --accent-tint: rgb(59 130 246 / 18%);
+    --primary-ink: #0b111e;
+    --focus-color: #60a5fa;
+    --focus-gap: #0b111e;
+
+    /* Semantic Status */
+    --success-ink: #8fdfb0;
+    --success-surface: #234239;
+    --status-ok: #4ade80;
+    --status-warn: #f59e0b;
+    --status-warn-ink: #fdba74;
+    --status-warn-surface: #45372b;
+    --status-warn-border: #8e6747;
+    --danger: #f87171;
+    --danger-tint: rgb(248 113 113 / 16%);
+    --danger-surface: #492e36;
+    --danger-border: #945863;
+    --info-ink: #a7c5ff;
+    --info-surface: #243752;
+    --info-border: #5878ae;
+    --remark-surface: #3c3627;
+    --remark-ink: #ecdfb8;
+    --remark-border: #62563b;
+
+    /* Disabled & Control Track States */
+    --disabled-surface: #3b3f45;
+    --disabled-ink: #c5cbd3;
+    --pin-ink: var(--ink);
+    --level-current: #dce4ef;
+    --level-idle: #798697;
+    --preference-track-surface: #22304a;
+    --preference-thumb-surface: #2e3e5c;
+    --preference-label: #c4cfdf;
+    --preference-active-label: #fafcff;
+
+    /* Mask & Overlay */
+    --mask-surface: #2b303b;
+    --mask-stripe: #252a34;
+    --mask-ink: #a7b2c4;
+
+    /* Scrollbars */
+    --scrollbar-thumb: #8290a5;
+    --scrollbar-thumb-hover: #a7b2c4;
+
+    /* Syntax Highlighting */
+    --syntax-keyword: #d6a1e7;
+    --syntax-string: #a6ce8c;
+    --syntax-number: #e6b177;
+    --syntax-title: #82b7ef;
+    --syntax-comment: #94a3b8;
+    --syntax-builtin: #eb9a9a;
+    --syntax-attr: #dfc479;
+
+    /* Canvas 3D & Minimap */
+    --stage-3d-bg: var(--canvas-bg);
+    --layer-3d-surface: #29344488;
+    --layer-3d-border: #495d75;
+    --layer-3d-grid: rgb(148 163 184 / 12%);
+    --minimap-surface: #232832ee;
+    --minimap-card-fill: #354050;
+    --minimap-card-stroke: #475569;
+    --minimap-group-fill: rgb(59 130 246 / 14%);
+    --minimap-group-stroke: #5572a6;
+    --creation-preview-bg: rgb(30 41 59 / 75%);
+
+    /* Shadows */
+    --card-rest-shadow: 0 2px 4px rgba(0, 0, 0, 0.14);
+    --card-hover-shadow:
+      0 3px 6px rgba(0, 0, 0, 0.16), 0 12px 28px rgba(0, 0, 0, 0.28);
+    --control-shadow: 0 8px 24px rgb(0 0 0 / 42%);
+    --panel-shadow: 0 10px 32px #0005, 0 24px 64px #0003;
+  }
+
+  /* Custom light card backgrounds in dark mode restore light-surface contrast. */
+  :root[data-theme="dark"] [data-custom-color="true"] {
+    --ink: #0f172a;
+    --muted: #64748b;
+    --surface: #ffffff;
+    --surface-muted: #f1f5f9;
+    --surface-subtle: #e7eaf1;
+    --border: #d5dae4;
+    --accent: #2563eb;
+    --accent-strong: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --accent-tint: rgb(37 99 235 / 12%);
+    --primary-ink: #ffffff;
+    --float-surface: #ffffff;
+    --float-edge: rgb(15 23 42 / 10%);
+    --glass-surface: color-mix(in srgb, #ffffff 94%, transparent);
+    --glass-field: color-mix(in srgb, #f1f5f9 88%, transparent);
+    --focus-color: #2563eb;
+    --focus-gap: #ffffff;
+    --danger: #b91c1c;
+    --syntax-keyword: #a626a4;
+    --syntax-string: #407d26;
+    --syntax-number: #b75b08;
+    --syntax-title: #2263a5;
+    --syntax-comment: #64748b;
+    --syntax-builtin: #bc3747;
+    --syntax-attr: #815c10;
+  }
+
+  @media (pointer: coarse) {
+    :root {
+      --action-height: 44px;
+    }
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    :root {
+      --toolbar-button-size: 36px;
+      --port-hit: 28px;
+      --port-inset: 4px;
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+    :root,
+    :root[data-theme="dark"] {
+      --glass-surface: var(--float-surface);
+      --glass-field: var(--surface-muted);
+      --glass-thumb: var(--surface);
+      --glass-filter: none;
+      --glass-field-filter: none;
+      --backdrop-blur: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    :root,
+    :root[data-theme="dark"] {
+      --accent: Highlight;
+      --focus-color: Highlight;
+    }
+  }
+}

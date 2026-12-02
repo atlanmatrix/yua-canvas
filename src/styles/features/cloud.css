@@ -1,0 +1,304 @@
+@layer features {
+  /* Cloud Sync & Share Panel (shares global semantic tokens; GitHub sign-in retains dark brand styling) */
+  .modal.cloud-panel {
+    width: min(380px, calc(100vw - 32px));
+    max-height: 85dvh;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px;
+  }
+
+  .cloud-panel p {
+    line-height: 1.6;
+    margin: 0;
+  }
+
+  .cloud-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--action-gap);
+  }
+
+  .cloud-panel :is(button, input) {
+    min-height: var(--action-height);
+    background: var(--surface-muted);
+    color: var(--ink);
+    border: 1px solid transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    font-size: var(--text-base);
+    line-height: 18px;
+    padding: 4px var(--action-pad-x);
+  }
+
+  .cloud-panel input {
+    min-height: max(40px, var(--action-height));
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: var(--radius-md);
+    border-color: var(--float-edge);
+  }
+
+  .cloud-panel input::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+
+  .cloud-panel label {
+    display: grid;
+    margin: 0;
+    gap: 6px;
+    font-size: var(--text-sm);
+    color: var(--muted);
+  }
+
+  .cloud-panel .cloud-sync-option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+  }
+
+  .cloud-panel button:enabled:hover {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
+  }
+
+  .cloud-panel .cloud-primary {
+    background: var(--accent);
+    color: var(--primary-ink);
+  }
+
+  .cloud-panel .cloud-primary:enabled:hover {
+    background: var(--accent-strong);
+    color: var(--primary-ink);
+  }
+
+  .cloud-panel .cloud-login {
+    display: inline-flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: center;
+    min-width: 120px;
+    padding-inline: 16px;
+    border-radius: var(--radius-pill);
+    background: #111111;
+    color: #ffffff;
+    border-color: #111111;
+    font-weight: 600;
+  }
+
+  .cloud-panel .cloud-login:enabled:hover {
+    background: #333333;
+    color: #ffffff;
+  }
+
+  :root[data-theme="dark"] .cloud-panel .cloud-login {
+    border-color: var(--border);
+  }
+
+  .cloud-panel .cloud-login svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .cloud-panel button:disabled {
+    opacity: 1;
+    background: var(--disabled-surface);
+    color: var(--disabled-ink);
+    border-color: var(--disabled-surface);
+    cursor: not-allowed;
+  }
+
+  :is(.cloud-panel, .cloud-server-row) :is(button, input):focus-visible {
+    border-color: var(--focus-color);
+  }
+
+  .cloud-server-heading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    font-size: var(--text-xl);
+  }
+
+  .cloud-server-heading > span:last-child {
+    overflow-wrap: anywhere;
+  }
+
+  .cloud-status-dot {
+    width: 10px;
+    height: 10px;
+    flex: 0 0 10px;
+    border-radius: 50%;
+    background: var(--status-warn);
+  }
+
+  .cloud-status-dot[data-state="connected"] {
+    background: var(--status-ok);
+  }
+
+  .cloud-status-dot[data-state="failed"] {
+    background: var(--danger);
+  }
+
+  .cloud-panel .modal-heading {
+    gap: var(--action-gap);
+    margin: 0;
+  }
+
+  .cloud-panel .modal-heading h2 {
+    margin: 0;
+    font-size: var(--text-xl);
+  }
+
+  .cloud-panel .cloud-icon-button {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    padding: 0;
+    width: var(--action-height);
+    height: var(--action-height);
+    flex: 0 0 var(--action-height);
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .cloud-auth-actions {
+    display: grid;
+    grid-template-columns: var(--action-height) auto var(--action-height);
+    gap: var(--action-gap);
+    justify-content: center;
+    align-items: center;
+  }
+
+  .cloud-auth-actions::before {
+    content: "";
+  }
+
+  .cloud-account {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--action-gap);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .cloud-auto-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--text-md);
+  }
+
+  .cloud-transfer-actions > button {
+    flex: 1;
+  }
+
+  .cloud-panel hr {
+    width: 100%;
+    border: 0;
+    border-top: 1px solid var(--float-edge);
+    margin: 0;
+  }
+
+  .cloud-conflict {
+    border: 1px solid var(--status-warn-border);
+    background: var(--status-warn-surface);
+    color: var(--status-warn-ink);
+    padding: 12px;
+    border-radius: var(--radius-sm);
+  }
+
+  .cloud-panel .cloud-conflict {
+    background: var(--surface-muted);
+    border-color: var(--border);
+    color: var(--ink);
+  }
+
+  .cloud-panel .cloud-conflict p {
+    font-size: var(--text-base);
+    margin-bottom: 12px;
+    color: var(--muted);
+  }
+
+  .cloud-operation-status {
+    font-size: var(--text-base);
+    color: var(--muted);
+  }
+
+  .cloud-share-list {
+    max-height: 180px;
+    overflow: auto;
+    font-size: var(--text-sm);
+  }
+
+  .cloud-share-list:empty {
+    display: none;
+  }
+
+  .cloud-share-list > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--action-gap);
+    padding: 6px 0;
+  }
+
+  .cloud-share-list button {
+    flex-shrink: 0;
+  }
+
+  .cloud-confirm-backdrop {
+    z-index: var(--z-modal-nested);
+  }
+
+  .cloud-confirm-backdrop .cloud-panel h2 {
+    font-size: var(--text-xl);
+    margin: 0;
+  }
+
+  .cloud-confirm-backdrop .cloud-actions {
+    justify-content: flex-end;
+  }
+
+  .cloud-server-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .cloud-server-row > button:first-child {
+    flex: 1;
+    min-width: 0;
+    min-height: var(--action-height);
+    text-align: left;
+  }
+
+  .cloud-server-row > button:last-child {
+    width: auto;
+    flex: none;
+  }
+
+  .cloud-server-row [role="menuitem"] > span {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .cloud-panel .cloud-switch {
+    background: transparent;
+    padding: 0;
+  }
+
+  .context-submenu .cloud-menu-divider {
+    height: 1px;
+    background: var(--float-edge);
+    margin: 8px 4px;
+  }
+}

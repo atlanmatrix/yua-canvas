@@ -48,7 +48,7 @@ import { CodePreview } from "./CodePreview";
 import { languageForFile } from "./textFormats";
 import { surfaceColor, customColor } from "./presentation";
 import { canvas3DLayers, type Canvas3DLayer } from "./canvas3dGeometry";
-import "./canvas3d.css";
+import "./styles/features/canvas3d.css";
 
 const initialCamera = () => ({ pitch: 48, yaw: -18, zoom: 1, x: 0, y: 0 });
 const clampZoom = (zoom: number) => Math.max(0.15, Math.min(5, zoom));

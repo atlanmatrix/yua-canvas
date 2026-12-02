@@ -18,7 +18,7 @@ import { readPreviewText } from "./previewCache";
 import { strokeBounds, textCss } from "./presentation";
 import type { Board, Card, Rect } from "./storage";
 import { TextFilePreview } from "./TextFilePreview";
-import "./exportPdf.css";
+import "./styles/export-pdf.css";
 
 function readingWidth(card: Card) {
   const expanded =

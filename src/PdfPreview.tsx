@@ -1,4 +1,4 @@
-import "./pdf.css";
+import "./styles/features/pdf.css";
 import { t as tr } from "./i18n";
 import { memo, useContext, useEffect, useRef, useState } from "react";
 import { ExportPreviewContext } from "./ExportPreviewContext";

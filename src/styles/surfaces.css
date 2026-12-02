@@ -1,0 +1,290 @@
+@layer surfaces {
+  /* 1. Glass HUD Surfaces: floating canvas controls and overlays with translucent fill. */
+  :is(
+    .floating-button,
+    .help-button,
+    .card-download,
+    .toolbar,
+    .zoom-controls,
+    .paint-dock,
+    .text-format-toolbar,
+    .canvas-navigation,
+    .share-zoom,
+    .share-viewer > header,
+    .minimap,
+    .canvas3d-actions > button,
+    .canvas3d-layer-title,
+    .level-caption,
+    .connection-label,
+    .connection-label-editor,
+    .toast,
+    .pwa-error,
+    .pin-bar > button,
+    .pin-bar > input,
+    .group-name-editor,
+    .pdf-page-controls,
+    .pdf-thumbnails
+  ) {
+    background: var(--glass-surface);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    color: var(--ink);
+  }
+
+  /* Outer borders & shadows on standalone floating HUD surfaces. */
+  :is(
+    .toolbar,
+    .zoom-controls,
+    .floating-button,
+    .canvas3d-actions > button,
+    .minimap,
+    .canvas-navigation,
+    .share-zoom,
+    .text-format-toolbar,
+    .connection-label,
+    .connection-label-editor,
+    .level-caption,
+    .canvas3d-layer-title
+  ) {
+    border: 1px solid var(--float-edge);
+    box-shadow: var(--control-shadow);
+  }
+
+  :is(
+    .toolbar,
+    .zoom-controls,
+    .text-format-toolbar,
+    .canvas-navigation,
+    .share-zoom,
+    .connection-label,
+    .connection-label-editor,
+    .level-caption,
+    .canvas3d-layer-title
+  ) {
+    border-radius: var(--radius-pill);
+  }
+
+  :is(.floating-button, .pin-bar > button, .pin-bar > input, .group-name-editor) {
+    box-shadow: var(--control-shadow);
+  }
+
+  .canvas-levels button {
+    box-shadow: none;
+  }
+
+  /* 2. Opaque Panel Surfaces: dialogs, menus, and popovers stay solid for contrast and fixed-submenu geometry. */
+  :is(.modal, .settings-popover, .context-menu, .cloud-panel) {
+    background: var(--float-surface);
+    color: var(--ink);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    --glass-filter: none;
+    --glass-field-filter: none;
+    --glass-surface: var(--float-surface);
+    box-shadow: var(--panel-shadow);
+  }
+
+  :is(.context-menu, .settings-popover) {
+    border: 1px solid var(--float-edge);
+    border-radius: var(--radius-menu);
+  }
+
+  .modal {
+    border: 0;
+    border-radius: var(--radius-panel);
+  }
+
+  .component-remark {
+    border: 1px solid var(--remark-border);
+    border-radius: var(--radius-menu);
+    background: var(--remark-surface);
+    color: var(--remark-ink);
+    box-shadow: var(--panel-shadow);
+  }
+
+  .toast {
+    border: 1px solid var(--float-edge);
+    border-radius: var(--radius-pill);
+    box-shadow: var(--panel-shadow);
+  }
+
+  .share-viewer > header {
+    border: 0;
+    border-bottom: 1px solid var(--float-edge);
+    border-radius: 0;
+    box-shadow: var(--panel-shadow);
+  }
+
+  /* Modal backdrops */
+  .modal-backdrop,
+  dialog.modal::backdrop {
+    background: var(--backdrop-scrim);
+    -webkit-backdrop-filter: var(--backdrop-blur);
+    backdrop-filter: var(--backdrop-blur);
+  }
+
+  /* 3. Card Surfaces: unified elevation without moving anchor geometry. */
+  .card:not(:is(.card-canvas, .card-miniature, .card-vscode, .card-iterm2)) {
+    --element-radius: var(--radius-card);
+    border: 1px solid var(--card-outline);
+    box-shadow: var(--card-rest-shadow);
+    transition:
+      border-color var(--motion-overlay) ease-out,
+      box-shadow var(--motion-overlay) ease-out,
+      opacity 160ms ease;
+  }
+
+  .card:not(:is(.card-canvas, .card-miniature, .card-vscode, .card-iterm2)):is(
+    :hover,
+    :focus-within,
+    [data-menu-open]
+  ) {
+    border-color: var(--card-outline-hover);
+    box-shadow: var(--card-hover-shadow);
+  }
+
+  .card.is-link-note {
+    --element-radius: var(--radius-pill);
+  }
+
+  .card.is-small {
+    --element-radius: var(--radius-card);
+    border-radius: var(--radius-card) !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    background: var(--surface) !important;
+  }
+
+  .card.is-masked {
+    background: var(--mask-surface) !important;
+  }
+
+  .card.selected:not(:is(.card-miniature, [data-diagram-frame])) {
+    border-color: var(--accent);
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  .card.selected:not(:is(.card-miniature, [data-diagram-frame]))::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    inset: -2px;
+    border-radius: inherit;
+    box-shadow: 0 0 0 4px var(--accent-tint);
+  }
+
+  .card.canvas-editing,
+  .group-boundary.group-selected {
+    border-color: var(--accent);
+  }
+
+  /* Nested controls inside panels and bars stay flat; the outer container owns elevation. */
+  :is(
+    .toolbar,
+    .paint-dock,
+    .paint-controls,
+    .zoom-controls,
+    .text-format-toolbar,
+    .canvas-navigation,
+    .share-zoom,
+    .share-viewer > header,
+    .pdf-page-controls
+  )
+    :is(button, a) {
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  :is(
+    .toolbar,
+    .paint-controls,
+    .zoom-controls,
+    .share-zoom,
+    .text-format-toolbar,
+    .pdf-page-controls,
+    .canvas-navigation,
+    .share-viewer > header
+  )
+    button:is(:enabled:hover, :focus-visible, [aria-pressed="true"]),
+  .floating-button[aria-pressed="true"] {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
+  }
+
+  :is(.floating-button, .canvas3d-actions > button, .minimap-layer-view):where(:enabled:hover) {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
+  }
+
+  :is(
+    .paint-tool-toggle[aria-pressed="true"],
+    .settings-trigger[aria-expanded="true"],
+    .canvas3d-layer.current > .canvas3d-layer-title
+  ) {
+    background: var(--accent);
+    color: var(--primary-ink);
+  }
+
+  /* Subtle press feedback & transitions on interactive chrome buttons. */
+  :is(
+    .floating-button,
+    .paint-tool-toggle,
+    .zoom-controls button,
+    .canvas3d-actions > button
+  ) {
+    transition-property: color, background-color, scale;
+    transition-duration: var(--motion-state), var(--motion-state), var(--motion-micro);
+    transition-timing-function: var(--ease-state);
+  }
+
+  :is(
+    .floating-button,
+    .bottom-tools button,
+    .zoom-controls button,
+    .canvas3d-actions > button
+  ):enabled:active {
+    scale: 0.94;
+  }
+
+  /* Appear animations */
+  @keyframes surface-appear {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .context-menu,
+    .settings-popover:popover-open {
+      animation: surface-appear var(--motion-overlay) var(--ease-state);
+    }
+    .modal {
+      animation: surface-appear var(--motion-morph) var(--ease-morph);
+    }
+    .canvas3d-page {
+      animation: surface-appear var(--motion-spatial) var(--ease-morph);
+    }
+  }
+}
+
+@layer overrides {
+  @media (prefers-reduced-motion: reduce) {
+    .card,
+    .card-toolbar,
+    .card-toolbar > button,
+    .card > .connection-port,
+    .floating-button,
+    .paint-tool-toggle,
+    .bottom-tools button,
+    .zoom-controls button,
+    .canvas3d-actions > button {
+      transition: none;
+    }
+  }
+}

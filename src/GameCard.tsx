@@ -43,7 +43,7 @@ import {
   type Snake,
   type Tiles,
 } from "./relaxGames";
-import "./relax.css";
+import "./styles/features/relax.css";
 
 export const GAME_ICONS = { minesweeper: Bomb, snake: Worm, "2048": Grid2X2 };
 const arrows = {

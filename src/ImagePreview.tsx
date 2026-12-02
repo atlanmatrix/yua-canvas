@@ -9,7 +9,7 @@ import {
 } from "./icons";
 import { t as tr } from "./i18n";
 import type { Board, Card } from "./storage";
-import "./image-preview.css";
+import "./styles/features/image-preview.css";
 
 export function canvasImages(board: Board) {
   return board.cards.filter((card) => {

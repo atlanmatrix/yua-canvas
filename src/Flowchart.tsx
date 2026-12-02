@@ -10,7 +10,7 @@ import {
   type FlowTone,
 } from "./flowchartData";
 import { flowRoute } from "./flowchartGeometry";
-import "./flowchart.css";
+import "./styles/features/flowchart.css";
 
 const palettes: Record<
   FlowTone,

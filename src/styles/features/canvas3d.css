@@ -1,0 +1,254 @@
+@layer features {
+  .app.previewing-3d {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .canvas3d-page {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
+    background: var(--stage-3d-bg);
+    color: var(--ink);
+    outline: none;
+  }
+
+  .canvas3d-stage {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+    background: radial-gradient(
+      ellipse at 45% 35%,
+      var(--surface) 0%,
+      var(--stage-3d-bg) 70%
+    );
+  }
+
+  .canvas3d-stage:active {
+    cursor: grabbing;
+  }
+
+  .canvas3d-actions {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    display: flex;
+    gap: var(--action-gap);
+    z-index: var(--z-card);
+  }
+
+  .canvas3d-actions > button {
+    width: var(--action-height);
+    height: var(--action-height);
+  }
+
+  .canvas3d-origin {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
+    perspective: 4000px;
+  }
+
+  .canvas3d-scene,
+  .canvas3d-layer,
+  .canvas3d-layer-content {
+    position: absolute;
+    transform-style: preserve-3d;
+    transform-origin: 0 0;
+  }
+
+  .canvas3d-scene {
+    will-change: transform;
+  }
+
+  .canvas3d-layer {
+    pointer-events: none;
+    border: 1px solid var(--layer-3d-border);
+    border-radius: var(--radius-lg);
+    background-color: var(--layer-3d-surface);
+    background-image:
+      linear-gradient(var(--layer-3d-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--layer-3d-grid) 1px, transparent 1px);
+    background-size: 24px 24px;
+    box-shadow: 0 16px 36px rgb(15 23 42 / 10%);
+  }
+
+  .canvas3d-layer.current {
+    border-color: var(--accent);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--accent-border) 45%, transparent),
+      0 18px 40px var(--accent-tint);
+  }
+
+  .canvas3d-layer-title {
+    position: absolute;
+    top: -40px;
+    left: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--action-gap);
+    min-height: 28px;
+    max-width: 100%;
+    white-space: nowrap;
+    pointer-events: none;
+    padding: 6px 12px;
+    font-size: var(--text-base);
+  }
+
+  .canvas3d-layer-title > span {
+    color: var(--accent-strong);
+    font: var(--text-xs) var(--font-mono);
+  }
+
+  .canvas3d-layer.current > .canvas3d-layer-title > span {
+    color: inherit;
+  }
+
+  .canvas3d-component {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: none;
+    overflow: hidden;
+    pointer-events: auto;
+    transform: translateZ(2px);
+    cursor: pointer;
+  }
+
+  .canvas3d-component:is(:hover, :focus-visible) {
+    border-color: var(--accent);
+  }
+
+  .canvas3d-component-title {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 12px;
+    height: 34px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--text-sm);
+  }
+
+  .canvas3d-component-title > span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .canvas3d-component-title > svg {
+    flex-shrink: 0;
+  }
+
+  .canvas3d-component-body {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .canvas3d-component-body pre {
+    margin: 0;
+    padding: 12px;
+    font: var(--text-base) / 1.7 var(--font-mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .canvas3d-component-body img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .canvas3d-component-body ul {
+    padding: 10px 14px;
+    margin: 0;
+    list-style: none;
+    font-size: var(--text-base);
+    line-height: 1.8;
+  }
+
+  .canvas3d-component-symbol {
+    display: flex;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 12px;
+    color: var(--muted);
+    font-size: var(--text-base);
+  }
+
+  .canvas3d-group {
+    position: absolute;
+    border: 2px dashed var(--border);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--surface-muted) 45%, transparent);
+  }
+
+  .canvas3d-group > span {
+    position: absolute;
+    top: 6px;
+    left: 12px;
+    color: var(--muted);
+    font-size: var(--text-base);
+  }
+
+  .canvas3d-connections {
+    position: absolute;
+    overflow: visible;
+  }
+
+  .canvas3d-connections > g > path {
+    fill: none;
+    stroke: var(--connection-color);
+    stroke-width: 2;
+  }
+
+  .canvas3d-connections text {
+    fill: var(--muted);
+    font-size: var(--text-sm);
+    paint-order: stroke;
+    stroke: var(--surface-muted);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+  }
+
+  .canvas3d-hierarchy-link {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 2px;
+    transform-origin: 0 50%;
+    background: repeating-linear-gradient(
+      90deg,
+      var(--accent-border) 0 6px,
+      transparent 6px 12px
+    );
+    pointer-events: none;
+  }
+
+  @media (max-width: 640px) {
+    .canvas3d-actions {
+      top: 12px;
+      right: 12px;
+    }
+  }
+
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .canvas3d-layer {
+      transition: translate var(--motion-state) var(--ease-state);
+    }
+    .canvas3d-layer:has(.canvas3d-component:hover) {
+      translate: 0 0 6px;
+    }
+  }
+}

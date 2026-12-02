@@ -1,0 +1,346 @@
+@layer features {
+  /* Connection SVG Layers */
+  .connection-layer,
+  .connection-label-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    overflow: visible;
+    pointer-events: none;
+    z-index: var(--z-connection);
+  }
+
+  .connection-halo {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 10;
+    stroke-linecap: butt;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+    opacity: 0;
+    transition:
+      opacity var(--motion-state) ease,
+      stroke-width var(--motion-state) ease;
+  }
+
+  .connection-halo.hovered {
+    opacity: 0.14;
+    stroke-width: 9;
+  }
+
+  .connection-halo.selected {
+    opacity: 0.22;
+    stroke-width: 10;
+  }
+
+  :root[data-theme="dark"] .connection-halo.hovered {
+    opacity: 0.2;
+  }
+
+  :root[data-theme="dark"] .connection-halo.selected {
+    opacity: 0.3;
+  }
+
+  .connection-path {
+    fill: none;
+    stroke: var(--connection-color);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+    transition:
+      stroke var(--motion-state) ease,
+      stroke-width var(--motion-state) ease;
+  }
+
+  .connection-path.hovered {
+    stroke: var(--accent);
+    stroke-width: 2.5;
+  }
+
+  .connection-path.selected {
+    stroke: var(--accent);
+    stroke-width: 3;
+  }
+
+  .connection-path.draft {
+    stroke-dasharray: none;
+  }
+
+  .connection-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 14;
+    vector-effect: non-scaling-stroke;
+    pointer-events: stroke;
+    cursor: pointer;
+  }
+
+  /* Style the visible path independently of the transparent 14px hit path. */
+  .connection-layer g:has(> .connection-hit:focus-visible) > .connection-path {
+    stroke: var(--accent);
+    stroke-width: 3.5px;
+  }
+
+  .connection-layer g:has(> .connection-hit:focus-visible) > .connection-halo {
+    opacity: 0.3;
+    stroke-width: 12;
+  }
+
+  /* Magnetic Connection Ports */
+  .connection-port {
+    position: absolute;
+    z-index: var(--z-port);
+    width: var(--port-hit);
+    height: var(--port-hit);
+    padding: var(--port-inset);
+    border: 1px solid transparent;
+    border-radius: 50%;
+    background-clip: content-box;
+    background-color: var(--accent);
+    color: var(--surface);
+    box-shadow: none;
+    transform: translate(
+      calc(-50% + var(--magnet-x, 0px)),
+      calc(-50% + var(--magnet-y, 0px))
+    );
+    opacity: 0;
+    pointer-events: none;
+    touch-action: none;
+    transition:
+      opacity 140ms ease-out,
+      transform 160ms cubic-bezier(0.22, 1.4, 0.36, 1),
+      box-shadow 140ms ease-out,
+      background-color 140ms ease-out;
+  }
+
+  .card:is(:hover, :focus-within, [data-menu-open]) > .connection-port,
+  .connecting .connection-port {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .port-n {
+    left: 50%;
+    top: -1px;
+  }
+
+  .port-s {
+    left: 50%;
+    top: calc(100% + 1px);
+  }
+
+  .port-w {
+    left: -1px;
+    top: 50%;
+  }
+
+  .port-e {
+    left: calc(100% + 1px);
+    top: 50%;
+  }
+
+  .connection-port:is(:hover, :focus-visible) {
+    background-color: var(--accent-strong);
+    color: var(--primary-ink);
+  }
+
+  .connection-port.target-active {
+    opacity: 1;
+    background-color: var(--accent);
+    color: var(--primary-ink);
+    box-shadow: 0 0 0 4px var(--accent-tint);
+  }
+
+  .connecting .card {
+    opacity: 0.48;
+    transition: opacity 160ms ease;
+  }
+
+  .connecting .card[data-connection-source],
+  .connecting .card:has(.target-active) {
+    opacity: 1;
+  }
+
+  .magnetic-field {
+    fill: color-mix(in srgb, var(--accent) 5%, transparent);
+    stroke: color-mix(in srgb, var(--accent) 33%, transparent);
+    stroke-width: 1;
+    opacity: 0.35;
+    transition:
+      r 160ms ease,
+      opacity 160ms ease;
+  }
+
+  .is-captured .magnetic-field {
+    opacity: 1;
+    fill: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
+
+  .magnetic-core {
+    fill: var(--accent);
+  }
+
+  /* Connection Labels & Editors */
+  .connection-label-host {
+    overflow: visible;
+    pointer-events: none;
+    display: flex;
+  }
+
+  .connection-label {
+    width: fit-content;
+    max-width: 260px;
+    margin: 3px auto;
+    padding: 3px 10px;
+    font-size: var(--text-base);
+    line-height: 22px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: text;
+    pointer-events: auto;
+    transition:
+      border-color var(--motion-state) ease,
+      box-shadow var(--motion-state) ease;
+  }
+
+  .connection-label.hovered {
+    border-color: var(--accent-border);
+  }
+
+  .connection-label.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2.5px var(--accent-tint), var(--control-shadow);
+  }
+
+  .connection-edit-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: var(--z-connection-edit);
+    pointer-events: none;
+  }
+
+  .connection-label-editor {
+    position: absolute;
+    width: 240px;
+    height: 32px;
+    margin: 0;
+    padding: 4px 10px;
+    border-color: var(--accent);
+    font-size: var(--text-base);
+    pointer-events: auto;
+  }
+
+  /* Reconnect Drag Handles */
+  .connection-reconnect {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    transform: translate(-50%, -50%) scale(calc(1 / var(--canvas-zoom)));
+    cursor: grab;
+    pointer-events: auto;
+    touch-action: none;
+  }
+
+  .connection-reconnect::after {
+    content: "";
+    display: block;
+    margin: auto;
+    width: 10px;
+    height: 10px;
+    border: 2px solid var(--accent);
+    border-radius: 50%;
+    background: var(--surface);
+    box-shadow: 0 0 0 2.5px var(--accent-tint), 0 1px 4px rgb(15 23 42 / 18%);
+    transition:
+      transform 140ms ease,
+      background-color 140ms ease,
+      box-shadow 140ms ease;
+  }
+
+  .connection-reconnect:hover::after {
+    transform: scale(1.22);
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 4px var(--accent-tint), 0 2px 6px rgb(37 99 235 / 26%);
+  }
+
+  .connection-reconnect:active {
+    cursor: grabbing;
+  }
+
+  .connection-reconnect:active::after {
+    transform: scale(1.1);
+    background: var(--accent);
+  }
+
+  .connection-reconnect[data-side="n"]::after {
+    translate: 0 8px;
+  }
+  .connection-reconnect[data-side="e"]::after {
+    translate: -8px 0;
+  }
+  .connection-reconnect[data-side="s"]::after {
+    translate: 0 -8px;
+  }
+  .connection-reconnect[data-side="w"]::after {
+    translate: 8px 0;
+  }
+
+  /* Connection Target Dialog */
+  .connection-target-dialog {
+    width: min(360px, calc(100vw - 32px));
+    padding: 20px;
+    color: var(--ink);
+    background: var(--float-surface);
+  }
+
+  .connection-target-dialog::backdrop {
+    background: var(--backdrop-scrim-soft);
+  }
+
+  .connection-target-dialog select {
+    width: 100%;
+    min-height: var(--action-height);
+    padding-inline: var(--action-pad-x);
+    color: var(--ink);
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .card .connection-port {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .connection-layer g:has(> .connection-hit:focus-visible) > .connection-path {
+      stroke: Highlight;
+    }
+    .connection-layer g:has(> .connection-hit:focus-visible) > .connection-halo {
+      stroke: Highlight;
+      opacity: 0.35;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .connection-port,
+    .connection-halo,
+    .connection-path,
+    .connection-label,
+    .connection-reconnect::after,
+    .connecting .card,
+    .magnetic-field {
+      transition: none;
+    }
+  }
+}

@@ -1,0 +1,549 @@
+@layer features {
+  /* Context Menu & Shared Submenus */
+  .context-menu {
+    position: fixed;
+    z-index: var(--z-menu);
+    width: 220px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    padding: 6px;
+  }
+
+  .context-menu-section {
+    border: 0;
+  }
+
+  .context-menu-section + .context-menu-section {
+    border-top: 1px solid var(--float-edge);
+    margin-top: 4px;
+    padding-top: 4px;
+  }
+
+  .context-menu button {
+    justify-content: flex-start;
+    width: 100%;
+    padding: 4px var(--action-pad-x);
+    font-size: var(--text-md);
+    line-height: 20px;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink);
+    box-shadow: none;
+  }
+
+  .context-menu button[role="menuitem"] {
+    min-height: max(34px, var(--action-height));
+  }
+
+  .context-menu
+    button:not(.color-swatch, .danger, .connection-style-option):is(
+      :enabled:hover,
+      :focus-visible,
+      [aria-expanded="true"]
+    ) {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
+  }
+
+  .context-menu button.danger {
+    color: var(--danger);
+  }
+
+  .context-menu button.danger:is(:enabled:hover, :focus-visible) {
+    background: var(--danger-tint);
+    color: var(--danger);
+  }
+
+  .menu-shortcut {
+    margin-left: auto;
+    padding-left: 12px;
+    flex-shrink: 0;
+    color: var(--muted);
+    opacity: 1;
+    font: var(--text-sm) / 16px var(--font-mono);
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .context-submenu-host {
+    position: relative;
+  }
+
+  .context-submenu-host > button {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .context-submenu-host > button[aria-expanded="true"] {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
+  }
+
+  .submenu-arrow {
+    margin-left: auto;
+    font-size: var(--text-xl);
+    line-height: 14px;
+    color: var(--muted);
+  }
+
+  .submenu-layer {
+    position: fixed;
+    inset: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    width: 0;
+    height: 0;
+    overflow: visible;
+    background: transparent;
+    color: inherit;
+    pointer-events: none;
+  }
+
+  .submenu-layer > .context-submenu {
+    pointer-events: auto;
+  }
+
+  .submenu-bridge {
+    position: fixed;
+    z-index: var(--z-hud);
+    pointer-events: auto;
+  }
+
+  .context-submenu {
+    min-width: 160px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    z-index: var(--z-submenu);
+  }
+
+  .context-submenu.shared-submenu {
+    padding: 0;
+    min-width: 0;
+    overflow: clip;
+  }
+
+  .submenu-content {
+    display: grid;
+    grid-auto-rows: max-content;
+    width: max-content;
+    min-width: min(160px, calc(100vw - 18px));
+    max-width: calc(100vw - 18px);
+    max-height: calc(100dvh - 18px);
+    padding: 8px;
+    overflow: auto;
+  }
+
+  @keyframes submenu-content-in {
+    from {
+      opacity: 0.35;
+      transform: translateY(2px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .shared-submenu.submenu-morphing {
+      transition-property: left, top, width, height;
+      transition-duration: var(--motion-state);
+      transition-timing-function: var(--ease-morph);
+    }
+    .submenu-content {
+      animation: submenu-content-in var(--motion-micro) ease-out;
+    }
+  }
+
+  /* Context Menu Color Swatches */
+  .context-menu .color-palette {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6.4px;
+    padding: 7px 6px;
+  }
+
+  .context-menu .color-swatch {
+    position: relative;
+    flex: 0 0 19.2px;
+    width: 19.2px;
+    height: 19.2px;
+    padding: 0;
+    border: 1px solid var(--float-edge);
+    border-radius: 50%;
+  }
+
+  .context-menu .color-swatch[aria-checked="true"] {
+    box-shadow:
+      0 0 0 1px var(--float-surface),
+      0 0 0 3px var(--accent);
+  }
+
+  /* Display Mode Segmented Buttons inside Context Menu */
+  .display-mode-options {
+    display: flex;
+    gap: 6px;
+    padding: 3px 7px;
+  }
+
+  .display-mode-options > button {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    height: 34px;
+    justify-content: center;
+    padding-inline: 6px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    background: var(--surface-muted);
+    color: var(--ink);
+  }
+
+  .display-mode-options > button:last-child {
+    flex: 1.7;
+    white-space: nowrap;
+  }
+
+  .display-mode-options > button[aria-checked="true"] {
+    background: var(--accent);
+    color: var(--primary-ink);
+    border-color: var(--accent);
+  }
+
+  /* Connection Style Menu inside Context Menu */
+  .context-menu:has(.connection-style-menu) {
+    width: 236px;
+  }
+
+  .connection-style-menu > .context-menu-section:has(.connection-style-grid) {
+    padding: 2px 2px 6px;
+  }
+
+  .connection-style-menu > .context-menu-section + .context-menu-section {
+    margin-top: 4px;
+    padding-top: 6px;
+  }
+
+  .connection-menu-heading {
+    padding: 2px 6px 5px;
+    color: var(--muted);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 16px;
+    letter-spacing: 0.02em;
+    user-select: none;
+  }
+
+  .connection-style-grid {
+    display: grid;
+    gap: 3px;
+    padding: 3px;
+    border-radius: var(--radius-md);
+    background: var(--preference-track-surface);
+  }
+
+  .connection-style-routing {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .connection-style-arrows {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .context-menu .connection-style-option {
+    width: 100%;
+    min-width: 0;
+    justify-content: center;
+    align-items: center;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--preference-label);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    line-height: 16px;
+    box-shadow: none;
+    transition:
+      background-color var(--motion-state) var(--ease-state),
+      color var(--motion-state) var(--ease-state),
+      box-shadow var(--motion-state) var(--ease-state),
+      transform var(--motion-micro) var(--ease-state);
+  }
+
+  .context-menu .connection-style-routing .connection-style-option {
+    flex-direction: row;
+    gap: 6px;
+    min-height: 34px;
+    padding: 6px 8px;
+  }
+
+  .context-menu .connection-style-arrows .connection-style-option {
+    flex-direction: column;
+    gap: 3px;
+    min-height: 44px;
+    padding: 6px 4px;
+    font-size: var(--text-xs);
+    line-height: 14px;
+  }
+
+  .context-menu .connection-style-option:enabled:hover {
+    background: color-mix(in srgb, var(--preference-thumb-surface) 68%, transparent);
+    color: var(--ink);
+  }
+
+  .context-menu .connection-style-option[aria-checked="true"] {
+    background: var(--preference-thumb-surface);
+    color: var(--preference-active-label);
+    font-weight: 600;
+    border-color: transparent;
+    box-shadow: 0 1px 3px rgb(15 23 42 / 12%), 0 0 0 1px var(--float-edge);
+  }
+
+  :root[data-theme="dark"]
+    .context-menu
+    .connection-style-option[aria-checked="true"] {
+    box-shadow: 0 1px 3px rgb(0 0 0 / 32%), 0 0 0 1px rgb(96 165 250 / 28%);
+  }
+
+  .context-menu
+    .connection-style-option[aria-checked="true"]
+    .connection-style-glyph {
+    color: var(--accent);
+  }
+
+  :root[data-theme="dark"]
+    .context-menu
+    .connection-style-option[aria-checked="true"]
+    .connection-style-glyph {
+    color: var(--focus-color);
+  }
+
+  .context-menu .connection-style-option:enabled:active {
+    transform: scale(0.97);
+  }
+
+  /* Settings Menu & Popover */
+  .settings-menu {
+    display: block;
+    width: auto;
+  }
+
+  .settings-trigger {
+    position: relative;
+  }
+
+  .settings-badge {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--status-warn);
+    box-shadow: 0 0 0 2px var(--float-surface);
+    pointer-events: none;
+  }
+
+  .settings-trigger[data-attention="error"] .settings-badge {
+    background: var(--danger);
+  }
+
+  .settings-popover {
+    position: fixed;
+    inset: 64px 16px auto auto;
+    margin: 0;
+    width: min(248px, calc(100vw - 24px));
+    max-height: calc(100dvh - 90px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px;
+  }
+
+  .settings-heading,
+  .settings-popover .preference-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 3px var(--action-pad-x);
+  }
+
+  .settings-heading h2 {
+    margin: 0;
+    font-size: var(--text-md);
+    font-weight: 600;
+  }
+
+  .settings-heading button {
+    display: grid;
+    place-items: center;
+    width: var(--action-height);
+    height: var(--action-height);
+    background: transparent;
+    color: var(--muted);
+  }
+
+  .settings-popover .labeled-preferences {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    font-size: var(--text-base);
+  }
+
+  .settings-popover .settings-action {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--action-gap);
+    width: 100%;
+    min-height: max(36px, var(--action-height));
+    padding: 4px var(--action-pad-x);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink);
+    text-align: start;
+    font-size: var(--text-md);
+    line-height: 20px;
+  }
+
+  .settings-action svg {
+    flex-shrink: 0;
+    color: var(--muted);
+  }
+
+  .settings-popover button:enabled:hover,
+  .settings-popover button:focus-visible,
+  .settings-action[aria-expanded="true"] {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
+  }
+
+  .settings-action:is(:hover, [aria-expanded="true"]) svg {
+    color: inherit;
+  }
+
+  .settings-popover button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .settings-save-status {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px var(--action-pad-x);
+    font-size: var(--text-sm);
+    color: var(--muted);
+  }
+
+  .settings-save-status > span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .settings-save-status.error > span {
+    background: var(--danger);
+  }
+
+  .settings-menu[data-state="正在保存…"] .settings-save-status > span {
+    background: var(--status-warn);
+  }
+
+  /* PWA Status Indicators */
+  .pwa-offline {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
+
+  .pwa-error {
+    position: absolute;
+    right: 0;
+    top: 48px;
+    max-width: 240px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: var(--radius-panel);
+    background: var(--status-warn-surface);
+    color: var(--status-warn-ink);
+    font-size: var(--text-sm);
+    box-shadow: var(--panel-shadow);
+  }
+
+  .settings-popover .pwa-offline,
+  .settings-popover .pwa-error {
+    position: static;
+    max-width: none;
+    margin: 4px 0;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+  }
+
+  .settings-popover .pwa-error {
+    display: block;
+  }
+
+  /* Responsive & Pointer Media Queries */
+  @media (max-width: 700px) {
+    .settings-popover {
+      top: 62px;
+      right: 12px;
+      max-height: calc(100dvh - 74px);
+    }
+  }
+
+  @media (hover: none) {
+    .submenu-bridge {
+      display: none;
+    }
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .context-menu button {
+      min-height: 40px;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .context-menu:has(.color-palette) {
+      --swatch-size: 28px;
+    }
+    .context-menu:has(.color-swatch:nth-child(7)) {
+      width: calc(9 * var(--swatch-size) + 28px);
+    }
+    .context-menu .color-palette {
+      gap: calc(var(--swatch-size) / 3);
+    }
+    .context-menu .color-swatch {
+      flex-basis: var(--swatch-size);
+      width: var(--swatch-size);
+      height: var(--swatch-size);
+      min-height: 0;
+    }
+    .context-menu .connection-style-routing .connection-style-option {
+      min-height: 40px;
+    }
+    .context-menu .connection-style-arrows .connection-style-option {
+      min-height: 48px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .context-menu .connection-style-option {
+      transition: none;
+    }
+  }
+}

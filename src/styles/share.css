@@ -1,0 +1,223 @@
+@layer features {
+  /* Read-Only Share Viewer */
+  .share-viewer {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--canvas-bg);
+    color: var(--ink);
+  }
+
+  .share-viewer > header {
+    position: relative;
+    z-index: var(--z-connection-edit);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px var(--action-gap);
+    padding: max(6px, env(safe-area-inset-top))
+      max(var(--action-pad-x), env(safe-area-inset-right)) 6px
+      max(var(--action-pad-x), env(safe-area-inset-left));
+  }
+
+  .share-viewer > header :is(a, button) {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--action-height);
+    padding: 4px var(--action-pad-x);
+    color: var(--ink);
+    border-radius: var(--radius-pill);
+  }
+
+  .share-viewer > p {
+    margin: 16px var(--action-pad-x);
+  }
+
+  .share-surface {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    touch-action: none;
+    background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+
+  .share-world {
+    position: absolute;
+    transform-origin: 0 0;
+  }
+
+  .share-card {
+    position: absolute;
+    border: 1px solid var(--card-outline);
+    border-radius: var(--radius-card);
+    padding: 12px;
+    overflow: auto;
+    max-height: 1200px;
+    box-shadow: var(--card-rest-shadow);
+  }
+
+  :root[data-theme="dark"] .share-card {
+    border-color: var(--border);
+  }
+
+  .share-card img {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+
+  .share-card ul {
+    list-style: none;
+    padding: 0;
+  }
+
+  .share-card.is-link-note {
+    padding: 0;
+    border-radius: var(--radius-pill);
+  }
+
+  .share-card:has(> .component-viewport[data-document], > .component-type-icon),
+  .share-card:has(.vscode-pill),
+  .share-card:has(.app-terminal) {
+    padding: 0;
+  }
+
+  .share-card:has(.vscode-pill),
+  .share-card:has(.app-terminal),
+  .share-card:has(.component-remark) {
+    overflow: visible;
+  }
+
+  .share-card:has(.vscode-pill) {
+    border: 0;
+    border-radius: var(--radius-pill);
+    box-shadow: none;
+  }
+
+  .share-card:has(.app-terminal) {
+    border-color: #30343b;
+    border-radius: var(--radius-lg);
+  }
+
+  .share-card.share-miniature {
+    padding: 0;
+    height: auto;
+    overflow: visible;
+    border: 1px dashed transparent;
+    box-shadow: none;
+  }
+
+  .share-card.share-miniature:has(.miniature-placeholder) {
+    border-color: var(--border);
+    background: var(--surface-muted);
+  }
+
+  .share-card.share-miniature:is(:hover, :focus-within) {
+    border-color: var(--muted);
+  }
+
+  .share-miniature:is(:hover, :focus-within) .miniature-labels {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .share-miniature .miniature {
+    position: absolute;
+    inset: 0;
+  }
+
+  .share-miniature .component-viewport {
+    overflow: visible;
+  }
+
+  .share-card > .component-mask {
+    z-index: var(--z-card);
+  }
+
+  .share-card > .component-viewport {
+    min-height: 0;
+  }
+
+  .share-group {
+    position: absolute;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    opacity: 0.65;
+  }
+
+  .share-group > span {
+    position: absolute;
+    top: -26px;
+    white-space: nowrap;
+  }
+
+  .share-group:has(> .group-list) {
+    z-index: var(--z-connection);
+  }
+
+  .share-group > .component-mask {
+    z-index: var(--z-group);
+  }
+
+  .share-connections {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .share-connections text {
+    fill: var(--ink);
+    font-size: var(--text-base);
+  }
+
+  .share-paint {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: visible;
+    pointer-events: none;
+    z-index: var(--z-paint);
+  }
+
+  .share-zoom {
+    position: absolute;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    right: max(12px, env(safe-area-inset-right));
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    padding: 3px;
+  }
+
+  .share-zoom button {
+    min-width: var(--action-height);
+    height: var(--action-height);
+    padding: 0;
+    color: var(--muted);
+  }
+
+  .share-zoom .zoom-percentage {
+    width: max(52px, var(--action-height));
+    padding-inline: 3px;
+    font: 500 var(--text-sm) / 16px var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+
+  @media (max-width: 700px) {
+    .share-viewer > header {
+      gap: 4px;
+      padding-inline: 8px;
+    }
+    .share-viewer > header :is(a, button) {
+      padding-inline: 8px;
+      font-size: var(--text-base);
+    }
+  }
+}

@@ -3,7 +3,7 @@ import { withExportScene } from "./exportPng";
 import type { Board, Card } from "./storage";
 import { t as tr } from "./i18n";
 import { addressStyle } from "./noteLinks";
-import addressCss from "./address.css?raw";
+import addressCss from "./styles/address.css?raw";
 import css from "./htmlExport/page.css?raw";
 import runtime from "./htmlExport/page.js?raw";
 

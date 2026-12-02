@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SheetData } from "read-excel-file/browser";
 import { t } from "./i18n";
 import { columnName, writeCells, type CellEdit } from "./xlsxEdit";
-import "./xlsx.css";
+import "./styles/features/xlsx.css";
 
 const previews = new WeakMap<Blob, Promise<SheetData>>();
 function load(blob: Blob) {

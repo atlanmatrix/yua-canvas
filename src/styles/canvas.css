@@ -1,0 +1,1279 @@
+@layer features {
+  /* App Shell & Canvas Viewport */
+  .app {
+    display: flex;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  main {
+    flex: 1;
+    min-width: 0;
+    position: relative;
+  }
+
+  .canvas {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    isolation: isolate;
+    background-color: var(--canvas-bg);
+    background-image: radial-gradient(
+      circle,
+      var(--canvas-dot) 0.75px,
+      transparent 0.9px
+    );
+    touch-action: none;
+    user-select: none;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  .canvas.hand-tool {
+    cursor: grab;
+  }
+
+  .canvas.hand-tool:active {
+    cursor: grabbing;
+  }
+
+  .connecting .canvas {
+    cursor: crosshair;
+  }
+
+  /* Pointer capture may leave the original element; keep one cursor throughout. */
+  .app.is-grabbing,
+  .app.is-grabbing * {
+    cursor: grabbing !important;
+  }
+
+  .world {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
+  }
+
+  /* Marquee & Creation Preview */
+  .marquee {
+    position: absolute;
+    z-index: var(--z-marquee);
+    border: 1px solid var(--accent);
+    background: var(--accent-tint);
+    pointer-events: none;
+  }
+
+  .creation-preview {
+    position: fixed;
+    z-index: var(--z-preview);
+    pointer-events: none;
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--accent);
+    border-radius: var(--element-radius);
+    background: var(--creation-preview-bg);
+    color: var(--accent);
+    box-shadow: var(--control-shadow);
+  }
+
+  /* Freehand Paint Layer */
+  .paint-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: var(--z-paint);
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .paint-layer.paint-active {
+    pointer-events: auto;
+    cursor: crosshair;
+    touch-action: none;
+  }
+
+  .paint-strokes {
+    pointer-events: none;
+  }
+
+  /* Floating HUD Layering */
+  .floating-top,
+  .bottom-tools,
+  .zoom-controls,
+  .help-button,
+  .pin-bar,
+  .canvas-overview {
+    z-index: var(--z-hud);
+  }
+
+  /* Top Floating Bar & Navigation */
+  .floating-top {
+    position: absolute;
+    inset: 20px 20px auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    pointer-events: none;
+  }
+
+  .floating-top > * {
+    pointer-events: auto;
+  }
+
+  .floating-top > .floating-actions {
+    pointer-events: none;
+  }
+
+  .floating-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--action-gap);
+    margin-left: auto;
+  }
+
+  .floating-actions > * {
+    pointer-events: auto;
+  }
+
+  .floating-button {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-pill);
+  }
+
+  .save-indicator {
+    display: flex;
+    width: 24px;
+    justify-content: center;
+  }
+
+  .save-indicator > span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .save-indicator.error > span {
+    background: var(--danger);
+  }
+
+  .save-indicator[data-state="正在保存…"] > span {
+    background: var(--status-warn);
+  }
+
+  .canvas-navigation {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    padding: 0;
+  }
+
+  .canvas-navigation .group-name-editor {
+    position: static;
+    width: 180px;
+    min-width: 0;
+    max-width: 45vw;
+  }
+
+  .canvas-navigation .canvas-back {
+    min-width: 0;
+    padding: 0 14px;
+    min-height: 46px;
+    gap: 12px;
+    border-radius: inherit;
+    color: inherit;
+  }
+
+  .canvas-navigation .canvas-rename {
+    flex: none;
+    width: 40px;
+    min-height: 46px;
+    border-radius: inherit;
+    color: inherit;
+  }
+
+  .canvas-back svg {
+    flex: none;
+  }
+
+  .canvas-name {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--text-base);
+    color: inherit;
+  }
+
+  /* Bottom Tools Dock & Paint Morphing */
+  /* Both sets stay mounted so reversing a transition never tears down a tool. */
+  .bottom-tools {
+    --tool-size: 36px;
+    --dock-height: 48px;
+    --brush-size: 40px;
+    --creation-width: 248px;
+    --paint-width: 312px;
+    --tool-ink: var(--muted);
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 22px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: calc(100% - 24px);
+  }
+
+  .paint-dock {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    width: var(--brush-size);
+    height: var(--brush-size);
+    border-radius: var(--radius-pill);
+    box-shadow: inset 0 0 0 1px var(--float-edge), var(--control-shadow);
+    transition: width var(--motion-morph) var(--ease-morph);
+  }
+
+  .bottom-tools .paint-tool-toggle {
+    position: static;
+    flex: 0 0 var(--brush-size);
+    width: var(--brush-size);
+    height: var(--brush-size);
+    border: 0;
+    border-radius: var(--radius-pill);
+    color: var(--tool-ink);
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .bottom-tools .paint-tool-toggle[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--primary-ink);
+  }
+
+  .paint-tools-reveal {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .bottom-tools .paint-controls {
+    position: static;
+    transform: translateX(-12px);
+    display: flex;
+    align-items: center;
+    max-width: none;
+    height: var(--dock-height);
+    width: calc(var(--paint-width) - var(--brush-size));
+    padding: 7px 10px 7px 0;
+    gap: 5px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+    opacity: 0;
+    transition:
+      opacity 130ms ease,
+      transform 130ms var(--ease-morph);
+  }
+
+  .bottom-tools .paint-controls > button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: var(--tool-size);
+    flex-shrink: 0;
+  }
+
+  .bottom-tools .paint-controls > button:disabled,
+  .bottom-tools button:disabled,
+  .zoom-controls button:disabled {
+    opacity: 0.38;
+    cursor: default;
+  }
+
+  .paint-controls-divider {
+    height: 22px;
+    width: 1px;
+    background: transparent;
+  }
+
+  .brush-controls {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    border: 0;
+    padding: 0;
+  }
+
+  .bottom-tools .brush-controls input[type="color"] {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    overflow: hidden;
+  }
+
+  .bottom-tools .brush-controls input[type="color"]::-webkit-color-swatch-wrapper {
+    padding: 3px;
+  }
+
+  .bottom-tools .brush-controls input[type="color"]::-webkit-color-swatch,
+  .bottom-tools .brush-controls input[type="color"]::-moz-color-swatch {
+    border: 0;
+    border-radius: 50%;
+  }
+
+  @-moz-document url-prefix() {
+    .bottom-tools .brush-controls input[type="color"] {
+      padding: 3px;
+    }
+  }
+
+  .bottom-tools .paint-controls input[type="range"] {
+    width: 88px;
+    box-shadow: none;
+  }
+
+  .bottom-tools .paint-controls output {
+    font: var(--text-xs) var(--font-mono);
+    width: 26px;
+    flex: none;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .bottom-tools .paint-controls output span {
+    font-size: var(--text-2xs);
+  }
+
+  .toolbar-slot {
+    position: relative;
+    flex: 0 0 auto;
+    width: var(--creation-width);
+    height: var(--dock-height);
+    transition: width var(--motion-morph) var(--ease-morph);
+  }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    height: 100%;
+    width: 100%;
+    padding: 5px;
+    gap: 4px;
+    overflow: hidden;
+    transition: gap var(--motion-morph) var(--ease-morph);
+  }
+
+  .toolbar > button {
+    flex: 0 0 auto;
+    width: var(--tool-size);
+    height: var(--tool-size);
+    opacity: 1;
+    transform: scale(1);
+    overflow: hidden;
+    touch-action: none;
+    transition:
+      width var(--motion-morph) var(--ease-morph),
+      opacity var(--motion-micro) ease 90ms,
+      transform var(--motion-morph) var(--ease-morph);
+  }
+
+  .toolbar > button.chosen,
+  .toolbar > button[aria-pressed="true"] {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+  }
+
+  .toolbar > button.add-button {
+    background: var(--accent);
+    color: var(--primary-ink);
+  }
+
+  .toolbar i,
+  .zoom-controls i {
+    width: 1px;
+    height: 20px;
+    background: transparent;
+    margin: 0 5px;
+  }
+
+  .bottom-tools :is(.toolbar > button, .paint-controls > button, .drawing-exit) {
+    color: var(--tool-ink);
+  }
+
+  .bottom-tools
+    :is(
+      .paint-tool-toggle,
+      .toolbar > button,
+      .paint-controls > button,
+      .drawing-exit
+    ):is(:enabled:hover, :focus-visible) {
+    color: var(--accent-strong);
+    background: var(--accent-soft);
+  }
+
+  .bottom-tools .paint-tool-toggle[aria-pressed="true"]:is(:enabled:hover, :focus-visible) {
+    background: var(--accent);
+    color: var(--primary-ink);
+  }
+
+  .drawing-exit {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: var(--tool-size);
+    height: var(--tool-size);
+    border-radius: var(--radius-pill);
+    opacity: 0;
+    transform: scale(0.6);
+    pointer-events: none;
+    transition:
+      opacity 160ms ease,
+      transform 200ms ease;
+  }
+
+  .bottom-tools[data-drawing="true"] .paint-dock {
+    width: var(--paint-width);
+    height: var(--dock-height);
+  }
+
+  .bottom-tools[data-drawing="true"] .paint-controls {
+    opacity: 1;
+    transform: translateX(0);
+    transition-delay: 110ms;
+  }
+
+  .bottom-tools[data-drawing="true"] .toolbar-slot {
+    width: var(--dock-height);
+  }
+
+  .bottom-tools[data-drawing="true"] .toolbar {
+    gap: 0;
+  }
+
+  .bottom-tools[data-drawing="true"] .toolbar > button {
+    width: 0;
+    opacity: 0;
+    transform: scale(0.5);
+    transition-delay: 0ms;
+  }
+
+  .bottom-tools[data-drawing="true"] .drawing-exit {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+    transition-delay: 90ms;
+  }
+
+  /* Zoom Controls & Help Button */
+  .zoom-controls {
+    position: absolute;
+    bottom: 22px;
+    right: 74px;
+    display: flex;
+    align-items: center;
+    padding: 3px;
+  }
+
+  .zoom-controls button {
+    color: var(--muted);
+    min-width: var(--action-height);
+    height: var(--action-height);
+    font-size: var(--text-2xs);
+  }
+
+  .zoom-controls i {
+    height: 15px;
+    margin: 0 2px;
+  }
+
+  .zoom-controls .zoom-percentage {
+    width: max(52px, var(--action-height));
+    padding-inline: 3px;
+    font: 500 var(--text-sm) / 16px var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+
+  .help-button {
+    position: absolute;
+    right: 20px;
+    bottom: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Pin Bar */
+  .pin-bar {
+    position: absolute;
+    top: 70px;
+    right: 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    width: max-content;
+    max-width: calc(100% - 40px);
+    max-height: calc(100dvh - 180px);
+    overflow-y: auto;
+    overflow-x: hidden;
+    white-space: nowrap;
+    padding: 3px;
+    scrollbar-width: thin;
+  }
+
+  .pin-bar > svg {
+    flex-shrink: 0;
+    align-self: flex-end;
+    color: var(--muted);
+  }
+
+  .pin-bar :is(button, input) {
+    flex-shrink: 0;
+    width: max-content;
+    max-width: 100%;
+    padding: 6px 10px;
+    border-color: var(--float-edge);
+    font-size: var(--text-font-size);
+    color: var(--pin-ink);
+    text-align: right;
+    justify-content: flex-end;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pin-bar input {
+    width: 160px;
+  }
+
+  @supports (field-sizing: content) {
+    .pin-bar input {
+      field-sizing: content;
+      width: auto;
+      min-width: 3ch;
+    }
+  }
+
+  .pin-bar button > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pin-bar button:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .pin-bar button[data-pin-color="info"] {
+    color: var(--info-ink);
+    border-color: var(--info-border);
+    background: var(--info-surface);
+  }
+
+  .pin-bar button[data-pin-color="warn"] {
+    color: var(--status-warn-ink);
+    border-color: var(--status-warn-border);
+    background: var(--status-warn-surface);
+  }
+
+  .pin-bar button[data-pin-color="danger"] {
+    color: var(--danger);
+    border-color: var(--danger-border);
+    background: var(--danger-surface);
+  }
+
+  /* Canvas Overview, Minimap & Levels */
+  .canvas-overview {
+    position: absolute;
+    left: 20px;
+    bottom: 22px;
+    width: 230px;
+    height: 132px;
+    transition: opacity 0.35s ease;
+  }
+
+  .canvas-overview.idle {
+    opacity: 0.28;
+  }
+
+  .canvas-overview.active,
+  .canvas-overview:hover,
+  .canvas-overview:has(:focus-visible) {
+    opacity: 1;
+  }
+
+  .minimap {
+    position: absolute;
+    left: 20px;
+    bottom: 22px;
+    width: 200px;
+    height: 132px;
+    padding: 0;
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    background: var(--minimap-surface);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .minimap.dragging {
+    cursor: grabbing;
+  }
+
+  .canvas-overview .minimap {
+    left: 0;
+    bottom: 0;
+  }
+
+  .minimap svg {
+    width: 100%;
+    height: 100%;
+  }
+
+  .minimap-group,
+  .minimap-group rect {
+    rx: var(--element-radius);
+    fill: var(--minimap-group-fill);
+    stroke: var(--minimap-group-stroke);
+  }
+
+  .minimap-card rect {
+    rx: var(--element-radius);
+    fill: var(--surface);
+    stroke: var(--minimap-card-stroke);
+  }
+
+  :root[data-theme="dark"] .minimap .minimap-card[data-custom-color="false"] rect {
+    fill: var(--minimap-card-fill) !important;
+  }
+
+  .minimap-card.selected rect {
+    stroke: var(--accent);
+  }
+
+  .minimap-card line {
+    stroke: var(--canvas-dot);
+    stroke-width: 0.6;
+  }
+
+  .minimap-card image {
+    clip-path: inset(0 round var(--element-radius));
+  }
+
+  .minimap-connection {
+    fill: none;
+    stroke: var(--border);
+    stroke-width: 0.8;
+  }
+
+  .minimap-boundary {
+    fill: none;
+    stroke: var(--connection-color);
+    stroke-width: 1;
+    pointer-events: none;
+  }
+
+  .minimap-viewport {
+    fill: color-mix(in srgb, var(--accent) 8%, transparent);
+    stroke: var(--accent);
+    stroke-width: 1.5;
+    pointer-events: none;
+  }
+
+  .minimap-layer-view {
+    position: absolute;
+    right: 36px;
+    top: 6px;
+    z-index: var(--z-card-action);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    background: var(--glass-surface);
+    color: var(--muted);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity var(--motion-state) ease;
+  }
+
+  .canvas-overview:hover .minimap-layer-view,
+  .canvas-overview:focus-within .minimap-layer-view {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .canvas-levels {
+    position: absolute;
+    left: 205px;
+    top: 0;
+    bottom: 0;
+    width: 25px;
+    display: flex;
+    flex-direction: column;
+    justify-content: safe center;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .canvas-levels::-webkit-scrollbar {
+    display: none;
+  }
+
+  .canvas-levels button {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 0;
+    min-height: 24px;
+    flex: 0 0 24px;
+    background: transparent;
+    border: 0;
+  }
+
+  .canvas-levels button span {
+    display: block;
+    width: 12px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--level-idle);
+    transition: background var(--motion-state) ease;
+  }
+
+  .canvas-levels button[aria-current="page"] span {
+    width: 16px;
+    background: var(--level-current);
+  }
+
+  .canvas-levels button:is(:hover, :focus-visible) span {
+    background: var(--accent);
+  }
+
+  .level-caption {
+    position: absolute;
+    left: 0;
+    bottom: 100%;
+    margin-bottom: 6px;
+    max-width: 230px;
+    padding: 5px 10px;
+    color: var(--muted);
+    font-size: var(--text-xs);
+    pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Resize Handles (Desktop & Touch) */
+  .resize-handle {
+    position: absolute;
+    pointer-events: auto;
+    touch-action: none;
+    z-index: var(--z-card);
+  }
+
+  .resize-n,
+  .resize-s {
+    left: 8px;
+    right: 8px;
+    height: 8px;
+    cursor: ns-resize;
+  }
+
+  .resize-n {
+    top: -4px;
+  }
+
+  .resize-s {
+    bottom: -4px;
+  }
+
+  .resize-e,
+  .resize-w {
+    top: 8px;
+    bottom: 8px;
+    width: 8px;
+    cursor: ew-resize;
+  }
+
+  .resize-e {
+    right: -4px;
+  }
+
+  .resize-w {
+    left: -4px;
+  }
+
+  .resize-ne,
+  .resize-nw,
+  .resize-se,
+  .resize-sw {
+    width: 12px;
+    height: 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .resize-ne {
+    right: -5px;
+    top: -5px;
+    cursor: nesw-resize;
+  }
+
+  .resize-sw {
+    left: -5px;
+    bottom: -5px;
+    cursor: nesw-resize;
+  }
+
+  .resize-nw {
+    left: -5px;
+    top: -5px;
+    cursor: nwse-resize;
+  }
+
+  .resize-se {
+    right: -5px;
+    bottom: -5px;
+    cursor: nwse-resize;
+  }
+
+  /* Touch resize arcs stay constant screen size across zoom levels. */
+  .touch-input .resize-handle:is(.resize-n, .resize-s, .resize-e, .resize-w),
+  .touch-input .group-boundary:not(.group-selected) > .resize-handle {
+    display: none;
+  }
+
+  .touch-input .resize-handle:is(.resize-ne, .resize-nw, .resize-se, .resize-sw) {
+    --handle-size: calc(44px / var(--canvas-zoom, 1));
+    --handle-offset: calc(-22px / var(--canvas-zoom, 1));
+    width: var(--handle-size);
+    height: var(--handle-size);
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    z-index: var(--z-touch-resize);
+  }
+
+  .touch-input .resize-nw {
+    clip-path: polygon(0 0, 100% 0, 100% 55%, 55% 55%, 55% 100%, 0 100%);
+  }
+  .touch-input .resize-ne {
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 45% 100%, 45% 55%, 0 55%);
+  }
+  .touch-input .resize-se {
+    clip-path: polygon(45% 0, 100% 0, 100% 100%, 0 100%, 0 45%, 45% 45%);
+  }
+  .touch-input .resize-sw {
+    clip-path: polygon(0 0, 55% 0, 55% 45%, 100% 45%, 100% 100%, 0 100%);
+  }
+
+  .touch-input .resize-handle:is(.resize-nw, .resize-ne) {
+    top: var(--handle-offset);
+  }
+  .touch-input .resize-handle:is(.resize-sw, .resize-se) {
+    bottom: var(--handle-offset);
+  }
+  .touch-input .resize-handle:is(.resize-nw, .resize-sw) {
+    left: var(--handle-offset);
+  }
+  .touch-input .resize-handle:is(.resize-ne, .resize-se) {
+    right: var(--handle-offset);
+  }
+
+  .touch-input
+    .resize-handle:is(.resize-ne, .resize-nw, .resize-se, .resize-sw)::after {
+    content: "";
+    position: absolute;
+    inset: calc(10px / var(--canvas-zoom, 1));
+    border: 0 solid var(--accent);
+    border-width: calc(3px / var(--canvas-zoom, 1)) 0 0
+      calc(3px / var(--canvas-zoom, 1));
+    border-radius: 100% 0 0 0;
+    pointer-events: none;
+  }
+
+  .touch-input .resize-ne::after {
+    transform: rotate(90deg);
+  }
+  .touch-input .resize-se::after {
+    transform: rotate(180deg);
+  }
+  .touch-input .resize-sw::after {
+    transform: rotate(270deg);
+  }
+
+  /* Icon Motion (SVG geometry moves inside a stable control) */
+  svg.ui-icon {
+    overflow: visible;
+  }
+
+  svg.ui-icon > :is(path, circle, rect, line, polyline, polygon, ellipse) {
+    transform-box: view-box;
+    transform-origin: 12px 12px;
+  }
+
+  .canvas-navigation svg[data-ui-icon="ArrowLeft"],
+  .toolbar
+    svg:is(
+      [data-ui-icon="FileUp"],
+      [data-ui-icon="FolderUp"],
+      [data-ui-icon="PanelsTopLeft"],
+      [data-ui-icon="ImagePlus"]
+    ) {
+    overflow: hidden;
+  }
+
+  .bottom-tools [data-ui-icon="Paintbrush"] {
+    overflow: visible;
+  }
+
+  .toolbar [data-ui-icon="ListTodo"] path[d^="m3 17"] {
+    opacity: 0;
+  }
+
+  .toolbar [data-icon-detail="todo-square"] {
+    opacity: 1;
+  }
+
+  .toolbar
+    button:is(:hover, :focus-visible)
+    [data-ui-icon="ListTodo"]
+    path[d^="m3 17"] {
+    opacity: 1;
+  }
+
+  .toolbar button:is(:hover, :focus-visible) [data-icon-detail="todo-square"] {
+    opacity: 0;
+  }
+
+  /* Scrollers handled before canvas pan/zoom gestures */
+  .canvas
+    :is(
+      .agent-messages,
+      .agent-settings,
+      .note-body,
+      .todo-list,
+      .file-content-thumbnail,
+      .markdown-file-preview,
+      .app-terminal pre
+    ),
+  .share-surface :is(.agent-messages, .agent-settings) {
+    touch-action: none;
+  }
+
+  /* Responsive HUD Breakpoints */
+  @media (min-width: 1051px) {
+    .bottom-tools,
+    .zoom-controls {
+      bottom: 20px;
+    }
+    .floating-top {
+      inset: 16px 16px auto;
+    }
+    .canvas-overview {
+      left: 16px;
+      bottom: 16px;
+      width: 210px;
+      height: 116px;
+    }
+    .canvas-overview .minimap {
+      width: 180px;
+      height: 116px;
+    }
+    .canvas-levels {
+      left: 185px;
+    }
+    .help-button {
+      right: 16px;
+      bottom: 20px;
+    }
+    .zoom-controls {
+      right: 68px;
+    }
+  }
+
+  @media (max-width: 1050px) {
+    .zoom-controls,
+    .help-button {
+      bottom: 87px;
+    }
+    .minimap {
+      width: 160px;
+      height: 106px;
+      bottom: 87px;
+    }
+    .canvas-overview {
+      width: 190px;
+      height: 106px;
+      bottom: 87px;
+    }
+    .canvas-levels {
+      left: 165px;
+    }
+    .pin-bar {
+      max-height: calc(100dvh - 224px);
+    }
+  }
+
+  @media (max-width: 700px) {
+    .floating-top {
+      inset: 12px 12px auto;
+      gap: 7px;
+    }
+    .floating-actions {
+      gap: 5px;
+    }
+    .floating-button {
+      width: 36px;
+      height: 36px;
+    }
+    .save-indicator {
+      display: none;
+    }
+    .bottom-tools {
+      --tool-size: 31px;
+      --dock-height: 44px;
+      --brush-size: 40px;
+      --creation-width: 218px;
+      --paint-width: 254px;
+      bottom: 17px;
+      gap: 12px;
+    }
+    .bottom-tools .paint-controls input[type="range"] {
+      width: 44px;
+    }
+    .bottom-tools .paint-controls > button {
+      width: 27px;
+    }
+    .bottom-tools .paint-controls .brush-controls {
+      gap: 4px;
+    }
+    .toolbar {
+      gap: 1px;
+      padding: 4px;
+    }
+    .toolbar i {
+      margin: 0 2px;
+    }
+    .zoom-controls {
+      bottom: 79px;
+      right: 62px;
+    }
+    .help-button {
+      bottom: 79px;
+      right: 12px;
+    }
+    .minimap {
+      left: 12px;
+      bottom: 79px;
+      width: 136px;
+      height: 90px;
+    }
+    .canvas-overview {
+      left: 12px;
+      width: 164px;
+      height: 90px;
+      bottom: 79px;
+    }
+    .canvas-levels {
+      left: 139px;
+    }
+    .pin-bar {
+      right: 12px;
+      top: 66px;
+      max-width: calc(100% - 24px);
+      max-height: calc(100dvh - 216px);
+    }
+  }
+
+  @media (max-width: 600px) {
+    .floating-top {
+      flex-wrap: wrap;
+      row-gap: 8px;
+    }
+  }
+
+  @media (max-width: 440px) {
+    .help-button {
+      top: 12px;
+      right: 64px;
+      bottom: auto;
+    }
+    .canvas-navigation {
+      max-width: calc(100% - 106px);
+    }
+    .zoom-controls {
+      right: 12px;
+    }
+  }
+
+  @media (max-width: 385px) {
+    .zoom-controls {
+      display: grid;
+      grid-template-columns: repeat(2, auto);
+      border-radius: var(--radius-card);
+    }
+    .zoom-controls i {
+      display: none;
+    }
+    .pin-bar {
+      max-height: calc(100dvh - 256px);
+    }
+  }
+
+  @media (max-width: 360px) {
+    .floating-actions {
+      gap: 4px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .bottom-tools {
+      --paint-width: 242px;
+      gap: 8px;
+    }
+    .bottom-tools .paint-controls > button {
+      width: 24px;
+    }
+    .bottom-tools .paint-controls input[type="range"] {
+      width: 40px;
+    }
+    .bottom-tools .paint-controls .brush-controls {
+      gap: 2px;
+    }
+  }
+
+  @media (max-height: 460px) {
+    .pin-bar {
+      top: 58px;
+      max-height: calc(100dvh - 210px);
+    }
+  }
+
+  @media (pointer: fine) {
+    .bottom-tools .toolbar svg {
+      width: 18px;
+      height: 18px;
+    }
+    .bottom-tools .paint-controls button {
+      flex-shrink: 0;
+    }
+    .minimap-layer-view {
+      width: 28px;
+      height: 28px;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .settings-trigger,
+    .help-button {
+      width: var(--action-height);
+      height: var(--action-height);
+    }
+    .bottom-tools {
+      --dock-height: 50px;
+      --brush-size: var(--dock-height);
+      --available-dock-width: calc(
+        100vw - 24px - var(--dock-height) - var(--action-gap)
+      );
+      --creation-width: min(
+        calc(6 * var(--action-height) + 13px),
+        var(--available-dock-width)
+      );
+      --tool-size: calc((var(--creation-width) - 13px) / 6);
+      --paint-width: min(342px, var(--available-dock-width));
+      gap: var(--action-gap);
+    }
+    .bottom-tools .toolbar {
+      gap: 1px;
+      padding: 2px 3px;
+    }
+    .bottom-tools .toolbar > button,
+    .bottom-tools .paint-controls > button,
+    .bottom-tools .drawing-exit {
+      height: var(--action-height);
+    }
+    .bottom-tools .drawing-exit {
+      width: var(--action-height);
+    }
+    .bottom-tools .paint-controls {
+      padding: 2px 4px 2px 0;
+      gap: 1px;
+    }
+    .bottom-tools .paint-controls > button {
+      width: min(
+        var(--action-height),
+        calc((var(--paint-width) - var(--dock-height) - 92px) / 3)
+      );
+    }
+    .bottom-tools .paint-controls .brush-controls {
+      flex: 1;
+      min-width: 0;
+      gap: 3px;
+    }
+    .bottom-tools .brush-controls input[type="range"] {
+      flex: 1;
+      min-width: 22px;
+      height: var(--action-height);
+      background: linear-gradient(var(--glass-field), var(--glass-field)) center /
+        100% 5px no-repeat;
+    }
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .minimap-layer-view {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+    }
+    .resize-handle:is(.resize-n, .resize-s) {
+      height: 18px;
+    }
+    .resize-handle:is(.resize-e, .resize-w) {
+      width: 18px;
+    }
+    .resize-handle:is(.resize-ne, .resize-nw, .resize-se, .resize-sw) {
+      width: 24px;
+      height: 24px;
+    }
+    .canvas {
+      -webkit-touch-callout: none;
+    }
+    .canvas :is(input, textarea, [contenteditable], .agent-messages) {
+      -webkit-touch-callout: default;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bottom-tools,
+    .bottom-tools *,
+    svg.ui-icon,
+    svg.ui-icon * {
+      animation: none !important;
+      transition: none !important;
+    }
+    .canvas-overview,
+    .canvas-levels button span,
+    .minimap-layer-view {
+      transition: none;
+    }
+  }
+}

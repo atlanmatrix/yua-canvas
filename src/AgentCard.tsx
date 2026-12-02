@@ -22,7 +22,7 @@ import {
   type AgentState,
 } from "./agent";
 import { t as tr, usePreferences } from "./i18n";
-import "./agent.css";
+import "./styles/features/agent.css";
 
 export function AgentCard({
   card,

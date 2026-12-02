@@ -1,0 +1,649 @@
+@layer features {
+  /* Modal Backdrop & Dialog Shell */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 22px;
+  }
+
+  .modal {
+    width: 530px;
+    max-width: 100%;
+    max-height: 90dvh;
+    overflow: auto;
+    padding: 20px;
+  }
+
+  .modal-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    gap: 12px;
+  }
+
+  .modal-heading h2 {
+    margin: 0;
+    font-size: var(--text-xl);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  .modal-heading > span {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 500;
+    font-size: var(--text-md);
+    overflow-wrap: anywhere;
+  }
+
+  .modal-heading button {
+    padding: 0;
+    flex: none;
+    width: var(--action-height);
+    height: var(--action-height);
+    background: transparent;
+    color: var(--muted);
+  }
+
+  .modal-bottom {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--action-gap);
+    padding-top: 14px;
+  }
+
+  .modal-bottom button {
+    min-height: var(--action-height);
+    max-width: 100%;
+    padding: 4px var(--action-pad-x);
+    gap: 6px;
+    font-size: var(--text-base);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+
+  .modal-action-group {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--action-gap);
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+
+  .modal-bottom small {
+    margin-inline-end: auto;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+
+  /* Inline Color Picker Row */
+  .colors {
+    display: flex;
+    gap: 7px;
+  }
+
+  .colors button {
+    width: 23px;
+    height: 23px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    color: var(--accent-strong);
+    padding: 0;
+  }
+
+  .colors .selected-color {
+    border-color: var(--accent);
+  }
+
+  /* Compact Form Modals */
+  .compact {
+    width: 440px;
+  }
+
+  .compact label {
+    font-size: var(--text-base);
+    color: var(--ink);
+  }
+
+  .compact input {
+    display: block;
+    width: 100%;
+    min-height: var(--action-height);
+    padding: 6px 12px;
+    margin: 6px 0 0;
+    color: var(--ink);
+  }
+
+  .compact p {
+    margin: 8px 0 0;
+    font-size: var(--text-base);
+    line-height: 1.55;
+    color: var(--muted);
+  }
+
+  .remark-editor {
+    min-height: min(100px, 30dvh);
+    max-height: 50dvh;
+    resize: vertical;
+    padding: 12px;
+    border-radius: var(--radius-lg);
+    font: var(--text-md) / 1.6 var(--font-sans);
+    width: 100%;
+  }
+
+  /* Detail & File Detail Modals */
+  .detail-modal {
+    width: 800px;
+  }
+
+  .file-detail-modal {
+    display: flex;
+    flex-direction: column;
+    height: min(800px, 90dvh, calc(100dvh - 44px));
+    overflow: hidden;
+  }
+
+  .detail-modal
+    > :is(.modal-heading, .file-edit-controls, .modal-bottom, [role="alert"]) {
+    flex-shrink: 0;
+  }
+
+  .file-detail-modal > .modal-heading {
+    margin-bottom: 10px;
+  }
+
+  .file-detail-modal > .modal-heading > span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .detail-content {
+    min-height: 150px;
+    max-height: 65dvh;
+    overflow: auto;
+    margin-bottom: 24px;
+    text-align: center;
+  }
+
+  .file-detail-modal > .detail-content {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    margin: 0;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .file-detail-modal > .file-editing-content {
+    display: flex;
+    overflow: hidden;
+    scrollbar-gutter: auto;
+  }
+
+  .detail-content > .mermaid-preview {
+    height: min(50dvh, 500px);
+    min-height: 240px;
+  }
+
+  .detail-image {
+    max-width: 100%;
+    max-height: 60dvh;
+    object-fit: contain;
+    border-radius: var(--radius-sm);
+  }
+
+  .full-text {
+    white-space: pre-wrap;
+    text-align: left;
+    line-height: 2;
+    color: var(--ink);
+    font-size: var(--text-md);
+    overflow-wrap: anywhere;
+    margin: 0;
+  }
+
+  .pdf {
+    width: 100%;
+    height: 58dvh;
+    border: 0;
+  }
+
+  .detail-content video {
+    max-width: 100%;
+    max-height: 60dvh;
+  }
+
+  .detail-content .file-preview {
+    padding: 35px;
+  }
+
+  /* File Editing Controls & Editor */
+  .file-edit-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--action-gap);
+    padding-bottom: 12px;
+  }
+
+  .file-edit-controls > label {
+    display: flex;
+    flex: 1 1 180px;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    font-size: var(--text-base);
+  }
+
+  .file-edit-controls > label input {
+    width: 100%;
+    padding: 8px 12px;
+  }
+
+  .file-edit-controls .app-select {
+    flex: 1 1 180px;
+    min-width: 0;
+  }
+
+  .file-edit-controls .app-select-options {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: var(--z-hud);
+    max-height: min(320px, 45dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .file-edit-controls button {
+    padding: 6px 10px;
+    font-size: var(--text-sm);
+    color: var(--muted);
+  }
+
+  .file-edit-controls button.active {
+    color: var(--accent-strong);
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+
+  .file-detail-modal .file-edit-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+    align-items: end;
+    gap: var(--action-gap);
+    padding-bottom: 12px;
+  }
+
+  .file-name-field {
+    display: grid;
+    min-width: 0;
+    gap: var(--action-gap);
+  }
+
+  .file-name-field > span,
+  .file-detail-modal .app-select-label {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .file-detail-modal
+    .file-edit-controls
+    :is(input, button[role="combobox"], .file-name-title) {
+    min-width: 0;
+    width: 100%;
+    height: var(--action-height);
+    min-height: var(--action-height);
+    margin: 0;
+    padding: 6px 12px;
+    text-align: left;
+    justify-content: flex-start;
+    color: var(--ink);
+    font-size: var(--text-base);
+  }
+
+  .file-detail-modal .file-edit-controls > button {
+    height: var(--action-height);
+  }
+
+  .file-name-title,
+  .file-detail-modal .app-select > button > span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .file-detail-modal .app-select-options {
+    top: calc(100% + 4px);
+    inset-inline: 0;
+    max-height: min(260px, 30dvh);
+  }
+
+  .file-content-editor {
+    display: block;
+    width: 100%;
+    min-height: 330px;
+    height: 50dvh;
+    padding: 14px;
+    border: 1px solid var(--float-edge);
+    border-radius: var(--radius-lg);
+    color: var(--ink);
+    background: var(--surface-muted);
+    font: var(--text-base) / 24px var(--font-mono);
+    text-align: left;
+    resize: vertical;
+    tab-size: 4;
+  }
+
+  .file-content-editor:focus {
+    border-color: var(--accent);
+  }
+
+  .file-detail-modal .file-content-editor {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    resize: none;
+    overscroll-behavior: contain;
+    border-radius: var(--radius-lg);
+  }
+
+  /* Mermaid & Full-Screen Diagram Editor Modals */
+  .mermaid-editor-content {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    height: min(55dvh, 500px);
+    min-height: min(220px, 40dvh);
+  }
+
+  .mermaid-editor-content textarea {
+    min-width: 0;
+    width: 100%;
+    height: 100%;
+    resize: none;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font: var(--text-base) / 1.6 var(--font-mono);
+  }
+
+  .mermaid-editor-content .mermaid-preview {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+
+  .modal-backdrop.diagram-backdrop {
+    padding: 0;
+  }
+
+  .diagram-backdrop > .modal {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border-radius: 0;
+    overflow: hidden;
+  }
+
+  .diagram-backdrop .mermaid-editor-content {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+
+  .diagram-backdrop > .mind-editor {
+    padding: 0;
+  }
+
+  .mind-editor-stage {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    background: var(--canvas-bg);
+  }
+
+  .mind-editor-stage .mind-layout {
+    margin: 24px;
+  }
+
+  /* Help Dialog */
+  .help-dialog {
+    width: 680px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .help-dialog > .modal-heading {
+    flex-shrink: 0;
+  }
+
+  .help-dialog-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .help-dialog p {
+    line-height: 1.75;
+    color: var(--muted);
+  }
+
+  .help-dialog h3 {
+    margin: 22px 0 8px;
+  }
+
+  .help-dialog .help-build-version {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    margin: 0 0 20px;
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+
+  .help-build-version code {
+    font-family: var(--font-mono);
+  }
+
+  .shortcut-list {
+    margin: 12px 0 0;
+  }
+
+  .shortcut-list > div {
+    display: grid;
+    grid-template-columns: minmax(150px, 1.2fr) 1fr;
+    gap: 14px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .shortcut-list dd {
+    margin: 0;
+    color: var(--muted);
+  }
+
+  .shortcut-list kbd {
+    font: var(--text-sm) var(--font-mono);
+  }
+
+  /* Application, Miniature & Local Launcher Dialogs */
+  .application-dialog {
+    width: 460px;
+  }
+
+  .application-dialog label,
+  .miniature-dialog label {
+    display: block;
+    font-size: var(--text-base);
+    color: var(--ink);
+  }
+
+  .miniature-dialog label + label {
+    margin-top: 12px;
+  }
+
+  .application-dialog :is(input, textarea),
+  .miniature-dialog :is(input, textarea) {
+    display: block;
+    width: 100%;
+    margin: 6px 0 0;
+    padding: 8px 12px;
+  }
+
+  .application-dialog input {
+    min-height: var(--action-height);
+  }
+
+  .application-dialog textarea {
+    resize: vertical;
+    min-height: min(4.5em, 30dvh);
+    max-height: 50dvh;
+    font: var(--text-base) / 1.5 var(--font-mono);
+  }
+
+  .miniature-dialog textarea {
+    resize: vertical;
+  }
+
+  .application-dialog [role="alert"],
+  .local-launcher-dialog [role="alert"],
+  .miniature-dialog [role="alert"] {
+    margin: 8px 0 0;
+    color: var(--danger);
+    font-size: var(--text-sm);
+  }
+
+  .local-launcher-setup-link {
+    margin-inline-end: auto;
+  }
+
+  .local-launcher-dialog ol {
+    margin: 8px 0;
+    padding-inline-start: 20px;
+    font-size: var(--text-base);
+    line-height: 1.55;
+  }
+
+  /* Encryption & Master Password Dialogs (merged from encryption.css) */
+  .component-lock-dialog p {
+    font-size: var(--text-base);
+    line-height: 1.55;
+    margin: 0;
+  }
+
+  .component-lock-dialog label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 10px 0;
+  }
+
+  .component-lock-dialog input {
+    width: 100%;
+    min-height: var(--action-height);
+    margin: 0;
+    padding: 4px var(--action-pad-x);
+    background: var(--surface-muted);
+    color: var(--ink);
+  }
+
+  .component-lock-dialog small {
+    display: block;
+    color: var(--muted);
+    line-height: 1.7;
+  }
+
+  .component-lock-dialog [role="alert"] {
+    color: var(--danger);
+  }
+
+  .master-password-dialog {
+    max-width: calc(100% - 44px);
+    color: var(--ink);
+  }
+
+  .master-password-status {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px;
+    margin-bottom: 16px;
+    color: var(--muted);
+    background: var(--surface-muted);
+    border-radius: var(--radius-lg);
+    font-size: var(--text-base);
+  }
+
+  .master-password-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--action-gap);
+  }
+
+  .master-password-actions button {
+    min-height: var(--action-height);
+    padding: 4px var(--action-pad-x);
+    background: var(--surface-muted);
+    color: var(--ink);
+    font-size: var(--text-base);
+  }
+
+  /* Responsive Modal Breakpoints */
+  @media (max-width: 700px) {
+    .modal {
+      padding: 16px;
+    }
+    .modal-backdrop {
+      padding: 14px;
+    }
+    .file-content-editor {
+      min-height: 230px;
+    }
+    .shortcut-list > div {
+      grid-template-columns: 1fr;
+      gap: 4px;
+    }
+  }
+
+  @media (max-width: 700px) and (orientation: portrait) {
+    .mermaid-editor-content {
+      grid-template-columns: 1fr;
+      grid-template-rows: 1fr 1fr;
+      height: 60dvh;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .file-detail-modal .file-edit-controls {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+  }
+
+  @media (pointer: coarse) {
+    /* Keep the command and path in view when a touch browser focuses the field. */
+    .application-dialog :is(input, textarea) {
+      font-size: var(--text-lg);
+    }
+  }
+}
