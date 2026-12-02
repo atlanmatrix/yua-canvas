@@ -1,8 +1,13 @@
-import { iconMotionRecipe, type MotionPhase } from "./iconMotionRecipes";
+import {
+  iconMotionRecipe,
+  iconSmoothEasing,
+  type MotionPhase,
+} from "./iconMotionRecipes";
 import { resetGearMotions, stopGearMotion, turnGear } from "./gearMotion";
 import { stopCubeMotion, turnCube } from "./cubeMotion";
 import {
   iconMotionPaused,
+  iconMotionPauseRemaining,
   onIconMotionPause,
   pauseIconMotion,
 } from "./iconMotionActivity";
@@ -11,7 +16,6 @@ const active = new Map<
   { phase: MotionPhase | "settle"; animations: Set<Animation> }
 >();
 type Pose = Record<string, string>;
-const smooth = "cubic-bezier(.45,0,.2,1)";
 const properties = [
   "transform",
   "opacity",
@@ -21,6 +25,23 @@ const properties = [
 ];
 const cssName = (property: string) =>
   property.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+function isAtRest(pose: Pose) {
+  if (pose.opacity !== undefined && Math.abs(Number(pose.opacity) - 1) > 0.02)
+    return false;
+  if (pose.transform && pose.transform !== "none") {
+    const m = new DOMMatrix(pose.transform);
+    if (
+      Math.abs(m.a - 1) > 0.01 ||
+      Math.abs(m.b) > 0.01 ||
+      Math.abs(m.c) > 0.01 ||
+      Math.abs(m.d - 1) > 0.01 ||
+      Math.abs(m.e) > 0.5 ||
+      Math.abs(m.f) > 0.5
+    )
+      return false;
+  }
+  return true;
+}
 function currentPoses(svg: SVGSVGElement) {
   const poses = new Map<SVGGeometryElement, Pose>();
   for (const animation of active.get(svg)?.animations || []) {
@@ -67,9 +88,23 @@ function returnToRest(
   for (const property of Object.keys(pose))
     rest[property] = style.getPropertyValue(cssName(property));
   // A complete length of dash is visually solid; switch back to CSS 'none'
-  // only after its offset reaches zero, avoiding a discrete halfway jump.
-  if (rest.strokeDasharray === "none")
+  // only after its offset reaches the nearest solid period boundary.
+  if (rest.strokeDasharray === "none") {
     rest.strokeDasharray = pose.strokeDasharray;
+    if (pose.strokeDashoffset && pose.strokeDasharray) {
+      const nums =
+        pose.strokeDasharray.match(/-?\d*\.?\d+/g)?.map(Number) || [];
+      const period =
+        nums.length >= 2
+          ? nums[0] + nums[1]
+          : nums.length === 1
+            ? nums[0] * 2
+            : 0;
+      const current = parseFloat(pose.strokeDashoffset);
+      if (period > 0 && Number.isFinite(current))
+        rest.strokeDashoffset = `${Math.round(current / period) * period}px`;
+    }
+  }
   if (Object.keys(pose).every((property) => pose[property] === rest[property]))
     return;
   track(
@@ -93,6 +128,22 @@ const recent = new WeakMap<
   SVGSVGElement,
   { phase: MotionPhase; time: number }
 >();
+function hasLeaveMotion(svg: SVGSVGElement) {
+  return (
+    svg.dataset.uiIcon === "Settings" ||
+    (svg.dataset.uiIcon === "ArrowLeft" &&
+      !!svg.closest(".canvas-navigation")) ||
+    (!!svg.closest(".bottom-tools") &&
+      [
+        "FileUp",
+        "FolderUp",
+        "Box",
+        "ImagePlus",
+        "ListTodo",
+        "PanelsTopLeft",
+      ].includes(svg.dataset.uiIcon || ""))
+  );
+}
 function usable(svg: SVGSVGElement, allowBusy = false, explicit = false) {
   if (
     !svg.isConnected ||
@@ -150,6 +201,21 @@ export function playIconMotion(svg: SVGSVGElement, phase: MotionPhase) {
     phase !== "entry"
   ) {
     const animations = turnCube(svg, phase);
+    const existing = active.get(svg);
+    if (
+      existing &&
+      animations.length > 0 &&
+      animations.every((animation) => existing.animations.has(animation))
+    ) {
+      existing.phase = phase;
+      svg.dataset.iconPhase = phase;
+      return;
+    }
+    if (existing) {
+      existing.animations.forEach((animation) => {
+        if (!animations.includes(animation)) animation.cancel();
+      });
+    }
     const run = { phase, animations: new Set<Animation>() };
     active.set(svg, run);
     svg.dataset.iconPhase = phase;
@@ -162,12 +228,19 @@ export function playIconMotion(svg: SVGSVGElement, phase: MotionPhase) {
     phase !== "entry"
   ) {
     // turnGear samples the old angle/velocity before cancelling its animation.
+    const existing = active.get(svg);
     const animation = turnGear(svg, phase);
+    existing?.animations.forEach((old) => {
+      if (old !== animation) old.cancel();
+    });
     if (animation) {
       const run = { phase, animations: new Set<Animation>() };
       active.set(svg, run);
       svg.dataset.iconPhase = phase;
       track(svg, run, animation);
+    } else {
+      active.delete(svg);
+      delete svg.dataset.iconPhase;
     }
     return;
   }
@@ -180,6 +253,23 @@ export function playIconMotion(svg: SVGSVGElement, phase: MotionPhase) {
   const run = { phase, animations: new Set<Animation>() };
   const parts = iconMotionRecipe(svg, phase);
   if (!parts.length) return;
+  // If a clipped wrap journey is interrupted mid-flight on leave, settle straight
+  // back to rest instead of double-crossing the icon.
+  if (
+    phase === "leave" &&
+    parts.every((part) => part.wrap) &&
+    poses.size > 0 &&
+    [...poses.values()].some((pose) => !isAtRest(pose))
+  ) {
+    active.set(svg, run);
+    svg.dataset.iconPhase = phase;
+    for (const [node, pose] of poses) returnToRest(svg, run, node, pose);
+    if (!run.animations.size) {
+      active.delete(svg);
+      delete svg.dataset.iconPhase;
+    }
+    return;
+  }
   recent.set(svg, { phase, time: now });
   active.set(svg, run);
   svg.dataset.iconPhase = phase;
@@ -221,7 +311,7 @@ export function playIconMotion(svg: SVGSVGElement, phase: MotionPhase) {
           frame.easing ??
           (phase === "busy" && svg.dataset.uiIcon !== "Bot"
             ? "linear"
-            : smooth),
+            : iconSmoothEasing),
       }));
       const pose = poses.get(node);
       if (pose && !bridgeBusy)
@@ -245,7 +335,7 @@ export function playIconMotion(svg: SVGSVGElement, phase: MotionPhase) {
                 ? 440
                 : 640),
         delay: (part.delay || 0) + (bridgeBusy ? 260 : 0),
-        easing: "linear",
+        easing: part.easing ?? "linear",
         iterations: phase === "busy" ? Infinity : 1,
       });
       track(svg, run, animation);
@@ -326,8 +416,9 @@ export function installIconMotion() {
   };
   const resume = () => {
     clearTimeout(resumeTimer);
-    if (iconMotionPaused()) {
-      resumeTimer = setTimeout(resume, 190);
+    const remaining = iconMotionPauseRemaining();
+    if (remaining > 0) {
+      resumeTimer = setTimeout(resume, Math.ceil(remaining) + 10);
       return;
     }
     busy.forEach((svg) => {
@@ -354,27 +445,16 @@ export function installIconMotion() {
     sliderIcon = next.matches(".preference-slider") ? selected[0] : undefined;
     selected.forEach((svg) => playIconMotion(svg, "hover"));
   };
+  const leaveControl = (control: Element) => {
+    icons(control).forEach((svg) => {
+      if (hasLeaveMotion(svg)) playIconMotion(svg, "leave");
+      else if (active.get(svg)?.phase === "hover") settleIconMotion(svg);
+    });
+  };
   const out = (event: PointerEvent) => {
     const current = owner(event.target);
     if (current && current !== owner(event.relatedTarget)) {
-      icons(current).forEach((svg) => {
-        if (
-          svg.dataset.uiIcon === "Settings" ||
-          (svg.dataset.uiIcon === "ArrowLeft" &&
-            svg.closest(".canvas-navigation")) ||
-          (svg.closest(".bottom-tools") &&
-            [
-              "FileUp",
-              "FolderUp",
-              "Box",
-              "ImagePlus",
-              "ListTodo",
-              "PanelsTopLeft",
-            ].includes(svg.dataset.uiIcon || ""))
-        )
-          playIconMotion(svg, "leave");
-        else if (active.get(svg)?.phase === "hover") settleIconMotion(svg);
-      });
+      if (!current.matches(":focus-visible")) leaveControl(current);
       if (hover === current) {
         hover = null;
         sliderIcon = undefined;
@@ -413,8 +493,10 @@ export function installIconMotion() {
       Math.abs(event.clientX - press.x) + Math.abs(event.clientY - press.y) >
         (event.pointerType === "touch" ? 8 : 4)
     ) {
-      press.cancelled = true;
-      cancel();
+      if (!press.cancelled) {
+        press.cancelled = true;
+        cancel();
+      }
       if ((event.target as Element)?.closest?.(cameraSurface))
         pauseIconMotion();
     }
@@ -500,15 +582,7 @@ export function installIconMotion() {
   listen("focusin", focus);
   const blur = (event: FocusEvent) => {
     const control = owner(event.target);
-    if (control && !control.matches(":hover"))
-      icons(control).forEach((svg) => {
-        if (
-          svg.dataset.uiIcon === "Settings" ||
-          (svg.dataset.uiIcon === "Box" && svg.closest(".bottom-tools"))
-        )
-          playIconMotion(svg, "leave");
-        else if (active.get(svg)?.phase === "hover") settleIconMotion(svg);
-      });
+    if (control && !control.matches(":hover")) leaveControl(control);
   };
   listen("focusout", blur);
   listen("input", input);

@@ -14,13 +14,23 @@ type Turn = {
   animations: Animation[];
   from: number;
   to: number;
+  velocity: number;
   blend: number;
 };
 const turns = new WeakMap<SVGSVGElement, Turn>();
 
 function pose(turn: Turn, t: number) {
+  const { from: a, to: b, velocity: v } = turn;
   return {
-    angle: turn.from + (turn.to - turn.from) * ease(t),
+    angle:
+      (2 * t * t * t - 3 * t * t + 1) * a +
+      (t * t * t - 2 * t * t + t) * v * duration +
+      (-2 * t * t * t + 3 * t * t) * b,
+    velocity:
+      ((6 * t * t - 6 * t) * a +
+        (3 * t * t - 4 * t + 1) * v * duration +
+        (-6 * t * t + 6 * t) * b) /
+      duration,
     blend:
       t < 0.08
         ? turn.blend + (1 - turn.blend) * ease(t / 0.08)
@@ -59,19 +69,31 @@ export function turnCube(svg: SVGSVGElement, phase: string): Animation[] {
   if (previous && (phase === "press" || phase === "click"))
     return previous.animations;
   const t = previous
-    ? Math.min(1, Number(previous.animations[0]?.currentTime || 0) / duration)
+    ? Math.max(
+        0,
+        Math.min(
+          1,
+          Number(previous.animations[0]?.currentTime || 0) / duration,
+        ),
+      )
     : 0;
-  const start = previous ? pose(previous, t) : { angle: 0, blend: 0 };
+  const start = previous
+    ? pose(previous, t)
+    : { angle: 0, velocity: 0, blend: 0 };
   stopCubeMotion(svg);
   const direction = phase === "leave" ? -1 : 1;
   const to =
     (direction > 0
       ? Math.floor(start.angle / revolution + 1)
       : Math.ceil(start.angle / revolution - 1)) * revolution;
+  const maxVelocity = (Math.abs(to - start.angle) * 1.2) / duration;
+  const velocity =
+    Math.sign(start.velocity) * Math.min(Math.abs(start.velocity), maxVelocity);
   const turn: Turn = {
     animations: [],
     from: start.angle,
     to,
+    velocity,
     blend: start.blend,
   };
   const frames: Keyframe[][] = edges.map(() => []),

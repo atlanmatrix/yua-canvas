@@ -7,7 +7,10 @@ export type MotionPart = {
   origin?: string;
   delay?: number;
   duration?: number;
+  easing?: string;
+  wrap?: boolean;
 };
+export const iconSmoothEasing = "cubic-bezier(.45,0,.2,1)";
 type Elements = SVGGeometryElement[];
 const list = (value: Elements, test: (node: SVGGeometryElement) => boolean) =>
   value.filter(test);
@@ -29,6 +32,32 @@ const dots = (nodes: Elements) =>
       (node.tagName === "circle" && Number(node.getAttribute("r")) < 2),
   );
 const identity = "translate(0px, 0px) rotate(0deg) scale(1)";
+
+function reverseEasing(easing: string | undefined) {
+  if (easing === "ease-in") return "ease-out";
+  if (easing === "ease-out") return "ease-in";
+  return easing;
+}
+
+function reverseFrames(frames: Keyframe[]): Keyframe[] {
+  const last = frames.length - 1;
+  const offsets = frames.map((frame, i) =>
+    frame.offset != null ? frame.offset : i / last,
+  );
+  return frames.map((_, i) => {
+    const sourceIndex = last - i;
+    const reversed: Keyframe = { ...frames[sourceIndex] };
+    if (i === 0 || i === last) delete reversed.offset;
+    else reversed.offset = Number((1 - offsets[sourceIndex]).toFixed(4));
+    const segmentEasing =
+      sourceIndex > 0
+        ? reverseEasing(frames[sourceIndex - 1].easing)
+        : undefined;
+    if (segmentEasing) reversed.easing = segmentEasing;
+    else delete reversed.easing;
+    return reversed;
+  });
+}
 
 export const iconMotionFamilies: Record<string, string> = {};
 for (const [family, names] of Object.entries({
@@ -129,29 +158,87 @@ export function iconMotionRecipe(
         continue;
       }
       if (!length) continue;
+      if (length < 0.5) {
+        // Tiny dot strokes (e.g. h.01) vanish under dash gaps; pulse opacity gently instead.
+        result.push({
+          nodes: [node],
+          name: part,
+          frames: [
+            { opacity: 1 },
+            { opacity: 0.35, offset: 0.42 },
+            { opacity: 1 },
+          ],
+        });
+        continue;
+      }
+      if (phase === "entry") {
+        // Extra gap avoids a round-linecap dot remaining visible at dashoffset = length.
+        const gap = length + 2;
+        result.push({
+          nodes: [node],
+          name: part,
+          frames: [
+            {
+              strokeDasharray: `${length} ${gap}`,
+              strokeDashoffset: gap,
+              opacity: 0.7,
+            },
+            {
+              strokeDasharray: `${length} ${gap}`,
+              strokeDashoffset: 0,
+              opacity: 1,
+            },
+          ],
+        });
+        continue;
+      }
+      if (phase === "hover") {
+        // Send a subtle shimmer gap forward along the stroke without erasing it backwards.
+        const gap = Math.max(3, Math.min(length * 0.35, 10));
+        result.push({
+          nodes: [node],
+          name: part,
+          easing: iconSmoothEasing,
+          frames: [
+            {
+              strokeDasharray: `${length} ${gap}`,
+              strokeDashoffset: 0,
+              easing: "linear",
+            },
+            {
+              strokeDasharray: `${length} ${gap}`,
+              strokeDashoffset: -(length + gap),
+              easing: "linear",
+            },
+          ],
+        });
+        continue;
+      }
+      // Click: continuous forward wipe-and-redraw following the stroke direction.
+      const gap = length + 2;
       result.push({
         nodes: [node],
         name: part,
+        easing: iconSmoothEasing,
         frames: [
           {
-            strokeDasharray: `${length} ${length}`,
-            strokeDashoffset: phase === "entry" ? length : 0,
-            opacity: phase === "entry" ? 0.7 : 1,
-          },
-          ...(phase === "entry"
-            ? []
-            : [
-                {
-                  strokeDasharray: `${length} ${length}`,
-                  strokeDashoffset: length * (phase === "hover" ? 0.5 : 1),
-                  opacity: 0.7,
-                  offset: 0.35,
-                },
-              ]),
-          {
-            strokeDasharray: `${length} ${length}`,
+            strokeDasharray: `${length} ${gap}`,
             strokeDashoffset: 0,
             opacity: 1,
+            easing: "linear",
+          },
+          {
+            strokeDasharray: `${length} ${gap}`,
+            strokeDashoffset: -(length + 1),
+            opacity: 0.75,
+            offset: 0.42,
+            easing: "linear",
+          },
+          {
+            strokeDasharray: `${length} ${gap}`,
+            strokeDashoffset: -(length + gap),
+            opacity: 1,
+            easing: "linear",
           },
         ],
       });
@@ -162,11 +249,11 @@ export function iconMotionRecipe(
       move([node], axis === "x" ? 1 : 0, axis === "y" ? -1 : 0, part);
       result[result.length - 1].delay = Math.min(i * 22, 110);
     });
-  const blink = (nodes: Elements, part = "eyes") =>
+  const blink = (nodes: Elements, part = "eyes", origin = "12px 12px") =>
     result.push({
       nodes,
       name: part,
-      origin: "12px 14px",
+      origin,
       frames: [
         { transform: "scaleY(1)" },
         { transform: "scaleY(.16)", offset: phase === "busy" ? 0.12 : 0.5 },
@@ -183,6 +270,7 @@ export function iconMotionRecipe(
         nodes: shapes,
         name: "travel-arrow",
         duration: 1100,
+        wrap: true,
         frames: [
           { transform: "translateX(0px)", easing: "ease-in-out" },
           {
@@ -210,15 +298,24 @@ export function iconMotionRecipe(
         nodes: linear(shapes),
         name: "travel-arrow",
         duration: 600,
+        wrap: true,
         frames: [
-          { transform: "translateY(0px)" },
-          { transform: `translateY(${-sign * 2}px)`, offset: 0.16 },
+          { transform: "translateY(0px)", easing: "ease-in-out" },
+          {
+            transform: `translateY(${-sign * 2}px)`,
+            offset: 0.16,
+            easing: "ease-in",
+          },
           {
             transform: `translateY(${sign * 28}px)`,
             offset: 0.49,
             easing: "steps(1, end)",
           },
-          { transform: `translateY(${-sign * 28}px)`, offset: 0.5 },
+          {
+            transform: `translateY(${-sign * 28}px)`,
+            offset: 0.5,
+            easing: "ease-out",
+          },
           { transform: "translateY(0px)" },
         ],
       });
@@ -228,7 +325,7 @@ export function iconMotionRecipe(
   if (svg.closest(".bottom-tools") && phase !== "press" && phase !== "busy") {
     const reverse = phase === "leave";
     if (name === "ImagePlus") {
-      const frames = [
+      const frames: Keyframe[] = [
         { transform: "translate(0px, 0px)", opacity: 1 },
         {
           transform: "translate(4px, 10px)",
@@ -236,21 +333,26 @@ export function iconMotionRecipe(
           offset: 0.48,
           easing: "steps(1, end)",
         },
-        { transform: "translate(-6px, 10px)", opacity: 0, offset: 0.5 },
-        { transform: "translate(-3px, 3px)", opacity: 1, offset: 0.76 },
+        {
+          transform: "translate(-6px, 10px)",
+          opacity: 0,
+          offset: 0.5,
+          easing: "linear",
+        },
+        {
+          transform: "translate(-3px, 3px)",
+          opacity: 1,
+          offset: 0.76,
+          easing: "ease-out",
+        },
         { transform: "translate(0px, 0px)", opacity: 1 },
       ];
       result.push({
         nodes: circles,
         name: "sun-orbit",
         duration: 600,
-        frames: reverse
-          ? frames.map((f, i) => ({
-              ...frames[frames.length - i - 1],
-              offset: f.offset,
-              easing: f.easing,
-            }))
-          : frames,
+        wrap: true,
+        frames: reverse ? reverseFrames(frames) : frames,
       });
       return result;
     }
@@ -274,13 +376,8 @@ export function iconMotionRecipe(
         nodes: paths,
         name: "canvas-expand",
         duration: 600,
-        frames: reverse
-          ? frames.map((f, i) => ({
-              ...frames[frames.length - i - 1],
-              offset: f.offset,
-              easing: f.easing,
-            }))
-          : frames,
+        wrap: true,
+        frames: reverse ? reverseFrames(frames) : frames,
       });
       return result;
     }
@@ -337,7 +434,7 @@ export function iconMotionRecipe(
     }
     const ink = all.find((node) => node.dataset.iconDetail === "pen-ink");
     if (name === "Paintbrush" && ink) {
-      // The nib follows the same cubic S curve as the ink, then lifts home.
+      // The nib follows the same cubic S curve as the ink, then lifts smoothly home.
       const frames: Keyframe[] = [];
       const inkFrames: Keyframe[] = [];
       const length = ink.getTotalLength(),
@@ -349,13 +446,13 @@ export function iconMotionRecipe(
         frames.push({
           transform: `translate(${point.x - start.x}px,${point.y - start.y}px)`,
           offset: t * 0.7,
-          easing: "linear",
+          ...(i < 24 ? { easing: "linear" } : {}),
         });
         inkFrames.push({
           strokeDashoffset: 1 - progress,
           opacity: i ? 1 : 0,
           offset: t * 0.7,
-          easing: "linear",
+          ...(i < 24 ? { easing: "linear" } : {}),
         });
       }
       frames.push(
@@ -378,7 +475,11 @@ export function iconMotionRecipe(
   }
   if (phase === "busy") {
     if (name === "Bot") {
-      blink(list(paths, (node) => /^M(9|15) 13/.test(d(node))));
+      blink(
+        list(paths, (node) => /^M(9|15) 13/.test(d(node))),
+        "eyes",
+        "12px 14px",
+      );
       move(
         list(paths, (node) => d(node).startsWith("M12 8")),
         0,
@@ -404,7 +505,7 @@ export function iconMotionRecipe(
       circles.forEach((node) =>
         move(
           [node],
-          Number(node.getAttribute("cy")) < 12 ? 1.5 : -1.5,
+          Number(node.getAttribute("cy")) < 12 ? 0.9 : -0.9,
           0,
           "slider",
         ),
@@ -419,7 +520,7 @@ export function iconMotionRecipe(
       break;
     case "Monitor":
       draw(rects, "screen");
-      move(paths, 0, -0.5, "stand");
+      move(tag(shapes, "line"), 0, -0.5, "stand");
       break;
     case "Upload":
     case "Download":
@@ -428,7 +529,7 @@ export function iconMotionRecipe(
       move(linear(shapes), 0, name === "Download" ? 1.5 : -1.5, "arrow");
       break;
     case "Copy":
-      move(rects, 1, 1, "front-page");
+      move(rects, 0.8, 0.8, "front-page");
       move(paths, -0.5, -0.5, "back-page");
       break;
     case "ClipboardPaste":
@@ -456,14 +557,18 @@ export function iconMotionRecipe(
       break;
     case "Save":
       move(
-        list(paths, (node) => /^M7 3|^M17 21/.test(d(node))),
+        list(paths, (node) => /^M7 3/.test(d(node))),
+        0.7,
         0,
-        1,
+        "save-shutter",
+      );
+      draw(
+        list(paths, (node) => /^M17 21/.test(d(node))),
         "save-slot",
       );
       break;
     case "Package":
-      rotate(tag(shapes, "polyline"), -6, "lid", "12px 12px");
+      move(shapes, 0, -0.7, "package");
       draw(linear(paths), "fold");
       break;
     case "Plus":
@@ -478,13 +583,15 @@ export function iconMotionRecipe(
       break;
     case "ArrowLeft":
     case "ChevronLeft":
-    case "Delete":
       move(
         linear(shapes).length ? linear(shapes) : shapes,
         -1.5,
         0,
         "direction",
       );
+      break;
+    case "Delete":
+      move(shapes, -1.2, 0, "direction");
       break;
     case "ChevronRight":
     case "LogOut":
@@ -499,30 +606,57 @@ export function iconMotionRecipe(
     case "ChevronDown":
       move(shapes, 0, 1.5, "direction");
       break;
+    case "Link2":
+      paths.forEach((node) =>
+        move(
+          [node],
+          node.getBBox().x + node.getBBox().width / 2 < 12 ? 0.6 : -0.6,
+          0,
+          "link",
+        ),
+      );
+      draw(tag(shapes, "line"), "link-bridge");
+      break;
     case "RotateCcw":
     case "RotateCw":
-    case "RefreshCw":
+    case "RefreshCw": {
+      const sign = name === "RotateCcw" ? -1 : 1;
       result.push({
         nodes: shapes,
         name: "rotation",
-        frames:
-          phase === "hover"
-            ? [
+        ...(phase === "hover"
+          ? {
+              frames: [
                 { transform: "rotate(0deg)" },
                 {
-                  transform: `rotate(${(name === "RotateCcw" ? -18 : 18) * strength}deg)`,
+                  transform: `rotate(${sign * 18 * strength}deg)`,
                   offset: 0.5,
                 },
                 { transform: "rotate(0deg)" },
-              ]
-            : [
-                { transform: "rotate(0deg)" },
-                {
-                  transform: `rotate(${name === "RotateCcw" ? -360 : 360}deg)`,
-                },
               ],
+            }
+          : {
+              // Use 120deg waypoints so matrix decomposition from an interrupted
+              // press/hover pose never collapses a 360deg rotation to 0deg.
+              easing: iconSmoothEasing,
+              frames: [
+                { transform: "rotate(0deg)", easing: "linear" },
+                {
+                  transform: `rotate(${sign * 120}deg)`,
+                  offset: 1 / 3,
+                  easing: "linear",
+                },
+                {
+                  transform: `rotate(${sign * 240}deg)`,
+                  offset: 2 / 3,
+                  easing: "linear",
+                },
+                { transform: `rotate(${sign * 360}deg)`, easing: "linear" },
+              ],
+            }),
       });
       break;
+    }
     case "Undo2":
       draw(paths, "undo-arc");
       rotate(shapes, -12, "undo");
@@ -537,6 +671,10 @@ export function iconMotionRecipe(
         "slash",
       );
       break;
+    case "LockKeyhole":
+      move(paths, 0, -0.8, "shackle");
+      transform(circles, "scale(1.15)", "keyhole", "12px 16px");
+      break;
     case "Trash2":
       rotate(
         list(paths, (node) => {
@@ -545,36 +683,50 @@ export function iconMotionRecipe(
         }),
         -9,
         "lid",
-        "7px 5px",
+        "4px 6px",
       );
       break;
     case "X":
       transform(shapes, "scale(.87)", "close");
       break;
     case "Unlink":
-      paths.forEach((node) =>
-        move([node], node.getBBox().x < 10 ? -0.8 : 0.8, 0, "link"),
-      );
+      paths.forEach((node) => {
+        const lowerLeft = node.getBBox().x < 10;
+        move([node], lowerLeft ? -0.7 : 0.7, lowerLeft ? 0.7 : -0.7, "link");
+      });
+      draw(tag(shapes, "line"), "spark");
       break;
     case "Paintbrush":
     case "Pencil":
     case "Highlighter":
-      rotate(shapes, -7, "nib", "6px 19px");
+      rotate(shapes, -7, "nib", "3px 21px");
       break;
-    case "Palette":
-      stagger(circles, "pigment");
+    case "Palette": {
+      const ordered = [...circles].sort((a, b) => {
+        const angle = (n: SVGGeometryElement) =>
+          Math.atan2(
+            Number(n.getAttribute("cy")) - 12,
+            Number(n.getAttribute("cx")) - 12,
+          );
+        return angle(a) - angle(b);
+      });
+      stagger(ordered, "pigment");
       break;
-    case "Bold":
+    }
+    case "Bold": {
+      const base =
+        parseFloat(getComputedStyle(shapes[0] || svg).strokeWidth) || 2;
       result.push({
         nodes: shapes,
         name: "weight",
         frames: [
-          { strokeWidth: 2 },
-          { strokeWidth: 2.6, offset: 0.5 },
-          { strokeWidth: 2 },
+          { strokeWidth: base },
+          { strokeWidth: Number((base * 1.3).toFixed(2)), offset: 0.5 },
+          { strokeWidth: base },
         ],
       });
       break;
+    }
     case "Italic":
       transform(shapes, "skewX(-5deg)", "italic");
       break;
@@ -590,14 +742,27 @@ export function iconMotionRecipe(
       break;
     case "PanelsTopLeft":
     case "PanelsLeftBottom":
-      move(paths, name === "PanelsTopLeft" ? 0.8 : -0.8, 0.6, "divider");
+      draw(paths, "divider");
       break;
     case "LayoutGrid":
       stagger(rects, "cell");
       break;
-    case "List":
-      stagger(linear(paths), "row", "x");
+    case "List": {
+      const rows = new Map<number, Elements>();
+      for (const node of linear(paths)) {
+        const y = Math.round(node.getBBox().y);
+        const group = rows.get(y) || [];
+        group.push(node);
+        rows.set(y, group);
+      }
+      [...rows.entries()]
+        .sort(([a], [b]) => a - b)
+        .forEach(([, group], i) => {
+          move(group, 1, 0, "row");
+          result[result.length - 1].delay = Math.min(i * 36, 110);
+        });
       break;
+    }
     case "ListTodo":
       draw(
         list(paths, (node) => /^m3 17/.test(d(node))),
@@ -613,14 +778,19 @@ export function iconMotionRecipe(
       draw(shapes, "tick");
       break;
     case "MoreHorizontal":
-      stagger(circles, "dot");
+      stagger(
+        [...circles].sort(
+          (a, b) => Number(a.getAttribute("cx")) - Number(b.getAttribute("cx")),
+        ),
+        "dot",
+      );
       break;
     case "WrapText":
       draw(paths, "wrap");
       break;
     case "ArrowLeftRight":
       shapes.forEach((node) =>
-        move([node], node.getBBox().y < 12 ? 1.3 : -1.3, 0, "exchange"),
+        move([node], node.getBBox().y < 12 ? -1.3 : 1.3, 0, "exchange"),
       );
       break;
     case "Pin":
@@ -629,16 +799,28 @@ export function iconMotionRecipe(
     case "MessageSquare":
       transform(shapes, "scale(1.05)", "bubble", "6px 19px");
       break;
+    case "Mail":
+      draw(paths, "flap");
+      move(rects, 0, -0.5, "envelope");
+      break;
     case "CircleHelp":
       rotate(paths, -6, "question");
       draw(paths, "question-stroke");
       break;
+    case "Info":
+      draw(linear(shapes), "info");
+      transform(circles, "scale(1.04)", "info-ring");
+      break;
     case "Search":
-      transform(circles, "scale(1.08)", "lens", "10px 10px");
-      move(paths, 0.6, 0.6, "handle");
+      transform(circles, "scale(1.06)", "lens", "11px 11px");
+      move(paths, 0.35, 0.35, "handle");
       break;
     case "Bot":
-      blink(list(paths, (node) => /^M(9|15) 13/.test(d(node))));
+      blink(
+        list(paths, (node) => /^M(9|15) 13/.test(d(node))),
+        "eyes",
+        "12px 14px",
+      );
       move(
         list(paths, (node) => d(node).startsWith("M12 8")),
         0,
@@ -653,13 +835,28 @@ export function iconMotionRecipe(
       move(shapes, 1.2, 0, "play");
       break;
     case "Terminal":
-      move(tag(shapes, "polyline"), 1, 0, "prompt");
-      draw(paths, "cursor");
+      move(
+        list(
+          shapes,
+          (node) => node.tagName === "polyline" || /^m4 17/i.test(d(node)),
+        ),
+        1,
+        0,
+        "prompt",
+      );
+      draw(
+        list(paths, (node) => /^M12 19/i.test(d(node))),
+        "cursor",
+      );
       break;
     case "Code2":
-      shapes.forEach((node) =>
-        move([node], node.getBBox().x < 12 ? -1 : 1, 0, "bracket"),
-      );
+      shapes.forEach((node) => {
+        const box = node.getBBox();
+        const center = box.x + box.width / 2;
+        if (center < 10) move([node], -1, 0, "bracket");
+        else if (center > 14) move([node], 1, 0, "bracket");
+        else rotate([node], -6, "slash");
+      });
       break;
     case "VSCodeIcon":
       transform(shapes, "skewX(-3deg) scale(1.025)", "bracket");
@@ -670,23 +867,19 @@ export function iconMotionRecipe(
       break;
     case "Workflow":
     case "Network":
-      rects.forEach((node) =>
-        move(
-          [node],
-          Number(node.getAttribute("x")) < 12 ? -0.7 : 0.7,
-          -0.5,
-          "node",
-        ),
-      );
+      rects.forEach((node) => {
+        const center =
+          Number(node.getAttribute("x")) +
+          Number(node.getAttribute("width")) / 2;
+        move([node], center < 11 ? -0.7 : center > 13 ? 0.7 : 0, -0.5, "node");
+      });
       draw(paths, "connection");
       break;
     case "Image":
     case "ImagePlus":
       move(circles, 0, -0.8, "image-sun");
-      move(
+      draw(
         list(paths, (node) => /^m21 15|^m3 16|^m21 16/i.test(d(node))),
-        0,
-        0.8,
         "landscape",
       );
       if (name === "ImagePlus")
@@ -699,19 +892,25 @@ export function iconMotionRecipe(
       break;
     case "FileText":
       draw(linear(paths), "file-lines");
-      move(
+      transform(
         list(paths, (node) => /^M14 2/.test(d(node))),
-        0,
-        -0.6,
+        "scale(1.06)",
         "fold",
+        "14px 8px",
       );
       break;
     case "Folder":
       transform(paths, "skewX(-3deg) scaleY(.96)", "folder", "3px 20px");
       break;
-    case "Calculator":
-      stagger(dots(shapes), "key");
+    case "Calculator": {
+      const ordered = [...dots(shapes)].sort((a, b) => {
+        const ba = a.getBBox(),
+          bb = b.getBBox();
+        return Math.round(ba.y) - Math.round(bb.y) || ba.x - bb.x;
+      });
+      stagger(ordered, "key");
       break;
+    }
     case "CalendarDays":
       stagger(dots(shapes), "date");
       move(
@@ -738,25 +937,21 @@ export function iconMotionRecipe(
         ],
       });
       break;
-    case "Ruler":
-      draw(
-        list(paths, (node) => d(node).length < 30),
-        "tick-marks",
+    case "Ruler": {
+      const ticks = list(paths, (node) => d(node).length < 30).sort(
+        (a, b) => a.getBBox().x - b.getBBox().x,
       );
+      draw(ticks, "tick-marks");
       break;
+    }
     case "CloudSun":
       move(
         list(paths, (node) => /^M13 22/.test(d(node))),
-        1,
+        0.6,
         0,
         "cloud",
       );
-      rotate(
-        list(paths, (node) => !/^M13 22/.test(d(node))),
-        -8,
-        "sun",
-        "12px 12px",
-      );
+      rotate(linear(paths), -8, "sun", "12px 12px");
       break;
     case "Cloud":
       move(paths, 1.1, 0, "cloud");
@@ -776,7 +971,7 @@ export function iconMotionRecipe(
       break;
     case "CircleAlert":
     case "FileWarning":
-      draw(linear(paths), "warning");
+      draw(linear(shapes), "warning");
       transform(circles, "scale(1.04)", "warning-ring");
       break;
     default:

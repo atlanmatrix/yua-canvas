@@ -70,7 +70,8 @@ export function animatedIcon(name: string, Base: LucideIcon) {
           data-icon-busy={motionBusy || undefined}
         >
           {children}
-          {name === "Box" &&
+          {!exporting &&
+            name === "Box" &&
             Array.from({ length: 12 }, (_, edge) => (
               <path
                 key={`cube-${edge}`}
@@ -80,7 +81,7 @@ export function animatedIcon(name: string, Base: LucideIcon) {
                 opacity="0"
               />
             ))}
-          {name === "ListTodo" && (
+          {!exporting && name === "ListTodo" && (
             <rect
               data-icon-detail="todo-square"
               x="3"
@@ -91,7 +92,7 @@ export function animatedIcon(name: string, Base: LucideIcon) {
               opacity="0"
             />
           )}
-          {name === "Paintbrush" && (
+          {!exporting && name === "Paintbrush" && (
             <path
               data-icon-detail="pen-ink"
               d="M2.5 21.5C17.5 21.5-6.5 7.5 8.5 7.5"
@@ -102,7 +103,7 @@ export function animatedIcon(name: string, Base: LucideIcon) {
               opacity="0"
             />
           )}
-          {name === "Cloud" && (
+          {!exporting && name === "Cloud" && (
             <circle
               data-icon-detail="sync-wave"
               cx="12"
@@ -111,7 +112,7 @@ export function animatedIcon(name: string, Base: LucideIcon) {
               opacity={0}
             />
           )}
-          {name === "Thermometer" && (
+          {!exporting && name === "Thermometer" && (
             <path
               data-icon-detail="mercury"
               d="M12 18V9"

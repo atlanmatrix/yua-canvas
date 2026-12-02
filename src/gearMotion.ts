@@ -38,8 +38,14 @@ export function turnGear(svg: SVGSVGElement, phase: string) {
   if (!path) return;
   const previous = turns.get(svg);
   const start = previous ? sample(previous) : { angle: 0, velocity: 0 };
+  // A 6-tooth gear is 180deg-symmetric: tapping without hover spins a clean half-turn and resets seamlessly.
+  const standaloneClick = phase === "click" && (!previous || previous.to === 0);
   const target =
-    phase === "leave" ? 0 : phase === "hover" ? -180 : (previous?.to ?? 0);
+    phase === "leave"
+      ? 0
+      : phase === "hover" || standaloneClick
+        ? -180
+        : (previous?.to ?? 0);
   stopGearMotion(svg);
   const frames: Keyframe[] = [];
   for (let i = 0; i <= 60; i++) {
@@ -48,7 +54,12 @@ export function turnGear(svg: SVGSVGElement, phase: string) {
       (2 * t * t * t - 3 * t * t + 1) * start.angle +
       (t * t * t - 2 * t * t + t) * start.velocity * duration +
       (-2 * t * t * t + 3 * t * t) * target;
-    frames.push({ transform: `rotate(${angle}deg)`, offset: t });
+    frames.push({
+      transform: `rotate(${angle}deg)`,
+      transformBox: "view-box",
+      transformOrigin: "12px 12px",
+      offset: t,
+    });
   }
   path.setAttribute("data-motion-part", "gear");
   const animation = path.animate(frames, { duration, fill: "forwards" });
@@ -58,7 +69,7 @@ export function turnGear(svg: SVGSVGElement, phase: string) {
     to: target,
     velocity: start.velocity,
   });
-  if (phase === "leave")
+  if (phase === "leave" || standaloneClick)
     void animation.finished.then(
       () => {
         if (turns.get(svg)?.animation === animation) stopGearMotion(svg);

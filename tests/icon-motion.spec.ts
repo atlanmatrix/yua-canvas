@@ -6,10 +6,13 @@ async function gallery(page: Page) {
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
   return page.evaluate(async () => {
-    const reactModule = await import("/node_modules/.vite/deps/react.js");
+    const load = (dep: string) =>
+      import(`/node_modules/.vite-e2e/deps/${dep}`).catch(
+        () => import(`/node_modules/.vite/deps/${dep}`),
+      );
+    const reactModule = await load("react.js");
     const React = reactModule.default || reactModule;
-    const domModule =
-      await import("/node_modules/.vite/deps/react-dom_client.js");
+    const domModule = await load("react-dom_client.js");
     const DOM = domModule.default || domModule;
     const icons = await import("/src/icons.tsx");
     const { VSCodeIcon } = await import("/src/VSCodeIcon.tsx");
@@ -541,10 +544,13 @@ test("finishing a loading state eases back to its resting icon", async ({
 }) => {
   await gallery(page);
   await page.evaluate(async () => {
-    const reactModule = await import("/node_modules/.vite/deps/react.js"),
+    const load = (dep: string) =>
+      import(`/node_modules/.vite-e2e/deps/${dep}`).catch(
+        () => import(`/node_modules/.vite/deps/${dep}`),
+      );
+    const reactModule = await load("react.js"),
       React = reactModule.default || reactModule;
-    const domModule =
-        await import("/node_modules/.vite/deps/react-dom_client.js"),
+    const domModule = await load("react-dom_client.js"),
       DOM = domModule.default || domModule;
     const { RefreshCw } = await import("/src/icons.tsx");
     const host = document.createElement("div");
@@ -1004,9 +1010,18 @@ test("drawing dock reverses mid-transition, keeps hidden controls unfocusable, a
     await page
       .locator("html")
       .evaluate((n, theme) => n.setAttribute("data-theme", theme), theme);
-    const ink = await page.locator(".toolbar button").first().evaluate(n => getComputedStyle(n).color);
-    await expect(brush).toHaveCSS("background-color", theme === "light" ? "rgb(37, 99, 235)" : "rgb(59, 130, 246)");
-    await expect(brush).toHaveCSS("color", theme === "light" ? "rgb(255, 255, 255)" : "rgb(11, 17, 30)");
+    const ink = await page
+      .locator(".toolbar button")
+      .first()
+      .evaluate((n) => getComputedStyle(n).color);
+    await expect(brush).toHaveCSS(
+      "background-color",
+      theme === "light" ? "rgb(37, 99, 235)" : "rgb(59, 130, 246)",
+    );
+    await expect(brush).toHaveCSS(
+      "color",
+      theme === "light" ? "rgb(255, 255, 255)" : "rgb(11, 17, 30)",
+    );
     await expect(exit).toHaveCSS("color", ink);
     await expect(
       page.getByRole("button", { name: "隐藏绘画", exact: true }),
@@ -1017,4 +1032,295 @@ test("drawing dock reverses mid-transition, keeps hidden controls unfocusable, a
   await expect(
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeVisible();
+});
+
+test("full-turn icons still rotate 360 degrees when click follows an active press matrix", async ({
+  page,
+}) => {
+  await gallery(page);
+  for (const [name, expectedSign] of [
+    ["RefreshCw", 1],
+    ["RotateCw", 1],
+    ["RotateCcw", -1],
+  ] as const) {
+    const button = page.getByRole("button", {
+      name: "demo " + name,
+      exact: true,
+    });
+    const result = await button.evaluate((btn) => {
+      const icon = btn.querySelector("svg")!;
+      btn.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerType: "mouse",
+          pointerId: 1,
+          button: 0,
+          buttons: 1,
+        }),
+      );
+      for (const a of icon.getAnimations({ subtree: true })) {
+        a.pause();
+        a.currentTime = 70;
+      }
+      btn.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          pointerType: "mouse",
+          pointerId: 1,
+          button: 0,
+          buttons: 0,
+        }),
+      );
+      btn.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      const path = icon.querySelector("path")!;
+      const anims = icon.getAnimations({ subtree: true });
+      const sample = (time: number) => {
+        for (const a of anims) {
+          a.pause();
+          a.currentTime = time;
+        }
+        const m = new DOMMatrix(getComputedStyle(path).transform);
+        return { a: m.a, b: m.b };
+      };
+      const first = sample(140);
+      const middle = sample(220);
+      const late = sample(340);
+      anims.forEach((a) => a.cancel());
+      return { first, middle, late };
+    });
+    expect(Math.sign(result.first.b), name).toBe(expectedSign);
+    expect(result.middle.a, name).toBeLessThan(-0.5);
+    expect(Math.sign(result.late.b), name).toBe(-expectedSign);
+  }
+});
+
+test("icon recipes match Lucide geometry, directions, pivot origins and stagger order", async ({
+  page,
+}) => {
+  await gallery(page);
+  const hover = async (name: string) => {
+    const btn = page.getByRole("button", { name: "demo " + name, exact: true });
+    await btn.hover();
+    return svg(page, name);
+  };
+
+  // Monitor stand lines, Terminal prompt/cursor, CircleAlert warning lines
+  await expect(
+    (await hover("Monitor")).locator('line[data-motion-part="stand"]'),
+  ).toHaveCount(2);
+  const terminal = await hover("Terminal");
+  await expect(terminal.locator('[data-motion-part="prompt"]')).toHaveCount(1);
+  await expect(terminal.locator('[data-motion-part="cursor"]')).toHaveCount(1);
+  await expect(
+    (await hover("CircleAlert")).locator('line[data-motion-part="warning"]'),
+  ).toHaveCount(2);
+
+  // Eye blinks symmetrically around (12, 12), Bot around (12, 14)
+  const eyeOrigin = await (
+    await hover("Eye")
+  ).evaluate(
+    (s) =>
+      (
+        s.getAnimations({ subtree: true })[0].effect as KeyframeEffect
+      ).getKeyframes()[0].transformOrigin,
+  );
+  expect(eyeOrigin).toBe("12px 12px");
+  const botOrigin = await (
+    await hover("Bot")
+  ).evaluate(
+    (s) =>
+      s
+        .getAnimations({ subtree: true })
+        .find(
+          (a) =>
+            (a.effect as KeyframeEffect).target?.getAttribute(
+              "data-motion-part",
+            ) === "eyes",
+        )!
+        .effect!.getKeyframes()[0].transformOrigin,
+  );
+  expect(botOrigin).toBe("12px 14px");
+
+  // ArrowLeftRight moves top left-pointing arrow left and bottom right-pointing arrow right
+  const arrowDirs = await (
+    await hover("ArrowLeftRight")
+  ).evaluate((s) =>
+    s.getAnimations({ subtree: true }).map((a) => {
+      const target = (a.effect as KeyframeEffect).target as SVGGraphicsElement;
+      a.pause();
+      a.currentTime = Number(a.effect!.getTiming().duration) * 0.42;
+      return {
+        y: target.getBBox().y,
+        dx: new DOMMatrix(getComputedStyle(target).transform).e,
+      };
+    }),
+  );
+  expect(arrowDirs.filter((d) => d.y < 12).every((d) => d.dx < -1)).toBe(true);
+  expect(arrowDirs.filter((d) => d.y >= 12).every((d) => d.dx > 1)).toBe(true);
+
+  // Code2 keeps center slash centered instead of shifting it with the left bracket
+  const codeParts = await (
+    await hover("Code2")
+  ).evaluate((s) =>
+    [...s.querySelectorAll("[data-motion-part]")].map((n) =>
+      n.getAttribute("data-motion-part"),
+    ),
+  );
+  expect(codeParts.filter((p) => p === "bracket")).toHaveLength(2);
+  expect(codeParts.filter((p) => p === "slash")).toHaveLength(1);
+
+  // Network top-center node moves straight up (dx = 0)
+  const networkTopDx = await (
+    await hover("Network")
+  ).evaluate((s) => {
+    const top = [...s.querySelectorAll("rect")].find(
+      (r) => Number(r.getAttribute("y")) < 5,
+    )!;
+    const anim = top.getAnimations()[0];
+    anim.pause();
+    anim.currentTime = Number(anim.effect!.getTiming().duration) * 0.42;
+    return new DOMMatrix(getComputedStyle(top).transform).e;
+  });
+  expect(networkTopDx).toBeCloseTo(0, 3);
+
+  // MoreHorizontal staggers left-to-right (cx = 5, 12, 19)
+  const dotDelays = await (
+    await hover("MoreHorizontal")
+  ).evaluate((s) =>
+    [...s.querySelectorAll("circle")]
+      .map((c) => ({
+        cx: Number(c.getAttribute("cx")),
+        delay: Number(c.getAnimations()[0].effect!.getTiming().delay),
+      }))
+      .sort((a, b) => a.cx - b.cx)
+      .map((item) => item.delay),
+  );
+  expect(dotDelays[0]).toBeLessThan(dotDelays[1]);
+  expect(dotDelays[1]).toBeLessThan(dotDelays[2]);
+
+  // List groups each bullet with its line at the same stagger delay
+  const listGroups = await (
+    await hover("List")
+  ).evaluate((s) => {
+    const byY = new Map<number, number[]>();
+    for (const p of s.querySelectorAll("path")) {
+      const y = Math.round(p.getBBox().y);
+      const list = byY.get(y) || [];
+      list.push(Number(p.getAnimations()[0].effect!.getTiming().delay));
+      byY.set(y, list);
+    }
+    return [...byY.entries()].sort(([a], [b]) => a - b).map(([, v]) => v);
+  });
+  expect(listGroups).toHaveLength(3);
+  for (const [bullet, line] of listGroups) expect(bullet).toBe(line);
+  expect(listGroups[0][0]).toBeLessThan(listGroups[1][0]);
+  expect(listGroups[1][0]).toBeLessThan(listGroups[2][0]);
+});
+
+test("ImagePlus reverses orbit cleanly, Settings rotates on standalone click, and interrupted wrap settles without double-crossing", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  // ImagePlus reverse puts discrete wrap at invisible midpoint (0.50 -> 0.52), not while visible at 0.48
+  const imageBtn = page.getByRole("button", { name: "上传图片", exact: true });
+  await imageBtn.hover();
+  const sunReverse = await imageBtn.evaluate((btn) => {
+    const icon = btn.querySelector("svg")!;
+    for (const a of icon.getAnimations({ subtree: true })) {
+      a.pause();
+      a.currentTime = 600;
+    }
+    btn.dispatchEvent(
+      new PointerEvent("pointerout", {
+        bubbles: true,
+        pointerType: "mouse",
+        relatedTarget: document.body,
+      }),
+    );
+    const circle = icon.querySelector("circle")!;
+    const anim = circle.getAnimations()[0];
+    const frames = (anim.effect as KeyframeEffect).getKeyframes();
+    const stepFrame = frames.find((f) => /^steps\(1/.test(f.easing || ""));
+    const read = (t: number) => {
+      anim.pause();
+      anim.currentTime = t;
+      const style = getComputedStyle(circle);
+      const m = new DOMMatrix(style.transform);
+      return { x: m.e, y: m.f, opacity: Number(style.opacity) };
+    };
+    const visibleDescent = read(144);
+    const beforeJump = read(300);
+    const afterJump = read(312);
+    anim.play();
+    return {
+      stepOffset: stepFrame?.offset,
+      stepOpacity: Number(stepFrame?.opacity),
+      visibleDescent,
+      beforeJump,
+      afterJump,
+    };
+  });
+  expect(sunReverse.stepOffset).toBeCloseTo(0.5, 2);
+  expect(sunReverse.stepOpacity).toBe(0);
+  expect(sunReverse.visibleDescent.opacity).toBeCloseTo(1, 2);
+  expect(sunReverse.beforeJump.x).toBeCloseTo(-6, 1);
+  expect(sunReverse.beforeJump.opacity).toBe(0);
+  expect(sunReverse.afterJump.x).toBeCloseTo(4, 1);
+  expect(sunReverse.afterJump.opacity).toBe(0);
+
+  // Settings clicked without prior hover (e.g. touch tap) still rotates smoothly and resets cleanly
+  const settings = page.getByRole("button", { name: "设置", exact: true });
+  const tapAngle = await settings.evaluate((btn) => {
+    const path = btn.querySelector("svg path")!;
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    const anim = path.getAnimations()[0];
+    anim.pause();
+    anim.currentTime = 300;
+    const m = new DOMMatrix(getComputedStyle(path).transform);
+    const deg = (Math.atan2(m.b, m.a) * 180) / Math.PI;
+    anim.play();
+    return deg;
+  });
+  expect(tapAngle).toBeCloseTo(-90, 0);
+  await expect.poll(() => count(settings)).toBe(0);
+  await page.keyboard.press("Escape");
+
+  // Interrupted mid-flight FileUp settles back to rest smoothly instead of crossing twice
+  const upload = page.getByRole("button", { name: "上传文件", exact: true });
+  await upload.hover();
+  const midLeave = await upload.evaluate((btn) => {
+    const icon = btn.querySelector("svg")!;
+    const arrow = icon.querySelector<SVGGeometryElement>(
+      '[data-motion-part="travel-arrow"]',
+    )!;
+    for (const a of icon.getAnimations({ subtree: true })) {
+      a.pause();
+      a.currentTime = 240;
+    }
+    const before = new DOMMatrix(getComputedStyle(arrow).transform).f;
+    btn.dispatchEvent(
+      new PointerEvent("pointerout", {
+        bubbles: true,
+        pointerType: "mouse",
+        relatedTarget: document.body,
+      }),
+    );
+    const anims = icon.getAnimations({ subtree: true });
+    const samples = [0, 130, 260].map((t) => {
+      for (const a of anims) {
+        a.pause();
+        a.currentTime = t;
+      }
+      return new DOMMatrix(getComputedStyle(arrow).transform).f;
+    });
+    anims.forEach((a) => a.play());
+    return { before, samples };
+  });
+  expect(midLeave.before).toBeLessThan(-5);
+  expect(midLeave.samples[0]).toBeCloseTo(midLeave.before, 2);
+  // Monotonically returns toward 0 without crossing into positive Y
+  expect(midLeave.samples[1]).toBeGreaterThan(midLeave.samples[0]);
+  expect(midLeave.samples[1]).toBeLessThanOrEqual(0.1);
+  expect(midLeave.samples[2]).toBeCloseTo(0, 2);
 });
