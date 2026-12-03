@@ -4,6 +4,8 @@ import {
   formatIsoDate,
   hasActiveReminderRules,
   isCalendarKind,
+  isScheduleItemCompleted,
+  occursOnDate,
   parseScheduleState,
   parseStartMinutes,
   sortScheduleItems,
@@ -112,7 +114,10 @@ export function collectScheduleReminderPins(
     const { sameDay, nextDay } = state.reminderRules;
     if (sameDay) {
       const todayItems = sortScheduleItems(
-        state.items.filter((item) => item.date === today),
+        state.items.filter(
+          (item) =>
+            occursOnDate(item, today) && !isScheduleItemCompleted(item, today),
+        ),
       );
       for (const item of todayItems) {
         const firstLine = item.title.split("\n")[0].trim();
@@ -124,14 +129,18 @@ export function collectScheduleReminderPins(
           kind: "schedule-reminder",
           label: `${tr("当日提醒")} · ${detail}`,
           color: item.tone === "danger" ? "danger" : "info",
-          date: item.date,
+          date: today,
           itemId: item.id,
         });
       }
     }
     if (nextDay) {
       const tomorrowItems = sortScheduleItems(
-        state.items.filter((item) => item.date === tomorrow),
+        state.items.filter(
+          (item) =>
+            occursOnDate(item, tomorrow) &&
+            !isScheduleItemCompleted(item, tomorrow),
+        ),
       );
       for (const item of tomorrowItems) {
         const firstLine = item.title.split("\n")[0].trim();
@@ -143,7 +152,7 @@ export function collectScheduleReminderPins(
           kind: "schedule-reminder",
           label: `${tr("次日提醒")} · ${detail}`,
           color: item.tone === "danger" ? "danger" : "warn",
-          date: item.date,
+          date: tomorrow,
           itemId: item.id,
         });
       }
@@ -188,7 +197,10 @@ export function collectTodayTimedScheduleEvents(
     const state = parseScheduleState(card.text, now);
     const todayItems = sortScheduleItems(
       state.items.filter(
-        (item) => item.date === today && item.tone !== "note",
+        (item) =>
+          occursOnDate(item, today) &&
+          item.tone !== "note" &&
+          !isScheduleItemCompleted(item, today),
       ),
     );
     for (const item of todayItems) {
@@ -202,13 +214,13 @@ export function collectTodayTimedScheduleEvents(
       const rest = lines.slice(1).join("\n");
       const body = rest ? `${item.time}\n${rest}` : item.time;
       events.push({
-        key: `${card.id}:${item.id}:${item.date}:${startMinutes}`,
+        key: `${card.id}:${item.id}:${today}:${startMinutes}`,
         cardId: card.id,
         path,
         itemId: item.id,
-        date: item.date,
+        date: today,
         startMinutes,
-        startMs: localStartTimestampMs(item.date, startMinutes),
+        startMs: localStartTimestampMs(today, startMinutes),
         time: item.time,
         title: firstLine,
         body,

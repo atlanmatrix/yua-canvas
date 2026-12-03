@@ -4,6 +4,7 @@ import {
   startOfWeekMonday,
   weekdayIndexIso,
   type ScheduleItem,
+  type ScheduleRepeat,
   type ScheduleTone,
 } from "./scheduleData";
 
@@ -248,7 +249,31 @@ function matchColumn(header: string): string | undefined {
   )
     return "tone";
   if (/^(备注|说明|note|remark|notes)$/.test(h)) return "note";
+  if (/^(频率|重复|重复频率|周期|repeat|frequency)$/.test(h)) return "repeat";
+  if (/^(可勾选|勾选完成|允许勾选|可完成|checkable)$/.test(h))
+    return "checkable";
   return;
+}
+
+function parseRepeatCell(value: CellValue): ScheduleRepeat | undefined {
+  const raw = String(value ?? "")
+    .trim()
+    .toLowerCase();
+  if (!raw || /^(无|否|不重复|单次|none|once|no)$/.test(raw)) return undefined;
+  if (/^(每天|每日|daily|everyday)$/.test(raw)) return "daily";
+  if (/^(工作日|每个工作日|weekdays?)$/.test(raw)) return "weekdays";
+  if (/^(每周|每周一次|weekly)$/.test(raw)) return "weekly";
+  if (/^(每月|每月一次|monthly)$/.test(raw)) return "monthly";
+  if (/^(每年|每年一次|yearly|annually)$/.test(raw)) return "yearly";
+  return undefined;
+}
+
+function parseCheckableCell(value: CellValue): boolean {
+  if (typeof value === "boolean") return value;
+  const raw = String(value ?? "")
+    .trim()
+    .toLowerCase();
+  return /^(是|对|可|可勾选|允许|支持|true|yes|y|1|✓|√)$/.test(raw);
 }
 
 function parseTabularSheet(
@@ -362,13 +387,23 @@ function parseTabularSheet(
         ? `${titleRaw}（${noteRaw}）`
         : title;
 
-    items.push({
+    const repeat =
+      cols.repeat !== undefined ? parseRepeatCell(row[cols.repeat]) : undefined;
+    const checkable =
+      cols.checkable !== undefined
+        ? parseCheckableCell(row[cols.checkable])
+        : false;
+
+    const entry: ScheduleItem = {
       id: nextId(),
       date,
       time,
       title: finalTitle,
       tone,
-    });
+    };
+    if (repeat) entry.repeat = repeat;
+    if (checkable) entry.checkable = true;
+    items.push(entry);
   }
   return items.length > 0 ? items : undefined;
 }

@@ -661,6 +661,12 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .app-picker-footer-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
   .app-picker-today-btn {
     height: 24px;
     padding: 0 8px;

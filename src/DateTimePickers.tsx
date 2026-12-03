@@ -98,6 +98,8 @@ export function DatePickerField({
   placement = "popover",
   compact = false,
   required = false,
+  allowEmpty = false,
+  placeholder = "YYYY-MM-DD",
   className,
 }: {
   label?: string;
@@ -107,6 +109,8 @@ export function DatePickerField({
   placement?: "popover" | "portal";
   compact?: boolean;
   required?: boolean;
+  allowEmpty?: boolean;
+  placeholder?: string;
   className?: string;
 }) {
   usePreferences();
@@ -118,10 +122,12 @@ export function DatePickerField({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const todayIso = formatIsoDate(new Date());
-  const validValue = isValidIsoDate(value) ? value : todayIso;
+  const hasValidValue = isValidIsoDate(value);
+  const validValue = hasValidValue ? value : allowEmpty ? "" : todayIso;
+  const calendarAnchor = hasValidValue ? value : todayIso;
   const [draftText, setDraftText] = useState(validValue);
   const [open, setOpen] = useState(false);
-  const [viewMonth, setViewMonth] = useState(() => validValue.slice(0, 7));
+  const [viewMonth, setViewMonth] = useState(() => calendarAnchor.slice(0, 7));
 
   useEffect(() => {
     setDraftText(value);
@@ -165,7 +171,9 @@ export function DatePickerField({
   const pickDate = (dateIso: string) => {
     onChange(dateIso);
     setDraftText(dateIso);
-    setViewMonth(dateIso.slice(0, 7));
+    if (isValidIsoDate(dateIso)) {
+      setViewMonth(dateIso.slice(0, 7));
+    }
     setOpen(false);
     inputRef.current?.focus({ preventScroll: true });
   };
@@ -242,7 +250,7 @@ export function DatePickerField({
             type="button"
             role="gridcell"
             aria-label={cell.date}
-            aria-selected={cell.date === validValue}
+            aria-selected={hasValidValue && cell.date === validValue}
             aria-current={cell.date === todayIso ? "date" : undefined}
             data-outside={!cell.inMonth ? "true" : undefined}
             onClick={() => pickDate(cell.date)}
@@ -253,18 +261,31 @@ export function DatePickerField({
       </div>
 
       <div className="app-picker-popover-footer">
-        <span className="app-picker-summary">{validValue}</span>
-        <button
-          type="button"
-          className="app-picker-today-btn"
-          onClick={() => {
-            const nowToday = formatIsoDate(new Date());
-            setViewMonth(formatIsoMonth(new Date()));
-            pickDate(nowToday);
-          }}
-        >
-          {tr("今天")}
-        </button>
+        <span className="app-picker-summary">
+          {validValue || tr("不限")}
+        </span>
+        <div className="app-picker-footer-actions">
+          {allowEmpty && validValue && (
+            <button
+              type="button"
+              className="app-picker-today-btn"
+              onClick={() => pickDate("")}
+            >
+              {tr("清空")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="app-picker-today-btn"
+            onClick={() => {
+              const nowToday = formatIsoDate(new Date());
+              setViewMonth(formatIsoMonth(new Date()));
+              pickDate(nowToday);
+            }}
+          >
+            {tr("今天")}
+          </button>
+        </div>
       </div>
     </div>
   ) : null;
@@ -296,21 +317,27 @@ export function DatePickerField({
           className="app-picker-input"
           inputMode="numeric"
           aria-label={ariaLabel || label}
-          placeholder="YYYY-MM-DD"
+          placeholder={placeholder}
           maxLength={10}
           required={required}
           value={draftText}
           onChange={(e) => {
             const next = e.target.value;
             setDraftText(next);
-            if (isValidIsoDate(next.trim())) {
-              const clean = next.trim();
+            const clean = next.trim();
+            if (allowEmpty && clean === "") {
+              onChange("");
+            } else if (isValidIsoDate(clean)) {
               onChange(clean);
               setViewMonth(clean.slice(0, 7));
             }
           }}
           onBlur={() => {
-            if (!isValidIsoDate(draftText.trim())) {
+            const clean = draftText.trim();
+            if (allowEmpty && clean === "") {
+              setDraftText("");
+              if (value !== "") onChange("");
+            } else if (!isValidIsoDate(clean)) {
               setDraftText(validValue);
             }
           }}
@@ -333,8 +360,8 @@ export function DatePickerField({
           aria-expanded={open}
           aria-controls={open ? id + "-popover" : undefined}
           onClick={() => {
-            if (!open && isValidIsoDate(validValue)) {
-              setViewMonth(validValue.slice(0, 7));
+            if (!open && isValidIsoDate(calendarAnchor)) {
+              setViewMonth(calendarAnchor.slice(0, 7));
             }
             setOpen((v) => !v);
           }}

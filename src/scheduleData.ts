@@ -10,13 +10,28 @@ export const SCHEDULE_TONES = [
 ] as const;
 export type ScheduleTone = (typeof SCHEDULE_TONES)[number];
 
+export const SCHEDULE_REPEAT_MODES = [
+  "none",
+  "daily",
+  "weekdays",
+  "weekly",
+  "monthly",
+  "yearly",
+] as const;
+export type ScheduleRepeat = (typeof SCHEDULE_REPEAT_MODES)[number];
+
 export type ScheduleItem = {
   id: string;
-  date: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD (start date for recurring items)
   time: string; // Time range, e.g. "08:30-12:00", "全天", ""
   title: string;
   tone?: ScheduleTone;
   period?: SchedulePeriod; // Optional legacy field kept for backwards compatibility
+  repeat?: ScheduleRepeat;
+  repeatWeekdays?: number[]; // 0 = Sun .. 6 = Sat, optional custom weekdays when repeat === "weekly"
+  repeatUntil?: string; // Optional inclusive YYYY-MM-DD end date for recurring items
+  checkable?: boolean; // Whether the schedule item can be checked off as completed
+  completedDates?: string[]; // YYYY-MM-DD occurrence dates marked completed
 };
 
 export type ScheduleReminderRules = {
@@ -40,6 +55,18 @@ export const SCHEDULE_TONE_LABELS: Record<ScheduleTone, string> = {
   muted: "休息 / 活动",
   note: "备注",
 };
+
+export const SCHEDULE_REPEAT_LABELS: Record<ScheduleRepeat, string> = {
+  none: "不重复",
+  daily: "每天",
+  weekdays: "每个工作日",
+  weekly: "每周",
+  monthly: "每月",
+  yearly: "每年",
+};
+
+// Monday-first weekday indices (0 = Sun, 1 = Mon, ..., 6 = Sat)
+export const MONDAY_FIRST_WEEKDAY_INDICES = [1, 2, 3, 4, 5, 6, 0] as const;
 
 export const WEEKDAY_NAMES_ZH = [
   "周日",
@@ -296,6 +323,137 @@ export function sortScheduleItems(items: ScheduleItem[]): ScheduleItem[] {
   });
 }
 
+const WEEKDAY_ORDER = new Map<number, number>(
+  MONDAY_FIRST_WEEKDAY_INDICES.map((d, idx) => [d, idx]),
+);
+
+export function normalizeRepeatWeekdays(raw: unknown): number[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const set = new Set<number>();
+  for (const entry of raw) {
+    if (Number.isInteger(entry) && (entry as number) >= 0 && (entry as number) <= 6) {
+      set.add(entry as number);
+    }
+  }
+  if (!set.size) return undefined;
+  return [...set].sort(
+    (a, b) => (WEEKDAY_ORDER.get(a) ?? a) - (WEEKDAY_ORDER.get(b) ?? b),
+  );
+}
+
+export function isRecurringItem(
+  item: Pick<ScheduleItem, "repeat">,
+): boolean {
+  return !!item.repeat && item.repeat !== "none";
+}
+
+export function occursOnDate(
+  item: Pick<ScheduleItem, "date" | "repeat" | "repeatWeekdays" | "repeatUntil">,
+  dateIso: string,
+): boolean {
+  if (dateIso < item.date) return false;
+  const repeat = item.repeat || "none";
+  if (repeat === "none") return dateIso === item.date;
+  if (item.repeatUntil && dateIso > item.repeatUntil) return false;
+
+  switch (repeat) {
+    case "daily":
+      return true;
+    case "weekdays": {
+      const dow = weekdayIndexIso(dateIso);
+      return dow >= 1 && dow <= 5;
+    }
+    case "weekly": {
+      const dow = weekdayIndexIso(dateIso);
+      const days = item.repeatWeekdays?.length
+        ? item.repeatWeekdays
+        : [weekdayIndexIso(item.date)];
+      return days.includes(dow);
+    }
+    case "monthly": {
+      const startDay = Number(item.date.slice(8, 10));
+      const targetDay = Number(dateIso.slice(8, 10));
+      const expectedDay = Math.min(
+        startDay,
+        daysInIsoMonth(dateIso.slice(0, 7)),
+      );
+      return targetDay === expectedDay;
+    }
+    case "yearly": {
+      if (dateIso.slice(5, 7) !== item.date.slice(5, 7)) return false;
+      const startDay = Number(item.date.slice(8, 10));
+      const targetDay = Number(dateIso.slice(8, 10));
+      const expectedDay = Math.min(
+        startDay,
+        daysInIsoMonth(dateIso.slice(0, 7)),
+      );
+      return targetDay === expectedDay;
+    }
+  }
+}
+
+export function getScheduleItemsForDate(
+  items: ScheduleItem[],
+  dateIso: string,
+): ScheduleItem[] {
+  return sortScheduleItems(items.filter((item) => occursOnDate(item, dateIso)));
+}
+
+export function isScheduleItemCompleted(
+  item: Pick<ScheduleItem, "checkable" | "completedDates">,
+  dateIso: string,
+): boolean {
+  return !!item.checkable && !!item.completedDates?.includes(dateIso);
+}
+
+export function toggleScheduleItemCompleted(
+  item: ScheduleItem,
+  dateIso: string,
+): ScheduleItem {
+  if (!item.checkable) return item;
+  const set = new Set(item.completedDates || []);
+  if (set.has(dateIso)) set.delete(dateIso);
+  else set.add(dateIso);
+  const nextDates = [...set].sort();
+  if (nextDates.length === 0) {
+    const { completedDates: _, ...rest } = item;
+    return rest;
+  }
+  return { ...item, completedDates: nextDates };
+}
+
+export function formatRepeatSummary(
+  item: Pick<ScheduleItem, "date" | "repeat" | "repeatWeekdays" | "repeatUntil">,
+  lang: "zh-CN" | "en-US" = "zh-CN",
+): string {
+  const repeat = item.repeat || "none";
+  if (repeat === "none") return "";
+  const names = lang === "en-US" ? WEEKDAY_NAMES_EN : WEEKDAY_NAMES_ZH;
+  if (repeat === "weekly" && item.repeatWeekdays && item.repeatWeekdays.length > 0) {
+    const defaultDow = weekdayIndexIso(item.date);
+    if (
+      item.repeatWeekdays.length > 1 ||
+      item.repeatWeekdays[0] !== defaultDow
+    ) {
+      const daysText = item.repeatWeekdays.map((d) => names[d]).join("、");
+      return lang === "en-US"
+        ? `Weekly (${item.repeatWeekdays.map((d) => names[d]).join(", ")})`
+        : `每周 ${daysText}`;
+    }
+  }
+  if (lang === "en-US") {
+    const labels: Record<Exclude<ScheduleRepeat, "none">, string> = {
+      daily: "Daily",
+      weekdays: "Weekdays",
+      weekly: "Weekly",
+      monthly: "Monthly",
+      yearly: "Yearly",
+    };
+    return labels[repeat];
+  }
+  return SCHEDULE_REPEAT_LABELS[repeat];
+}
+
 export function defaultScheduleState(now = new Date()): ScheduleState {
   const today = formatIsoDate(now);
   return {
@@ -333,15 +491,47 @@ export function parseScheduleState(
           const tone = SCHEDULE_TONES.includes(item.tone as ScheduleTone)
             ? (item.tone as ScheduleTone)
             : "normal";
-          return [
-            {
-              id: item.id,
-              date: item.date,
-              time: typeof item.time === "string" ? item.time : "",
-              title: item.title,
-              tone,
-            },
-          ];
+          const repeat =
+            SCHEDULE_REPEAT_MODES.includes(item.repeat as ScheduleRepeat) &&
+            item.repeat !== "none"
+              ? (item.repeat as ScheduleRepeat)
+              : undefined;
+          const repeatWeekdays =
+            repeat === "weekly"
+              ? normalizeRepeatWeekdays(item.repeatWeekdays)
+              : undefined;
+          const repeatUntil =
+            repeat &&
+            isValidIsoDate(item.repeatUntil) &&
+            item.repeatUntil >= item.date
+              ? item.repeatUntil
+              : undefined;
+          const checkable = item.checkable === true ? true : undefined;
+          const completedDates =
+            checkable && Array.isArray(item.completedDates)
+              ? [
+                  ...new Set(
+                    item.completedDates.filter((d): d is string =>
+                      isValidIsoDate(d),
+                    ),
+                  ),
+                ].sort()
+              : undefined;
+          const parsed: ScheduleItem = {
+            id: item.id,
+            date: item.date,
+            time: typeof item.time === "string" ? item.time : "",
+            title: item.title,
+            tone,
+          };
+          if (repeat) parsed.repeat = repeat;
+          if (repeatWeekdays) parsed.repeatWeekdays = repeatWeekdays;
+          if (repeatUntil) parsed.repeatUntil = repeatUntil;
+          if (checkable) parsed.checkable = true;
+          if (completedDates && completedDates.length > 0) {
+            parsed.completedDates = completedDates;
+          }
+          return [parsed];
         })
       : [];
     const rulesRaw =
@@ -430,7 +620,19 @@ export function validScheduleText(text: unknown): boolean {
     for (const raw of obj.items) {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
       const item = raw as Record<string, unknown>;
-      const itemKeys = new Set(["id", "date", "period", "time", "title", "tone"]);
+      const itemKeys = new Set([
+        "id",
+        "date",
+        "period",
+        "time",
+        "title",
+        "tone",
+        "repeat",
+        "repeatWeekdays",
+        "repeatUntil",
+        "checkable",
+        "completedDates",
+      ]);
       if (Object.keys(item).some((k) => !itemKeys.has(k))) return false;
       if (
         typeof item.id !== "string" ||
@@ -458,6 +660,46 @@ export function validScheduleText(text: unknown): boolean {
         !SCHEDULE_TONES.includes(item.tone as ScheduleTone)
       )
         return false;
+      if (
+        item.repeat !== undefined &&
+        !SCHEDULE_REPEAT_MODES.includes(item.repeat as ScheduleRepeat)
+      )
+        return false;
+      if (item.repeatWeekdays !== undefined) {
+        if (
+          !Array.isArray(item.repeatWeekdays) ||
+          item.repeatWeekdays.length === 0 ||
+          item.repeatWeekdays.length > 7
+        )
+          return false;
+        const seenDays = new Set<number>();
+        for (const d of item.repeatWeekdays) {
+          if (
+            !Number.isInteger(d) ||
+            (d as number) < 0 ||
+            (d as number) > 6 ||
+            seenDays.has(d as number)
+          )
+            return false;
+          seenDays.add(d as number);
+        }
+      }
+      if (item.repeatUntil !== undefined) {
+        if (!isValidIsoDate(item.repeatUntil) || item.repeatUntil < item.date)
+          return false;
+      }
+      if (item.checkable !== undefined && typeof item.checkable !== "boolean")
+        return false;
+      if (item.completedDates !== undefined) {
+        if (
+          !Array.isArray(item.completedDates) ||
+          item.completedDates.length > 2000
+        )
+          return false;
+        for (const d of item.completedDates) {
+          if (!isValidIsoDate(d)) return false;
+        }
+      }
     }
   }
   return true;

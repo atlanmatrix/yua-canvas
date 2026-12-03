@@ -544,3 +544,224 @@ test("red now-line overlays inside in-progress event proportionally and browser 
   ).toBe(1);
 });
 
+test("schedule supports configuring recurrence frequencies, custom weekdays, end date, and per-occurrence completion checkboxes", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) }); // 2026-12-03 (Thursday)
+  await page.goto("/");
+  const card = await createCalendarCard(page);
+  await setDisplayMode(page, card, "大");
+
+  // 1. Create a daily checkable schedule with end date (2026-12-03 to 2026-12-05)
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form = page.getByRole("form", { name: "新建日程" });
+  await expect(form).toBeVisible();
+
+  // Verify frequency combobox aligns with time range picker at unified 34px height
+  const timeBox = await form
+    .locator(".app-time-picker .app-picker-control")
+    .boundingBox();
+  const repeatBox = await form
+    .getByRole("combobox", { name: "重复频率" })
+    .boundingBox();
+  expect(repeatBox!.height).toBeCloseTo(timeBox!.height, 1);
+  expect(repeatBox!.y).toBeCloseTo(timeBox!.y, 1);
+
+  await form.getByLabel("日程日期").fill("2026-12-03");
+  await form.getByLabel("时间段", { exact: true }).fill("08:30-09:00");
+  await form.getByRole("combobox", { name: "重复频率" }).click();
+  await form.getByRole("option", { name: "每天", exact: true }).click();
+
+  // Validate end date cannot be earlier than start date
+  await form.getByLabel("重复结束日期").fill("2026-12-02");
+  await form.getByLabel("日程内容").fill("晨间打卡");
+  await form.getByLabel("允许勾选完成").check();
+  await form.getByRole("button", { name: "保存日程" }).click();
+  await expect(form.getByRole("alert")).toHaveText("结束日期不能早于开始日期");
+
+  // Fix end date to 2026-12-05 and save
+  await form.getByLabel("重复结束日期").fill("2026-12-05");
+  await form.getByRole("button", { name: "保存日程" }).click();
+  await expect(form).toHaveCount(0);
+
+  // Appears on Dec 3, Dec 4, Dec 5 — not on Dec 2 or Dec 6
+  const cell = (date: string) =>
+    card.locator(`.schedule-month-cell[data-date="${date}"]`);
+  await expect(cell("2026-12-02")).not.toContainText("晨间打卡");
+  await expect(cell("2026-12-03")).toContainText("晨间打卡");
+  await expect(cell("2026-12-04")).toContainText("晨间打卡");
+  await expect(cell("2026-12-05")).toContainText("晨间打卡");
+  await expect(cell("2026-12-06")).not.toContainText("晨间打卡");
+
+  // Check off ONLY Dec 3 directly from the month cell without opening edit modal
+  const dec3Item = cell("2026-12-03").locator(".schedule-item", {
+    hasText: "晨间打卡",
+  });
+  const dec4Item = cell("2026-12-04").locator(".schedule-item", {
+    hasText: "晨间打卡",
+  });
+  await dec3Item.locator('input[type="checkbox"]').check();
+  await expect(page.getByRole("form", { name: "编辑日程" })).toHaveCount(0);
+  await expect(dec3Item).toHaveAttribute("data-completed", "true");
+  await expect(dec3Item.locator('input[type="checkbox"]')).toBeChecked();
+  await expect(dec4Item).not.toHaveAttribute("data-completed", "true");
+  await expect(dec4Item.locator('input[type="checkbox"]')).not.toBeChecked();
+
+  // 2. Create a weekly custom-weekday non-checkable schedule (Mon & Wed starting 2026-12-07)
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const weeklyForm = page.getByRole("form", { name: "新建日程" });
+  await weeklyForm.getByLabel("日程日期").fill("2026-12-07"); // Monday
+  await weeklyForm.getByRole("combobox", { name: "重复频率" }).click();
+  await weeklyForm.getByRole("option", { name: "每周", exact: true }).click();
+  const weekdayGroup = weeklyForm.getByRole("group", { name: "重复星期" });
+  await expect(
+    weekdayGroup.getByRole("button", { name: "周一", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await weekdayGroup.getByRole("button", { name: "周三", exact: true }).click();
+  await weeklyForm.getByLabel("日程内容").fill("双周同步会");
+  await expect(weeklyForm.getByLabel("允许勾选完成")).not.toBeChecked();
+  await weeklyForm.getByRole("button", { name: "保存日程" }).click();
+
+  await expect(cell("2026-12-07")).toContainText("双周同步会");
+  await expect(cell("2026-12-08")).not.toContainText("双周同步会");
+  await expect(cell("2026-12-09")).toContainText("双周同步会");
+  await expect(cell("2026-12-14")).toContainText("双周同步会");
+  await expect(cell("2026-12-16")).toContainText("双周同步会");
+  // Non-checkable item must not render a checkbox
+  await expect(
+    cell("2026-12-07")
+      .locator(".schedule-item", { hasText: "双周同步会" })
+      .locator('input[type="checkbox"]'),
+  ).toHaveCount(0);
+
+  // 3. Create a monthly event on Dec 31 -> verify Feb clamps cleanly to Feb 28 in next months
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const monthlyForm = page.getByRole("form", { name: "新建日程" });
+  await monthlyForm.getByLabel("日程日期").fill("2026-12-31");
+  await monthlyForm.getByRole("combobox", { name: "重复频率" }).click();
+  await monthlyForm.getByRole("option", { name: "每月", exact: true }).click();
+  await monthlyForm.getByLabel("日程内容").fill("月度结账");
+  await monthlyForm.getByRole("button", { name: "保存日程" }).click();
+  await expect(cell("2026-12-31")).toContainText("月度结账");
+
+  // Navigate to Jan 2027 and Feb 2027
+  await card.getByRole("button", { name: "下个月" }).click();
+  await expect(cell("2027-01-31")).toContainText("月度结账");
+  await card.getByRole("button", { name: "下个月" }).click();
+  await expect(cell("2027-02-28")).toContainText("月度结账");
+
+  // Return to Dec 2026 and double-click Dec 4 header to check off from the day detail modal
+  await card.getByRole("button", { name: "上个月" }).click();
+  await card.getByRole("button", { name: "上个月" }).click();
+  await cell("2026-12-04").locator(".schedule-month-cell-head").dblclick();
+  const dayDialog = page.getByRole("dialog", { name: "2026-12-04 日程" });
+  await expect(dayDialog).toBeVisible();
+  await expect(dayDialog.locator(".schedule-item-repeat-badge")).toContainText(
+    "每天",
+  );
+  await dayDialog
+    .locator(".schedule-modal-item", { hasText: "晨间打卡" })
+    .locator('input[type="checkbox"]')
+    .check();
+  await expect(
+    dayDialog.locator(".schedule-modal-item", { hasText: "晨间打卡" }),
+  ).toHaveAttribute("data-completed", "true");
+  await dayDialog.getByRole("button", { name: "关闭" }).first().click();
+
+  // Reload and verify recurrence and per-date completion states survive IndexedDB reload
+  await expect(page.locator(".save-indicator")).toHaveAttribute(
+    "data-state",
+    "已保存至本地",
+  );
+  await page.reload();
+  const reloadedCard = page.locator(".card-calendar").first();
+  const reloadedCell = (date: string) =>
+    reloadedCard.locator(`.schedule-month-cell[data-date="${date}"]`);
+  await expect(
+    reloadedCell("2026-12-03").locator(".schedule-item", { hasText: "晨间打卡" }),
+  ).toHaveAttribute("data-completed", "true");
+  await expect(
+    reloadedCell("2026-12-04").locator(".schedule-item", { hasText: "晨间打卡" }),
+  ).toHaveAttribute("data-completed", "true");
+  await expect(
+    reloadedCell("2026-12-05").locator(".schedule-item", { hasText: "晨间打卡" }),
+  ).not.toHaveAttribute("data-completed", "true");
+  await expect(reloadedCell("2026-12-09")).toContainText("双周同步会");
+});
+
+test("recurring checkable schedule clears same-day reminder pin when completed and fires notification on subsequent occurrence", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 9, 59, 0) }); // 2026-12-03 09:59
+  await page.addInitScript(() => {
+    const fired: { title: string; body?: string; tag?: string }[] = [];
+    (window as any).__firedNotifications = fired;
+    class MockNotification {
+      static permission: NotificationPermission = "granted";
+      static async requestPermission(): Promise<NotificationPermission> {
+        return "granted";
+      }
+      onclick: (() => void) | null = null;
+      close() {}
+      constructor(title: string, options?: NotificationOptions) {
+        fired.push({ title, body: options?.body, tag: options?.tag });
+      }
+    }
+    Object.defineProperty(window, "Notification", {
+      value: MockNotification,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  await page.goto("/");
+  const card = await createCalendarCard(page);
+  await setDisplayMode(page, card, "大");
+
+  // Create a daily checkable event starting YESTERDAY (2026-12-02) at 10:00-10:30 with same-day & next-day pins
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form = page.getByRole("form", { name: "新建日程" });
+  await form.getByLabel("日程日期").fill("2026-12-02");
+  await form.getByLabel("时间段", { exact: true }).fill("10:00-10:30");
+  await form.getByRole("combobox", { name: "重复频率" }).click();
+  await form.getByRole("option", { name: "每天", exact: true }).click();
+  await form.getByLabel("日程内容").fill("每日站会");
+  await form.getByLabel("允许勾选完成").check();
+  await form.getByLabel("当日提醒").check();
+  await form.getByLabel("次日提醒").check();
+  await form.getByRole("button", { name: "保存日程" }).click();
+
+  // Both same-day (Dec 3) and next-day (Dec 4) reminder pins appear for the recurring item
+  const pinBar = page.getByRole("navigation", { name: "Pin 定位" });
+  const sameDayPin = pinBar.locator('button[data-schedule-pin="reminder"]', {
+    hasText: "当日提醒 · 10:00-10:30 每日站会",
+  });
+  const nextDayPin = pinBar.locator('button[data-schedule-pin="reminder"]', {
+    hasText: "次日提醒 · 10:00-10:30 每日站会",
+  });
+  await expect(sameDayPin).toBeVisible();
+  await expect(nextDayPin).toBeVisible();
+
+  // Advance 61s to 10:00:01 on 2026-12-03 -> recurring notification fires on today's occurrence!
+  await page.clock.runFor(61_000);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__firedNotifications))
+    .toEqual([
+      expect.objectContaining({
+        title: "每日站会",
+        body: "10:00-10:30",
+      }),
+    ]);
+
+  // Check off today's (2026-12-03) occurrence -> same-day pin disappears while next-day pin remains
+  await card
+    .locator('.schedule-month-cell[data-date="2026-12-03"] .schedule-item', {
+      hasText: "每日站会",
+    })
+    .locator('input[type="checkbox"]')
+    .check();
+  await expect(sameDayPin).toHaveCount(0);
+  await expect(nextDayPin).toBeVisible();
+});
+
+

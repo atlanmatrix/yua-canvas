@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Repeat } from "lucide-react";
 import {
   Bell,
   BellOff,
@@ -23,20 +24,34 @@ import {
   formatIsoMonth,
   formatMonthDay,
   formatMonthHeading,
+  formatRepeatSummary,
+  getScheduleItemsForDate,
   hasActiveReminderRules,
+  isRecurringItem,
+  isScheduleItemCompleted,
+  isValidIsoDate,
+  MONDAY_FIRST_WEEKDAY_INDICES,
   MONTH_WEEKDAYS_EN,
   MONTH_WEEKDAYS_ZH,
   monthDaysOffset,
   monthGridDays,
+  normalizeRepeatWeekdays,
+  occursOnDate,
   parseEndMinutes,
   parseScheduleState,
   parseStartMinutes,
+  SCHEDULE_REPEAT_LABELS,
+  SCHEDULE_REPEAT_MODES,
   SCHEDULE_TONES,
   SCHEDULE_TONE_LABELS,
   shiftIsoMonth,
-  sortScheduleItems,
+  toggleScheduleItemCompleted,
+  WEEKDAY_NAMES_EN,
+  WEEKDAY_NAMES_ZH,
+  weekdayIndexIso,
   type ScheduleItem,
   type ScheduleReminderRules,
+  type ScheduleRepeat,
   type ScheduleState,
   type ScheduleTone,
 } from "./scheduleData";
@@ -54,6 +69,10 @@ type ItemDraft = {
   time: string;
   title: string;
   tone: ScheduleTone;
+  repeat: ScheduleRepeat;
+  repeatWeekdays: number[];
+  repeatUntil: string;
+  checkable: boolean;
   reminderRules: ScheduleReminderRules;
 };
 
@@ -125,6 +144,7 @@ export function ScheduleCard({
   const [rulesOpen, setRulesOpen] = useState(false);
   const [dayModalDate, setDayModalDate] = useState<string | null>(null);
   const [draft, setDraft] = useState<ItemDraft | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState<{
     kind: "info" | "error";
@@ -194,12 +214,18 @@ export function ScheduleCard({
 
   const openNewDraft = (date?: string) => {
     if (!editable) return;
+    const initialDate = date || selectedDate || todayIso;
     setNotice(null);
+    setDraftError(null);
     setDraft({
-      date: date || selectedDate || todayIso,
+      date: initialDate,
       time: "",
       title: "",
       tone: "normal",
+      repeat: "none",
+      repeatWeekdays: [weekdayIndexIso(initialDate)],
+      repeatUntil: "",
+      checkable: false,
       reminderRules: { ...state.reminderRules },
     });
   };
@@ -207,24 +233,50 @@ export function ScheduleCard({
   const openEditDraft = (item: ScheduleItem) => {
     if (!editable) return;
     setNotice(null);
+    setDraftError(null);
     setDraft({
       id: item.id,
       date: item.date,
       time: item.time,
       title: item.title,
       tone: item.tone || "normal",
+      repeat: item.repeat || "none",
+      repeatWeekdays: item.repeatWeekdays?.length
+        ? [...item.repeatWeekdays]
+        : [weekdayIndexIso(item.date)],
+      repeatUntil: item.repeatUntil || "",
+      checkable: !!item.checkable,
       reminderRules: { ...state.reminderRules },
     });
+  };
+
+  const toggleItemCompleted = (itemId: string, dateIso: string) => {
+    if (!editable) return;
+    const nextItems = state.items.map((item) =>
+      item.id === itemId ? toggleScheduleItemCompleted(item, dateIso) : item,
+    );
+    commit({ ...state, items: nextItems });
   };
 
   const saveDraft = async () => {
     if (!draft) return;
     const title = draft.title.trim();
     if (!title) {
-      setNotice({ kind: "error", text: tr("请输入日程内容") });
+      setDraftError(tr("请输入日程内容"));
       return;
     }
+    const repeat = draft.repeat !== "none" ? draft.repeat : undefined;
+    const untilTrimmed = draft.repeatUntil.trim();
+    if (repeat && untilTrimmed) {
+      if (!isValidIsoDate(untilTrimmed) || untilTrimmed < draft.date) {
+        setDraftError(tr("结束日期不能早于开始日期"));
+        return;
+      }
+    }
     const time = draft.time.trim();
+    const existing = draft.id
+      ? state.items.find((i) => i.id === draft.id)
+      : undefined;
     const entry: ScheduleItem = {
       id: draft.id || makeItemId(),
       date: draft.date,
@@ -232,29 +284,69 @@ export function ScheduleCard({
       title,
       tone: draft.tone,
     };
-    const exists = state.items.some((i) => i.id === entry.id);
-    const nextItems = exists
+    if (repeat) {
+      entry.repeat = repeat;
+      if (repeat === "weekly") {
+        const normalized = normalizeRepeatWeekdays(draft.repeatWeekdays);
+        const defaultDow = weekdayIndexIso(draft.date);
+        if (
+          normalized &&
+          (normalized.length > 1 || normalized[0] !== defaultDow)
+        ) {
+          entry.repeatWeekdays = normalized;
+        }
+      }
+      if (untilTrimmed) {
+        entry.repeatUntil = untilTrimmed;
+      }
+    }
+    if (draft.checkable) {
+      entry.checkable = true;
+      let completedDates = existing?.completedDates
+        ? [...existing.completedDates]
+        : [];
+      if (
+        existing &&
+        !isRecurringItem(existing) &&
+        !isRecurringItem(entry) &&
+        existing.date !== entry.date &&
+        completedDates.includes(existing.date)
+      ) {
+        completedDates = [entry.date];
+      }
+      completedDates = completedDates.filter((d) => occursOnDate(entry, d));
+      if (completedDates.length > 0) {
+        entry.completedDates = completedDates;
+      }
+    }
+    const nextItems = existing
       ? state.items.map((i) => (i.id === entry.id ? entry : i))
       : [...state.items, entry];
     const nextRules = draft.reminderRules;
+    const shouldFocusEntryDate = !existing || existing.date !== entry.date;
     const nextState: ScheduleState = {
       ...state,
-      month: entry.date.slice(0, 7),
-      selectedDate: entry.date,
+      month: shouldFocusEntryDate ? entry.date.slice(0, 7) : state.month,
+      selectedDate: shouldFocusEntryDate ? entry.date : state.selectedDate,
       items: nextItems,
       reminderRules: nextRules,
     };
     commit(nextState);
-    if (dayModalDate && dayModalDate !== entry.date) {
+    if (dayModalDate && !occursOnDate(entry, dayModalDate)) {
       setDayModalDate(entry.date);
     }
     setDraft(null);
+    setDraftError(null);
     setNotice(null);
     const entryStart = parseStartMinutes(entry.time);
+    const hasUpcomingOccurrence =
+      entry.date >= todayIso ||
+      (isRecurringItem(entry) &&
+        (!entry.repeatUntil || entry.repeatUntil >= todayIso));
     const shouldRequestPermission =
       hasActiveReminderRules(nextRules) ||
       (permission === "default" &&
-        entry.date >= todayIso &&
+        hasUpcomingOccurrence &&
         entryStart !== undefined &&
         entryStart >= 0);
     if (shouldRequestPermission && onRequestReminderPermission) {
@@ -269,6 +361,7 @@ export function ScheduleCard({
       items: state.items.filter((i) => i.id !== draft.id),
     });
     setDraft(null);
+    setDraftError(null);
   };
 
   const handleExcelImport = async (file: File) => {
@@ -312,19 +405,6 @@ export function ScheduleCard({
     }
   };
 
-  const itemsByDate = useMemo(() => {
-    const map = new Map<string, ScheduleItem[]>();
-    for (const item of state.items) {
-      const list = map.get(item.date);
-      if (list) list.push(item);
-      else map.set(item.date, [item]);
-    }
-    for (const [key, list] of map.entries()) {
-      map.set(key, sortScheduleItems(list));
-    }
-    return map;
-  }, [state.items]);
-
   const monthHeading = useMemo(
     () => formatMonthHeading(activeMonth, lang),
     [activeMonth, lang],
@@ -335,6 +415,18 @@ export function ScheduleCard({
     [activeMonth],
   );
 
+  const itemsByDate = useMemo(() => {
+    const map = new Map<string, ScheduleItem[]>();
+    if (!state.items.length) return map;
+    const dates = new Set<string>(monthCells.map((cell) => cell.date));
+    if (selectedDate) dates.add(selectedDate);
+    for (const dateIso of dates) {
+      const matched = getScheduleItemsForDate(state.items, dateIso);
+      if (matched.length > 0) map.set(dateIso, matched);
+    }
+    return map;
+  }, [state.items, monthCells, selectedDate]);
+
   const ruleSummary =
     state.reminderRules.sameDay && state.reminderRules.nextDay
       ? tr("当日·次日")
@@ -343,6 +435,11 @@ export function ScheduleCard({
         : state.reminderRules.nextDay
           ? tr("次日")
           : "";
+
+  const closeDraft = () => {
+    setDraft(null);
+    setDraftError(null);
+  };
 
   const renderNowLine = (
     key = "now-indicator",
@@ -419,6 +516,27 @@ export function ScheduleCard({
                 ? tr("备注")
                 : tr("未指定时间")
               : "");
+          const completed = isScheduleItemCompleted(item, dateIso);
+          const recurring = isRecurringItem(item);
+          const repeatLabel = recurring ? formatRepeatSummary(item, lang) : "";
+          const repeatTitle = repeatLabel
+            ? item.repeatUntil
+              ? `${repeatLabel} · ${tr("至 {0}", item.repeatUntil)}`
+              : repeatLabel
+            : undefined;
+          const checkEl = item.checkable ? (
+            <input
+              type="checkbox"
+              className="schedule-item-check"
+              checked={completed}
+              disabled={!editable}
+              aria-label={tr("完成日程 {0}", item.title)}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+              onChange={() => toggleItemCompleted(item.id, dateIso)}
+            />
+          ) : null;
           return (
             <div key={item.id} className="schedule-item-entry">
               {insertBefore && renderNowLine(`now-before-${item.id}`)}
@@ -431,6 +549,9 @@ export function ScheduleCard({
                 data-tone={item.tone || "normal"}
                 data-editable={editable ? "true" : undefined}
                 data-in-progress={inProgress ? "true" : undefined}
+                data-checkable={item.checkable ? "true" : undefined}
+                data-completed={completed ? "true" : undefined}
+                data-recurring={recurring ? "true" : undefined}
                 role={editable ? "button" : undefined}
                 tabIndex={editable ? 0 : undefined}
                 onPointerDown={(e) => {
@@ -449,10 +570,56 @@ export function ScheduleCard({
                   }
                 }}
               >
-                {timeLabel && (
-                  <span className="schedule-item-time">{timeLabel}</span>
+                {variant === "modal" ? (
+                  <>
+                    {checkEl}
+                    {timeLabel && (
+                      <span className="schedule-item-time">{timeLabel}</span>
+                    )}
+                    <div className="schedule-modal-item-main">
+                      <span className="schedule-item-title">{item.title}</span>
+                      {recurring && (
+                        <span
+                          className="schedule-item-repeat-badge"
+                          title={repeatTitle}
+                        >
+                          <Repeat size={11} aria-hidden="true" />
+                          <span>{repeatLabel}</span>
+                          {item.repeatUntil && (
+                            <span className="schedule-item-repeat-until">
+                              {tr("至 {0}", item.repeatUntil)}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {checkEl}
+                    <div className="schedule-item-body">
+                      {(timeLabel || recurring) && (
+                        <div className="schedule-item-meta">
+                          {timeLabel && (
+                            <span className="schedule-item-time">
+                              {timeLabel}
+                            </span>
+                          )}
+                          {recurring && (
+                            <span
+                              className="schedule-item-repeat"
+                              title={repeatTitle}
+                              aria-label={repeatTitle}
+                            >
+                              <Repeat size={10} aria-hidden="true" />
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <span className="schedule-item-title">{item.title}</span>
+                    </div>
+                  </>
                 )}
-                <span className="schedule-item-title">{item.title}</span>
                 {overlayTopPct !== undefined &&
                   renderNowLine(`now-in-${item.id}`, overlayTopPct)}
               </div>
@@ -467,9 +634,12 @@ export function ScheduleCard({
   const weekdayHeaders =
     lang === "en-US" ? MONTH_WEEKDAYS_EN : MONTH_WEEKDAYS_ZH;
 
-  const dayModalItems = dayModalDate
-    ? itemsByDate.get(dayModalDate) || []
-    : [];
+  const dayModalItems = useMemo(
+    () => (dayModalDate ? getScheduleItemsForDate(state.items, dayModalDate) : []),
+    [dayModalDate, state.items],
+  );
+
+  const weekdayLabels = lang === "en-US" ? WEEKDAY_NAMES_EN : WEEKDAY_NAMES_ZH;
 
   const portals =
     typeof document !== "undefined" ? (
@@ -579,13 +749,13 @@ export function ScheduleCard({
           createPortal(
             <ModalBackdrop
               onClick={(e) => {
-                if (e.target === e.currentTarget) setDraft(null);
+                if (e.target === e.currentTarget) closeDraft();
               }}
               onKeyDown={(e) => {
                 e.stopPropagation();
                 if (e.key === "Escape") {
                   e.preventDefault();
-                  setDraft(null);
+                  closeDraft();
                 }
               }}
             >
@@ -604,20 +774,30 @@ export function ScheduleCard({
                   <button
                     type="button"
                     aria-label={tr("关闭")}
-                    onClick={() => setDraft(null)}
+                    onClick={closeDraft}
                   >
                     <X size={16} />
                   </button>
                 </div>
                 <div className="schedule-editor-row">
                   <DatePickerField
-                    label={tr("日期")}
+                    label={tr(draft.repeat === "none" ? "日期" : "开始日期")}
                     ariaLabel={tr("日程日期")}
                     compact
                     required
                     placement="popover"
                     value={draft.date}
-                    onChange={(date) => setDraft({ ...draft, date })}
+                    onChange={(date) => {
+                      setDraftError(null);
+                      const oldDow = weekdayIndexIso(draft.date);
+                      const newDow = weekdayIndexIso(date);
+                      const nextWeekdays =
+                        draft.repeatWeekdays.length === 1 &&
+                        draft.repeatWeekdays[0] === oldDow
+                          ? [newDow]
+                          : draft.repeatWeekdays;
+                      setDraft({ ...draft, date, repeatWeekdays: nextWeekdays });
+                    }}
                   />
                   <SelectField
                     label={tr("样式")}
@@ -637,14 +817,101 @@ export function ScheduleCard({
                     }
                   />
                 </div>
-                <TimeRangePickerField
-                  label={tr("时间段")}
-                  ariaLabel={tr("时间段")}
-                  compact
-                  placement="popover"
-                  value={draft.time}
-                  onChange={(time) => setDraft({ ...draft, time })}
-                />
+                <div className="schedule-editor-row">
+                  <TimeRangePickerField
+                    label={tr("时间段")}
+                    ariaLabel={tr("时间段")}
+                    compact
+                    placement="popover"
+                    value={draft.time}
+                    onChange={(time) => setDraft({ ...draft, time })}
+                  />
+                  <SelectField
+                    label={tr("频率")}
+                    ariaLabel={tr("重复频率")}
+                    compact
+                    placement="popover"
+                    value={draft.repeat}
+                    options={SCHEDULE_REPEAT_MODES.map((mode) => ({
+                      value: mode,
+                      label: tr(SCHEDULE_REPEAT_LABELS[mode]),
+                    }))}
+                    onChange={(value) => {
+                      setDraftError(null);
+                      const nextRepeat = value as ScheduleRepeat;
+                      setDraft({
+                        ...draft,
+                        repeat: nextRepeat,
+                        repeatWeekdays:
+                          nextRepeat === "weekly" &&
+                          draft.repeatWeekdays.length === 0
+                            ? [weekdayIndexIso(draft.date)]
+                            : draft.repeatWeekdays,
+                      });
+                    }}
+                  />
+                </div>
+                {draft.repeat !== "none" && (
+                  <div className="schedule-editor-repeat-box">
+                    {draft.repeat === "weekly" && (
+                      <div
+                        className="schedule-weekday-picker"
+                        role="group"
+                        aria-label={tr("重复星期")}
+                      >
+                        <span className="schedule-weekday-picker-label">
+                          {tr("重复日")}
+                        </span>
+                        <div className="schedule-weekday-pills">
+                          {MONDAY_FIRST_WEEKDAY_INDICES.map((dow) => {
+                            const active = draft.repeatWeekdays.includes(dow);
+                            return (
+                              <button
+                                key={dow}
+                                type="button"
+                                className="schedule-weekday-pill"
+                                aria-pressed={active}
+                                data-active={active ? "true" : undefined}
+                                onClick={() => {
+                                  setDraftError(null);
+                                  const has = draft.repeatWeekdays.includes(dow);
+                                  if (has && draft.repeatWeekdays.length === 1)
+                                    return;
+                                  const next = has
+                                    ? draft.repeatWeekdays.filter(
+                                        (d) => d !== dow,
+                                      )
+                                    : [...draft.repeatWeekdays, dow];
+                                  setDraft({
+                                    ...draft,
+                                    repeatWeekdays: normalizeRepeatWeekdays(
+                                      next,
+                                    ) || [dow],
+                                  });
+                                }}
+                              >
+                                {weekdayLabels[dow]}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    <DatePickerField
+                      label={tr("结束日期")}
+                      ariaLabel={tr("重复结束日期")}
+                      compact
+                      allowEmpty
+                      placeholder={tr("不限（持续重复）")}
+                      placement="popover"
+                      value={draft.repeatUntil}
+                      onChange={(repeatUntil) => {
+                        setDraftError(null);
+                        setDraft({ ...draft, repeatUntil });
+                      }}
+                    />
+                  </div>
+                )}
                 <label>
                   {tr("日程内容")}
                   <textarea
@@ -654,11 +921,24 @@ export function ScheduleCard({
                     maxLength={2000}
                     placeholder={tr("输入日程事项")}
                     value={draft.title}
-                    onChange={(e) =>
-                      setDraft({ ...draft, title: e.target.value })
-                    }
+                    onChange={(e) => {
+                      setDraftError(null);
+                      setDraft({ ...draft, title: e.target.value });
+                    }}
                   />
                 </label>
+                <div className="schedule-editor-option">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={draft.checkable}
+                      onChange={(e) =>
+                        setDraft({ ...draft, checkable: e.target.checked })
+                      }
+                    />
+                    {tr("允许勾选完成")}
+                  </label>
+                </div>
                 <div className="schedule-editor-rules">
                   <span>{tr("提醒生成规则")}</span>
                   <label>
@@ -694,6 +974,11 @@ export function ScheduleCard({
                     {tr("次日提醒")}
                   </label>
                 </div>
+                {draftError && (
+                  <p className="schedule-editor-error" role="alert">
+                    {draftError}
+                  </p>
+                )}
                 <div className="schedule-editor-actions">
                   {draft.id && (
                     <button
@@ -705,7 +990,7 @@ export function ScheduleCard({
                       {tr("删除日程")}
                     </button>
                   )}
-                  <button type="button" onClick={() => setDraft(null)}>
+                  <button type="button" onClick={closeDraft}>
                     {tr("取消")}
                   </button>
                   <button type="submit" className="schedule-primary">
