@@ -194,8 +194,7 @@
 
   .schedule-card-large button,
   .schedule-day-modal .schedule-day-modal-actions button,
-  .schedule-editor-form .schedule-editor-actions button,
-  .schedule-editor-form .schedule-time-chip {
+  .schedule-editor-form .schedule-editor-actions button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -218,8 +217,7 @@
 
   .schedule-card-large button:hover:enabled,
   .schedule-day-modal .schedule-day-modal-actions button:hover:enabled,
-  .schedule-editor-form .schedule-editor-actions button:hover:enabled,
-  .schedule-editor-form .schedule-time-chip:hover:enabled {
+  .schedule-editor-form .schedule-editor-actions button:hover:enabled {
     background: var(--surface-muted);
     border-color: var(--accent-border);
     color: var(--accent-strong);
@@ -306,11 +304,7 @@
   }
 
   .schedule-rule-toggles input[type="checkbox"] {
-    width: 14px;
-    height: 14px;
     margin: 0;
-    accent-color: var(--accent);
-    cursor: pointer;
   }
 
   .schedule-rule-status {
@@ -710,7 +704,8 @@
   }
 
   .schedule-day-modal-actions button {
-    height: 32px;
+    height: var(--action-height);
+    min-height: var(--action-height);
     padding: 0 12px;
     font-size: var(--text-sm);
   }
@@ -737,6 +732,7 @@
   .schedule-editor-row {
     display: grid;
     grid-template-columns: 1fr 1fr;
+    align-items: start;
     gap: 8px;
   }
 
@@ -745,21 +741,26 @@
     flex-direction: column;
     gap: 4px;
     font-size: var(--text-xs);
+    line-height: 1.35;
     color: var(--muted);
     font-weight: 500;
   }
 
   .schedule-editor-form textarea {
     width: 100%;
-    padding: 7px 9px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
+    padding: 7px 10px;
+    border: 1px solid var(--field-border);
+    border-radius: var(--field-radius-compact);
+    background: var(--surface-muted);
     color: var(--ink);
     font: inherit;
     font-size: var(--text-sm);
     min-height: 76px;
     resize: vertical;
+  }
+
+  .schedule-editor-form textarea:focus {
+    background: var(--surface);
   }
 
   .schedule-editor-rules {
@@ -795,7 +796,8 @@
   }
 
   .schedule-editor-actions button {
-    height: 32px;
+    height: var(--action-height);
+    min-height: var(--action-height);
     padding: 0 12px;
     font-size: var(--text-sm);
   }

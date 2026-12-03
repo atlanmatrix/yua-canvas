@@ -311,23 +311,23 @@
     display: grid;
     gap: 6px;
     margin-bottom: 14px;
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
+    line-height: 1.35;
+    font-weight: 500;
     color: var(--muted);
   }
 
-  .flow-field :is(textarea, select) {
+  .flow-field textarea {
     width: 100%;
     min-width: 0;
     padding: 6px 10px;
-    border: 1px solid var(--float-edge);
-    border-radius: var(--radius-sm);
+    border: 1px solid var(--field-border);
+    border-radius: var(--field-radius-compact);
     background: var(--surface-muted);
     color: var(--ink);
     font: inherit;
-    font-size: var(--text-base);
-  }
-
-  .flow-field textarea {
+    font-size: var(--text-sm);
+    font-weight: 400;
     resize: vertical;
   }
 

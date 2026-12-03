@@ -24,7 +24,7 @@
     :where(
       input:not([type="color"]):not([type="checkbox"]):not([type="radio"]):not(
         [type="range"]
-      ):not([type="file"]),
+      ):not([type="file"]):not(.app-picker-input),
       select,
       textarea
     ):not(.canvas-editor) {
@@ -37,13 +37,23 @@
     button:where(
       :not([aria-pressed="true"]):not([aria-checked="true"]):not(.primary):not(
         .agent-primary
-      ):not(.cloud-primary):not(.cloud-login):not(.cloud-icon-button):not(.cloud-switch)
+      ):not(.cloud-primary):not(.cloud-login):not(.cloud-icon-button):not(
+        .cloud-switch
+      ):not(.app-select-trigger):not(.app-select-option):not(
+        .app-picker-trigger
+      ):not(.app-picker-popover button)
     ) {
     background-color: var(--glass-field);
   }
 
   :where(.modal, .tool-component, .agent-card)
-    button:where(:not(.primary):not(.agent-primary):not(.cloud-primary):not(.cloud-login)):enabled:hover {
+    button:where(
+      :not(.primary):not(.agent-primary):not(.cloud-primary):not(
+        .cloud-login
+      ):not(.app-select-trigger):not(.app-select-option):not(
+        .app-picker-trigger
+      ):not(.app-picker-popover button)
+    ):enabled:hover {
     background-color: var(--accent-tint);
     color: var(--accent-strong);
   }
@@ -55,19 +65,21 @@
       input[type="password"],
       input[type="url"],
       input[type="text"],
-      input[type="email"]
-    ):not(.mind-label-editor, .mind-edge-editor) {
-    min-height: max(40px, var(--action-height));
-    border-radius: var(--radius-md);
-    border-color: var(--float-edge);
+      input[type="email"],
+      input[type="number"]
+    ):not(.mind-label-editor, .mind-edge-editor, .app-picker-input) {
+    height: var(--field-height);
+    min-height: var(--field-height);
+    border-radius: var(--field-radius);
+    border-color: var(--field-border);
   }
 
-  .modal input:focus-visible {
+  .modal input:not(.app-picker-input):focus-visible {
     border-color: var(--focus-color);
   }
 
-  :is(input, textarea):focus,
-  :is(button, input, textarea, select):is(
+  :is(input:not(.app-picker-input), textarea):focus,
+  :is(button:not(.app-picker-trigger), input:not(.app-picker-input), textarea, select):is(
     :focus-visible,
     .active,
     [aria-pressed="true"],
@@ -102,16 +114,19 @@
     width: 16px;
     height: 16px;
     padding: 0;
-    border: 1px solid transparent;
+    border: 1px solid var(--field-border);
     border-radius: var(--radius-pill);
-    background: var(--glass-field);
+    background: var(--surface);
     box-shadow: none;
     cursor: pointer;
-    transition: background-color var(--motion-micro) var(--ease-state);
+    transition:
+      background-color var(--motion-micro) var(--ease-state),
+      border-color var(--motion-micro) var(--ease-state);
   }
 
   input:is([type="checkbox"], [type="radio"]):checked {
     background: var(--accent);
+    border-color: var(--accent);
   }
 
   input[type="checkbox"]:checked::after {
@@ -318,36 +333,89 @@
     opacity: 0.6;
   }
 
-  /* Custom Select Field (SelectField.tsx — unified across dialogs, cards, and toolbars) */
-  .app-select {
+  /* Unified Select & Date/Time Picker Fields (SelectField.tsx & DateTimePickers.tsx) */
+  .app-select,
+  .app-picker {
     position: relative;
     display: grid;
-    gap: var(--action-gap);
+    align-content: start;
+    gap: 6px;
     min-width: 0;
+  }
+
+  .app-select-compact,
+  .app-picker-compact {
+    gap: 4px;
   }
 
   .app-select-label {
     color: var(--muted);
-    font-size: var(--text-base);
+    font-size: var(--text-sm);
+    line-height: 1.35;
     font-weight: 500;
   }
 
-  .app-select > button {
+  .app-select-compact .app-select-label,
+  .app-picker-compact .app-select-label {
+    font-size: var(--text-xs);
+  }
+
+  .app-select > button.app-select-trigger,
+  .app-picker-control {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
     width: 100%;
     min-width: 0;
-    min-height: var(--action-height);
+    height: var(--field-height);
+    min-height: var(--field-height);
+    border: 1px solid var(--field-border);
+    border-radius: var(--field-radius);
+    background: var(--surface-muted);
+    color: var(--ink);
+    font-size: var(--text-base);
+    line-height: 1.35;
+    transition:
+      border-color var(--motion-micro) var(--ease-state),
+      background-color var(--motion-micro) var(--ease-state),
+      color var(--motion-micro) var(--ease-state);
+  }
+
+  .app-select-compact > button.app-select-trigger,
+  .app-picker-compact .app-picker-control {
+    height: var(--field-height-compact);
+    min-height: var(--field-height-compact);
+    border-radius: var(--field-radius-compact);
+    font-size: var(--text-sm);
+  }
+
+  .app-select > button.app-select-trigger {
+    justify-content: space-between;
+    gap: 8px;
     text-align: left;
-    padding: 4px var(--action-pad-x);
-    font-size: var(--text-font-size);
+    padding: 0 var(--action-pad-x);
+  }
+
+  .app-select-compact > button.app-select-trigger {
+    padding: 0 10px;
+  }
+
+  .app-select > button.app-select-trigger:enabled:hover,
+  .app-picker-control:hover {
+    border-color: color-mix(in srgb, var(--ink) 22%, var(--field-border));
     background: var(--surface-muted);
     color: var(--ink);
   }
 
-  .app-select > button > svg {
+  .app-select > button.app-select-trigger[aria-expanded="true"],
+  .app-select > button.app-select-trigger:focus-visible,
+  .app-picker-control:focus-within,
+  .app-picker-control[data-open="true"] {
+    border-color: var(--accent);
+    background: var(--surface);
+    color: var(--ink);
+  }
+
+  .app-select > button.app-select-trigger > svg {
     flex-shrink: 0;
     color: var(--muted);
   }
@@ -357,21 +425,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .app-select-compact {
-    gap: 4px;
-  }
-
-  .app-select-compact .app-select-label {
-    font-size: var(--text-xs);
-  }
-
-  .app-select-compact > button {
-    min-height: 32px;
-    padding: 4px 10px;
-    font-size: var(--text-sm);
-    border-radius: var(--radius-sm);
   }
 
   .app-select-options {
@@ -404,7 +457,7 @@
     user-select: none;
   }
 
-  .app-select-options button[role="option"] {
+  .app-select-options button.app-select-option {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -413,93 +466,82 @@
     text-align: left;
     min-height: 32px;
     padding: 4px 10px;
+    border: 1px solid transparent;
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--ink);
     font-size: var(--text-sm);
   }
 
-  .app-select-options button[role="option"] > svg {
+  .app-select-options button.app-select-option > svg {
     flex-shrink: 0;
   }
 
-  .app-select-options button[role="option"][data-active="true"]:not([aria-selected="true"]) {
+  .app-select-options
+    button.app-select-option[data-active="true"]:not([aria-selected="true"]) {
     background: var(--surface-muted);
     color: var(--ink);
   }
 
-  .app-select-options button[role="option"][aria-selected="true"] {
+  .app-select-options button.app-select-option[aria-selected="true"] {
     background: var(--accent-tint);
     color: var(--accent-strong);
     font-weight: 600;
   }
 
   /* Custom Platform Date & Time Pickers (DateTimePickers.tsx) */
-  .app-picker {
-    position: relative;
-    display: grid;
-    gap: 4px;
-    min-width: 0;
-  }
-
-  .app-picker .app-select-label {
-    font-size: var(--text-xs);
-  }
-
   .app-picker-control {
-    display: flex;
-    align-items: center;
-    min-height: 34px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface-muted);
+    align-items: stretch;
     overflow: hidden;
-    transition:
-      border-color var(--motion-micro) ease,
-      box-shadow var(--motion-micro) ease,
-      background-color var(--motion-micro) ease;
   }
 
-  .app-picker-control:focus-within,
-  .app-picker-control[data-open="true"] {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
-    background: var(--surface);
-  }
-
-  .app-picker-control > input {
+  .app-picker-input {
     flex: 1;
     min-width: 0;
-    border: 0 !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    box-shadow: none !important;
-    outline: none !important;
-    padding: 6px 9px !important;
-    font-size: var(--text-sm) !important;
+    height: 100%;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+    padding: 0 var(--action-pad-x);
+    font-size: inherit;
+    line-height: inherit;
     font-variant-numeric: tabular-nums;
     color: var(--ink);
   }
 
+  .app-picker-compact .app-picker-input {
+    padding: 0 10px;
+  }
+
   .app-picker-trigger {
     flex-shrink: 0;
+    align-self: stretch;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px !important;
-    padding: 0 !important;
-    border: 0 !important;
-    border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent) !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    color: var(--muted) !important;
+    width: var(--field-height);
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid color-mix(in srgb, var(--field-border) 75%, transparent);
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
     cursor: pointer;
   }
 
-  .app-picker-trigger:hover {
-    background: color-mix(in srgb, var(--accent) 10%, transparent) !important;
-    color: var(--accent-strong) !important;
+  .app-picker-compact .app-picker-trigger {
+    width: var(--field-height-compact);
+  }
+
+  .app-picker-trigger:enabled:hover,
+  .app-picker-trigger:focus-visible {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
   }
 
   .app-picker-popover {
@@ -620,19 +662,19 @@
   }
 
   .app-picker-today-btn {
-    height: 24px !important;
-    padding: 0 8px !important;
-    border: 0 !important;
+    height: 24px;
+    padding: 0 8px;
+    border: 0;
     border-radius: var(--radius-sm);
-    background: var(--accent-tint) !important;
-    color: var(--accent-strong) !important;
-    font-size: var(--text-xs) !important;
+    background: var(--accent-tint);
+    color: var(--accent-strong);
+    font-size: var(--text-xs);
     font-weight: 600;
     cursor: pointer;
   }
 
   .app-picker-today-btn:hover {
-    background: color-mix(in srgb, var(--accent) 20%, transparent) !important;
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
   }
 
   /* Time Range Popover */
@@ -661,23 +703,31 @@
   .app-time-mode-btn,
   .app-time-clear-btn,
   .app-time-preset-chip {
-    height: 24px !important;
-    padding: 0 8px !important;
-    border: 1px solid var(--border) !important;
-    border-radius: var(--radius-pill) !important;
-    background: var(--surface) !important;
-    color: var(--ink) !important;
-    font-size: var(--text-2xs) !important;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--text-2xs);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     cursor: pointer;
   }
 
+  .app-time-mode-btn:hover,
+  .app-time-clear-btn:hover,
+  .app-time-preset-chip:hover {
+    background: var(--surface-muted);
+    border-color: var(--accent-border);
+    color: var(--accent-strong);
+  }
+
   .app-time-mode-btn[data-active="true"],
   .app-time-preset-chip[data-active="true"] {
-    background: var(--accent-tint) !important;
-    border-color: var(--accent-border) !important;
-    color: var(--accent-strong) !important;
+    background: var(--accent-tint);
+    border-color: var(--accent-border);
+    color: var(--accent-strong);
     font-weight: 600;
   }
 
@@ -723,24 +773,24 @@
 
   .app-time-col > button {
     flex-shrink: 0;
-    height: 26px !important;
-    padding: 0 !important;
-    border: 0 !important;
-    border-radius: var(--radius-xs) !important;
-    background: transparent !important;
-    color: var(--ink) !important;
-    font-size: var(--text-xs) !important;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
     cursor: pointer;
   }
 
   .app-time-col > button:hover {
-    background: var(--surface) !important;
+    background: var(--surface);
   }
 
   .app-time-col > button[aria-selected="true"] {
-    background: var(--accent) !important;
-    color: var(--primary-ink) !important;
+    background: var(--accent);
+    color: var(--primary-ink);
     font-weight: 600;
   }
 
@@ -765,15 +815,20 @@
   }
 
   .app-picker-confirm-btn {
-    height: 26px !important;
-    padding: 0 10px !important;
-    border: 1px solid var(--accent) !important;
-    border-radius: var(--radius-sm) !important;
-    background: var(--accent) !important;
-    color: var(--primary-ink) !important;
-    font-size: var(--text-xs) !important;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: var(--primary-ink);
+    font-size: var(--text-xs);
     font-weight: 600;
     cursor: pointer;
+  }
+
+  .app-picker-confirm-btn:hover {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
   }
 
   /* Control Tooltips */
@@ -867,7 +922,13 @@
   }
 
   @media (forced-colors: active) {
-    :is(button, input, select, textarea),
+    :is(
+      button:not(.app-picker-trigger),
+      input:not(.app-picker-input),
+      select,
+      textarea
+    ),
+    .app-picker-control,
     .preference-slider {
       border: 1px solid ButtonText !important;
     }

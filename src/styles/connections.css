@@ -308,13 +308,6 @@
     background: var(--backdrop-scrim-soft);
   }
 
-  .connection-target-dialog select {
-    width: 100%;
-    min-height: var(--action-height);
-    padding-inline: var(--action-pad-x);
-    color: var(--ink);
-  }
-
   @media (hover: none), (pointer: coarse) {
     .card .connection-port {
       opacity: 1;

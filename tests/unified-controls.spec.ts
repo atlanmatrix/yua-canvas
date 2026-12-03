@@ -167,3 +167,273 @@ test("zoom steps, limits and sparse dots survive a reload", async ({
   await expect(percentage).toHaveText("400%");
   await expect(plus).toBeDisabled();
 });
+
+test("schedule editor, unit converter, agent settings, file editor, and cloud controls keep unified height, border, and alignment", async ({
+  page,
+}) => {
+  const shotDir = process.env.CONTROL_QA_DIR || "";
+  await page.route("https://yua-worker.atlanmatrix.workers.dev/api/**", (r) => {
+    if (r.request().url().endsWith("/shares"))
+      return r.fulfill({ json: { shares: [] } });
+    return r.fulfill({
+      json: { user: { owner_id: "owner", name: "Control User" } },
+    });
+  });
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+
+  // 1. Schedule editor: DatePickerField, SelectField, TimeRangePickerField must match exactly
+  await page
+    .locator(".canvas")
+    .click({ button: "right", position: { x: 180, y: 120 } });
+  await page.getByRole("menuitem", { name: "新建工具", exact: true }).hover();
+  await page
+    .getByRole("menu", { name: "新建工具组件", exact: true })
+    .getByRole("menuitem", { name: "日历", exact: true })
+    .click();
+  const calCard = page.locator(".card-calendar").last();
+  await calCard.locator(".calendar-grid button").first().dblclick();
+  const dayDialog = page.locator(".schedule-day-modal");
+  await dayDialog.getByRole("button", { name: "添加日程" }).click();
+  const scheduleForm = page.getByRole("form", { name: "新建日程" });
+  await expect(scheduleForm).toBeVisible();
+
+  const dateBox = await scheduleForm
+    .locator(".app-date-picker .app-picker-control")
+    .boundingBox();
+  const toneBox = await scheduleForm
+    .getByRole("combobox", { name: "日程样式" })
+    .boundingBox();
+  const timeBox = await scheduleForm
+    .locator(".app-time-picker .app-picker-control")
+    .boundingBox();
+  const dateTriggerBox = await scheduleForm
+    .locator(".app-date-picker .app-picker-trigger")
+    .boundingBox();
+  const timeTriggerBox = await scheduleForm
+    .locator(".app-time-picker .app-picker-trigger")
+    .boundingBox();
+
+  expect(dateBox!.height).toBeCloseTo(34, 1);
+  expect(toneBox!.height).toBeCloseTo(dateBox!.height, 1);
+  expect(timeBox!.height).toBeCloseTo(dateBox!.height, 1);
+  expect(toneBox!.y).toBeCloseTo(dateBox!.y, 1);
+  expect(dateTriggerBox!.height).toBeCloseTo(dateBox!.height - 2, 1);
+  expect(timeTriggerBox!.height).toBeCloseTo(timeBox!.height - 2, 1);
+
+  const scheduleStyles = await scheduleForm.evaluate((el) => {
+    const date = getComputedStyle(
+      el.querySelector(".app-date-picker .app-picker-control")!,
+    );
+    const tone = getComputedStyle(el.querySelector(".app-select-trigger")!);
+    const checkbox = getComputedStyle(
+      el.querySelector('.schedule-editor-rules input[type="checkbox"]')!,
+    );
+    return {
+      dateBorder: date.borderTopColor,
+      toneBorder: tone.borderTopColor,
+      dateRadius: date.borderRadius,
+      toneRadius: tone.borderRadius,
+      checkboxBorder: checkbox.borderTopColor,
+    };
+  });
+  expect(scheduleStyles.toneBorder).toBe(scheduleStyles.dateBorder);
+  expect(scheduleStyles.toneBorder).not.toBe("rgba(0, 0, 0, 0)");
+  expect(scheduleStyles.toneRadius).toBe(scheduleStyles.dateRadius);
+  expect(scheduleStyles.checkboxBorder).not.toBe("rgba(0, 0, 0, 0)");
+
+  if (shotDir) {
+    await scheduleForm.screenshot({ path: `${shotDir}/schedule-light.png` });
+    await page
+      .locator("html")
+      .evaluate((el) => el.setAttribute("data-theme", "dark"));
+    await scheduleForm.screenshot({ path: `${shotDir}/schedule-dark.png` });
+    await page
+      .locator("html")
+      .evaluate((el) => el.removeAttribute("data-theme"));
+  }
+  await scheduleForm.getByRole("button", { name: "取消" }).click();
+  await dayDialog.getByRole("button", { name: "关闭" }).first().click();
+
+  // 2. Unit conversion tool: amount input, From/To SelectFields, and Swap button share exact height
+  await page
+    .locator(".canvas")
+    .click({ button: "right", position: { x: 520, y: 120 } });
+  await page.getByRole("menuitem", { name: "转换工具", exact: true }).hover();
+  await page
+    .getByRole("menu", { name: "转换工具组件", exact: true })
+    .getByRole("menuitem", { name: "摄氏度 / 华氏度", exact: true })
+    .click();
+  const convCard = page.locator(".card-temperature").last();
+  const amountBox = await convCard.getByLabel("数值").boundingBox();
+  const fromBox = await convCard
+    .getByRole("combobox", { name: "原始单位" })
+    .boundingBox();
+  const swapBox = await convCard
+    .getByRole("button", { name: "交换单位" })
+    .boundingBox();
+  const toBox = await convCard
+    .getByRole("combobox", { name: "目标单位" })
+    .boundingBox();
+  expect(amountBox!.height).toBeCloseTo(34, 1);
+  expect(fromBox!.height).toBeCloseTo(amountBox!.height, 1);
+  expect(swapBox!.height).toBeCloseTo(amountBox!.height, 1);
+  expect(toBox!.height).toBeCloseTo(amountBox!.height, 1);
+  expect(fromBox!.y).toBeCloseTo(swapBox!.y, 1);
+  expect(toBox!.y).toBeCloseTo(swapBox!.y, 1);
+  if (shotDir) {
+    await convCard.screenshot({ path: `${shotDir}/unit-conversion.png` });
+  }
+
+  // 3. Agent settings: URL input, protocol SelectField, model input, and API key input share height & radius
+  await page
+    .locator(".canvas")
+    .click({ button: "right", position: { x: 960, y: 420 } });
+  await page.getByRole("menuitem", { name: "新建", exact: true }).hover();
+  await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
+  const agentCard = page.locator(".card-agent").last();
+  await agentCard.getByRole("button", { name: "配置 Agent", exact: true }).click();
+  const urlInput = agentCard.getByLabel("接口地址");
+  const protocolSelect = agentCard.getByRole("combobox", { name: "接口协议" });
+  const modelInput = agentCard.getByLabel("模型");
+  const keyInput = agentCard.getByLabel("API Key");
+  const agentHeights = await Promise.all([
+    urlInput.boundingBox(),
+    protocolSelect.boundingBox(),
+    modelInput.boundingBox(),
+    keyInput.boundingBox(),
+  ]);
+  for (const box of agentHeights) {
+    expect(box!.height).toBeCloseTo(34, 1);
+  }
+  await expect(protocolSelect).toHaveCSS("justify-content", "space-between");
+  await expect(urlInput).toHaveCSS("border-radius", "8px");
+  await expect(protocolSelect).toHaveCSS("border-radius", "8px");
+  if (shotDir) {
+    await agentCard.screenshot({ path: `${shotDir}/agent-settings.png` });
+  }
+
+  // 4. TextFileEditor modal: filename button/input, file type combobox, preview/edit buttons share height & alignment
+  await page.getByTestId("files").setInputFiles({
+    name: "controls-check.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Controls\n"),
+  });
+  await page.locator(".card-file").last().dblclick();
+  const fileDialog = page.getByRole("dialog", { name: "内容详情" });
+  const fileNameBtn = fileDialog.getByRole("button", {
+    name: "文件名",
+    exact: true,
+  });
+  const fileTypeCombo = fileDialog.getByRole("combobox", { name: "文件类型" });
+  const previewBtn = fileDialog.getByRole("button", {
+    name: "预览文件",
+    exact: true,
+  });
+  const editBtn = fileDialog.getByRole("button", {
+    name: "编辑文件",
+    exact: true,
+  });
+  const fileRowBoxes = await Promise.all([
+    fileNameBtn.boundingBox(),
+    fileTypeCombo.boundingBox(),
+    previewBtn.boundingBox(),
+    editBtn.boundingBox(),
+  ]);
+  for (const box of fileRowBoxes) {
+    expect(box!.height).toBeCloseTo(32, 1);
+  }
+  await expect(fileTypeCombo).toHaveCSS("justify-content", "space-between");
+  if (shotDir) {
+    await fileDialog.screenshot({ path: `${shotDir}/file-editor.png` });
+  }
+  await fileDialog.getByRole("button", { name: "关闭详情" }).click();
+
+  // 5. CloudPanel: SelectField matches 40px modal field height and keeps clean transparent unselected options
+  await page.locator(".settings-trigger").click();
+  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Yua Cloud", exact: true }).click();
+  const cloudDialog = page.getByRole("dialog", {
+    name: "云同步与分享",
+    exact: true,
+  });
+  const cloudSelect = cloudDialog.getByRole("combobox", { name: "分享有效期" });
+  expect((await cloudSelect.boundingBox())!.height).toBeCloseTo(40, 1);
+  await cloudSelect.click();
+  const unselectedOption = cloudDialog.getByRole("option", {
+    name: "1 天",
+    exact: true,
+  });
+  await expect(unselectedOption).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  if (shotDir) {
+    await cloudDialog.screenshot({ path: `${shotDir}/cloud-panel.png` });
+  }
+  await page.keyboard.press("Escape");
+});
+
+test.describe("touch pointer unified controls", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 390, height: 844 },
+  });
+
+  test("schedule editor controls scale uniformly to 38px on coarse touch pointers", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByTestId("import").setInputFiles({
+      name: "calendar.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(
+        JSON.stringify({
+          version: 1,
+          groups: [],
+          cards: [
+            {
+              id: "cal-1",
+              kind: "calendar",
+              title: "日历",
+              text: JSON.stringify({ items: [] }),
+              x: 30,
+              y: 80,
+              width: 310,
+              height: 360,
+              displayMode: "medium",
+              color: "#ffffff",
+            },
+          ],
+        }),
+      ),
+    });
+    await page.getByRole("button", { name: "确认替换" }).click();
+    const closeToast = page.getByRole("button", { name: "关闭提示" });
+    if (await closeToast.isVisible()) await closeToast.click();
+    const calCard = page.locator(".card-calendar").first();
+    await calCard.locator(".calendar-grid button").first().dblclick();
+    const dayDialog = page.locator(".schedule-day-modal");
+    await dayDialog.getByRole("button", { name: "添加日程" }).click();
+    const form = page.getByRole("form", { name: "新建日程" });
+    const dateBox = await form
+      .locator(".app-date-picker .app-picker-control")
+      .boundingBox();
+    const toneBox = await form
+      .getByRole("combobox", { name: "日程样式" })
+      .boundingBox();
+    const timeBox = await form
+      .locator(".app-time-picker .app-picker-control")
+      .boundingBox();
+    expect(dateBox!.height).toBeCloseTo(38, 1);
+    expect(toneBox!.height).toBeCloseTo(38, 1);
+    expect(timeBox!.height).toBeCloseTo(38, 1);
+    expect(toneBox!.y).toBeCloseTo(dateBox!.y, 1);
+  });
+});
+
+

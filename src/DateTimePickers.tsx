@@ -96,6 +96,7 @@ export function DatePickerField({
   value,
   onChange,
   placement = "popover",
+  compact = false,
   required = false,
   className,
 }: {
@@ -104,6 +105,7 @@ export function DatePickerField({
   value: string;
   onChange: (dateIso: string) => void;
   placement?: "popover" | "portal";
+  compact?: boolean;
   required?: boolean;
   className?: string;
 }) {
@@ -270,7 +272,11 @@ export function DatePickerField({
   return (
     <div
       ref={rootRef}
-      className={["app-picker app-date-picker", className || ""]
+      className={[
+        "app-picker app-date-picker",
+        compact ? "app-picker-compact" : "",
+        className || "",
+      ]
         .filter(Boolean)
         .join(" ")}
     >
@@ -287,6 +293,7 @@ export function DatePickerField({
         <input
           ref={inputRef}
           type="text"
+          className="app-picker-input"
           inputMode="numeric"
           aria-label={ariaLabel || label}
           placeholder="YYYY-MM-DD"
@@ -332,7 +339,7 @@ export function DatePickerField({
             setOpen((v) => !v);
           }}
         >
-          <CalendarDays size={15} />
+          <CalendarDays size={compact ? 14 : 15} />
         </button>
       </div>
       {placement === "portal" && typeof document !== "undefined"
@@ -373,6 +380,7 @@ export function TimeRangePickerField({
   onChange,
   placeholder,
   placement = "popover",
+  compact = false,
   className,
 }: {
   label?: string;
@@ -381,6 +389,7 @@ export function TimeRangePickerField({
   onChange: (value: string) => void;
   placeholder?: string;
   placement?: "popover" | "portal";
+  compact?: boolean;
   className?: string;
 }) {
   usePreferences();
@@ -617,7 +626,11 @@ export function TimeRangePickerField({
   return (
     <div
       ref={rootRef}
-      className={["app-picker app-time-picker", className || ""]
+      className={[
+        "app-picker app-time-picker",
+        compact ? "app-picker-compact" : "",
+        className || "",
+      ]
         .filter(Boolean)
         .join(" ")}
     >
@@ -634,6 +647,7 @@ export function TimeRangePickerField({
         <input
           ref={inputRef}
           type="text"
+          className="app-picker-input"
           aria-label={ariaLabel || label}
           maxLength={80}
           placeholder={placeholder || tr("例如 08:30-12:00 或 全天")}
@@ -659,7 +673,7 @@ export function TimeRangePickerField({
           aria-controls={open ? id + "-popover" : undefined}
           onClick={() => setOpen((v) => !v)}
         >
-          <Clock size={15} />
+          <Clock size={compact ? 14 : 15} />
         </button>
       </div>
       {placement === "portal" && typeof document !== "undefined"

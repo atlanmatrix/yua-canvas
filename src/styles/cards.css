@@ -432,7 +432,7 @@
     color: var(--muted);
   }
 
-  .text-format-toolbar button {
+  .text-format-toolbar > button {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -442,21 +442,22 @@
     color: inherit;
   }
 
-  .text-format-toolbar button[aria-pressed="true"] {
+  .text-format-toolbar > button[aria-pressed="true"] {
     background: var(--accent);
     color: var(--primary-ink);
   }
 
-  .text-format-toolbar button:enabled:hover {
+  .text-format-toolbar > button:enabled:hover {
     background: var(--accent-tint);
     color: var(--accent-strong);
   }
 
-  .text-format-toolbar .text-format-font-select > button {
+  .text-format-toolbar .text-format-font-select > button.app-select-trigger {
     width: 88px;
     min-height: 28px;
     height: 28px;
     font: var(--text-sm) var(--font-sans);
+    border: 1px solid var(--field-border);
     border-radius: var(--radius-sm);
     padding: 0 7px;
     justify-content: space-between;
@@ -466,8 +467,12 @@
   .text-format-toolbar input[type="number"] {
     width: 46px;
     height: 28px;
-    padding: 3px;
+    min-height: 28px;
+    padding: 0 4px;
+    text-align: center;
     font: var(--text-sm) var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    border: 1px solid var(--field-border);
     border-radius: var(--radius-sm);
   }
 
@@ -868,6 +873,7 @@
 
   :is(.todo-list, .todo-editor) input[type="checkbox"]:not(:checked) {
     background: var(--todo-marker);
+    border-color: transparent;
   }
 
   :is(.todo-list, .todo-editor)

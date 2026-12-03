@@ -34,23 +34,29 @@
     user-select: text;
   }
 
-  .tool-body :is(input, select) {
+  .tool-body input:where(:not(.calculator-display)) {
     width: 100%;
     min-width: 0;
-    border-radius: var(--radius-sm);
-    padding: 9px 10px;
+    height: var(--field-height-compact);
+    min-height: var(--field-height-compact);
+    border: 1px solid var(--field-border);
+    border-radius: var(--field-radius-compact);
+    padding: 0 10px;
+    font-size: var(--text-sm);
     color: var(--ink);
   }
 
-  .tool-body button {
+  .tool-body button:where(:not(.app-select-trigger, .app-select-option)) {
     min-height: 30px;
   }
 
   .tool-field {
     display: flex;
     flex-direction: column;
-    gap: 7px;
-    font-size: var(--text-sm);
+    gap: 4px;
+    font-size: var(--text-xs);
+    line-height: 1.35;
+    font-weight: 500;
     color: var(--muted);
   }
 
@@ -189,17 +195,19 @@
   /* Unit Conversion */
   .conversion-units {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) var(--field-height-compact) minmax(0, 1fr);
     align-items: end;
     gap: 6px;
     margin-top: 14px;
   }
 
   .conversion-units .conversion-swap {
-    width: 32px;
-    height: 32px;
-    min-height: 32px;
+    width: var(--field-height-compact);
+    height: var(--field-height-compact);
+    min-height: var(--field-height-compact);
     padding: 0;
+    border: 1px solid var(--field-border);
+    border-radius: var(--field-radius-compact);
   }
 
   .conversion-result {
@@ -218,7 +226,18 @@
   /* Weather */
   .weather-search {
     display: flex;
+    align-items: center;
     gap: 4px;
+  }
+
+  .weather-search > button {
+    flex-shrink: 0;
+    width: var(--field-height-compact);
+    height: var(--field-height-compact);
+    min-height: var(--field-height-compact);
+    padding: 0;
+    border: 1px solid var(--field-border);
+    border-radius: var(--field-radius-compact);
   }
 
   .tool-weather .tool-body {

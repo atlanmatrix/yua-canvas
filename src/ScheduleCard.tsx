@@ -613,6 +613,7 @@ export function ScheduleCard({
                   <DatePickerField
                     label={tr("日期")}
                     ariaLabel={tr("日程日期")}
+                    compact
                     required
                     placement="popover"
                     value={draft.date}
@@ -639,6 +640,7 @@ export function ScheduleCard({
                 <TimeRangePickerField
                   label={tr("时间段")}
                   ariaLabel={tr("时间段")}
+                  compact
                   placement="popover"
                   value={draft.time}
                   onChange={(time) => setDraft({ ...draft, time })}

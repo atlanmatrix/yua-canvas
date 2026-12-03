@@ -14,6 +14,30 @@
   textarea,
   select {
     font: inherit;
+    margin: 0;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not(
+    [type="range"]
+  ):not([type="color"]),
+  textarea {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  input[type="search"]::-webkit-search-decoration,
+  input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
   }
 
   a {
@@ -213,7 +237,8 @@
     textarea,
     [tabindex],
     [contenteditable="true"]
-  ):focus-visible,
+  ):where(:not(.app-picker-input, .app-picker-trigger)):focus-visible,
+  .app-picker-control:has(:focus-visible),
   .preference-slider:has(input:focus-visible),
   .text-format-toolbar label:has(input:focus-visible) {
     outline: var(--focus-width) solid var(--focus-color);

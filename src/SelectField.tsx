@@ -183,6 +183,7 @@ export function SelectField({
               id={id + "-" + i}
               type="button"
               role="option"
+              className="app-select-option"
               tabIndex={-1}
               aria-selected={value === o.value}
               data-active={i === active}
@@ -230,6 +231,7 @@ export function SelectField({
         ref={trigger}
         type="button"
         role="combobox"
+        className="app-select-trigger"
         aria-labelledby={
           showVisibleLabel && !ariaLabel ? id + "-label" : undefined
         }

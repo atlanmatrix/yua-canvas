@@ -144,6 +144,11 @@
     --action-height: 32px;
     --action-pad-x: 12px;
     --action-gap: 8px;
+    --field-height: max(40px, var(--action-height));
+    --field-height-compact: 34px;
+    --field-radius: var(--radius-md);
+    --field-radius-compact: var(--radius-sm);
+    --field-border: var(--border);
     --toolbar-button-size: 32px;
     --toolbar-inset: 4px;
     --toolbar-gap: 2px;
@@ -312,6 +317,7 @@
   @media (pointer: coarse) {
     :root {
       --action-height: 44px;
+      --field-height-compact: 38px;
     }
   }
 

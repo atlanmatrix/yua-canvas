@@ -21,7 +21,7 @@
     gap: var(--action-gap);
   }
 
-  .cloud-panel :is(button, input) {
+  .cloud-panel :is(button:where(:not(.app-select-trigger, .app-select-option)), input) {
     min-height: var(--action-height);
     background: var(--surface-muted);
     color: var(--ink);
@@ -35,12 +35,20 @@
   }
 
   .cloud-panel input {
-    min-height: max(40px, var(--action-height));
+    height: var(--field-height);
+    min-height: var(--field-height);
     margin: 0;
     width: 100%;
     max-width: 100%;
-    border-radius: var(--radius-md);
-    border-color: var(--float-edge);
+    padding: 0 var(--action-pad-x);
+    border-radius: var(--field-radius);
+    border-color: var(--field-border);
+  }
+
+  .cloud-panel .app-select-trigger {
+    background: var(--surface-muted);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   .cloud-panel input::placeholder {
@@ -63,7 +71,7 @@
     margin: 0;
   }
 
-  .cloud-panel button:enabled:hover {
+  .cloud-panel button:where(:not(.app-select-trigger, .app-select-option)):enabled:hover {
     background: var(--accent-tint);
     color: var(--accent-strong);
   }

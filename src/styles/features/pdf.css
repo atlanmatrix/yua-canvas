@@ -159,6 +159,7 @@
       height: 34px;
     }
     .pdf-preview .pdf-page-controls input {
+      height: 34px;
       font-size: var(--text-lg);
     }
   }

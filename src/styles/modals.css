@@ -118,8 +118,9 @@
   .compact input {
     display: block;
     width: 100%;
-    min-height: var(--action-height);
-    padding: 6px 12px;
+    height: var(--field-height);
+    min-height: var(--field-height);
+    padding: 0 12px;
     margin: 6px 0 0;
     color: var(--ink);
   }
@@ -268,13 +269,13 @@
     overscroll-behavior: contain;
   }
 
-  .file-edit-controls button {
-    padding: 6px 10px;
+  .file-edit-controls > button {
+    padding: 0 10px;
     font-size: var(--text-sm);
     color: var(--muted);
   }
 
-  .file-edit-controls button.active {
+  .file-edit-controls > button.active {
     color: var(--accent-strong);
     background: var(--accent-soft);
     border-color: var(--accent);
@@ -290,14 +291,17 @@
 
   .file-name-field {
     display: grid;
+    align-content: start;
     min-width: 0;
-    gap: var(--action-gap);
+    gap: 6px;
   }
 
   .file-name-field > span,
   .file-detail-modal .app-select-label {
     color: var(--muted);
     font-size: var(--text-sm);
+    line-height: 1.35;
+    font-weight: 500;
   }
 
   .file-detail-modal
@@ -308,15 +312,23 @@
     height: var(--action-height);
     min-height: var(--action-height);
     margin: 0;
-    padding: 6px 12px;
+    padding: 0 10px;
+    border: 1px solid var(--field-border);
+    border-radius: var(--field-radius-compact);
+    background: var(--surface-muted);
     text-align: left;
-    justify-content: flex-start;
     color: var(--ink);
     font-size: var(--text-base);
   }
 
+  .file-detail-modal .file-edit-controls .file-name-title {
+    justify-content: flex-start;
+  }
+
   .file-detail-modal .file-edit-controls > button {
     height: var(--action-height);
+    min-height: var(--action-height);
+    border-radius: var(--field-radius-compact);
   }
 
   .file-name-title,
@@ -509,10 +521,14 @@
     width: 100%;
     margin: 6px 0 0;
     padding: 8px 12px;
+    border-color: var(--field-border);
   }
 
-  .application-dialog input {
-    min-height: var(--action-height);
+  .application-dialog input,
+  .miniature-dialog input {
+    height: var(--field-height);
+    min-height: var(--field-height);
+    padding: 0 12px;
   }
 
   .application-dialog textarea {
@@ -561,9 +577,10 @@
 
   .component-lock-dialog input {
     width: 100%;
-    min-height: var(--action-height);
+    height: var(--field-height);
+    min-height: var(--field-height);
     margin: 0;
-    padding: 4px var(--action-pad-x);
+    padding: 0 var(--action-pad-x);
     background: var(--surface-muted);
     color: var(--ink);
   }
