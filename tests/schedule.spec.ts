@@ -429,3 +429,95 @@ test("reminder rules request permission on creation, pin no-permission notice wh
     card.locator(`.schedule-month-cell[data-date="${tomorrow}"]`),
   ).toHaveAttribute("data-selected", "true");
 });
+
+test("red now-line overlays inside in-progress event proportionally and browser Notification fires at start time without duplicates", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 12, 21, 0) });
+  await page.addInitScript(() => {
+    const fired: { title: string; body?: string; tag?: string }[] = [];
+    (window as any).__firedNotifications = fired;
+    class MockNotification {
+      static permission: NotificationPermission = "granted";
+      static async requestPermission(): Promise<NotificationPermission> {
+        return "granted";
+      }
+      onclick: (() => void) | null = null;
+      close() {}
+      constructor(title: string, options?: NotificationOptions) {
+        fired.push({ title, body: options?.body, tag: options?.tag });
+      }
+    }
+    Object.defineProperty(window, "Notification", {
+      value: MockNotification,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  await page.goto("/");
+  const card = await createCalendarCard(page);
+  await setDisplayMode(page, card, "大");
+
+  // Add in-progress event 11:39-13:00 at 12:21 (matches screenshot scenario)
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form = page.getByRole("form", { name: "新建日程" });
+  await form.getByLabel("日程日期").fill("2026-12-03");
+  await form.getByLabel("时间段", { exact: true }).fill("11:39-13:00");
+  await form.getByLabel("日程内容").fill("吃饭");
+  await form.getByRole("button", { name: "保存日程" }).click();
+
+  const lunchItem = card.locator(".schedule-item", { hasText: "吃饭" });
+  await expect(lunchItem).toHaveAttribute("data-in-progress", "true");
+  const nowLine = lunchItem.locator('.schedule-now-line[data-overlay="true"]');
+  await expect(nowLine).toBeVisible();
+  await expect(nowLine.locator(".schedule-now-pill")).toHaveText("12:21");
+  await expect(nowLine).toHaveAttribute("style", /top:\s*52%/);
+
+  // Confirm visually via bounding boxes that the red line sits strictly inside the event card
+  const itemBox = await lunchItem.boundingBox();
+  const lineBox = await nowLine.boundingBox();
+  expect(itemBox).not.toBeNull();
+  expect(lineBox).not.toBeNull();
+  const lineMidY = lineBox!.y + lineBox!.height / 2;
+  expect(lineMidY).toBeGreaterThan(itemBox!.y);
+  expect(lineMidY).toBeLessThan(itemBox!.y + itemBox!.height);
+
+  // Stale past start time (11:39, 42 minutes ago) must not spam notifications
+  expect(
+    await page.evaluate(() => (window as any).__firedNotifications.length),
+  ).toBe(0);
+
+  // Add an upcoming event starting at 12:22 (1 minute from now)
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form2 = page.getByRole("form", { name: "新建日程" });
+  await form2.getByLabel("日程日期").fill("2026-12-03");
+  await form2.getByLabel("时间段", { exact: true }).fill("12:22-12:40");
+  await form2.getByLabel("日程内容").fill("下午茶提醒");
+  await form2.getByRole("button", { name: "保存日程" }).click();
+
+  // Not yet 12:22
+  expect(
+    await page.evaluate(() => (window as any).__firedNotifications.length),
+  ).toBe(0);
+
+  // Advance clock to 12:22:01 -> browser notification must fire immediately!
+  await page.clock.runFor(61_000);
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__firedNotifications),
+    )
+    .toEqual([
+      expect.objectContaining({
+        title: "下午茶提醒",
+        body: "12:22-12:40",
+      }),
+    ]);
+
+  // Advancing further does not fire a duplicate notification
+  await page.clock.runFor(15_000);
+  expect(
+    await page.evaluate(() => (window as any).__firedNotifications.length),
+  ).toBe(1);
+});
+

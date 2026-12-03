@@ -26,6 +26,7 @@ import {
   MONTH_WEEKDAYS_ZH,
   monthDaysOffset,
   monthGridDays,
+  parseEndMinutes,
   parseScheduleState,
   parseStartMinutes,
   SCHEDULE_TONES,
@@ -95,8 +96,18 @@ export function ScheduleCard({
       setLocalNow(externalNow);
       return;
     }
-    const timer = window.setInterval(() => setLocalNow(new Date()), 60_000);
-    return () => window.clearInterval(timer);
+    let timer = 0;
+    const scheduleTick = () => {
+      const current = new Date();
+      const delay =
+        (60 - current.getSeconds()) * 1000 - current.getMilliseconds() + 50;
+      timer = window.setTimeout(() => {
+        setLocalNow(new Date());
+        scheduleTick();
+      }, Math.max(250, delay));
+    };
+    scheduleTick();
+    return () => window.clearTimeout(timer);
   }, [externalNow]);
   const now = externalNow || localNow;
 
@@ -244,7 +255,14 @@ export function ScheduleCard({
     }
     setDraft(null);
     setNotice(null);
-    if (hasActiveReminderRules(nextRules) && onRequestReminderPermission) {
+    const entryStart = parseStartMinutes(entry.time);
+    const shouldRequestPermission =
+      hasActiveReminderRules(nextRules) ||
+      (permission === "default" &&
+        entry.date >= todayIso &&
+        entryStart !== undefined &&
+        entryStart >= 0);
+    if (shouldRequestPermission && onRequestReminderPermission) {
       await onRequestReminderPermission();
     }
   };
@@ -331,10 +349,21 @@ export function ScheduleCard({
           ? tr("次日")
           : "";
 
-  const renderNowLine = (key = "now-indicator") => (
+  const renderNowLine = (
+    key = "now-indicator",
+    overlayTopPct?: number,
+  ) => (
     <div
       key={key}
-      className="schedule-now-line"
+      className={
+        overlayTopPct !== undefined
+          ? "schedule-now-line schedule-now-line-overlay"
+          : "schedule-now-line"
+      }
+      data-overlay={overlayTopPct !== undefined ? "true" : undefined}
+      style={
+        overlayTopPct !== undefined ? { top: `${overlayTopPct}%` } : undefined
+      }
       aria-label={tr("当前时间 {0}", currentClock)}
     >
       <span className="schedule-now-dot" aria-hidden="true" />
@@ -354,13 +383,39 @@ export function ScheduleCard({
       <>
         {dayItems.map((item) => {
           const start = parseStartMinutes(item.time);
-          const insertBefore =
+          const rawEnd = parseEndMinutes(item.time);
+          const effectiveEnd =
+            rawEnd !== undefined && start !== undefined && start >= 0
+              ? rawEnd > start
+                ? rawEnd
+                : 24 * 60
+              : undefined;
+          const inProgress =
             isToday &&
             !nowInserted &&
             item.tone !== "note" &&
             start !== undefined &&
             start >= 0 &&
-            currentMinutes <= start;
+            effectiveEnd !== undefined &&
+            currentMinutes >= start &&
+            currentMinutes < effectiveEnd;
+          let overlayTopPct: number | undefined;
+          if (inProgress && start !== undefined && effectiveEnd !== undefined) {
+            const ratio = (currentMinutes - start) / (effectiveEnd - start);
+            overlayTopPct = Math.round(
+              Math.min(88, Math.max(12, ratio * 100)),
+            );
+            nowInserted = true;
+          }
+          const insertBefore =
+            isToday &&
+            !nowInserted &&
+            (item.tone === "note" ||
+              (start !== undefined &&
+                start >= 0 &&
+                (effectiveEnd === undefined
+                  ? currentMinutes <= start
+                  : currentMinutes < start)));
           if (insertBefore) nowInserted = true;
           const timeLabel =
             item.time ||
@@ -380,6 +435,7 @@ export function ScheduleCard({
                 }
                 data-tone={item.tone || "normal"}
                 data-editable={editable ? "true" : undefined}
+                data-in-progress={inProgress ? "true" : undefined}
                 role={editable ? "button" : undefined}
                 tabIndex={editable ? 0 : undefined}
                 onPointerDown={(e) => {
@@ -402,6 +458,8 @@ export function ScheduleCard({
                   <span className="schedule-item-time">{timeLabel}</span>
                 )}
                 <span className="schedule-item-title">{item.title}</span>
+                {overlayTopPct !== undefined &&
+                  renderNowLine(`now-in-${item.id}`, overlayTopPct)}
               </div>
             </div>
           );

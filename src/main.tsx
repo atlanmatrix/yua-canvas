@@ -11,6 +11,8 @@ import {
 } from "./scheduleData";
 import {
   collectScheduleReminderPins,
+  dispatchScheduleNotification,
+  evaluateScheduleNotifications,
   getNotificationPermission,
   requestNotificationPermission,
   type ReminderPermission,
@@ -364,11 +366,21 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     };
     window.addEventListener("focus", syncPermission);
     document.addEventListener("visibilitychange", onVisibility);
-    const timer = window.setInterval(() => setScheduleNow(new Date()), 60_000);
+    let timer = 0;
+    const scheduleTick = () => {
+      const current = new Date();
+      const delay =
+        (60 - current.getSeconds()) * 1000 - current.getMilliseconds() + 50;
+      timer = window.setTimeout(() => {
+        setScheduleNow(new Date());
+        scheduleTick();
+      }, Math.max(250, delay));
+    };
+    scheduleTick();
     return () => {
       window.removeEventListener("focus", syncPermission);
       document.removeEventListener("visibilitychange", onVisibility);
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
     };
   }, []);
   const paint = usePaintActions(
@@ -2617,6 +2629,47 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       color: pin.color,
     });
   };
+  const jumpToScheduleReminderRef = useRef(jumpToScheduleReminder);
+  jumpToScheduleReminderRef.current = jumpToScheduleReminder;
+  useEffect(() => {
+    if (preview3D || notificationPermission !== "granted") return;
+    let timer = 0;
+    const run = () => {
+      const now = new Date();
+      const { due, nextDelayMs } = evaluateScheduleNotifications(root, now);
+      for (const event of due) {
+        dispatchScheduleNotification(event, now, () => {
+          jumpToScheduleReminderRef.current({
+            id: event.key,
+            cardId: event.cardId,
+            path: event.path,
+            kind: "schedule-reminder",
+            label: `${event.time} ${event.title}`,
+            color: "info",
+            date: event.date,
+            itemId: event.itemId,
+          });
+        });
+      }
+      if (nextDelayMs !== null) {
+        timer = window.setTimeout(
+          run,
+          Math.max(250, Math.min(nextDelayMs + 50, 60_000)),
+        );
+      }
+    };
+    run();
+    const onWake = () => {
+      if (document.visibilityState === "visible") run();
+    };
+    window.addEventListener("focus", run);
+    document.addEventListener("visibilitychange", onWake);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", run);
+      document.removeEventListener("visibilitychange", onWake);
+    };
+  }, [preview3D, root, notificationPermission, scheduleNow]);
   const menuCard =
     menu?.kind === "card"
       ? board.cards.find((card) => card.id === menu.id)

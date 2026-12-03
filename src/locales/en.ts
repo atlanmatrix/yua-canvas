@@ -59,6 +59,7 @@ export const english: Record<string, string> = {
   "重新申请权限": "Request permission again",
   "提醒权限已开启，将自动生成 Pin 提醒": "Permission granted; reminder pins are active",
   "开启后将在创建日程时申请权限并生成 Pin 提醒": "Enable to request permission and pin reminders when creating events",
+  "日程提醒": "Schedule reminder",
   "日程提醒未开启权限，点击重新申请": "Schedule reminders need permission — click to request",
   "点击重新申请提醒权限": "Click to request reminder permission again",
   "已开启日程提醒权限": "Schedule reminder permission enabled",

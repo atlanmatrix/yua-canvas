@@ -5,9 +5,10 @@ import {
   hasActiveReminderRules,
   isCalendarKind,
   parseScheduleState,
+  parseStartMinutes,
   sortScheduleItems,
 } from "./scheduleData";
-import type { Board, PinColor } from "./storage";
+import type { Board, Card, PinColor } from "./storage";
 
 export type ReminderPermission =
   | "granted"
@@ -25,6 +26,23 @@ export type ScheduleReminderPin = {
   date?: string;
   itemId?: string;
 };
+
+export type TimedScheduleEvent = {
+  key: string;
+  cardId: string;
+  path: string[];
+  itemId: string;
+  date: string;
+  startMinutes: number;
+  startMs: number;
+  time: string;
+  title: string;
+  body: string;
+};
+
+const NOTIFIED_STORAGE_KEY = "yua-schedule-notified-v1";
+export const SCHEDULE_NOTIFICATION_GRACE_MS = 2 * 60_000;
+const memoryNotifiedKeys = new Set<string>();
 
 export function getNotificationPermission(): ReminderPermission {
   if (typeof Notification === "undefined") return "unsupported";
@@ -133,4 +151,190 @@ export function collectScheduleReminderPins(
   }
 
   return pins;
+}
+
+function collectCalendarCardsRecursive(
+  board: Board,
+  path: string[] = [],
+  out: { card: Card; path: string[] }[] = [],
+): { card: Card; path: string[] }[] {
+  for (const card of board.cards) {
+    if (card.locked) continue;
+    if (isCalendarKind(card.kind)) {
+      out.push({ card, path });
+    } else if (card.kind === "canvas" && card.canvas) {
+      collectCalendarCardsRecursive(card.canvas, [...path, card.id], out);
+    }
+  }
+  return out;
+}
+
+function localStartTimestampMs(dateIso: string, startMinutes: number): number {
+  const [y, m, d] = dateIso.split("-").map(Number);
+  const hours = Math.floor(startMinutes / 60);
+  const minutes = startMinutes % 60;
+  return new Date(y, m - 1, d, hours, minutes, 0, 0).getTime();
+}
+
+export function collectTodayTimedScheduleEvents(
+  root: Board,
+  now = new Date(),
+): TimedScheduleEvent[] {
+  const today = formatIsoDate(now);
+  const cards = collectCalendarCardsRecursive(root);
+  const events: TimedScheduleEvent[] = [];
+
+  for (const { card, path } of cards) {
+    const state = parseScheduleState(card.text, now);
+    const todayItems = sortScheduleItems(
+      state.items.filter(
+        (item) => item.date === today && item.tone !== "note",
+      ),
+    );
+    for (const item of todayItems) {
+      const startMinutes = parseStartMinutes(item.time);
+      if (startMinutes === undefined || startMinutes < 0) continue;
+      const lines = item.title
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const firstLine = lines[0] || tr("日程提醒");
+      const rest = lines.slice(1).join("\n");
+      const body = rest ? `${item.time}\n${rest}` : item.time;
+      events.push({
+        key: `${card.id}:${item.id}:${item.date}:${startMinutes}`,
+        cardId: card.id,
+        path,
+        itemId: item.id,
+        date: item.date,
+        startMinutes,
+        startMs: localStartTimestampMs(item.date, startMinutes),
+        time: item.time,
+        title: firstLine,
+        body,
+      });
+    }
+  }
+
+  return events.sort((a, b) => a.startMs - b.startMs);
+}
+
+function readNotifiedKeys(today: string): Set<string> {
+  const result = new Set<string>();
+  const marker = `:${today}:`;
+  for (const key of memoryNotifiedKeys) {
+    if (key.includes(marker)) result.add(key);
+  }
+  if (typeof localStorage === "undefined") return result;
+  try {
+    const raw = localStorage.getItem(NOTIFIED_STORAGE_KEY);
+    if (!raw) return result;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed) {
+        if (typeof entry === "string" && entry.includes(marker)) {
+          result.add(entry);
+          memoryNotifiedKeys.add(entry);
+        }
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return result;
+}
+
+function saveNotifiedKeys(keys: Set<string>, today: string) {
+  const marker = `:${today}:`;
+  const list = [...keys].filter((k) => k.includes(marker));
+  memoryNotifiedKeys.clear();
+  for (const k of list) memoryNotifiedKeys.add(k);
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(NOTIFIED_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function evaluateScheduleNotifications(
+  root: Board,
+  now = new Date(),
+): { due: TimedScheduleEvent[]; nextDelayMs: number | null } {
+  const today = formatIsoDate(now);
+  const nowMs = now.getTime();
+  const sent = readNotifiedKeys(today);
+  const events = collectTodayTimedScheduleEvents(root, now);
+  const due: TimedScheduleEvent[] = [];
+  let nextDelayMs: number | null = null;
+
+  for (const event of events) {
+    if (sent.has(event.key)) continue;
+    const elapsed = nowMs - event.startMs;
+    if (elapsed >= 0 && elapsed < SCHEDULE_NOTIFICATION_GRACE_MS) {
+      due.push(event);
+    } else if (elapsed < 0) {
+      const delay = event.startMs - nowMs;
+      if (nextDelayMs === null || delay < nextDelayMs) {
+        nextDelayMs = delay;
+      }
+    }
+  }
+
+  return { due, nextDelayMs };
+}
+
+export function dispatchScheduleNotification(
+  event: TimedScheduleEvent,
+  now = new Date(),
+  onClick?: () => void,
+): boolean {
+  if (
+    typeof Notification === "undefined" ||
+    Notification.permission !== "granted"
+  ) {
+    return false;
+  }
+  const today = formatIsoDate(now);
+  const sent = readNotifiedKeys(today);
+  if (sent.has(event.key)) return false;
+
+  const markSent = () => {
+    sent.add(event.key);
+    saveNotifiedKeys(sent, today);
+  };
+
+  try {
+    const notification = new Notification(event.title, {
+      body: event.body,
+      tag: event.key,
+    });
+    markSent();
+    if (onClick) {
+      notification.onclick = () => {
+        try {
+          window.focus();
+        } catch {
+          // Ignore focus restrictions
+        }
+        onClick();
+        notification.close?.();
+      };
+    }
+    return true;
+  } catch {
+    if (typeof navigator !== "undefined" && navigator.serviceWorker?.ready) {
+      markSent();
+      void navigator.serviceWorker.ready
+        .then((reg) =>
+          reg.showNotification(event.title, {
+            body: event.body,
+            tag: event.key,
+          }),
+        )
+        .catch(() => {});
+      return true;
+    }
+    return false;
+  }
 }
