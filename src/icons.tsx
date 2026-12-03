@@ -4,11 +4,14 @@ import {
   ArrowLeft as BaseArrowLeft,
   ArrowLeftRight as BaseArrowLeftRight,
   ArrowUpRight as BaseArrowUpRight,
+  Bell as BaseBell,
+  BellOff as BaseBellOff,
   Bold as BaseBold,
   Bot as BaseBot,
   Box as BaseBox,
   Calculator as BaseCalculator,
   CalendarDays as BaseCalendarDays,
+  CalendarRange as BaseCalendarRange,
   Check as BaseCheck,
   ChevronDown as BaseChevronDown,
   ChevronLeft as BaseChevronLeft,
@@ -91,11 +94,14 @@ export const ArrowLeftRight = animatedIcon(
   BaseArrowLeftRight,
 );
 export const ArrowUpRight = animatedIcon("ArrowUpRight", BaseArrowUpRight);
+export const Bell = animatedIcon("Bell", BaseBell);
+export const BellOff = animatedIcon("BellOff", BaseBellOff);
 export const Bold = animatedIcon("Bold", BaseBold);
 export const Bot = animatedIcon("Bot", BaseBot);
 export const Box = animatedIcon("Box", BaseBox);
 export const Calculator = animatedIcon("Calculator", BaseCalculator);
 export const CalendarDays = animatedIcon("CalendarDays", BaseCalendarDays);
+export const CalendarRange = animatedIcon("CalendarRange", BaseCalendarRange);
 export const Check = animatedIcon("Check", BaseCheck);
 export const ChevronDown = animatedIcon("ChevronDown", BaseChevronDown);
 export const ChevronLeft = animatedIcon("ChevronLeft", BaseChevronLeft);

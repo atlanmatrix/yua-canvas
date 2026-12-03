@@ -2,6 +2,8 @@ import { FlowchartPreview } from "./Flowchart";
 import { MindMap } from "./MindMap";
 import { cardPorts } from "./connectionPorts";
 import { AgentCard } from "./AgentCard";
+import { ScheduleCard } from "./ScheduleCard";
+import type { ReminderPermission } from "./scheduleReminders";
 import { LockedContent } from "./ComponentLock";
 import React, { memo, useEffect, useState } from "react";
 import {
@@ -87,6 +89,7 @@ export type CanvasCardActions = {
   changeTodo: (id: string, tasks: Task[]) => void;
   finishEditing: (id: string, cancelled?: boolean) => void;
   downloadCard: (card: Card) => void;
+  requestSchedulePermission: () => Promise<ReminderPermission>;
 };
 function CopyCommandButton({ copy }: { copy: () => Promise<boolean> }) {
   const [copiedAt, setCopiedAt] = useState(0);
@@ -126,6 +129,8 @@ export const CanvasCard = memo(function CanvasCard({
   connectionSource,
   taskOffsets = emptyOffsets,
   lastPointerMoved,
+  notificationPermission,
+  scheduleNow,
   actions,
 }: {
   card: Card;
@@ -145,6 +150,8 @@ export const CanvasCard = memo(function CanvasCard({
   connectionSource?: boolean;
   taskOffsets?: Record<string, { y: number; visible: boolean }>;
   lastPointerMoved: React.RefObject<boolean>;
+  notificationPermission?: ReminderPermission;
+  scheduleNow?: Date;
   actions: CanvasCardActions;
 }) {
   previewMetrics.cardRenders++;
@@ -396,6 +403,27 @@ export const CanvasCard = memo(function CanvasCard({
                 updateCards((cards) =>
                   cards.map((card) =>
                     card.id === c.id ? { ...card, text } : card,
+                  ),
+                )
+              }
+            />
+          ) : c.kind === "schedule" ? (
+            <ScheduleCard
+              card={c}
+              notificationPermission={notificationPermission}
+              onRequestReminderPermission={actions.requestSchedulePermission}
+              now={scheduleNow}
+              onChange={(text) =>
+                updateCards((cards) =>
+                  cards.map((card) =>
+                    card.id === c.id ? { ...card, text } : card,
+                  ),
+                )
+              }
+              onTitleChange={(title) =>
+                updateCards((cards) =>
+                  cards.map((card) =>
+                    card.id === c.id ? { ...card, title } : card,
                   ),
                 )
               }

@@ -1,6 +1,7 @@
 import { parseFlowchart } from "../src/flowchartData";
 import { parseMindMap } from "../src/mindMapData";
 import { validAgentText } from "../src/agent";
+import { validScheduleText } from "../src/scheduleData";
 import { validPresentation, validStrokes } from "../src/presentation";
 import { TOOL_KINDS, isToolKind, validToolText } from "../src/tools";
 import { miniatureUrl, miniatureViewUrl } from "../src/miniatureScene";
@@ -132,6 +133,7 @@ function validateSnapshot(data: any): string[] {
           "vscode",
           "iterm2",
           "agent",
+          "schedule",
           ...TOOL_KINDS,
         ].includes(c.kind) ||
         typeof c.id !== "string" ||
@@ -158,6 +160,8 @@ function validateSnapshot(data: any): string[] {
       }
       if (c.kind === "agent" && !validAgentText(c.text))
         fail(400, "Agent 配置无效");
+      if (c.kind === "schedule" && !validScheduleText(c.text))
+        fail(400, "日程数据无效");
       if (!validPresentation(c)) fail(400, "组件显示设置无效");
       if (c.lock !== undefined || c.locked !== undefined) {
         if (

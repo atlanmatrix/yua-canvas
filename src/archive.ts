@@ -272,6 +272,7 @@ export async function readArchive(
             meta.kind === "vscode" ||
             meta.kind === "iterm2" ||
             meta.kind === "agent" ||
+            meta.kind === "schedule" ||
             isToolKind(meta.kind))
         )
           text = strFromU8(content);

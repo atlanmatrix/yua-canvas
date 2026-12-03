@@ -1,6 +1,7 @@
 import { FlowchartPreview } from "./Flowchart";
 import { MindMap } from "./MindMap";
 import { AgentCard } from "./AgentCard";
+import { ScheduleCard } from "./ScheduleCard";
 import { t as tr } from "./i18n";
 import {
   useState,
@@ -12,6 +13,7 @@ import {
 import {
   Type,
   Bot,
+  CalendarRange,
   Image,
   FileText,
   ListTodo,
@@ -101,6 +103,7 @@ export function TypeIcon({
     vscode: Code2,
     iterm2: Terminal,
     agent: Bot,
+    schedule: CalendarRange,
     ...TOOL_ICONS,
   }[card.kind];
   return (
@@ -245,6 +248,13 @@ export function StaticContent({
   if (card.kind === "agent")
     return (
       <AgentCard
+        card={card}
+        onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
+      />
+    );
+  if (card.kind === "schedule")
+    return (
+      <ScheduleCard
         card={card}
         onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
       />

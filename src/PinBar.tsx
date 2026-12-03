@@ -1,8 +1,9 @@
 import { t as tr } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Pin } from "./icons";
+import { Bell, BellOff, Pin } from "./icons";
 import { collectPins, type PinnedItem } from "./pins";
+import type { ScheduleReminderPin } from "./scheduleReminders";
 import type { Board, PinColor } from "./storage";
 import {
   CanvasContextMenu,
@@ -18,15 +19,21 @@ const colors: { value: PinColor; name: string; background: string }[] = [
 export function PinBar({
   board,
   path,
+  schedulePins = [],
   onJump,
   onRename,
   onColorChange,
+  onScheduleReminderClick,
+  onRequestSchedulePermission,
 }: {
   board: Board;
   path: string[];
+  schedulePins?: ScheduleReminderPin[];
   onJump: (pin: PinnedItem) => void;
   onRename: (pin: PinnedItem, name: string) => void;
   onColorChange: (pin: PinnedItem, color: PinColor) => void;
+  onScheduleReminderClick?: (pin: ScheduleReminderPin) => void;
+  onRequestSchedulePermission?: () => void;
 }) {
   const [editing, setEditing] = useState<string>(),
     [name, setName] = useState("");
@@ -54,7 +61,7 @@ export function PinBar({
     return () => window.removeEventListener("pointerdown", dismiss);
   }, [menu]);
   const pins = collectPins(board, path);
-  if (!pins.length) return null;
+  if (!pins.length && !schedulePins.length) return null;
   const menuPin =
     menu &&
     pins.find((pin) => pin.id === menu.pinId && pin.kind === menu.pinKind);
@@ -62,6 +69,34 @@ export function PinBar({
     <>
       <nav className="pin-bar" aria-label={tr("Pin 定位")}>
         <Pin size={13} aria-hidden="true" />
+        {schedulePins.map((pin) => (
+          <button
+            key={pin.id}
+            data-pin-color={pin.color}
+            data-schedule-pin={
+              pin.kind === "schedule-permission" ? "permission" : "reminder"
+            }
+            title={
+              pin.kind === "schedule-permission"
+                ? tr("点击重新申请提醒权限")
+                : pin.label
+            }
+            onClick={() => {
+              if (pin.kind === "schedule-permission") {
+                onRequestSchedulePermission?.();
+              } else {
+                onScheduleReminderClick?.(pin);
+              }
+            }}
+          >
+            {pin.kind === "schedule-permission" ? (
+              <BellOff size={13} aria-hidden="true" />
+            ) : (
+              <Bell size={13} aria-hidden="true" />
+            )}
+            <span>{pin.label}</span>
+          </button>
+        ))}
         {pins.map((pin) => {
           const key = JSON.stringify([pin.path, pin.kind, pin.id]);
           return editing === key ? (

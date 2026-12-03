@@ -571,6 +571,16 @@
     white-space: nowrap;
   }
 
+  .pin-bar button[data-schedule-pin] {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .pin-bar button[data-schedule-pin] > svg {
+    flex-shrink: 0;
+  }
+
   .pin-bar button:hover {
     border-color: var(--accent);
     color: var(--accent);

@@ -79,8 +79,8 @@ for (const [family, names] of Object.entries({
   agent: "Bot Send Play Terminal Code2 VSCodeIcon",
   spatial: "Box Network Workflow",
   files: "Image ImagePlus FileText Folder",
-  tools: "Calculator CalendarDays Thermometer Ruler CloudSun",
-  status: "Cloud WifiOff CircleAlert FileWarning",
+  tools: "Calculator CalendarDays CalendarRange Thermometer Ruler CloudSun",
+  status: "Cloud WifiOff CircleAlert FileWarning Bell BellOff",
 }))
   for (const name of names.split(" ")) iconMotionFamilies[name] = family;
 

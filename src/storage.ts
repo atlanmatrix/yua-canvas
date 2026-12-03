@@ -23,6 +23,7 @@ import { cardRect } from "./geometry";
 import { miniatureUrl, miniatureViewUrl } from "./miniatureScene";
 import { isApplicationKind, validApplicationText } from "./appAssociations";
 import { TOOL_KINDS, isToolKind, validToolText, type ToolKind } from "./tools";
+import { validScheduleText } from "./scheduleData";
 export type PinColor = "info" | "warn" | "danger" | "normal";
 export type Card = {
   inheritedLock?: Envelope;
@@ -44,6 +45,7 @@ export type Card = {
     | "vscode"
     | "iterm2"
     | "agent"
+    | "schedule"
     | ToolKind;
   title: string;
   text: string;
@@ -436,6 +438,7 @@ export async function importBoard(
           "vscode",
           "iterm2",
           "agent",
+          "schedule",
           ...TOOL_KINDS,
         ].includes(c.kind as string) ||
         typeof c.title !== "string" ||
@@ -473,6 +476,8 @@ export async function importBoard(
         throw Error("工具配置无效");
       if (c.kind === "agent" && !validAgentText(c.text))
         throw Error("Agent 配置无效");
+      if (c.kind === "schedule" && !validScheduleText(c.text))
+        throw Error("日程数据无效");
       ids.add(c.id);
       if (
         isApplicationKind(c.kind as string) &&

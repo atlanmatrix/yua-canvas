@@ -2,6 +2,7 @@ import { FlowchartPreview } from "./Flowchart";
 import { MindMap } from "./MindMap";
 import { StyledNoteText } from "./NoteText";
 import { AgentCard } from "./AgentCard";
+import { ScheduleCard } from "./ScheduleCard";
 import { LockedContent } from "./ComponentLock";
 import { t as tr, useDarkTheme, usePreferences } from "./i18n";
 import { StrokeView } from "./PaintLayer";
@@ -22,6 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
   Bot,
+  CalendarRange,
   FileText,
   Network,
   Workflow,
@@ -65,6 +67,7 @@ const icons = {
   vscode: Code2,
   iterm2: Terminal,
   agent: Bot,
+  schedule: CalendarRange,
   ...TOOL_ICONS,
 };
 
@@ -100,6 +103,7 @@ function ComponentPreview({ card }: { card: Card }) {
   if (card.masked) return <Mask />;
   if (card.displayMode === "small") return <TypeIcon card={card} showName />;
   if (card.kind === "agent") return <AgentCard card={card} />;
+  if (card.kind === "schedule") return <ScheduleCard card={card} />;
   if (isToolKind(card.kind)) return <ToolCard card={card} />;
   if ((card.kind === "image" || card.kind === "miniature") && image)
     return <img src={image} alt={card.title} draggable={false} />;

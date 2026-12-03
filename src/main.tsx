@@ -4,6 +4,18 @@ import { moveIntoCanvas } from "./canvasHierarchy";
 import { useCanvasTouch } from "./useCanvasTouch";
 import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
 import { defaultAgent } from "./agent";
+import {
+  defaultScheduleState,
+  parseScheduleState,
+  startOfWeekSunday,
+} from "./scheduleData";
+import {
+  collectScheduleReminderPins,
+  getNotificationPermission,
+  requestNotificationPermission,
+  type ReminderPermission,
+  type ScheduleReminderPin,
+} from "./scheduleReminders";
 import { newMindMap } from "./mindMapData";
 import { MindMapEditor } from "./MindMapEditor";
 import { CanvasCard } from "./CanvasCard";
@@ -60,6 +72,7 @@ import {
   LockKeyhole,
   Bot,
   Box,
+  CalendarRange,
   PanelsTopLeft,
   ArrowLeft,
   Pencil,
@@ -338,6 +351,27 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     } | null>(null);
   const [brushColor, setBrushColor] = useState("#27272a");
   const [brushWidth, setBrushWidth] = useState(4);
+  const [notificationPermission, setNotificationPermission] =
+    useState<ReminderPermission>(() => getNotificationPermission());
+  const [scheduleNow, setScheduleNow] = useState(() => new Date());
+  useEffect(() => {
+    const syncPermission = () =>
+      setNotificationPermission(getNotificationPermission());
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        syncPermission();
+        setScheduleNow(new Date());
+      }
+    };
+    window.addEventListener("focus", syncPermission);
+    document.addEventListener("visibilitychange", onVisibility);
+    const timer = window.setInterval(() => setScheduleNow(new Date()), 60_000);
+    return () => {
+      window.removeEventListener("focus", syncPermission);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(timer);
+    };
+  }, []);
   const paint = usePaintActions(
     board.id || JSON.stringify(path),
     board.strokes,
@@ -1038,7 +1072,28 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     }
     if (kind === "text") addText(point);
     else if (kind === "todo") addTodo(point);
-    else if (kind === "agent" || isToolKind(kind)) {
+    else if (kind === "schedule") {
+      const card: Card = {
+        id: uid(),
+        kind: "schedule",
+        title: tr("日程"),
+        text: JSON.stringify(defaultScheduleState(scheduleNow)),
+        color: colors[0],
+        displayMode: "large",
+        width: 960,
+        height: 560,
+        ...point,
+      };
+      setBoard((b) => ({
+        ...b,
+        cards: [
+          ...b.cards,
+          { ...card, group: containingGroup(card, b.groups) },
+        ],
+      }));
+      setSelection([card.id]);
+      setSelectedGroup(undefined);
+    } else if (kind === "agent" || isToolKind(kind)) {
       const game = isGameKind(kind) ? newGame(kind) : undefined;
       if (game) saveNextChangeImmediately();
       const card: Card = {
@@ -1193,7 +1248,12 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         }),
         { preserveLayout: true },
       );
-    if (card.kind === "agent" || isToolKind(card.kind)) return;
+    if (
+      card.kind === "agent" ||
+      card.kind === "schedule" ||
+      isToolKind(card.kind)
+    )
+      return;
     if (isApplicationKind(card.kind))
       setApplicationDraft({
         kind: card.kind,
@@ -2317,7 +2377,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       }
       if (
         target?.closest(
-          ".tool-body, .agent-card, .relax-body, .pdf-page-controls, .xlsx-preview, .office-scroll",
+          ".tool-body, .agent-card, .schedule-card, .relax-body, .pdf-page-controls, .xlsx-preview, .office-scroll",
         )
       )
         return;
@@ -2483,6 +2543,65 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     );
     if (pin.kind === "card") setSelection([pin.id]);
     else setSelectedGroup(pin.id);
+  };
+  const requestSchedulePermission = async (fromPin = false) => {
+    const perm = await requestNotificationPermission();
+    setNotificationPermission(perm);
+    if (fromPin) {
+      setToast(
+        perm === "granted"
+          ? "已开启日程提醒权限"
+          : "未开启提醒权限，请在浏览器设置中允许通知后重试",
+      );
+    }
+    return perm;
+  };
+  const schedulePins = useMemo(
+    () =>
+      collectScheduleReminderPins(
+        board,
+        path,
+        notificationPermission,
+        scheduleNow,
+      ),
+    [board, path, notificationPermission, scheduleNow],
+  );
+  const jumpToScheduleReminder = (pin: ScheduleReminderPin) => {
+    if (pin.date) {
+      workspace.updateRoot(
+        (root) =>
+          replaceBoard(root, pin.path, (current) => ({
+            ...current,
+            cards: current.cards.map((card) => {
+              if (card.id !== pin.cardId || card.kind !== "schedule")
+                return card;
+              const parsed = parseScheduleState(card.text, scheduleNow);
+              const nextWeek = startOfWeekSunday(pin.date!);
+              if (
+                parsed.weekStart === nextWeek &&
+                parsed.selectedDate === pin.date
+              )
+                return card;
+              return {
+                ...card,
+                text: JSON.stringify({
+                  ...parsed,
+                  weekStart: nextWeek,
+                  selectedDate: pin.date,
+                }),
+              };
+            }),
+          })),
+        { preserveLayout: true, recordHistory: false },
+      );
+    }
+    jumpToPin({
+      path: pin.path,
+      id: pin.cardId,
+      kind: "card",
+      name: pin.label,
+      color: pin.color,
+    });
   };
   const menuCard =
     menu?.kind === "card"
@@ -2663,6 +2782,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       changeTodo,
       finishEditing,
       downloadCard,
+      requestSchedulePermission: () => requestSchedulePermission(false),
     },
     (board.id || "") + JSON.stringify(path),
   );
@@ -2829,6 +2949,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
           key={JSON.stringify(path)}
           board={board}
           path={path}
+          schedulePins={schedulePins}
           onJump={jumpToPin}
           onRename={updatePin}
           onColorChange={(pin, color) =>
@@ -2836,6 +2957,8 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
               pinColor: color === "normal" ? undefined : color,
             })
           }
+          onScheduleReminderClick={jumpToScheduleReminder}
+          onRequestSchedulePermission={() => void requestSchedulePermission(true)}
         />
         <div
           className={"canvas " + (tool === "hand" ? "hand-tool" : "")}
@@ -3077,6 +3200,10 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                 connectionSource={linkDraft?.from.card === c.id}
                 taskOffsets={c.kind === "todo" ? taskOffsets : undefined}
                 lastPointerMoved={lastPointerMoved}
+                notificationPermission={
+                  c.kind === "schedule" ? notificationPermission : undefined
+                }
+                scheduleNow={c.kind === "schedule" ? scheduleNow : undefined}
                 actions={cardActions}
               />
             ))}
@@ -3613,6 +3740,14 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                     {tr("任务")}
                   </MenuButton>
                   {GENERAL_TOOL_KINDS.map(renderToolMenuItem)}
+                  <button
+                    role="menuitem"
+                    disabled={!ready}
+                    onClick={() => createFromMenu("schedule")}
+                  >
+                    <CalendarRange size={14} />
+                    {tr("日程")}
+                  </button>
                 </ContextSubmenu>
                 <ContextSubmenu label={tr("转换工具")}>
                   {CONVERSION_TOOL_KINDS.map(renderToolMenuItem)}

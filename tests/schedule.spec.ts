@@ -1,0 +1,349 @@
+import { expect, test, type Page } from "@playwright/test";
+import { strToU8, zipSync } from "fflate";
+
+function escapeXml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function colRef(index: number): string {
+  let n = index + 1;
+  let out = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+function buildXlsx(rows: string[][]): Buffer {
+  const sheetRows = rows
+    .map((row, rIdx) => {
+      const cells = row
+        .map((cell, cIdx) => {
+          const ref = `${colRef(cIdx)}${rIdx + 1}`;
+          return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cell)}</t></is></c>`;
+        })
+        .join("");
+      return `<row r="${rIdx + 1}">${cells}</row>`;
+    })
+    .join("");
+
+  const files = {
+    "[Content_Types].xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+        `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+        `<Default Extension="xml" ContentType="application/xml"/>` +
+        `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+        `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+        `</Types>`,
+    ),
+    "_rels/.rels": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+        `</Relationships>`,
+    ),
+    "xl/workbook.xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+        `<sheets><sheet name="日程" sheetId="1" r:id="rId1"/></sheets>` +
+        `</workbook>`,
+    ),
+    "xl/_rels/workbook.xml.rels": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
+        `</Relationships>`,
+    ),
+    "xl/worksheets/sheet1.xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+        `<sheetData>${sheetRows}</sheetData>` +
+        `</worksheet>`,
+    ),
+  };
+  return Buffer.from(zipSync(files));
+}
+
+function localIso(offsetDays = 0): string {
+  const dt = new Date();
+  dt.setDate(dt.getDate() + offsetDays);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const d = String(dt.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+async function createScheduleCard(page: Page) {
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+  await page
+    .locator(".canvas")
+    .click({ button: "right", position: { x: 180, y: 120 } });
+  await page.getByRole("menuitem", { name: "新建工具", exact: true }).hover();
+  await page
+    .getByRole("menu", { name: "新建工具组件", exact: true })
+    .getByRole("menuitem", { name: "日程", exact: true })
+    .click();
+  const card = page.locator(".card-schedule").last();
+  await expect(card).toBeVisible();
+  return card;
+}
+
+test("create schedule card manually, add/edit/delete items, and persist across reload", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const card = await createScheduleCard(page);
+
+  await expect(card.getByRole("columnheader", { name: "时段" })).toBeVisible();
+  await expect(card.getByRole("rowheader", { name: "上午" })).toBeVisible();
+  await expect(card.getByRole("rowheader", { name: "午餐" })).toBeVisible();
+  await expect(
+    card.getByRole("rowheader", { name: "下午与晚间" }),
+  ).toBeVisible();
+  await expect(card.locator(".schedule-today-badge")).toHaveText("今日");
+  await expect(card.locator(".schedule-now-pill")).toHaveText(/^\d{2}:\d{2}$/);
+
+  // Create a schedule item manually
+  const today = localIso(0);
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form = card.getByRole("form", { name: "新建日程" });
+  await form.getByLabel("日程日期").fill(today);
+  await form.getByLabel("时间").fill("09:00-10:00");
+  await form.getByLabel("日程样式").selectOption("info");
+  await form.getByLabel("日程内容").fill("同行评审启动会 (Kick-off Meeting)");
+  await form.getByRole("button", { name: "保存日程" }).click();
+
+  const item = card.locator('.schedule-item[data-tone="info"]', {
+    hasText: "同行评审启动会",
+  });
+  await expect(item).toBeVisible();
+  await expect(item).toContainText("09:00-10:00");
+
+  // Reload and verify IndexedDB persistence
+  await expect(page.locator(".save-indicator")).toHaveAttribute(
+    "data-state",
+    "已保存至本地",
+  );
+  await page.reload();
+  const reloadedCard = page.locator(".card-schedule").first();
+  await expect(
+    reloadedCard.locator('.schedule-item[data-tone="info"]', {
+      hasText: "同行评审启动会",
+    }),
+  ).toBeVisible();
+
+  // Edit and then delete the item
+  await reloadedCard
+    .locator('.schedule-item[data-tone="info"]', { hasText: "同行评审启动会" })
+    .click();
+  const editForm = reloadedCard.getByRole("form", { name: "编辑日程" });
+  await editForm.getByLabel("日程内容").fill("更新后的启动会");
+  await editForm.getByRole("button", { name: "保存日程" }).click();
+  await expect(reloadedCard).toContainText("更新后的启动会");
+
+  await reloadedCard
+    .locator(".schedule-item", { hasText: "更新后的启动会" })
+    .click();
+  await reloadedCard.getByRole("button", { name: "删除日程" }).click();
+  await expect(reloadedCard).not.toContainText("更新后的启动会");
+});
+
+test("import weekly matrix and tabular Excel workbooks into schedule card", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const card = await createScheduleCard(page);
+
+  // 1. Matrix weekly schedule workbook (matching the screenshot layout)
+  const matrixXlsx = buildXlsx([
+    [
+      "时段",
+      "周日 第 0 周 11月29日",
+      "周一 第 1 周 11月30日",
+      "周二 第 1 周 12月1日",
+      "周三 第 1 周 12月2日",
+      "周四 第 1 周 12月3日",
+      "周五 第 1 周 12月4日",
+      "周六 第 1 周 12月5日",
+    ],
+    [
+      "上午",
+      "全天\n抵达酒店报到",
+      "08:10-08:30\n乘车前往公众信息中心 (PIC)\n\n08:30-12:00\n团队培训",
+      "08:30-12:00\n团队培训",
+      "09:00-10:00\n同行评审启动会 (Kick-off Meeting)",
+      "08:30-08:40\n机组运行状态通报",
+      "08:40-12:00\n现场观察 / 人员访谈",
+      "全天\n休息日 / 团队交流活动（电厂组织）",
+    ],
+    [
+      "午餐",
+      "—",
+      "12:30-13:30\n午餐（酒店）",
+      "12:30-13:30\n午餐（酒店）",
+      "12:30-13:30\n午餐（电厂）",
+      "12:00-13:00\n午餐（电厂）",
+      "12:00-13:00\n午餐（电厂）",
+      "—",
+    ],
+    [
+      "下午与晚间",
+      "17:00-18:00\n首次团队会议（全员到达）",
+      "18:00-19:00\n酒店餐厅欢迎晚宴\n\n注：评审队邀请电厂主接口人 (HIR) 共同参加培训。",
+      "19:15-20:30\n启动会准备与入厂证核验（20:30 前提交初始 ARP 更新）",
+      "19:30-21:30\n酒店会议室：21:00 前提交白卡（White Cards）",
+      "14:00-15:00\n队长 (TL) 与电厂厂长每日会谈",
+      "14:00-15:00\n队长 (TL) 与电厂厂长每日会谈",
+      "—",
+    ],
+  ]);
+
+  const fileInput = card.locator('input[type="file"]');
+  await fileInput.setInputFiles({
+    name: "同行评审日程.xlsx",
+    mimeType:
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: matrixXlsx,
+  });
+
+  await expect(card).toContainText("同行评审日程");
+  await expect(card).toContainText("抵达酒店报到");
+  await expect(card).toContainText("第 0 周");
+  await expect(card).toContainText("第 1 周");
+  await expect(
+    card.locator('.schedule-item[data-tone="info"]', { hasText: "团队培训" }).first(),
+  ).toBeVisible();
+  await expect(
+    card.locator('.schedule-item[data-tone="danger"]', {
+      hasText: "提交白卡",
+    }),
+  ).toBeVisible();
+  await expect(
+    card.locator('.schedule-item[data-tone="muted"]', {
+      hasText: "休息日 / 团队交流活动",
+    }),
+  ).toBeVisible();
+  await expect(
+    card.locator('.schedule-item[data-tone="note"]', {
+      hasText: "注：评审队邀请电厂主接口人",
+    }),
+  ).toBeVisible();
+
+  // 2. Tabular Excel schedule workbook
+  const today = localIso(0);
+  const tomorrow = localIso(1);
+  const tabularXlsx = buildXlsx([
+    ["日期", "时段", "时间", "内容", "类型"],
+    [today, "上午", "09:30-11:00", "需求评审会", "重点"],
+    [tomorrow, "下午与晚间", "19:00-20:00", "上线前核验截止", "紧急"],
+  ]);
+  await fileInput.setInputFiles({
+    name: "项目排期.xlsx",
+    mimeType:
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: tabularXlsx,
+  });
+  await expect(
+    card.locator('.schedule-item[data-tone="info"]', { hasText: "需求评审会" }),
+  ).toBeVisible();
+  await expect(
+    card.locator('.schedule-item[data-tone="danger"]', {
+      hasText: "上线前核验截止",
+    }),
+  ).toBeVisible();
+});
+
+test("reminder rules request permission on creation, pin no-permission notice when denied, and re-request on click", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const state = {
+      permission: "default" as NotificationPermission,
+      nextPermission: "denied" as NotificationPermission,
+      requestCount: 0,
+    };
+    (window as any).__notifMock = state;
+    class MockNotification {
+      static get permission() {
+        return state.permission;
+      }
+      static async requestPermission() {
+        state.requestCount += 1;
+        state.permission = state.nextPermission;
+        return state.permission;
+      }
+      constructor(_title: string) {}
+    }
+    Object.defineProperty(window, "Notification", {
+      value: MockNotification,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  await page.goto("/");
+  const card = await createScheduleCard(page);
+  const today = localIso(0);
+  const tomorrow = localIso(1);
+
+  // Create today's schedule item while enabling 当日提醒 & 次日提醒 (first permission attempt -> denied)
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form = card.getByRole("form", { name: "新建日程" });
+  await form.getByLabel("日程日期").fill(today);
+  await form.getByLabel("时间").fill("10:00-11:00");
+  await form.getByLabel("日程内容").fill("今日晨会");
+  await form.getByLabel("当日提醒").check();
+  await form.getByLabel("次日提醒").check();
+  await form.getByRole("button", { name: "保存日程" }).click();
+
+  // Verify requestPermission was called on schedule creation
+  expect(
+    await page.evaluate(() => (window as any).__notifMock.requestCount),
+  ).toBe(1);
+
+  // Because permission was denied, PinBar pins a no-permission warning message
+  const pinBar = page.getByRole("navigation", { name: "Pin 定位" });
+  const permPin = pinBar.locator('button[data-schedule-pin="permission"]');
+  await expect(permPin).toBeVisible();
+  await expect(permPin).toContainText("日程提醒未开启权限，点击重新申请");
+
+  // Also add a tomorrow schedule item before granting permission
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form2 = card.getByRole("form", { name: "新建日程" });
+  await form2.getByLabel("日程日期").fill(tomorrow);
+  await form2.getByLabel("时间").fill("14:00-15:00");
+  await form2.getByLabel("日程内容").fill("次日评审");
+  await form2.getByRole("button", { name: "保存日程" }).click();
+
+  // Next permission request will succeed; click the pinned permission warning to re-request!
+  await page.evaluate(() => {
+    (window as any).__notifMock.nextPermission = "granted";
+  });
+  await permPin.click();
+
+  // Permission pin disappears and both 当日提醒 and 次日提醒 pins appear!
+  await expect(permPin).toHaveCount(0);
+  const sameDayPin = pinBar.locator('button[data-schedule-pin="reminder"]', {
+    hasText: "当日提醒 · 10:00-11:00 今日晨会",
+  });
+  const nextDayPin = pinBar.locator('button[data-schedule-pin="reminder"]', {
+    hasText: "次日提醒 · 14:00-15:00 次日评审",
+  });
+  await expect(sameDayPin).toBeVisible();
+  await expect(nextDayPin).toBeVisible();
+
+  // Clicking the next-day reminder pin selects tomorrow's column in the schedule card
+  await nextDayPin.click();
+  await expect(
+    card.locator(`th.schedule-day-head[data-date="${tomorrow}"]`),
+  ).toHaveAttribute("data-selected", "true");
+});
