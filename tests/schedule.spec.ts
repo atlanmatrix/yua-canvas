@@ -1087,10 +1087,10 @@ test("new schedule defaults to open date/time and auto-parses single or multiple
   ).toContainText("评审会议");
 });
 
-test("cross-date schedules span across multiple calendar cells, show date range in bubble/modal, deduplicate reminder pins, and persist across reload", async ({
+test("cross-date schedules render as continuous spanning bars across dates, split across weeks, stack without overlapping single-day items, and persist across reload", async ({
   page,
 }) => {
-  await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) }); // 2026-12-03 09:00
+  await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) }); // 2026-12-03 (Thu) 09:00
   await page.addInitScript(() => {
     class MockNotification {
       static permission: NotificationPermission = "granted";
@@ -1122,7 +1122,7 @@ test("cross-date schedules span across multiple calendar cells, show date range 
   await form.getByRole("button", { name: "保存日程" }).click();
   await expect(form.getByRole("alert")).toHaveText("结束日期不能早于开始日期");
 
-  // Set valid cross-date range 2026-12-03 to 2026-12-05
+  // Set valid same-week cross-date range 2026-12-03 (Thu) to 2026-12-05 (Sat)
   await form.getByLabel("日程结束日期").fill("2026-12-05");
   await form.getByLabel("时间段", { exact: true }).fill("09:00-18:00");
   await form.getByRole("button", { name: "保存日程" }).click();
@@ -1131,28 +1131,77 @@ test("cross-date schedules span across multiple calendar cells, show date range 
   const cell = (date: string) =>
     card.locator(`.schedule-month-cell[data-date="${date}"]`);
 
-  await expect(cell("2026-12-02")).not.toContainText("华东区客户巡访");
-  await expect(
-    cell("2026-12-03").locator('.schedule-item[data-span="start"]', {
-      hasText: "华东区客户巡访",
-    }),
-  ).toBeVisible();
-  await expect(
-    cell("2026-12-04").locator('.schedule-item[data-span="middle"]', {
-      hasText: "华东区客户巡访",
-    }),
-  ).toBeVisible();
-  await expect(
-    cell("2026-12-05").locator('.schedule-item[data-span="end"]', {
-      hasText: "华东区客户巡访",
-    }),
-  ).toBeVisible();
-  await expect(cell("2026-12-06")).not.toContainText("华东区客户巡访");
+  // Rendered as ONE continuous spanning bar, NOT 3 independent per-day items
+  const visitBars = card.locator(".schedule-span-bar", {
+    hasText: "华东区客户巡访",
+  });
+  await expect(visitBars).toHaveCount(1);
+  await expect(visitBars).toHaveAttribute("data-span-start", "2026-12-03");
+  await expect(visitBars).toHaveAttribute("data-span-end", "2026-12-05");
+  await expect(visitBars).toHaveAttribute("data-col-span", "3");
+  await expect(visitBars).toHaveAttribute("data-lane", "0");
 
-  // Clicking middle day cell item opens detail bubble with full date range
-  await cell("2026-12-04")
-    .locator(".schedule-item", { hasText: "华东区客户巡访" })
-    .click();
+  // Individual day cells must NOT duplicate the cross-date event as separate cell items
+  await expect(cell("2026-12-03").locator(".schedule-cell-item")).toHaveCount(0);
+  await expect(cell("2026-12-04").locator(".schedule-cell-item")).toHaveCount(0);
+  await expect(cell("2026-12-05").locator(".schedule-cell-item")).toHaveCount(0);
+
+  // Verify visually via bounding boxes that the single bar spans continuously from Dec 3 through Dec 5
+  const dec3Box = (await cell("2026-12-03").boundingBox())!;
+  const dec5Box = (await cell("2026-12-05").boundingBox())!;
+  const visitBarBox = (await visitBars.boundingBox())!;
+  expect(visitBarBox.x).toBeGreaterThanOrEqual(dec3Box.x);
+  expect(visitBarBox.x).toBeLessThan(dec3Box.x + 20);
+  expect(visitBarBox.x + visitBarBox.width).toBeGreaterThan(dec5Box.x + dec5Box.width - 20);
+  expect(visitBarBox.width).toBeGreaterThan(dec3Box.width * 2.5);
+
+  // Add an overlapping cross-week schedule: 2026-12-05 (Sat) to 2026-12-08 (Tue)
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form2 = page.getByRole("form", { name: "新建日程" });
+  await form2.getByLabel("日程日期").fill("2026-12-05");
+  await form2.getByLabel("跨日期").check();
+  await form2.getByLabel("日程结束日期").fill("2026-12-08");
+  await form2.getByLabel("时间段", { exact: true }).fill("10:00-17:00");
+  await form2.getByLabel("日程内容").fill("跨周项目驻场");
+  await form2.getByRole("button", { name: "保存日程" }).click();
+
+  const crossWeekBars = card.locator(".schedule-span-bar", {
+    hasText: "跨周项目驻场",
+  });
+  await expect(crossWeekBars).toHaveCount(2);
+  // Week 1 segment (Sat Dec 5 - Sun Dec 6) stacks cleanly in lane 1 below Dec 3-5 bar
+  await expect(crossWeekBars.nth(0)).toHaveAttribute("data-span-start", "2026-12-05");
+  await expect(crossWeekBars.nth(0)).toHaveAttribute("data-span-end", "2026-12-06");
+  await expect(crossWeekBars.nth(0)).toHaveAttribute("data-col-span", "2");
+  await expect(crossWeekBars.nth(0)).toHaveAttribute("data-lane", "1");
+  await expect(crossWeekBars.nth(0)).toHaveAttribute("data-continues-after", "true");
+  // Week 2 segment (Mon Dec 7 - Tue Dec 8) starts flush on left in lane 0
+  await expect(crossWeekBars.nth(1)).toHaveAttribute("data-span-start", "2026-12-07");
+  await expect(crossWeekBars.nth(1)).toHaveAttribute("data-span-end", "2026-12-08");
+  await expect(crossWeekBars.nth(1)).toHaveAttribute("data-col-span", "2");
+  await expect(crossWeekBars.nth(1)).toHaveAttribute("data-lane", "0");
+  await expect(crossWeekBars.nth(1)).toHaveAttribute("data-continues-before", "true");
+
+  const week1CrossBox = (await crossWeekBars.nth(0).boundingBox())!;
+  expect(week1CrossBox.y).toBeGreaterThanOrEqual(visitBarBox.y + visitBarBox.height);
+
+  // Add a single-day item on Dec 5 -> must render cleanly BELOW both spanning bars (zero overlap)
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form3 = page.getByRole("form", { name: "新建日程" });
+  await form3.getByLabel("日程日期").fill("2026-12-05");
+  await form3.getByLabel("时间段", { exact: true }).fill("19:00-20:00");
+  await form3.getByLabel("日程内容").fill("周六晚间复盘");
+  await form3.getByRole("button", { name: "保存日程" }).click();
+
+  const singleItem = cell("2026-12-05").locator(".schedule-cell-item", {
+    hasText: "周六晚间复盘",
+  });
+  await expect(singleItem).toBeVisible();
+  const singleBox = (await singleItem.boundingBox())!;
+  expect(singleBox.y).toBeGreaterThanOrEqual(week1CrossBox.y + week1CrossBox.height);
+
+  // Clicking the continuous bar opens detail bubble with full date range
+  await visitBars.click();
   const bubble = page.getByRole("dialog", { name: "日程详情" });
   await expect(bubble).toBeVisible();
   await expect(bubble).toContainText("2026年12月3日 – 12月5日");
@@ -1175,7 +1224,7 @@ test("cross-date schedules span across multiple calendar cells, show date range 
     }),
   ).toHaveCount(1);
 
-  // Reload and verify cross-date spans survive IndexedDB persistence
+  // Reload and verify continuous spanning bars survive IndexedDB persistence
   await expect(page.locator(".save-indicator")).toHaveAttribute(
     "data-state",
     "已保存至本地",
@@ -1183,18 +1232,13 @@ test("cross-date schedules span across multiple calendar cells, show date range 
   await page.reload();
   const reloadedCard = page.locator(".card-calendar").first();
   await expect(
-    reloadedCard.locator(
-      '.schedule-month-cell[data-date="2026-12-03"] .schedule-item[data-span="start"]',
-      { hasText: "华东区客户巡访" },
-    ),
-  ).toBeVisible();
+    reloadedCard.locator(".schedule-span-bar", { hasText: "华东区客户巡访" }),
+  ).toHaveCount(1);
   await expect(
-    reloadedCard.locator(
-      '.schedule-month-cell[data-date="2026-12-05"] .schedule-item[data-span="end"]',
-      { hasText: "华东区客户巡访" },
-    ),
-  ).toBeVisible();
+    reloadedCard.locator(".schedule-span-bar", { hasText: "跨周项目驻场" }),
+  ).toHaveCount(2);
 });
+
 
 
 

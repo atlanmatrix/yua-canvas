@@ -26,6 +26,7 @@ import { ModalBackdrop } from "./ModalBackdrop";
 import { SelectField } from "./SelectField";
 import {
   addDaysIso,
+  buildMonthWeekLayouts,
   DEFAULT_SCHEDULE_REMINDER_RULES,
   defaultTimeRange,
   effectiveItemReminder,
@@ -44,7 +45,6 @@ import {
   isScheduleItemCompleted,
   isValidIsoDate,
   itemSpanDays,
-  itemSpanRole,
   MONDAY_FIRST_WEEKDAY_INDICES,
   MONTH_WEEKDAYS_EN,
   MONTH_WEEKDAYS_ZH,
@@ -74,6 +74,7 @@ import {
   type ScheduleRepeat,
   type ScheduleState,
   type ScheduleTone,
+  type WeekSpanBar,
 } from "./scheduleData";
 import { importScheduleFromExcel } from "./scheduleExcel";
 import {
@@ -623,11 +624,18 @@ export function ScheduleCard({
     }
   };
 
+  const SPAN_BAR_HEIGHT = 24;
+  const SPAN_BAR_GAP = 4;
+
   const monthHeading = useMemo(
     () => formatMonthHeading(activeMonth, lang),
     [activeMonth, lang],
   );
   const monthCells = useMemo(() => monthGridDays(activeMonth), [activeMonth]);
+  const monthWeeks = useMemo(
+    () => buildMonthWeekLayouts(monthCells, state.items),
+    [monthCells, state.items],
+  );
   const { offset: mediumOffset, days: mediumDays } = useMemo(
     () => monthDaysOffset(activeMonth),
     [activeMonth],
@@ -657,18 +665,23 @@ export function ScheduleCard({
       );
       const grid = root.querySelector<HTMLElement>(".schedule-month-grid");
       if (!grid) return;
-      const cells = Array.from(
-        grid.querySelectorAll<HTMLElement>(":scope > .schedule-month-cell"),
+      const weekRows = Array.from(
+        grid.querySelectorAll<HTMLElement>(":scope > .schedule-month-week"),
       );
-      const weeks = Math.ceil(cells.length / 7);
       let gridHeight = 0;
-      for (let w = 0; w < weeks; w++) {
+      for (const weekEl of weekRows) {
+        const cells = Array.from(
+          weekEl.querySelectorAll<HTMLElement>(
+            ":scope > .schedule-month-week-cells > .schedule-month-cell",
+          ),
+        );
         let rowHeight = 106;
-        for (let d = 0; d < 7; d++) {
-          const cell = cells[w * 7 + d];
-          if (!cell) continue;
+        for (const cell of cells) {
           const head = cell.querySelector<HTMLElement>(
             ":scope > .schedule-month-cell-head",
+          );
+          const spacer = cell.querySelector<HTMLElement>(
+            ":scope > .schedule-cell-span-spacer",
           );
           const stack = cell.querySelector<HTMLElement>(
             ":scope > .schedule-cell-stack",
@@ -678,12 +691,15 @@ export function ScheduleCard({
           const padBottom = parseFloat(style.paddingBottom) || 0;
           const gap = parseFloat(style.rowGap || style.gap) || 0;
           const borderBottom = parseFloat(style.borderBottomWidth) || 0;
+          const spacerH = spacer ? spacer.offsetHeight : 0;
+          const stackH = stack ? stack.offsetHeight : 0;
           const contentH =
             padTop +
             padBottom +
             borderBottom +
             (head?.offsetHeight || 0) +
-            (stack ? gap + stack.offsetHeight : 0);
+            (spacerH > 0 ? gap + spacerH : 0) +
+            (stackH > 0 ? gap + stackH : 0);
           if (contentH > rowHeight) rowHeight = contentH;
         }
         gridHeight += rowHeight;
@@ -798,7 +814,6 @@ export function ScheduleCard({
               ? `${repeatLabel} · ${tr("至 {0}", item.repeatUntil)}`
               : repeatLabel
             : undefined;
-          const spanRole = itemSpanRole(item, dateIso);
           const spanDays = itemSpanDays(item);
           const occStart = occurrenceStartOnDate(item, dateIso) || item.date;
           const occEnd =
@@ -851,7 +866,6 @@ export function ScheduleCard({
                 data-checkable={item.checkable ? "true" : undefined}
                 data-completed={completed ? "true" : undefined}
                 data-recurring={recurring ? "true" : undefined}
-                data-span={spanRole !== "single" ? spanRole : undefined}
                 data-popover-open={isPopoverOpen ? "true" : undefined}
                 aria-expanded={variant === "cell" ? isPopoverOpen : undefined}
                 aria-haspopup={variant === "cell" ? "dialog" : undefined}
@@ -931,6 +945,99 @@ export function ScheduleCard({
         })}
         {isToday && !nowInserted && renderNowLine("now-end")}
       </>
+    );
+  };
+
+  const renderWeekSpanBar = (bar: WeekSpanBar) => {
+    const { item, occStart, occEnd } = bar;
+    const completed = isScheduleItemCompleted(item, occStart);
+    const recurring = isRecurringItem(item);
+    const isPopoverOpen =
+      detailPopover?.itemId === item.id && detailPopover?.dateIso === occStart;
+    const openBarPopover = (el: HTMLElement, clickX?: number) => {
+      const r = el.getBoundingClientRect();
+      const anchorLeft =
+        clickX !== undefined
+          ? Math.max(r.left, Math.min(clickX - 48, r.right - 48))
+          : r.left;
+      const rect: AnchorRect = {
+        left: anchorLeft,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+      };
+      setDetailPopover((prev) =>
+        prev && prev.itemId === item.id && prev.dateIso === occStart
+          ? null
+          : { itemId: item.id, dateIso: occStart, rect },
+      );
+    };
+    return (
+      <div
+        key={`${item.id}-${occStart}-${bar.segStartIso}`}
+        className="schedule-item schedule-cell-item schedule-span-bar"
+        style={{
+          gridColumn: `${bar.startCol + 1} / span ${bar.colSpan}`,
+          gridRow: bar.lane + 1,
+        }}
+        data-span-bar="true"
+        data-span-start={bar.segStartIso}
+        data-span-end={bar.segEndIso}
+        data-occurrence-start={occStart}
+        data-occurrence-end={occEnd}
+        data-col-start={bar.startCol}
+        data-col-span={bar.colSpan}
+        data-lane={bar.lane}
+        data-continues-before={bar.startsBeforeWeek ? "true" : undefined}
+        data-continues-after={bar.endsAfterWeek ? "true" : undefined}
+        data-outside-month={bar.allOutsideMonth ? "true" : undefined}
+        data-tone={item.tone || "normal"}
+        data-editable={editable ? "true" : undefined}
+        data-checkable={item.checkable ? "true" : undefined}
+        data-completed={completed ? "true" : undefined}
+        data-recurring={recurring ? "true" : undefined}
+        data-popover-open={isPopoverOpen ? "true" : undefined}
+        aria-label={`${item.title} (${formatDateRange(occStart, occEnd, lang)})`}
+        aria-expanded={isPopoverOpen}
+        aria-haspopup="dialog"
+        role="button"
+        tabIndex={0}
+        onPointerDown={(e) => {
+          if (e.button === 0) e.stopPropagation();
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          openBarPopover(e.currentTarget, e.clientX);
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          if (editable) openEditDraft(item);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            e.stopPropagation();
+            openBarPopover(e.currentTarget);
+          }
+        }}
+      >
+        {item.checkable && !bar.startsBeforeWeek && (
+          <input
+            type="checkbox"
+            className="schedule-item-check"
+            checked={completed}
+            disabled={!editable}
+            aria-label={tr("完成日程 {0}", item.title)}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+            onChange={() => toggleItemCompleted(item.id, occStart)}
+          />
+        )}
+        <span className="schedule-item-title">{item.title}</span>
+      </div>
     );
   };
 
@@ -1821,67 +1928,104 @@ export function ScheduleCard({
             role="grid"
             aria-label={tr("月度日程")}
           >
-            {monthCells.map((cell) => {
-              const isToday = cell.date === todayIso;
-              const isSelected = selectedDate === cell.date;
-              const isWeekend =
-                cell.weekdayIndex === 0 || cell.weekdayIndex === 6;
-              const dayItems = itemsByDate.get(cell.date) || [];
-              return (
-                <div
-                  key={cell.date}
-                  role="gridcell"
-                  className="schedule-month-cell"
-                  aria-label={cell.date}
-                  aria-selected={isSelected}
-                  aria-current={isToday ? "date" : undefined}
-                  data-date={cell.date}
-                  data-today={isToday ? "true" : undefined}
-                  data-selected={isSelected ? "true" : undefined}
-                  data-outside-month={!cell.inMonth ? "true" : undefined}
-                  data-weekend={isWeekend ? "true" : undefined}
-                  onPointerDown={(e) => {
-                    if (e.button === 0) e.stopPropagation();
-                  }}
-                  onClick={() => selectDay(cell.date)}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    selectDay(cell.date);
-                    setDayModalDate(cell.date);
-                  }}
-                >
-                  <div className="schedule-month-cell-head">
-                    <span className="schedule-month-day-num">
-                      {cell.day === 1 || !cell.inMonth
-                        ? formatMonthDay(cell.date, lang)
-                        : cell.day}
-                    </span>
-                    {isToday && (
-                      <span className="schedule-today-badge">
-                        {tr("今日")}
-                      </span>
-                    )}
-                    {editable && (
-                      <button
-                        type="button"
-                        className="schedule-cell-add"
-                        aria-label={tr("在 {0} 添加日程", cell.date)}
-                        title={tr("添加日程")}
-                        onClick={(e) => {
+            {monthWeeks.map((week) => (
+              <div
+                key={week.weekStart}
+                className="schedule-month-week"
+                role="row"
+                data-week-start={week.weekStart}
+              >
+                <div className="schedule-month-week-cells">
+                  {week.days.map((cell, colIdx) => {
+                    const isToday = cell.date === todayIso;
+                    const isSelected = selectedDate === cell.date;
+                    const isWeekend =
+                      cell.weekdayIndex === 0 || cell.weekdayIndex === 6;
+                    const singleDayItems = (
+                      itemsByDate.get(cell.date) || []
+                    ).filter((item) => itemSpanDays(item) === 0);
+                    const reservedLanes = week.colLanes[colIdx] || 0;
+                    const spacerHeight =
+                      reservedLanes > 0
+                        ? reservedLanes * SPAN_BAR_HEIGHT +
+                          (reservedLanes - 1) * SPAN_BAR_GAP
+                        : 0;
+                    return (
+                      <div
+                        key={cell.date}
+                        role="gridcell"
+                        className="schedule-month-cell"
+                        aria-label={cell.date}
+                        aria-selected={isSelected}
+                        aria-current={isToday ? "date" : undefined}
+                        data-date={cell.date}
+                        data-today={isToday ? "true" : undefined}
+                        data-selected={isSelected ? "true" : undefined}
+                        data-outside-month={!cell.inMonth ? "true" : undefined}
+                        data-weekend={isWeekend ? "true" : undefined}
+                        onPointerDown={(e) => {
+                          if (e.button === 0) e.stopPropagation();
+                        }}
+                        onClick={() => selectDay(cell.date)}
+                        onDoubleClick={(e) => {
                           e.stopPropagation();
-                          openNewDraft(cell.date);
+                          selectDay(cell.date);
+                          setDayModalDate(cell.date);
                         }}
                       >
-                        <Plus size={12} />
-                      </button>
-                    )}
-                  </div>
-                  <div className="schedule-cell-stack">
-                    {renderDayItemsStack(cell.date, dayItems, "cell")}
-                  </div>
+                        <div className="schedule-month-cell-head">
+                          <span className="schedule-month-day-num">
+                            {cell.day === 1 || !cell.inMonth
+                              ? formatMonthDay(cell.date, lang)
+                              : cell.day}
+                          </span>
+                          {isToday && (
+                            <span className="schedule-today-badge">
+                              {tr("今日")}
+                            </span>
+                          )}
+                          {editable && (
+                            <button
+                              type="button"
+                              className="schedule-cell-add"
+                              aria-label={tr("在 {0} 添加日程", cell.date)}
+                              title={tr("添加日程")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openNewDraft(cell.date);
+                              }}
+                            >
+                              <Plus size={12} />
+                            </button>
+                          )}
+                        </div>
+                        {spacerHeight > 0 && (
+                          <div
+                            className="schedule-cell-span-spacer"
+                            aria-hidden="true"
+                            style={{ height: spacerHeight }}
+                          />
+                        )}
+                        {(singleDayItems.length > 0 || isToday) && (
+                          <div className="schedule-cell-stack">
+                            {renderDayItemsStack(
+                              cell.date,
+                              singleDayItems,
+                              "cell",
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
+                {week.bars.length > 0 && (
+                  <div className="schedule-week-spans">
+                    {week.bars.map((bar) => renderWeekSpanBar(bar))}
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       </section>

@@ -522,6 +522,145 @@ export function getScheduleItemsForDate(
   return sortScheduleItems(items.filter((item) => occursOnDate(item, dateIso)));
 }
 
+export type WeekSpanBar = {
+  item: ScheduleItem;
+  occStart: string;
+  occEnd: string;
+  segStartIso: string;
+  segEndIso: string;
+  startCol: number;
+  colSpan: number;
+  lane: number;
+  startsBeforeWeek: boolean;
+  endsAfterWeek: boolean;
+  allOutsideMonth: boolean;
+};
+
+export type WeekRowLayout = {
+  weekStart: string;
+  weekEnd: string;
+  days: MonthGridCell[];
+  bars: WeekSpanBar[];
+  colLanes: number[];
+  laneCount: number;
+};
+
+/**
+ * Splits a flat month grid into 7-day week rows and lays out multi-day items
+ * (`itemSpanDays(item) > 0`) as continuous horizontal spanning bars packed into
+ * non-overlapping vertical lanes.
+ */
+export function buildMonthWeekLayouts(
+  cells: MonthGridCell[],
+  items: ScheduleItem[],
+): WeekRowLayout[] {
+  const multiDayItems = sortScheduleItems(
+    items.filter((item) => itemSpanDays(item) > 0),
+  );
+  const orderIndex = new Map<string, number>();
+  multiDayItems.forEach((item, idx) => orderIndex.set(item.id, idx));
+
+  const weeks: WeekRowLayout[] = [];
+  for (let w = 0; w < cells.length; w += 7) {
+    const days = cells.slice(w, w + 7);
+    if (days.length === 0) continue;
+    const weekStart = days[0].date;
+    const weekEnd = days[days.length - 1].date;
+    const rawBars: WeekSpanBar[] = [];
+
+    for (const item of multiDayItems) {
+      const spanDays = itemSpanDays(item);
+      if (spanDays <= 0) continue;
+      const seenStarts = new Set<string>();
+      for (let col = 0; col < days.length; col++) {
+        const occStart = occurrenceStartOnDate(item, days[col].date);
+        if (!occStart || seenStarts.has(occStart)) continue;
+        seenStarts.add(occStart);
+        const occEnd = addDaysIso(occStart, spanDays);
+        const segStartIso = occStart < weekStart ? weekStart : occStart;
+        const segEndIso = occEnd > weekEnd ? weekEnd : occEnd;
+        const startCol = Math.max(
+          0,
+          Math.min(days.length - 1, diffDaysIso(weekStart, segStartIso)),
+        );
+        const endCol = Math.max(
+          startCol,
+          Math.min(days.length - 1, diffDaysIso(weekStart, segEndIso)),
+        );
+        const colSpan = endCol - startCol + 1;
+        let allOutsideMonth = true;
+        for (let c = startCol; c <= endCol; c++) {
+          if (days[c]?.inMonth) {
+            allOutsideMonth = false;
+            break;
+          }
+        }
+        rawBars.push({
+          item,
+          occStart,
+          occEnd,
+          segStartIso,
+          segEndIso,
+          startCol,
+          colSpan,
+          lane: 0,
+          startsBeforeWeek: occStart < weekStart,
+          endsAfterWeek: occEnd > weekEnd,
+          allOutsideMonth,
+        });
+      }
+    }
+
+    rawBars.sort((a, b) => {
+      if (a.startCol !== b.startCol) return a.startCol - b.startCol;
+      if (a.colSpan !== b.colSpan) return b.colSpan - a.colSpan;
+      if (a.occStart !== b.occStart) return a.occStart.localeCompare(b.occStart);
+      return (
+        (orderIndex.get(a.item.id) ?? 0) - (orderIndex.get(b.item.id) ?? 0)
+      );
+    });
+
+    const lanes: boolean[][] = [];
+    const colLanes = new Array<number>(days.length).fill(0);
+    for (const bar of rawBars) {
+      let assigned = -1;
+      for (let l = 0; l < lanes.length; l++) {
+        let free = true;
+        for (let c = bar.startCol; c < bar.startCol + bar.colSpan; c++) {
+          if (lanes[l][c]) {
+            free = false;
+            break;
+          }
+        }
+        if (free) {
+          assigned = l;
+          break;
+        }
+      }
+      if (assigned === -1) {
+        assigned = lanes.length;
+        lanes.push(new Array<boolean>(days.length).fill(false));
+      }
+      for (let c = bar.startCol; c < bar.startCol + bar.colSpan; c++) {
+        lanes[assigned][c] = true;
+        if (assigned + 1 > colLanes[c]) colLanes[c] = assigned + 1;
+      }
+      bar.lane = assigned;
+    }
+
+    weeks.push({
+      weekStart,
+      weekEnd,
+      days,
+      bars: rawBars,
+      colLanes,
+      laneCount: lanes.length,
+    });
+  }
+
+  return weeks;
+}
+
 export function isScheduleItemCompleted(
   item: Pick<
     ScheduleItem,
