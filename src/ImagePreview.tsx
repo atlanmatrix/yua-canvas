@@ -26,6 +26,8 @@ export function canvasImages(board: Board) {
   });
 }
 
+import { exportAnnotatedImage, hasExportableCardStrokes } from "./cardPaint";
+
 function PreviewImage({
   card,
   thumbnail = false,
@@ -35,16 +37,40 @@ function PreviewImage({
   thumbnail?: boolean;
   onDimensions?: (width: number, height: number) => void;
 }) {
-  const [asset, setAsset] = useState<{ blob: Blob; url: string }>();
+  const [asset, setAsset] = useState<{ key: string; url: string }>();
   const [failed, setFailed] = useState(false);
+  const annotated = hasExportableCardStrokes(card);
+  const strokesKey = annotated
+    ? (card.strokes || []).map((s) => s.id).join(",")
+    : "";
+  const assetKey = `${card.id}:${strokesKey}:${card.strokesHidden ? 1 : 0}`;
   useEffect(() => {
     setFailed(false);
     if (!card.blob) return;
-    const url = URL.createObjectURL(card.blob);
-    setAsset({ blob: card.blob, url });
-    return () => URL.revokeObjectURL(url);
-  }, [card.blob]);
-  const url = asset?.blob === card.blob ? asset?.url : undefined;
+    let active = true;
+    let url = "";
+    if (annotated) {
+      void exportAnnotatedImage(card)
+        .then(({ blob }) => {
+          if (!active) return;
+          url = URL.createObjectURL(blob);
+          setAsset({ key: assetKey, url });
+        })
+        .catch(() => {
+          if (!active || !card.blob) return;
+          url = URL.createObjectURL(card.blob);
+          setAsset({ key: assetKey, url });
+        });
+    } else {
+      url = URL.createObjectURL(card.blob);
+      setAsset({ key: assetKey, url });
+    }
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [card.blob, assetKey, annotated]);
+  const url = asset?.key === assetKey ? asset?.url : undefined;
   return failed || !card.blob ? (
     <FileWarning size={thumbnail ? 22 : 40} aria-label={tr("图片无法加载")} />
   ) : (

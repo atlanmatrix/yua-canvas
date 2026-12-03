@@ -3,6 +3,7 @@ import { strokeBounds, remarkBounds } from "./presentation";
 import { useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import type { Board, Rect, View } from "./storage";
 import { cardRect } from "./geometry";
+import { cardStrokeWorldBounds } from "./cardPaint";
 
 export const MINIMAP_WIDTH = 180,
   MINIMAP_HEIGHT = 116;
@@ -58,6 +59,7 @@ export function projectMinimap(
 ): MinimapProjection {
   const rects = [
     ...board.cards.map(cardRect),
+    ...board.cards.flatMap((c) => cardStrokeWorldBounds(c)),
     ...strokeBounds(board.strokes),
     ...board.cards.flatMap((c) =>
       !c.masked ? remarkBounds(cardRect(c), c.remark) : [],

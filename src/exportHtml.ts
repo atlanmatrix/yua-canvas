@@ -95,7 +95,7 @@ async function previewImage(frame: HTMLElement) {
         !(
           n instanceof Element &&
           n.matches(
-            ".component-remark,.pdf-navigation,.agent-readonly,button:not(.canvas-card-preview button),input,textarea,select",
+            ".component-remark,.card-paint-strokes,.pdf-navigation,.agent-readonly,button:not(.canvas-card-preview button),input,textarea,select",
           )
         ),
     });
@@ -209,6 +209,8 @@ export function exportHtml(board: Board) {
         image.src = await previewImage(frame);
         article.append(image);
       }
+      const cardStrokesSvg = frame.querySelector(":scope > .card-paint-strokes");
+      if (cardStrokesSvg) article.append(cardStrokesSvg.cloneNode(true));
       if (!card.masked && !card.locked && card.remark) {
         const aside = doc.createElement("aside");
         aside.textContent = card.remark;

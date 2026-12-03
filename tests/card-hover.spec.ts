@@ -150,3 +150,52 @@ test("touch users can access toolbar actions without hover", async ({
     await context.close();
   }
 });
+
+test("floating card toolbar keeps a fixed screen size regardless of canvas zoom level", async ({
+  page,
+}) => {
+  const card = await setup(page);
+  const toolbar = card.getByRole("toolbar", { name: "组件操作" });
+  const zoomOut = page.getByRole("button", { name: "缩小" });
+  const zoomIn = page.getByRole("button", { name: "放大" });
+  const zoomReset = page.locator(".zoom-percentage");
+
+  const measureToolbar = async () => {
+    await card.hover();
+    await expect(toolbar).toHaveCSS("opacity", "1");
+    const box = (await toolbar.boundingBox())!;
+    expect(box).not.toBeNull();
+    return box;
+  };
+
+  // Measure at 100% zoom
+  const base = await measureToolbar();
+
+  // Zoom out several times (e.g. ~50%)
+  for (let i = 0; i < 4; i++) await zoomOut.click();
+  await expect(zoomReset).not.toHaveText("100%");
+  const zoomedOut = await measureToolbar();
+  expect(Math.abs(zoomedOut.width - base.width)).toBeLessThan(2);
+  expect(Math.abs(zoomedOut.height - base.height)).toBeLessThan(2);
+
+  // Hovering from the card into the toolbar gap stays interactive while zoomed out
+  const cardOutBox = (await card.boundingBox())!;
+  await page.mouse.move(
+    zoomedOut.x + zoomedOut.width / 2,
+    cardOutBox.y + 4,
+  );
+  await page.mouse.move(
+    zoomedOut.x + zoomedOut.width / 2,
+    zoomedOut.y + zoomedOut.height / 2,
+    { steps: 4 },
+  );
+  await expect(toolbar).toHaveCSS("opacity", "1");
+
+  // Zoom in well past 100% (e.g. ~180-200%)
+  await zoomReset.click();
+  for (let i = 0; i < 4; i++) await zoomIn.click();
+  await expect(zoomReset).not.toHaveText("100%");
+  const zoomedIn = await measureToolbar();
+  expect(Math.abs(zoomedIn.width - base.width)).toBeLessThan(2);
+  expect(Math.abs(zoomedIn.height - base.height)).toBeLessThan(2);
+});

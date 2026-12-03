@@ -41,6 +41,8 @@ import {
   readBoard,
 } from "./storage";
 import { cardRect } from "./geometry";
+import { cardStrokeWorldBounds } from "./cardPaint";
+import { CardStrokeLayer } from "./CardPaintOverlay";
 import { connectionGeometry } from "./connections";
 import { ConnectionArrow, connectionMarkers } from "./ConnectionArrow";
 import { Diagram } from "./Markdown";
@@ -141,6 +143,7 @@ export function ShareViewer({ token }: { token: string }) {
     if (!board || !surface.current) return;
     const rects = [
       ...board.cards.map(cardRect),
+      ...board.cards.flatMap((c) => cardStrokeWorldBounds(c)),
       ...strokeBounds(board.strokes),
     ];
     if (!rects.length) return;
@@ -537,6 +540,7 @@ export function ShareViewer({ token }: { token: string }) {
                         )}
                       </PreviewFrame>
                     )}
+                    <CardStrokeLayer card={c} rect={r} />
                     {!c.masked && <Remark text={c.remark} />}
                   </article>
                 );

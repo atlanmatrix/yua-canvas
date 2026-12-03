@@ -34,9 +34,28 @@ export type ScheduleItem = {
   completedDates?: string[]; // YYYY-MM-DD occurrence dates marked completed
 };
 
+export const SCHEDULE_REMINDER_UNITS = ["minute", "hour", "day"] as const;
+export type ScheduleReminderUnit = (typeof SCHEDULE_REMINDER_UNITS)[number];
+
 export type ScheduleReminderRules = {
-  sameDay: boolean;
-  nextDay: boolean;
+  enabled: boolean;
+  advanceValue: number;
+  advanceUnit: ScheduleReminderUnit;
+};
+
+export const DEFAULT_SCHEDULE_REMINDER_RULES: ScheduleReminderRules = {
+  enabled: true,
+  advanceValue: 1,
+  advanceUnit: "day",
+};
+
+export const SCHEDULE_REMINDER_UNIT_LABELS: Record<
+  ScheduleReminderUnit,
+  string
+> = {
+  minute: "分钟",
+  hour: "小时",
+  day: "天",
 };
 
 export type ScheduleState = {
@@ -454,6 +473,82 @@ export function formatRepeatSummary(
   return SCHEDULE_REPEAT_LABELS[repeat];
 }
 
+export function normalizeAdvanceValue(raw: unknown): number {
+  const n = typeof raw === "number" ? Math.round(raw) : Number(raw);
+  if (!Number.isFinite(n) || n < 1) return DEFAULT_SCHEDULE_REMINDER_RULES.advanceValue;
+  return Math.min(999, Math.max(1, Math.round(n)));
+}
+
+export function normalizeReminderRules(raw: unknown): ScheduleReminderRules {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_SCHEDULE_REMINDER_RULES };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (
+    obj.advanceValue !== undefined ||
+    obj.advanceUnit !== undefined ||
+    obj.enabled !== undefined
+  ) {
+    const advanceUnit = SCHEDULE_REMINDER_UNITS.includes(
+      obj.advanceUnit as ScheduleReminderUnit,
+    )
+      ? (obj.advanceUnit as ScheduleReminderUnit)
+      : DEFAULT_SCHEDULE_REMINDER_RULES.advanceUnit;
+    const advanceValue =
+      obj.advanceValue !== undefined
+        ? normalizeAdvanceValue(obj.advanceValue)
+        : DEFAULT_SCHEDULE_REMINDER_RULES.advanceValue;
+    return {
+      enabled: obj.enabled !== false,
+      advanceValue,
+      advanceUnit,
+    };
+  }
+  if (typeof obj.sameDay === "boolean" || typeof obj.nextDay === "boolean") {
+    return {
+      enabled: obj.sameDay === true || obj.nextDay === true,
+      advanceValue: 1,
+      advanceUnit: "day",
+    };
+  }
+  return { ...DEFAULT_SCHEDULE_REMINDER_RULES };
+}
+
+export function reminderLeadMs(rules: ScheduleReminderRules): number {
+  const value = normalizeAdvanceValue(rules.advanceValue);
+  switch (rules.advanceUnit) {
+    case "minute":
+      return value * 60_000;
+    case "hour":
+      return value * 3_600_000;
+    case "day":
+      return value * 86_400_000;
+  }
+}
+
+export function formatReminderLead(
+  rules: ScheduleReminderRules,
+  lang: "zh-CN" | "en-US" = "zh-CN",
+): string {
+  const value = normalizeAdvanceValue(rules.advanceValue);
+  if (lang === "en-US") {
+    const unit =
+      rules.advanceUnit === "minute"
+        ? value === 1
+          ? "min"
+          : "mins"
+        : rules.advanceUnit === "hour"
+          ? value === 1
+            ? "hr"
+            : "hrs"
+          : value === 1
+            ? "day"
+            : "days";
+    return `${value} ${unit} before`;
+  }
+  return `提前 ${value} ${SCHEDULE_REMINDER_UNIT_LABELS[rules.advanceUnit]}`;
+}
+
 export function defaultScheduleState(now = new Date()): ScheduleState {
   const today = formatIsoDate(now);
   return {
@@ -461,10 +556,7 @@ export function defaultScheduleState(now = new Date()): ScheduleState {
     month: formatIsoMonth(now),
     selectedDate: today,
     items: [],
-    reminderRules: {
-      sameDay: false,
-      nextDay: false,
-    },
+    reminderRules: { ...DEFAULT_SCHEDULE_REMINDER_RULES },
   };
 }
 
@@ -534,12 +626,6 @@ export function parseScheduleState(
           return [parsed];
         })
       : [];
-    const rulesRaw =
-      raw.reminderRules &&
-      typeof raw.reminderRules === "object" &&
-      !Array.isArray(raw.reminderRules)
-        ? (raw.reminderRules as Record<string, unknown>)
-        : {};
     const selectedDate = isValidIsoDate(raw.selectedDate)
       ? raw.selectedDate
       : isValidIsoDate(raw.selected)
@@ -560,10 +646,7 @@ export function parseScheduleState(
       selectedDate,
       baseDate: isValidIsoDate(raw.baseDate) ? raw.baseDate : undefined,
       items,
-      reminderRules: {
-        sameDay: rulesRaw.sameDay === true,
-        nextDay: rulesRaw.nextDay === true,
-      },
+      reminderRules: normalizeReminderRules(raw.reminderRules),
     };
   } catch {
     return fallback;
@@ -607,8 +690,24 @@ export function validScheduleText(text: unknown): boolean {
     )
       return false;
     const r = obj.reminderRules as Record<string, unknown>;
+    const allowedRuleKeys = new Set([
+      "enabled",
+      "advanceValue",
+      "advanceUnit",
+      "sameDay",
+      "nextDay",
+    ]);
     if (
-      Object.keys(r).some((k) => k !== "sameDay" && k !== "nextDay") ||
+      Object.keys(r).some((k) => !allowedRuleKeys.has(k)) ||
+      (r.enabled !== undefined && typeof r.enabled !== "boolean") ||
+      (r.advanceValue !== undefined &&
+        (!Number.isInteger(r.advanceValue) ||
+          (r.advanceValue as number) < 1 ||
+          (r.advanceValue as number) > 999)) ||
+      (r.advanceUnit !== undefined &&
+        !SCHEDULE_REMINDER_UNITS.includes(
+          r.advanceUnit as ScheduleReminderUnit,
+        )) ||
       (r.sameDay !== undefined && typeof r.sameDay !== "boolean") ||
       (r.nextDay !== undefined && typeof r.nextDay !== "boolean")
     )
@@ -706,5 +805,5 @@ export function validScheduleText(text: unknown): boolean {
 }
 
 export function hasActiveReminderRules(rules: ScheduleReminderRules): boolean {
-  return rules.sameDay || rules.nextDay;
+  return rules.enabled && normalizeAdvanceValue(rules.advanceValue) >= 1;
 }

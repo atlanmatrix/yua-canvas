@@ -130,7 +130,7 @@
     color: var(--ink);
     font-size: var(--text-sm);
     user-select: text;
-    overflow: hidden;
+    overflow: visible;
   }
 
   .schedule-header {
@@ -289,7 +289,7 @@
   .schedule-rule-toggles {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
     flex-wrap: wrap;
   }
 
@@ -305,6 +305,46 @@
 
   .schedule-rule-toggles input[type="checkbox"] {
     margin: 0;
+  }
+
+  .schedule-rule-advance {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink);
+    font-size: var(--text-xs);
+  }
+
+  .schedule-rule-advance[data-disabled="true"] {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+
+  .schedule-rule-value {
+    width: 58px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 6px;
+    border: 1px solid var(--field-border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    font: var(--text-xs) var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+
+  .schedule-rule-unit-select {
+    width: 74px;
+  }
+
+  .schedule-rule-unit-select > button.app-select-trigger {
+    min-height: 28px;
+    height: 28px;
+    padding: 0 8px;
+    font-size: var(--text-xs);
+    background: var(--surface);
+    justify-content: space-between;
   }
 
   .schedule-rule-status {
@@ -352,20 +392,15 @@
   .schedule-grid-wrap {
     flex: 1;
     min-height: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
+    overflow: visible;
     position: relative;
-    scrollbar-width: thin;
     display: flex;
     flex-direction: column;
   }
 
   .schedule-month-weekdays {
-    position: sticky;
-    top: 0;
-    z-index: 3;
     display: grid;
-    grid-template-columns: repeat(7, minmax(112px, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
     background: var(--sch-head-bg);
     border-bottom: 1px solid var(--sch-border);
     flex-shrink: 0;
@@ -392,8 +427,8 @@
   .schedule-month-grid {
     flex: 1;
     display: grid;
-    grid-template-columns: repeat(7, minmax(112px, 1fr));
-    grid-auto-rows: minmax(106px, 1fr);
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-auto-rows: minmax(106px, auto);
   }
 
   .schedule-month-cell {
@@ -558,6 +593,7 @@
     line-height: 1.38;
     word-break: break-word;
     white-space: pre-wrap;
+    cursor: pointer;
     background: color-mix(in srgb, var(--surface-muted) 45%, transparent);
     transition:
       box-shadow var(--motion-micro) ease,
@@ -565,10 +601,41 @@
       opacity var(--motion-micro) ease;
   }
 
+  .schedule-item[data-expanded="false"] {
+    align-items: center;
+    white-space: nowrap;
+  }
+
+  .schedule-item[data-expanded="false"] .schedule-item-check {
+    margin-top: 0;
+  }
+
+  .schedule-item-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  .schedule-item-row .schedule-item-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .schedule-item-row .schedule-item-time {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
   .schedule-item-body {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 3px;
     min-width: 0;
     flex: 1;
   }
@@ -576,16 +643,28 @@
   .schedule-item-meta {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     min-width: 0;
+    flex-wrap: wrap;
   }
 
   .schedule-item-repeat {
     display: inline-flex;
     align-items: center;
+    gap: 3px;
+    font-size: var(--text-2xs);
     color: var(--muted);
-    opacity: 0.85;
+    opacity: 0.9;
     flex-shrink: 0;
+  }
+
+  .schedule-card-large button.schedule-item-edit-btn {
+    margin-left: auto;
+    height: 20px;
+    padding: 0 6px;
+    font-size: var(--text-2xs);
+    border-radius: var(--radius-xs);
+    gap: 3px;
   }
 
   .schedule-item-check {
@@ -617,7 +696,7 @@
     cursor: pointer;
   }
 
-  .schedule-item[data-editable="true"]:hover {
+  .schedule-item:hover {
     box-shadow: 0 0 0 1px var(--accent-border);
   }
 

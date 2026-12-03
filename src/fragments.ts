@@ -83,6 +83,15 @@ export function duplicateFragment(
         }
       : undefined,
     tasks: c.tasks?.map((t) => ({ ...t, id: taskIds.get(`${c.id}:${t.id}`)! })),
+    ...(c.strokes
+      ? {
+          strokes: c.strokes.map((s) => ({
+            ...s,
+            id: crypto.randomUUID(),
+            points: s.points.map((p) => ({ ...p })),
+          })),
+        }
+      : {}),
   }));
   return {
     board: {

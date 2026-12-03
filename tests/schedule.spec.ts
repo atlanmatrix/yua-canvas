@@ -233,18 +233,23 @@ test("merged calendar shows normal calendar in medium mode with double-click day
     }),
   ).toBeVisible();
 
-  // Edit and then delete the item
-  await reloadedCard
-    .locator('.schedule-item[data-tone="info"]', { hasText: "同行评审启动会" })
-    .click();
+  // Edit and then delete the item (click expands, then click 编辑 to open editor)
+  const reloadedItem = reloadedCard.locator('.schedule-item[data-tone="info"]', {
+    hasText: "同行评审启动会",
+  });
+  await expect(reloadedItem).toHaveAttribute("data-expanded", "false");
+  await reloadedItem.click();
+  await expect(reloadedItem).toHaveAttribute("data-expanded", "true");
+  await reloadedItem.getByRole("button", { name: "编辑日程" }).click();
   const editForm = page.getByRole("form", { name: "编辑日程" });
   await editForm.getByLabel("日程内容").fill("更新后的启动会");
   await editForm.getByRole("button", { name: "保存日程" }).click();
   await expect(reloadedCard).toContainText("更新后的启动会");
 
-  await reloadedCard
-    .locator(".schedule-item", { hasText: "更新后的启动会" })
-    .click();
+  const updatedItem = reloadedCard.locator(".schedule-item", {
+    hasText: "更新后的启动会",
+  });
+  await updatedItem.getByRole("button", { name: "编辑日程" }).click();
   await page.getByRole("button", { name: "删除日程" }).click();
   await expect(reloadedCard).not.toContainText("更新后的启动会");
 
@@ -366,7 +371,7 @@ test("import weekly matrix and tabular Excel workbooks into merged calendar sche
   ).toBeVisible();
 });
 
-test("reminder rules request permission on creation, pin no-permission notice when denied, and re-request on click", async ({
+test("reminder rules default to 1 day in advance, request permission on creation, pin notice when denied, and support minute/hour/day lead times", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -399,15 +404,22 @@ test("reminder rules request permission on creation, pin no-permission notice wh
   await setDisplayMode(page, card, "大");
   const today = localIso(0);
   const tomorrow = localIso(1);
+  const inTwoDays = localIso(2);
 
-  // Create today's schedule item while enabling 当日提醒 & 次日提醒 (first permission attempt -> denied)
+  // Default reminder rule button shows 提前 1 天
+  await expect(card.locator(".schedule-rule-btn")).toContainText("提前 1 天");
+
+  // Create today's schedule item with default 提前 1 天 policy (first permission attempt -> denied)
   await card.getByRole("button", { name: "添加日程", exact: true }).click();
   const form = page.getByRole("form", { name: "新建日程" });
+  await expect(form.getByLabel("开启提醒")).toBeChecked();
+  await expect(form.getByLabel("提前提醒数值")).toHaveValue("1");
+  await expect(
+    form.getByRole("combobox", { name: "提前提醒单位" }),
+  ).toContainText("天");
   await form.getByLabel("日程日期").fill(today);
   await form.getByLabel("时间段", { exact: true }).fill("10:00-11:00");
   await form.getByLabel("日程内容").fill("今日晨会");
-  await form.getByLabel("当日提醒").check();
-  await form.getByLabel("次日提醒").check();
   await form.getByRole("button", { name: "保存日程" }).click();
 
   // Verify requestPermission was called on schedule creation
@@ -421,7 +433,7 @@ test("reminder rules request permission on creation, pin no-permission notice wh
   await expect(permPin).toBeVisible();
   await expect(permPin).toContainText("日程提醒未开启权限，点击重新申请");
 
-  // Also add a tomorrow schedule item before granting permission
+  // Also add tomorrow and in-2-days items before granting permission
   await card.getByRole("button", { name: "添加日程", exact: true }).click();
   const form2 = page.getByRole("form", { name: "新建日程" });
   await form2.getByLabel("日程日期").fill(tomorrow);
@@ -429,25 +441,50 @@ test("reminder rules request permission on creation, pin no-permission notice wh
   await form2.getByLabel("日程内容").fill("次日评审");
   await form2.getByRole("button", { name: "保存日程" }).click();
 
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form3 = page.getByRole("form", { name: "新建日程" });
+  await form3.getByLabel("日程日期").fill(inTwoDays);
+  await form3.getByLabel("时间段", { exact: true }).fill("16:00-17:00");
+  await form3.getByLabel("日程内容").fill("后日发布");
+  await form3.getByRole("button", { name: "保存日程" }).click();
+
   // Next permission request will succeed; click the pinned permission warning to re-request!
   await page.evaluate(() => {
     (window as any).__notifMock.nextPermission = "granted";
   });
   await permPin.click();
 
-  // Permission pin disappears and both 当日提醒 and 次日提醒 pins appear!
+  // Permission pin disappears; with 提前 1 天, today & tomorrow are pinned, in-2-days is NOT pinned yet!
   await expect(permPin).toHaveCount(0);
-  const sameDayPin = pinBar.locator('button[data-schedule-pin="reminder"]', {
-    hasText: "当日提醒 · 10:00-11:00 今日晨会",
+  const todayPin = pinBar.locator('button[data-schedule-pin="reminder"]', {
+    hasText: "提前 1 天 · 10:00-11:00 今日晨会",
   });
-  const nextDayPin = pinBar.locator('button[data-schedule-pin="reminder"]', {
-    hasText: "次日提醒 · 14:00-15:00 次日评审",
+  const tomorrowPin = pinBar.locator('button[data-schedule-pin="reminder"]', {
+    hasText: "提前 1 天 · 14:00-15:00 次日评审",
   });
-  await expect(sameDayPin).toBeVisible();
-  await expect(nextDayPin).toBeVisible();
+  const twoDayPin = pinBar.locator('button[data-schedule-pin="reminder"]', {
+    hasText: "后日发布",
+  });
+  await expect(todayPin).toBeVisible();
+  await expect(tomorrowPin).toBeVisible();
+  await expect(twoDayPin).toHaveCount(0);
 
-  // Clicking the next-day reminder pin selects tomorrow's cell in the calendar card
-  await nextDayPin.click();
+  // Change reminder rule to 提前 2 天 -> 后日发布 immediately becomes pinned!
+  await card.locator(".schedule-rule-btn").click();
+  const rulePanel = card.getByRole("region", { name: "提醒策略" });
+  await expect(rulePanel).toBeVisible();
+  await rulePanel.getByLabel("提前提醒数值").fill("2");
+  await expect(card.locator(".schedule-rule-btn")).toContainText("提前 2 天");
+  await expect(
+    pinBar.locator('button[data-schedule-pin="reminder"]', {
+      hasText: "提前 2 天 · 16:00-17:00 后日发布",
+    }),
+  ).toBeVisible();
+
+  // Clicking tomorrow's reminder pin selects tomorrow's cell in the calendar card
+  await pinBar
+    .locator('button[data-schedule-pin="reminder"]', { hasText: "次日评审" })
+    .click();
   await expect(
     card.locator(`.schedule-month-cell[data-date="${tomorrow}"]`),
   ).toHaveAttribute("data-selected", "true");
@@ -718,7 +755,7 @@ test("recurring checkable schedule clears same-day reminder pin when completed a
   const card = await createCalendarCard(page);
   await setDisplayMode(page, card, "大");
 
-  // Create a daily checkable event starting YESTERDAY (2026-12-02) at 10:00-10:30 with same-day & next-day pins
+  // Create a daily checkable event starting YESTERDAY (2026-12-02) at 10:00-10:30 (default reminder: 提前 1 天)
   await card.getByRole("button", { name: "添加日程", exact: true }).click();
   const form = page.getByRole("form", { name: "新建日程" });
   await form.getByLabel("日程日期").fill("2026-12-02");
@@ -727,41 +764,167 @@ test("recurring checkable schedule clears same-day reminder pin when completed a
   await form.getByRole("option", { name: "每天", exact: true }).click();
   await form.getByLabel("日程内容").fill("每日站会");
   await form.getByLabel("允许勾选完成").check();
-  await form.getByLabel("当日提醒").check();
-  await form.getByLabel("次日提醒").check();
   await form.getByRole("button", { name: "保存日程" }).click();
 
-  // Both same-day (Dec 3) and next-day (Dec 4) reminder pins appear for the recurring item
+  // Both today (Dec 3) and tomorrow (Dec 4) reminder pins appear for the recurring item under default 提前 1 天
   const pinBar = page.getByRole("navigation", { name: "Pin 定位" });
-  const sameDayPin = pinBar.locator('button[data-schedule-pin="reminder"]', {
-    hasText: "当日提醒 · 10:00-10:30 每日站会",
+  const pins = pinBar.locator('button[data-schedule-pin="reminder"]', {
+    hasText: "提前 1 天 · 10:00-10:30 每日站会",
   });
-  const nextDayPin = pinBar.locator('button[data-schedule-pin="reminder"]', {
-    hasText: "次日提醒 · 10:00-10:30 每日站会",
-  });
-  await expect(sameDayPin).toBeVisible();
-  await expect(nextDayPin).toBeVisible();
+  await expect(pins).toHaveCount(2);
 
-  // Advance 61s to 10:00:01 on 2026-12-03 -> recurring notification fires on today's occurrence!
+  // Advance 61s to 10:00:01 on 2026-12-03 -> recurring notification fires!
   await page.clock.runFor(61_000);
   await expect
     .poll(() => page.evaluate(() => (window as any).__firedNotifications))
-    .toEqual([
-      expect.objectContaining({
-        title: "每日站会",
-        body: "10:00-10:30",
-      }),
-    ]);
+    .toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          title: "每日站会",
+          body: "10:00-10:30",
+        }),
+      ]),
+    );
 
-  // Check off today's (2026-12-03) occurrence -> same-day pin disappears while next-day pin remains
+  // Check off today's (2026-12-03) occurrence -> today's pin disappears while tomorrow's pin remains
   await card
     .locator('.schedule-month-cell[data-date="2026-12-03"] .schedule-item', {
       hasText: "每日站会",
     })
     .locator('input[type="checkbox"]')
     .check();
-  await expect(sameDayPin).toHaveCount(0);
-  await expect(nextDayPin).toBeVisible();
+  await expect(pins).toHaveCount(1);
+});
+
+test("schedule items render on a single line by default, expand on click, support minute advance reminders, and show full calendar without scrollbars", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 9, 44, 0) }); // 2026-12-03 09:44
+  await page.addInitScript(() => {
+    const fired: { title: string; body?: string; tag?: string }[] = [];
+    (window as any).__firedNotifications = fired;
+    class MockNotification {
+      static permission: NotificationPermission = "granted";
+      static async requestPermission(): Promise<NotificationPermission> {
+        return "granted";
+      }
+      onclick: (() => void) | null = null;
+      close() {}
+      constructor(title: string, options?: NotificationOptions) {
+        fired.push({ title, body: options?.body, tag: options?.tag });
+      }
+    }
+    Object.defineProperty(window, "Notification", {
+      value: MockNotification,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  await page.goto("/");
+  const card = await createCalendarCard(page);
+  await setDisplayMode(page, card, "大");
+
+  // Configure reminder policy to 提前 15 分钟
+  await card.locator(".schedule-rule-btn").click();
+  const rulePanel = card.getByRole("region", { name: "提醒策略" });
+  await rulePanel.getByLabel("提前提醒数值").fill("15");
+  await rulePanel.getByRole("combobox", { name: "提前提醒单位" }).click();
+  await page.getByRole("option", { name: "分钟", exact: true }).click();
+  await expect(card.locator(".schedule-rule-btn")).toContainText("提前 15 分钟");
+  await card.locator(".schedule-rule-btn").click();
+
+  // Add a multi-line event at 10:00-11:00 (16 minutes from now -> not yet in 15-min window)
+  const longText =
+    "产品评审第一行超长标题内容需要单行截断展示\n第二行详细议程说明\n第三行参会人员列表\n第四行待确认事项";
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form = page.getByRole("form", { name: "新建日程" });
+  await form.getByLabel("日程日期").fill("2026-12-03");
+  await form.getByLabel("时间段", { exact: true }).fill("10:00-11:00");
+  await form.getByLabel("日程内容").fill(longText);
+  await form.getByRole("button", { name: "保存日程" }).click();
+
+  const item = card.locator(".schedule-item", { hasText: "产品评审第一行" });
+  await expect(item).toHaveAttribute("data-expanded", "false");
+  await expect(item.locator(".schedule-item-title")).toBeVisible();
+  await expect(item.locator(".schedule-item-time")).toHaveText("10:00-11:00");
+
+  // Collapsed item stays compact on a single line (title and time share the same vertical center)
+  const collapsedItemBox = (await item.boundingBox())!;
+  const collapsedTitleBox = (await item
+    .locator(".schedule-item-title")
+    .boundingBox())!;
+  const collapsedTimeBox = (await item
+    .locator(".schedule-item-time")
+    .boundingBox())!;
+  expect(collapsedItemBox.height).toBeLessThan(34);
+  expect(
+    Math.abs(
+      collapsedTitleBox.y +
+        collapsedTitleBox.height / 2 -
+        (collapsedTimeBox.y + collapsedTimeBox.height / 2),
+    ),
+  ).toBeLessThan(4);
+
+  // Clicking expands to show full multi-line content
+  await item.click();
+  await expect(item).toHaveAttribute("data-expanded", "true");
+  const expandedItemBox = (await item.boundingBox())!;
+  expect(expandedItemBox.height).toBeGreaterThan(collapsedItemBox.height * 2);
+
+  // Clicking again collapses back to a single line
+  await item.click();
+  await expect(item).toHaveAttribute("data-expanded", "false");
+
+  // At 09:44, 15-minute advance reminder for 10:00 is not active yet
+  const pinBar = page.getByRole("navigation", { name: "Pin 定位" });
+  await expect(
+    pinBar.locator('button[data-schedule-pin="reminder"]', {
+      hasText: "产品评审第一行",
+    }),
+  ).toHaveCount(0);
+
+  // Advance 61s to 09:45:01 -> enters 15-min advance window: pin appears AND advance Notification fires!
+  await page.clock.runFor(61_000);
+  await expect(
+    pinBar.locator('button[data-schedule-pin="reminder"]', {
+      hasText: "提前 15 分钟 · 10:00-11:00 产品评审第一行",
+    }),
+  ).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__firedNotifications))
+    .toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          body: expect.stringContaining("提前 15 分钟 · 10:00-11:00"),
+        }),
+      ]),
+    );
+
+  // Add many items on one day so calendar grows beyond default 680px -> card grows automatically with ZERO scrollbar
+  const initialCardHeight = (await card.boundingBox())!.height;
+  for (let i = 1; i <= 10; i++) {
+    await card.getByRole("button", { name: "添加日程", exact: true }).click();
+    const f = page.getByRole("form", { name: "新建日程" });
+    await f.getByLabel("日程日期").fill("2026-12-10");
+    await f
+      .getByLabel("时间段", { exact: true })
+      .fill(`${String(8 + i).padStart(2, "0")}:00-${String(9 + i).padStart(2, "0")}:00`);
+    await f.getByLabel("日程内容").fill(`长列表事项 ${i}`);
+    await f.getByRole("button", { name: "保存日程" }).click();
+  }
+
+  await expect
+    .poll(async () => (await card.boundingBox())!.height)
+    .toBeGreaterThan(initialCardHeight);
+
+  const overflow = await card.locator(".schedule-grid-wrap").evaluate((el) => ({
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+    overflowY: getComputedStyle(el).overflowY,
+  }));
+  expect(overflow.overflowY).toBe("visible");
+  expect(overflow.scrollHeight).toBeLessThanOrEqual(overflow.clientHeight + 1);
 });
 
 

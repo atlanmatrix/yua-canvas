@@ -205,7 +205,13 @@ import {
   pastedLinkWidth,
   TEXT_MAX_WIDTH,
 } from "./geometry";
-import { cardDownload } from "./downloads";
+import {
+  cardStrokeWorldBounds,
+  cardStrokesForPage,
+  exportCardFile,
+  supportsCardPaint,
+} from "./cardPaint";
+import { CardPaintCanvas, CardPaintToolbar } from "./CardPaintOverlay";
 import {
   type Endpoint,
   type Reconnect,
@@ -387,6 +393,60 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     board.id || JSON.stringify(path),
     board.strokes,
     (strokes) => setBoard((b) => ({ ...b, strokes }), { preserveLayout: true }),
+  );
+  const [paintingCardId, setPaintingCardId] = useState<string>();
+  const paintingCard = useMemo(() => {
+    if (!paintingCardId || tool === "draw") return undefined;
+    const card = board.cards.find((c) => c.id === paintingCardId);
+    if (
+      !card ||
+      card.masked ||
+      card.locked ||
+      card.displayMode === "small" ||
+      !supportsCardPaint(card)
+    )
+      return undefined;
+    return card;
+  }, [board.cards, paintingCardId, tool]);
+  useEffect(() => {
+    if (paintingCardId && !paintingCard) setPaintingCardId(undefined);
+  }, [paintingCardId, paintingCard]);
+  const paintingPdfPage =
+    paintingCard && isPdfFile(paintingCard) ? paintingCard.pdfPage || 1 : 0;
+  const paintingPageStrokes = useMemo(
+    () => (paintingCard ? cardStrokesForPage(paintingCard) : undefined),
+    [paintingCard],
+  );
+  const cardPaint = usePaintActions(
+    paintingCard
+      ? `${board.id || JSON.stringify(path)}:${paintingCard.id}:${paintingPdfPage}`
+      : "",
+    paintingPageStrokes,
+    (nextPageStrokes) => {
+      if (!paintingCard) return;
+      const targetId = paintingCard.id;
+      const pdf = isPdfFile(paintingCard);
+      const page = paintingCard.pdfPage || 1;
+      setBoard(
+        (b) => ({
+          ...b,
+          cards: b.cards.map((card) => {
+            if (card.id !== targetId) return card;
+            const merged = pdf
+              ? [
+                  ...(card.strokes || []).filter((s) => (s.page ?? 1) !== page),
+                  ...nextPageStrokes,
+                ]
+              : nextPageStrokes;
+            return {
+              ...card,
+              strokes: merged.length ? merged : undefined,
+            };
+          }),
+        }),
+        { preserveLayout: true },
+      );
+    },
   );
   const [remarkDraft, setRemarkDraft] = useState<{
     id: string;
@@ -1033,6 +1093,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     setConfirmImport(null);
     setToast("");
     setRemarkDraft(undefined);
+    setPaintingCardId(undefined);
     setTool("select");
   };
   const navigateCanvas = (next: string[]) => {
@@ -1469,6 +1530,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       ...groups.flatMap((g) =>
         !g.masked ? remarkBounds(groupFrame(g), g.remark) : [],
       ),
+      ...cards.flatMap((c) => cardStrokeWorldBounds(c)),
       ...(cards === board.cards ? strokeBounds(board.strokes) : []),
     ];
     if (!rects.length) {
@@ -2036,7 +2098,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       );
       return;
     }
-    const file = cardDownload(card);
+    const file = await exportCardFile(card);
     download(file.blob, file.name);
   };
   const changeBackground = (color: string) => {
@@ -2415,13 +2477,19 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       if (key === "delete" || key === "backspace") {
         e.preventDefault();
         removeSelected();
-      } else if (key === "v") setTool("select");
-      else if (key === "h" && !e.repeat && !gesture.current) {
+      } else if (key === "v") {
+        setPaintingCardId(undefined);
+        setTool("select");
+      } else if (key === "h" && !e.repeat && !gesture.current) {
         e.preventDefault();
         if (selection.length || selectedGroup) toggleMasked();
-        else setTool("hand");
+        else {
+          setPaintingCardId(undefined);
+          setTool("hand");
+        }
       } else if (key === "p") {
         if (editSession.current) finishEditing(editSession.current.id);
+        setPaintingCardId(undefined);
         setTool("draw");
       } else if (key === "n" && !e.repeat) {
         e.preventDefault();
@@ -2849,6 +2917,15 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       changeTodo,
       finishEditing,
       downloadCard,
+      toggleCardPaint: (id: string) => {
+        if (editSession.current) finishEditing(editSession.current.id);
+        setMenu(null);
+        setTool("select");
+        setSelection([id]);
+        setSelectedGroup(undefined);
+        setSelectedConnection(undefined);
+        setPaintingCardId((prev) => (prev === id ? undefined : id));
+      },
       requestSchedulePermission: () => requestSchedulePermission(false),
     },
     (board.id || "") + JSON.stringify(path),
@@ -2857,7 +2934,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     scope: (board.id || "") + JSON.stringify(path),
     surface,
     view,
-    tapsEnabled: tool !== "draw",
+    tapsEnabled: tool !== "draw" && !paintingCard,
     onViewChange: setView,
     onCancel: cancelGesture,
     onActivity: (moved) => {
@@ -3246,6 +3323,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                 key={c.id}
                 card={c}
                 selected={selection.includes(c.id)}
+                painting={paintingCard?.id === c.id}
                 dropTarget={dropTarget === c.id}
                 menuOpen={menu?.kind === "card" && menu.id === c.id}
                 touchMode={touchMode}
@@ -3305,7 +3383,79 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
             }}
             onCommit={paint.append}
           />
+          {paintingCard && (
+            <CardPaintCanvas
+              key={`${paintingCard.id}:${paintingPdfPage}`}
+              card={paintingCard}
+              view={view}
+              color={brushColor}
+              width={brushWidth}
+              canDraw={() => !space.current}
+              onBegin={() => {
+                if (paintingCard.strokesHidden)
+                  setBoard(
+                    (b) => ({
+                      ...b,
+                      cards: b.cards.map((card) =>
+                        card.id === paintingCard.id
+                          ? { ...card, strokesHidden: false }
+                          : card,
+                      ),
+                    }),
+                    { preserveLayout: true, recordHistory: false },
+                  );
+              }}
+              onCommit={cardPaint.append}
+              onExit={() => setPaintingCardId(undefined)}
+            />
+          )}
         </div>
+        {paintingCard && (
+          <CardPaintToolbar
+            card={paintingCard}
+            view={view}
+            surface={surface}
+            color={brushColor}
+            width={brushWidth}
+            hidden={!!paintingCard.strokesHidden}
+            canUndo={cardPaint.canUndo}
+            hasStrokes={!!paintingPageStrokes?.length}
+            onColor={setBrushColor}
+            onWidth={setBrushWidth}
+            onUndo={cardPaint.undo}
+            onClear={cardPaint.clear}
+            onHidden={() =>
+              setBoard(
+                (b) => ({
+                  ...b,
+                  cards: b.cards.map((card) =>
+                    card.id === paintingCard.id
+                      ? { ...card, strokesHidden: !card.strokesHidden }
+                      : card,
+                  ),
+                }),
+                { preserveLayout: true, recordHistory: false },
+              )
+            }
+            onPdfPageChange={
+              isPdfFile(paintingCard)
+                ? (pdfPage) =>
+                    setBoard(
+                      (b) => ({
+                        ...b,
+                        cards: b.cards.map((card) =>
+                          card.id === paintingCard.id
+                            ? { ...card, pdfPage }
+                            : card,
+                        ),
+                      }),
+                      { recordHistory: false },
+                    )
+                : undefined
+            }
+            onExit={() => setPaintingCardId(undefined)}
+          />
+        )}
         <CanvasOverview
           onPreview3D={() => {
             clearCanvasUI();
@@ -3344,6 +3494,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
               disabled={!ready}
               onClick={() => {
                 if (editSession.current) finishEditing(editSession.current.id);
+                setPaintingCardId(undefined);
                 setTool(tool === "draw" ? "select" : "draw");
                 setMenu(null);
               }}

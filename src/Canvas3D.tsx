@@ -37,6 +37,7 @@ import {
 } from "./icons";
 import type { Board, Card } from "./storage";
 import { cardRect } from "./geometry";
+import { CardStrokeLayer } from "./CardPaintOverlay";
 import { connectionGeometry } from "./connections";
 import { ConnectionArrow, connectionMarkers } from "./ConnectionArrow";
 import { isTextFile, fileText } from "./clipboard";
@@ -458,6 +459,7 @@ export function Canvas3D({
                         )}
                       <div className="canvas3d-component-body">
                         <ComponentPreview card={card} />
+                        <CardStrokeLayer card={card} rect={r} />
                         {!card.masked && <Remark text={card.remark} />}
                       </div>
                     </div>

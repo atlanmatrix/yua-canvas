@@ -1,13 +1,17 @@
-import { t as tr } from "./i18n";
+import { locale, t as tr } from "./i18n";
 import {
   addDaysIso,
   formatIsoDate,
+  formatReminderLead,
   hasActiveReminderRules,
   isCalendarKind,
   isScheduleItemCompleted,
+  normalizeAdvanceValue,
   occursOnDate,
+  parseEndMinutes,
   parseScheduleState,
   parseStartMinutes,
+  reminderLeadMs,
   sortScheduleItems,
 } from "./scheduleData";
 import type { Board, Card, PinColor } from "./storage";
@@ -89,7 +93,10 @@ export function collectScheduleReminderPins(
   const activeSchedules = board.cards
     .filter((card) => isCalendarKind(card.kind) && !card.locked)
     .map((card) => ({ card, state: parseScheduleState(card.text, now) }))
-    .filter(({ state }) => hasActiveReminderRules(state.reminderRules));
+    .filter(
+      ({ state }) =>
+        hasActiveReminderRules(state.reminderRules) && state.items.length > 0,
+    );
 
   if (!activeSchedules.length) return [];
 
@@ -107,52 +114,59 @@ export function collectScheduleReminderPins(
   }
 
   const today = formatIsoDate(now);
-  const tomorrow = addDaysIso(today, 1);
+  const nowMs = now.getTime();
+  const lang = locale();
   const pins: ScheduleReminderPin[] = [];
 
   for (const { card, state } of activeSchedules) {
-    const { sameDay, nextDay } = state.reminderRules;
-    if (sameDay) {
-      const todayItems = sortScheduleItems(
+    const rules = state.reminderRules;
+    const leadMs = reminderLeadMs(rules);
+    const leadLabel = formatReminderLead(rules, lang);
+    const maxDays =
+      rules.advanceUnit === "day"
+        ? normalizeAdvanceValue(rules.advanceValue)
+        : Math.ceil(leadMs / 86_400_000) + 1;
+
+    for (let offset = 0; offset <= maxDays; offset++) {
+      const dateIso = offset === 0 ? today : addDaysIso(today, offset);
+      const dayItems = sortScheduleItems(
         state.items.filter(
           (item) =>
-            occursOnDate(item, today) && !isScheduleItemCompleted(item, today),
+            occursOnDate(item, dateIso) &&
+            !isScheduleItemCompleted(item, dateIso),
         ),
       );
-      for (const item of todayItems) {
+      for (const item of dayItems) {
+        if (rules.advanceUnit !== "day") {
+          const startMinutes = parseStartMinutes(item.time);
+          const rawEnd = parseEndMinutes(item.time);
+          const hasTimedStart =
+            startMinutes !== undefined && startMinutes >= 0;
+          const eventStartMs = hasTimedStart
+            ? localStartTimestampMs(dateIso, startMinutes)
+            : localStartTimestampMs(dateIso, 0);
+          const eventEndMs = hasTimedStart
+            ? rawEnd !== undefined && rawEnd > startMinutes
+              ? localStartTimestampMs(dateIso, rawEnd)
+              : eventStartMs + 60_000
+            : localStartTimestampMs(addDaysIso(dateIso, 1), 0);
+          if (nowMs < eventStartMs - leadMs || nowMs >= eventEndMs) continue;
+        }
         const firstLine = item.title.split("\n")[0].trim();
         const detail = item.time ? `${item.time} ${firstLine}` : firstLine;
         pins.push({
-          id: `${card.id}:sameDay:${item.id}`,
+          id: `${card.id}:reminder:${dateIso}:${item.id}`,
           cardId: card.id,
           path,
           kind: "schedule-reminder",
-          label: `${tr("当日提醒")} · ${detail}`,
-          color: item.tone === "danger" ? "danger" : "info",
-          date: today,
-          itemId: item.id,
-        });
-      }
-    }
-    if (nextDay) {
-      const tomorrowItems = sortScheduleItems(
-        state.items.filter(
-          (item) =>
-            occursOnDate(item, tomorrow) &&
-            !isScheduleItemCompleted(item, tomorrow),
-        ),
-      );
-      for (const item of tomorrowItems) {
-        const firstLine = item.title.split("\n")[0].trim();
-        const detail = item.time ? `${item.time} ${firstLine}` : firstLine;
-        pins.push({
-          id: `${card.id}:nextDay:${item.id}`,
-          cardId: card.id,
-          path,
-          kind: "schedule-reminder",
-          label: `${tr("次日提醒")} · ${detail}`,
-          color: item.tone === "danger" ? "danger" : "warn",
-          date: tomorrow,
+          label: `${leadLabel} · ${detail}`,
+          color:
+            item.tone === "danger"
+              ? "danger"
+              : dateIso === today
+                ? "info"
+                : "warn",
+          date: dateIso,
           itemId: item.id,
         });
       }
@@ -190,6 +204,7 @@ export function collectTodayTimedScheduleEvents(
   now = new Date(),
 ): TimedScheduleEvent[] {
   const today = formatIsoDate(now);
+  const lang = locale();
   const cards = collectCalendarCardsRecursive(root);
   const events: TimedScheduleEvent[] = [];
 
@@ -225,6 +240,53 @@ export function collectTodayTimedScheduleEvents(
         title: firstLine,
         body,
       });
+    }
+
+    if (hasActiveReminderRules(state.reminderRules)) {
+      const rules = state.reminderRules;
+      const leadMs = reminderLeadMs(rules);
+      const leadLabel = formatReminderLead(rules, lang);
+      const maxDays =
+        rules.advanceUnit === "day"
+          ? normalizeAdvanceValue(rules.advanceValue)
+          : Math.ceil(leadMs / 86_400_000) + 1;
+      for (let offset = 0; offset <= maxDays; offset++) {
+        const dateIso = offset === 0 ? today : addDaysIso(today, offset);
+        const dayItems = sortScheduleItems(
+          state.items.filter(
+            (item) =>
+              occursOnDate(item, dateIso) &&
+              item.tone !== "note" &&
+              !isScheduleItemCompleted(item, dateIso),
+          ),
+        );
+        for (const item of dayItems) {
+          const startMinutes = parseStartMinutes(item.time);
+          if (startMinutes === undefined || startMinutes < 0) continue;
+          const eventStartMs = localStartTimestampMs(dateIso, startMinutes);
+          const remindAtMs = eventStartMs - leadMs;
+          if (formatIsoDate(new Date(remindAtMs)) !== today) continue;
+          const lines = item.title
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean);
+          const firstLine = lines[0] || tr("日程提醒");
+          const rest = lines.slice(1).join("\n");
+          const detail = `${leadLabel} · ${item.time}`;
+          events.push({
+            key: `${card.id}:${item.id}:${today}:adv:${dateIso}:${startMinutes}:${rules.advanceValue}${rules.advanceUnit}`,
+            cardId: card.id,
+            path,
+            itemId: item.id,
+            date: dateIso,
+            startMinutes,
+            startMs: remindAtMs,
+            time: item.time,
+            title: firstLine,
+            body: rest ? `${detail}\n${rest}` : detail,
+          });
+        }
+      }
     }
   }
 

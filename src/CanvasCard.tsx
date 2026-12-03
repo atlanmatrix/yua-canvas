@@ -18,7 +18,10 @@ import {
   Copy,
   Play,
   ArrowUpRight,
+  Paintbrush,
 } from "./icons";
+import { supportsCardPaint } from "./cardPaint";
+import { CardStrokeLayer } from "./CardPaintOverlay";
 import type { Card, Task } from "./storage";
 import { replaceBoard, type useCanvasWorkspace } from "./workspace";
 import { cardRect, textSize, TEXT_MAX_WIDTH } from "./geometry";
@@ -89,6 +92,7 @@ export type CanvasCardActions = {
   changeTodo: (id: string, tasks: Task[]) => void;
   finishEditing: (id: string, cancelled?: boolean) => void;
   downloadCard: (card: Card) => void;
+  toggleCardPaint: (id: string) => void;
   requestSchedulePermission: () => Promise<ReminderPermission>;
 };
 function CopyCommandButton({ copy }: { copy: () => Promise<boolean> }) {
@@ -114,6 +118,7 @@ const emptyOffsets: Record<string, { y: number; visible: boolean }> = {};
 export const CanvasCard = memo(function CanvasCard({
   card: c,
   selected,
+  painting = false,
   menuOpen = false,
   dropTarget = false,
   touchMode = false,
@@ -135,6 +140,7 @@ export const CanvasCard = memo(function CanvasCard({
 }: {
   card: Card;
   selected: boolean;
+  painting?: boolean;
   menuOpen?: boolean;
   dropTarget?: boolean;
   touchMode?: boolean;
@@ -235,6 +241,7 @@ export const CanvasCard = memo(function CanvasCard({
       data-connection-source={connectionSource || undefined}
       data-drop-target={dropTarget || undefined}
       data-menu-open={menuOpen || undefined}
+      data-painting={painting || undefined}
       data-custom-color={customColor(c.color)}
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest(".canvas-editor")) return;
@@ -413,6 +420,18 @@ export const CanvasCard = memo(function CanvasCard({
               notificationPermission={notificationPermission}
               onRequestReminderPermission={actions.requestSchedulePermission}
               now={scheduleNow}
+              onMeasureHeight={(height) => {
+                if (c.height === height) return;
+                setBoard(
+                  (b) => ({
+                    ...b,
+                    cards: b.cards.map((card) =>
+                      card.id === c.id ? { ...card, height } : card,
+                    ),
+                  }),
+                  { recordHistory: false, preserveLayout: true },
+                );
+              }}
               onChange={(text) =>
                 updateCards((cards) =>
                   cards.map((card) =>
@@ -703,6 +722,7 @@ export const CanvasCard = memo(function CanvasCard({
           )}
         </PreviewFrame>
       )}
+      <CardStrokeLayer card={c} rect={rect} />
       {!c.masked && <Remark text={c.remark} />}
       {ports.map(({ endpoint, label, row }) => {
         const { side, task } = endpoint;
@@ -847,6 +867,26 @@ export const CanvasCard = memo(function CanvasCard({
               ) : (
                 <ArrowLeftRight size={17} />
               )}
+            </button>
+          )}
+        {!c.masked &&
+          !c.locked &&
+          c.displayMode !== "small" &&
+          supportsCardPaint(c) && (
+            <button
+              type="button"
+              className="card-paint-toggle"
+              aria-label={tr("控件画笔")}
+              data-tooltip={tr("画笔标注")}
+              aria-pressed={painting}
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                actions.toggleCardPaint(c.id);
+              }}
+            >
+              <Paintbrush size={17} />
             </button>
           )}
         {!c.masked &&

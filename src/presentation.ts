@@ -42,6 +42,10 @@ export type Stroke = {
   width: number;
   points: { x: number; y: number }[];
 };
+export type CardStroke = Stroke & {
+  page?: number;
+  refWidth?: number;
+};
 const hex = (v: unknown) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
 const finite = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e7;
@@ -152,6 +156,28 @@ export function validStrokes(value: unknown): value is Stroke[] | undefined {
       points <= 500000 &&
       s.points.every((p: any) => p && finite(p.x) && finite(p.y))
     );
+  });
+}
+export function validCardStrokes(
+  value: unknown,
+): value is CardStroke[] | undefined {
+  if (!validStrokes(value)) return false;
+  if (!value) return true;
+  return value.every((s: any) => {
+    if (
+      s.page !== undefined &&
+      (!Number.isSafeInteger(s.page) || s.page < 1 || s.page > 100000)
+    )
+      return false;
+    if (
+      s.refWidth !== undefined &&
+      (typeof s.refWidth !== "number" ||
+        !Number.isFinite(s.refWidth) ||
+        s.refWidth <= 0 ||
+        s.refWidth > 1e7)
+    )
+      return false;
+    return true;
   });
 }
 export function strokePath({ points }: Stroke): string {

@@ -151,7 +151,10 @@ export const cardRect = (c: CardGeometry): Rect => {
       height:
         c.kind === "text" && c.textAutoHeight
           ? previewTextHeight(c, width)
-          : height,
+          : (c.kind === "calendar" || c.kind === "schedule") &&
+              c.customSize.base === "large"
+            ? Math.max(height, c.height || height)
+            : height,
     };
   }
   const layout = documentLayout(c);
@@ -173,7 +176,7 @@ export const cardRect = (c: CardGeometry): Rect => {
     return { x: c.x, y: c.y, width: 268, height: 380 };
   }
   if ((c.kind === "calendar" || c.kind === "schedule") && c.displayMode === "large") {
-    return { x: c.x, y: c.y, width: 1020, height: 680 };
+    return { x: c.x, y: c.y, width: 1020, height: Math.max(680, c.height || 680) };
   }
   if ((c.kind === "calendar" || c.kind === "schedule") && c.displayMode === "medium" && !c.previewWidth && !c.previewHeight) {
     return { x: c.x, y: c.y, width: 336, height: 356 };

@@ -5,6 +5,12 @@ import { createRoot } from "react-dom/client";
 import type { ReactNode } from "react";
 import { StaticContent, presentationHidden } from "./CardPresentation";
 import { isPdfFile, isTextFile } from "./clipboard";
+import {
+  exportAnnotatedImage,
+  exportAnnotatedPdf,
+  exportAnnotatedPdfPageBlob,
+  hasExportableCardStrokes,
+} from "./cardPaint";
 import { sealBoard } from "./encryption";
 import {
   ExportPreviewContext,
@@ -50,11 +56,14 @@ async function content(
         width * 3,
         signal,
       );
+      const pageBlob = hasExportableCardStrokes(card)
+        ? await exportAnnotatedPdfPageBlob(card, page, bitmap)
+        : bitmap.blob;
       pages.push(
         <img
           className="pdf-export-image"
           key={page}
-          src={url(bitmap.blob)}
+          src={url(pageBlob)}
           alt=""
         />,
       );
@@ -70,10 +79,15 @@ async function content(
         mime={card.mime}
       />
     );
-  if (card.blob && (card.kind === "image" || card.kind === "miniature"))
+  if (card.blob && (card.kind === "image" || card.kind === "miniature")) {
+    const imageBlob =
+      card.kind === "image" && hasExportableCardStrokes(card)
+        ? (await exportAnnotatedImage(card)).blob
+        : card.blob;
     return (
-      <img className="pdf-export-image" src={url(card.blob)} alt={card.title} />
+      <img className="pdf-export-image" src={url(imageBlob)} alt={card.title} />
     );
+  }
   if (card.kind === "text")
     return (
       <p className="pdf-export-note" style={textCss(card.textStyle)}>
@@ -170,8 +184,12 @@ export async function exportPdf(input: Board): Promise<Blob> {
     isPdfFile(single) &&
     !single.masked &&
     !single.locked
-  )
+  ) {
+    if (hasExportableCardStrokes(single)) {
+      return (await exportAnnotatedPdf(single)).blob;
+    }
     return single.blob.slice(0, single.blob.size, "application/pdf");
+  }
   if (!cards.length && !strokes.length && !groups.length)
     throw Error(tr("没有可导出的内容"));
   const host = document.createElement("div");

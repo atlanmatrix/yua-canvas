@@ -3,6 +3,7 @@ import { presentationHidden, groupFrame } from "./CardPresentation";
 import { t as tr } from "./i18n";
 import type { Board, Card, Rect } from "./storage";
 import { cardRect } from "./geometry";
+import { cardStrokeWorldBounds } from "./cardPaint";
 
 export type Canvas3DLayer = {
   key: string;
@@ -31,6 +32,7 @@ export function canvas3DLayers(root: Board): Canvas3DLayer[] {
   ) => {
     const rects = [
       ...board.cards.map(cardRect),
+      ...board.cards.flatMap((c) => cardStrokeWorldBounds(c)),
       ...board.groups.flatMap((g) => (g.bounds ? [groupFrame(g)] : [])),
       ...strokeBounds(board.strokes),
     ];

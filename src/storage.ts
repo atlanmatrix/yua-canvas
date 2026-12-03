@@ -13,10 +13,12 @@ import {
 import {
   validPresentation,
   validStrokes,
+  validCardStrokes,
   type DisplayMode,
   type TextStyle,
   type TextRun,
   type Stroke,
+  type CardStroke,
 } from "./presentation";
 import { validEndpoint, type Connection } from "./connections";
 import { cardRect } from "./geometry";
@@ -75,6 +77,8 @@ export type Card = {
   pdfPage?: number;
   slidePage?: number;
   editableFile?: boolean;
+  strokes?: CardStroke[];
+  strokesHidden?: boolean;
 };
 export type Task = { id: string; text: string; done: boolean };
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -503,6 +507,12 @@ export async function importBoard(
         (c.kind !== "file" || typeof c.editableFile !== "boolean")
       )
         throw Error("文件编辑设置无效");
+      if (
+        c.strokesHidden !== undefined &&
+        typeof c.strokesHidden !== "boolean"
+      )
+        throw Error("画笔显示设置无效");
+      if (!validCardStrokes(c.strokes)) throw Error("画笔数据无效");
       if (c.mime !== undefined && typeof c.mime !== "string")
         throw Error("附件 MIME 类型无效");
       if (c.blobType !== undefined && typeof c.blobType !== "string")
@@ -635,6 +645,10 @@ export async function importBoard(
         pdfPage: c.pdfPage as number | undefined,
         slidePage: c.slidePage as number | undefined,
         editableFile: c.editableFile as boolean | undefined,
+        ...(c.strokes !== undefined ? { strokes: c.strokes as CardStroke[] } : {}),
+        ...(c.strokesHidden !== undefined
+          ? { strokesHidden: c.strokesHidden as boolean }
+          : {}),
         title: c.title,
         text: c.text,
         x: c.x as number,

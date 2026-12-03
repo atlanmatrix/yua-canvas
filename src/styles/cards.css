@@ -83,7 +83,7 @@
   .card-toolbar {
     position: absolute;
     right: 0;
-    bottom: calc(100% + 8px);
+    bottom: calc(100% + 8px / var(--canvas-zoom, 1));
     z-index: var(--z-card-elevated);
     display: flex;
     align-items: center;
@@ -95,6 +95,8 @@
     );
     background: var(--surface);
     box-shadow: var(--control-shadow);
+    transform-origin: bottom right;
+    scale: calc(1 / var(--canvas-zoom, 1));
     opacity: 0;
     pointer-events: none;
     transform: translateY(3px);
@@ -144,9 +146,25 @@
     color: var(--accent-strong);
   }
 
-  .card-toolbar > .text-display-toggle[aria-pressed="true"] {
+  .card-toolbar > .text-display-toggle[aria-pressed="true"],
+  .card-toolbar > .card-paint-toggle[aria-pressed="true"] {
     color: var(--accent);
     background: var(--accent-soft);
+  }
+
+  .card-paint-strokes {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+    z-index: var(--z-card-handle);
+  }
+
+  .card[data-painting="true"] {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 
   .card-toolbar > button[data-copied] {
@@ -430,6 +448,12 @@
     z-index: var(--z-menu);
     pointer-events: auto;
     color: var(--muted);
+  }
+
+  .card .text-format-toolbar {
+    bottom: calc(100% + 12px / var(--canvas-zoom, 1));
+    transform-origin: bottom left;
+    scale: calc(1 / var(--canvas-zoom, 1));
   }
 
   .text-format-toolbar > button {
@@ -1515,14 +1539,6 @@
     .card-download {
       opacity: 1;
       pointer-events: auto;
-    }
-  }
-
-  @media (pointer: coarse) {
-    /* Keep actions on the selected card tappable as its contents zoom out. */
-    .card.selected > .card-toolbar {
-      scale: max(1, calc(1 / var(--canvas-zoom, 1)));
-      transform-origin: bottom right;
     }
   }
 

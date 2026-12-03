@@ -9,6 +9,8 @@ import { strokeBounds, surfaceColor, customColor } from "./presentation";
 import { connectionGeometry } from "./connections";
 import { ConnectionArrow, connectionMarkers } from "./ConnectionArrow";
 import { StrokeView } from "./PaintLayer";
+import { cardStrokeWorldBounds } from "./cardPaint";
+import { CardStrokeLayer } from "./CardPaintOverlay";
 import {
   diagramFrameStyle,
   PreviewFrame,
@@ -193,6 +195,7 @@ export async function withExportScene(
   );
   const rects = [
     ...cards.map(cardRect),
+    ...cards.flatMap((c) => cardStrokeWorldBounds(c)),
     ...groups.map(groupFrame),
     ...strokeBounds(board.strokesHidden ? [] : board.strokes),
   ];
@@ -302,6 +305,7 @@ export async function withExportScene(
                         <ExportContent card={c} />
                       </PreviewFrame>
                     )}
+                    <CardStrokeLayer card={c} rect={r} />
                     {!c.masked && <Remark text={c.remark} />}
                   </div>
                 );
