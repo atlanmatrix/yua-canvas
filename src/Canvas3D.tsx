@@ -103,7 +103,7 @@ function ComponentPreview({ card }: { card: Card }) {
   if (card.masked) return <Mask />;
   if (card.displayMode === "small") return <TypeIcon card={card} showName />;
   if (card.kind === "agent") return <AgentCard card={card} />;
-  if (card.kind === "schedule") return <ScheduleCard card={card} />;
+  if (card.kind === "calendar" || card.kind === "schedule") return <ScheduleCard card={card} />;
   if (isToolKind(card.kind)) return <ToolCard card={card} />;
   if ((card.kind === "image" || card.kind === "miniature") && image)
     return <img src={image} alt={card.title} draggable={false} />;

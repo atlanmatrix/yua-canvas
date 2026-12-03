@@ -1,4 +1,5 @@
 import { GAME_KINDS, isGameKind, validGame } from "./relaxGames";
+import { validScheduleText } from "./scheduleData";
 export const GENERAL_TOOL_KINDS = ["calculator", "weather", "calendar"] as const;
 export const CONVERSION_TOOL_KINDS = ["distance", "temperature", "currency"] as const;
 export const TOOL_KINDS = [...GENERAL_TOOL_KINDS, ...CONVERSION_TOOL_KINDS, ...GAME_KINDS] as const;
@@ -79,6 +80,7 @@ export function toolState(text: string): ToolState {
   }
 }
 export function validToolText(kind: ToolKind, text: unknown): boolean {
+  if (kind === "calendar") return validScheduleText(text);
   if (typeof text !== "string" || text.length > 16000) return false;
   let state: ToolState;
   try {

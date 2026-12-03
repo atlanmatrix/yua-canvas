@@ -13,10 +13,10 @@ export type ScheduleTone = (typeof SCHEDULE_TONES)[number];
 export type ScheduleItem = {
   id: string;
   date: string; // YYYY-MM-DD
-  period: SchedulePeriod;
-  time: string;
+  time: string; // Time range, e.g. "08:30-12:00", "全天", ""
   title: string;
   tone?: ScheduleTone;
+  period?: SchedulePeriod; // Optional legacy field kept for backwards compatibility
 };
 
 export type ScheduleReminderRules = {
@@ -26,17 +26,11 @@ export type ScheduleReminderRules = {
 
 export type ScheduleState = {
   version: 1;
-  weekStart?: string;
+  month: string; // YYYY-MM
+  selectedDate: string; // YYYY-MM-DD
   baseDate?: string;
-  selectedDate?: string;
   items: ScheduleItem[];
   reminderRules: ScheduleReminderRules;
-};
-
-export const SCHEDULE_PERIOD_LABELS: Record<SchedulePeriod, string> = {
-  morning: "上午",
-  lunch: "午餐",
-  afternoon: "下午与晚间",
 };
 
 export const SCHEDULE_TONE_LABELS: Record<ScheduleTone, string> = {
@@ -57,7 +51,42 @@ export const WEEKDAY_NAMES_ZH = [
   "周六",
 ] as const;
 
+export const WEEKDAY_NAMES_EN = [
+  "Sun",
+  "Mon",
+  "Tue",
+  "Wed",
+  "Thu",
+  "Fri",
+  "Sat",
+] as const;
+
+// Monday-first headers for monthly calendar & schedule views
+export const MONTH_WEEKDAYS_ZH = [
+  "周一",
+  "周二",
+  "周三",
+  "周四",
+  "周五",
+  "周六",
+  "周日",
+] as const;
+
+export const MONTH_WEEKDAYS_EN = [
+  "Mon",
+  "Tue",
+  "Wed",
+  "Thu",
+  "Fri",
+  "Sat",
+  "Sun",
+] as const;
+
+export const isCalendarKind = (kind: string): kind is "calendar" | "schedule" =>
+  kind === "calendar" || kind === "schedule";
+
 const ISO_DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const ISO_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 export function isValidIsoDate(value: unknown): value is string {
   if (typeof value !== "string" || !ISO_DATE_RE.test(value)) return false;
@@ -70,6 +99,12 @@ export function isValidIsoDate(value: unknown): value is string {
   );
 }
 
+export function isValidIsoMonth(value: unknown): value is string {
+  if (typeof value !== "string" || !ISO_MONTH_RE.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  return year >= 1900 && year <= 9999;
+}
+
 export function formatIsoDate(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
@@ -77,9 +112,24 @@ export function formatIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-export function parseIsoDate(iso: string): Date {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(y, m - 1, d);
+export function formatIsoMonth(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+export function shiftIsoMonth(monthIso: string, deltaMonths: number): string {
+  const [y, m] = monthIso.split("-").map(Number);
+  const next = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  const ny = next.getUTCFullYear();
+  if (ny < 1900 || ny > 9999) return monthIso;
+  const nm = String(next.getUTCMonth() + 1).padStart(2, "0");
+  return `${ny}-${nm}`;
+}
+
+export function daysInIsoMonth(monthIso: string): number {
+  const [y, m] = monthIso.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
 
 export function addDaysIso(iso: string, days: number): string {
@@ -89,14 +139,6 @@ export function addDaysIso(iso: string, days: number): string {
   const nm = String(dt.getUTCMonth() + 1).padStart(2, "0");
   const nd = String(dt.getUTCDate()).padStart(2, "0");
   return `${ny}-${nm}-${nd}`;
-}
-
-export function diffDaysIso(fromIso: string, toIso: string): number {
-  const [fy, fm, fd] = fromIso.split("-").map(Number);
-  const [ty, tm, td] = toIso.split("-").map(Number);
-  const fromUtc = Date.UTC(fy, fm - 1, fd);
-  const toUtc = Date.UTC(ty, tm - 1, td);
-  return Math.round((toUtc - fromUtc) / 86_400_000);
 }
 
 export function weekdayIndexIso(iso: string): number {
@@ -115,56 +157,57 @@ export function startOfWeekMonday(iso: string): string {
   return addDaysIso(iso, offset);
 }
 
-export function isoWeekNumber(iso: string): number {
-  const [y, m, d] = iso.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  const dayNum = date.getUTCDay() || 7;
-  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-  return Math.ceil(((date.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
-}
+export type MonthGridCell = {
+  date: string;
+  inMonth: boolean;
+  weekdayIndex: number; // 0 = Sun, 1 = Mon, ..., 6 = Sat
+  month: number;
+  day: number;
+};
 
 /**
- * Compute display week number matching the screenshot style:
- * When a baseDate (or earliest item date) exists, Monday of that first week is Week 1,
- * so a preceding Sunday shows Week 0 and Monday-Saturday shows Week 1.
+ * Full-month Monday-first calendar grid (complete weeks covering every day of the month).
  */
-export function scheduleWeekNumber(
-  dateIso: string,
-  baseDateIso?: string,
-  items?: ScheduleItem[],
-): number {
-  let anchor = baseDateIso && isValidIsoDate(baseDateIso) ? baseDateIso : undefined;
-  if (!anchor && items && items.length > 0) {
-    let earliest = items[0].date;
-    for (const item of items) {
-      if (item.date < earliest) earliest = item.date;
-    }
-    const earliestDow = weekdayIndexIso(earliest);
-    // If schedule starts on Sunday, anchor Week 1 to the very next Monday (so Sunday is Week 0).
-    anchor =
-      earliestDow === 0
-        ? addDaysIso(earliest, 1)
-        : startOfWeekMonday(earliest);
-  }
-  if (!anchor) return isoWeekNumber(dateIso);
-  const anchorMonday = startOfWeekMonday(anchor);
-  const days = diffDaysIso(anchorMonday, dateIso);
-  return Math.floor(days / 7) + 1;
-}
-
-export function weekDays(weekStartIso: string) {
-  const start = startOfWeekSunday(weekStartIso);
-  return Array.from({ length: 7 }, (_, i) => {
-    const date = addDaysIso(start, i);
+export function monthGridDays(monthIso: string): MonthGridCell[] {
+  const firstIso = `${monthIso}-01`;
+  const leading = (weekdayIndexIso(firstIso) + 6) % 7;
+  const totalDays = daysInIsoMonth(monthIso);
+  const cellCount = Math.ceil((leading + totalDays) / 7) * 7;
+  const startIso = addDaysIso(firstIso, -leading);
+  return Array.from({ length: cellCount }, (_, i) => {
+    const date = addDaysIso(startIso, i);
     const [, m, d] = date.split("-").map(Number);
     return {
       date,
-      weekdayIndex: i,
+      inMonth: date.startsWith(monthIso),
+      weekdayIndex: (i + 1) % 7,
       month: m,
       day: d,
     };
   });
+}
+
+export function monthDaysOffset(monthIso: string): {
+  offset: number;
+  days: number;
+} {
+  const firstIso = `${monthIso}-01`;
+  return {
+    offset: (weekdayIndexIso(firstIso) + 6) % 7,
+    days: daysInIsoMonth(monthIso),
+  };
+}
+
+export function formatMonthHeading(
+  monthIso: string,
+  lang: "zh-CN" | "en-US" = "zh-CN",
+): string {
+  const [y, m] = monthIso.split("-").map(Number);
+  return new Intl.DateTimeFormat(lang, {
+    year: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(y, m - 1, 1)));
 }
 
 export function formatMonthDay(
@@ -192,17 +235,24 @@ export function formatMonthDay(
   return `${m}月${d}日`;
 }
 
+export function formatFullDate(
+  iso: string,
+  lang: "zh-CN" | "en-US" = "zh-CN",
+): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dow = weekdayIndexIso(iso);
+  if (lang === "en-US") {
+    const weekday = WEEKDAY_NAMES_EN[dow];
+    return `${weekday}, ${formatMonthDay(iso, lang)}, ${y}`;
+  }
+  const weekday = WEEKDAY_NAMES_ZH[dow];
+  return `${y}年${m}月${d}日 ${weekday}`;
+}
+
 export function formatClockTime(now: Date): string {
   const hh = String(now.getHours()).padStart(2, "0");
   const mm = String(now.getMinutes()).padStart(2, "0");
   return `${hh}:${mm}`;
-}
-
-export function currentPeriodForTime(now: Date): SchedulePeriod {
-  const minutes = now.getHours() * 60 + now.getMinutes();
-  if (minutes < 12 * 60) return "morning";
-  if (minutes < 13 * 60 + 30) return "lunch";
-  return "afternoon";
 }
 
 export function parseStartMinutes(time: string): number | undefined {
@@ -217,31 +267,17 @@ export function parseStartMinutes(time: string): number | undefined {
   return h * 60 + m;
 }
 
-export function inferPeriodFromTime(
-  time: string,
-  title = "",
-): SchedulePeriod {
-  const combined = `${time} ${title}`;
-  if (/午餐|午饭|中餐|lunch/i.test(combined)) return "lunch";
-  const start = parseStartMinutes(time);
-  if (start === undefined || start < 0) {
-    if (/下午|晚间|晚上|晚餐|晚宴|evening|afternoon|dinner/i.test(title)) {
-      return "afternoon";
-    }
-    return "morning";
-  }
-  if (start < 12 * 60) return "morning";
-  if (start < 13 * 60 + 30) {
-    const rangeMatch = time.match(
-      /\d{1,2}\s*[:：]\s*\d{2}\s*[-–—~至]\s*(\d{1,2})\s*[:：]\s*(\d{2})/,
-    );
-    if (rangeMatch) {
-      const end = Number(rangeMatch[1]) * 60 + Number(rangeMatch[2]);
-      if (end >= 14 * 60 + 30) return "afternoon";
-    }
-    return "lunch";
-  }
-  return "afternoon";
+export function parseEndMinutes(time: string): number | undefined {
+  const trimmed = time.trim();
+  if (!trimmed) return undefined;
+  const match = trimmed.match(
+    /\d{1,2}\s*[:：]\s*\d{2}\s*[-–—~至]\s*(\d{1,2})\s*[:：]\s*(\d{2})/,
+  );
+  if (!match) return undefined;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return undefined;
+  return h * 60 + m;
 }
 
 export function sortScheduleItems(items: ScheduleItem[]): ScheduleItem[] {
@@ -253,6 +289,9 @@ export function sortScheduleItems(items: ScheduleItem[]): ScheduleItem[] {
     if (am !== undefined && bm !== undefined && am !== bm) return am - bm;
     if (am !== undefined && bm === undefined) return -1;
     if (bm !== undefined && am === undefined) return 1;
+    const ae = parseEndMinutes(a.time);
+    const be = parseEndMinutes(b.time);
+    if (ae !== undefined && be !== undefined && ae !== be) return ae - be;
     return a.id.localeCompare(b.id);
   });
 }
@@ -261,7 +300,7 @@ export function defaultScheduleState(now = new Date()): ScheduleState {
   const today = formatIsoDate(now);
   return {
     version: 1,
-    weekStart: startOfWeekSunday(today),
+    month: formatIsoMonth(now),
     selectedDate: today,
     items: [],
     reminderRules: {
@@ -291,14 +330,6 @@ export function parseScheduleState(
             typeof item.title !== "string"
           )
             return [];
-          const period = SCHEDULE_PERIODS.includes(
-            item.period as SchedulePeriod,
-          )
-            ? (item.period as SchedulePeriod)
-            : inferPeriodFromTime(
-                typeof item.time === "string" ? item.time : "",
-                item.title,
-              );
           const tone = SCHEDULE_TONES.includes(item.tone as ScheduleTone)
             ? (item.tone as ScheduleTone)
             : "normal";
@@ -306,7 +337,6 @@ export function parseScheduleState(
             {
               id: item.id,
               date: item.date,
-              period,
               time: typeof item.time === "string" ? item.time : "",
               title: item.title,
               tone,
@@ -320,15 +350,25 @@ export function parseScheduleState(
       !Array.isArray(raw.reminderRules)
         ? (raw.reminderRules as Record<string, unknown>)
         : {};
+    const selectedDate = isValidIsoDate(raw.selectedDate)
+      ? raw.selectedDate
+      : isValidIsoDate(raw.selected)
+        ? raw.selected
+        : fallback.selectedDate;
+    const month = isValidIsoMonth(raw.month)
+      ? raw.month
+      : isValidIsoDate(raw.selectedDate)
+        ? raw.selectedDate.slice(0, 7)
+        : isValidIsoDate(raw.selected)
+          ? raw.selected.slice(0, 7)
+          : isValidIsoDate(raw.weekStart)
+            ? raw.weekStart.slice(0, 7)
+            : fallback.month;
     return {
       version: 1,
-      weekStart: isValidIsoDate(raw.weekStart)
-        ? startOfWeekSunday(raw.weekStart)
-        : fallback.weekStart,
+      month,
+      selectedDate,
       baseDate: isValidIsoDate(raw.baseDate) ? raw.baseDate : undefined,
-      selectedDate: isValidIsoDate(raw.selectedDate)
-        ? raw.selectedDate
-        : fallback.selectedDate,
       items,
       reminderRules: {
         sameDay: rulesRaw.sameDay === true,
@@ -352,19 +392,23 @@ export function validScheduleText(text: unknown): boolean {
   const obj = data as Record<string, unknown>;
   const allowedKeys = new Set([
     "version",
+    "month",
+    "selected",
+    "selectedDate",
     "weekStart",
     "baseDate",
-    "selectedDate",
     "items",
     "reminderRules",
   ]);
   if (Object.keys(obj).some((k) => !allowedKeys.has(k))) return false;
   if (obj.version !== undefined && obj.version !== 1) return false;
+  if (obj.month !== undefined && !isValidIsoMonth(obj.month)) return false;
+  if (obj.selected !== undefined && !isValidIsoDate(obj.selected)) return false;
+  if (obj.selectedDate !== undefined && !isValidIsoDate(obj.selectedDate))
+    return false;
   if (obj.weekStart !== undefined && !isValidIsoDate(obj.weekStart))
     return false;
   if (obj.baseDate !== undefined && !isValidIsoDate(obj.baseDate)) return false;
-  if (obj.selectedDate !== undefined && !isValidIsoDate(obj.selectedDate))
-    return false;
   if (obj.reminderRules !== undefined) {
     if (
       !obj.reminderRules ||
@@ -380,35 +424,41 @@ export function validScheduleText(text: unknown): boolean {
     )
       return false;
   }
-  if (!Array.isArray(obj.items) || obj.items.length > 2000) return false;
-  const seen = new Set<string>();
-  for (const raw of obj.items) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
-    const item = raw as Record<string, unknown>;
-    const itemKeys = new Set(["id", "date", "period", "time", "title", "tone"]);
-    if (Object.keys(item).some((k) => !itemKeys.has(k))) return false;
-    if (
-      typeof item.id !== "string" ||
-      !item.id ||
-      item.id.length > 120 ||
-      seen.has(item.id)
-    )
-      return false;
-    seen.add(item.id);
-    if (!isValidIsoDate(item.date)) return false;
-    if (!SCHEDULE_PERIODS.includes(item.period as SchedulePeriod)) return false;
-    if (typeof item.time !== "string" || item.time.length > 80) return false;
-    if (
-      typeof item.title !== "string" ||
-      !item.title.trim() ||
-      item.title.length > 2000
-    )
-      return false;
-    if (
-      item.tone !== undefined &&
-      !SCHEDULE_TONES.includes(item.tone as ScheduleTone)
-    )
-      return false;
+  if (obj.items !== undefined) {
+    if (!Array.isArray(obj.items) || obj.items.length > 2000) return false;
+    const seen = new Set<string>();
+    for (const raw of obj.items) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+      const item = raw as Record<string, unknown>;
+      const itemKeys = new Set(["id", "date", "period", "time", "title", "tone"]);
+      if (Object.keys(item).some((k) => !itemKeys.has(k))) return false;
+      if (
+        typeof item.id !== "string" ||
+        !item.id ||
+        item.id.length > 120 ||
+        seen.has(item.id)
+      )
+        return false;
+      seen.add(item.id);
+      if (!isValidIsoDate(item.date)) return false;
+      if (
+        item.period !== undefined &&
+        !SCHEDULE_PERIODS.includes(item.period as SchedulePeriod)
+      )
+        return false;
+      if (typeof item.time !== "string" || item.time.length > 80) return false;
+      if (
+        typeof item.title !== "string" ||
+        !item.title.trim() ||
+        item.title.length > 2000
+      )
+        return false;
+      if (
+        item.tone !== undefined &&
+        !SCHEDULE_TONES.includes(item.tone as ScheduleTone)
+      )
+        return false;
+    }
   }
   return true;
 }

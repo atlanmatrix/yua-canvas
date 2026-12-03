@@ -6,8 +6,8 @@ import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
 import { defaultAgent } from "./agent";
 import {
   defaultScheduleState,
+  isCalendarKind,
   parseScheduleState,
-  startOfWeekSunday,
 } from "./scheduleData";
 import {
   collectScheduleReminderPins,
@@ -72,7 +72,6 @@ import {
   LockKeyhole,
   Bot,
   Box,
-  CalendarRange,
   PanelsTopLeft,
   ArrowLeft,
   Pencil,
@@ -1075,13 +1074,13 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     else if (kind === "schedule") {
       const card: Card = {
         id: uid(),
-        kind: "schedule",
-        title: tr("日程"),
+        kind: "calendar",
+        title: tr("日历"),
         text: JSON.stringify(defaultScheduleState(scheduleNow)),
         color: colors[0],
         displayMode: "large",
-        width: 960,
-        height: 560,
+        width: 1020,
+        height: 680,
         ...point,
       };
       setBoard((b) => ({
@@ -1100,18 +1099,33 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         id: uid(),
         kind,
         title: kind === "agent" ? "Agent" : tr(TOOL_NAMES[kind]),
-        text: JSON.stringify(kind === "agent" ? defaultAgent : game ?? {}),
+        text: JSON.stringify(
+          kind === "agent"
+            ? defaultAgent
+            : kind === "calendar"
+              ? defaultScheduleState(scheduleNow)
+              : (game ?? {}),
+        ),
         color: colors[0],
         displayMode: kind === "agent" || game ? "large" : "medium",
-        width: kind === "agent" ? 400 : kind === "calculator" ? 268 : 360,
+        width:
+          kind === "agent"
+            ? 400
+            : kind === "calculator"
+              ? 268
+              : kind === "calendar"
+                ? 336
+                : 360,
         height:
           kind === "agent"
             ? 560
             : kind === "calculator"
               ? 380
-              : kind === "calendar" || kind === "weather"
-                ? 370
-                : 290,
+              : kind === "calendar"
+                ? 356
+                : kind === "weather"
+                  ? 370
+                  : 290,
         ...(game && { width: 312, height: 424 }),
         ...point,
       };
@@ -2573,12 +2587,12 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
           replaceBoard(root, pin.path, (current) => ({
             ...current,
             cards: current.cards.map((card) => {
-              if (card.id !== pin.cardId || card.kind !== "schedule")
+              if (card.id !== pin.cardId || !isCalendarKind(card.kind))
                 return card;
               const parsed = parseScheduleState(card.text, scheduleNow);
-              const nextWeek = startOfWeekSunday(pin.date!);
+              const nextMonth = pin.date!.slice(0, 7);
               if (
-                parsed.weekStart === nextWeek &&
+                parsed.month === nextMonth &&
                 parsed.selectedDate === pin.date
               )
                 return card;
@@ -2586,7 +2600,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                 ...card,
                 text: JSON.stringify({
                   ...parsed,
-                  weekStart: nextWeek,
+                  month: nextMonth,
                   selectedDate: pin.date,
                 }),
               };
@@ -3201,9 +3215,9 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                 taskOffsets={c.kind === "todo" ? taskOffsets : undefined}
                 lastPointerMoved={lastPointerMoved}
                 notificationPermission={
-                  c.kind === "schedule" ? notificationPermission : undefined
+                  isCalendarKind(c.kind) ? notificationPermission : undefined
                 }
-                scheduleNow={c.kind === "schedule" ? scheduleNow : undefined}
+                scheduleNow={isCalendarKind(c.kind) ? scheduleNow : undefined}
                 actions={cardActions}
               />
             ))}
@@ -3740,14 +3754,6 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                     {tr("任务")}
                   </MenuButton>
                   {GENERAL_TOOL_KINDS.map(renderToolMenuItem)}
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("schedule")}
-                  >
-                    <CalendarRange size={14} />
-                    {tr("日程")}
-                  </button>
                 </ContextSubmenu>
                 <ContextSubmenu label={tr("转换工具")}>
                   {CONVERSION_TOOL_KINDS.map(renderToolMenuItem)}

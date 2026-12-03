@@ -252,7 +252,7 @@ export function StaticContent({
         onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
       />
     );
-  if (card.kind === "schedule")
+  if (card.kind === "calendar" || card.kind === "schedule")
     return (
       <ScheduleCard
         card={card}

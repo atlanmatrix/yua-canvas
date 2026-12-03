@@ -7,13 +7,12 @@ import {
   Ruler,
   CloudSun,
   CalendarDays,
-  ChevronLeft,
-  ChevronRight,
   RotateCw,
   Delete,
 } from "./icons";
 import { GameCard, GAME_ICONS } from "./GameCard";
 import { isGameKind, type GameKind } from "./relaxGames";
+import { ScheduleCard } from "./ScheduleCard";
 import { WeatherTool } from "./WeatherTool";
 import type { Card } from "./storage";
 import { PreviewBoundary } from "./PreviewBoundary";
@@ -28,7 +27,7 @@ import {
   type ToolState,
 } from "./tools";
 import { readToolCache, saveToolCache, toolJson } from "./toolData";
-import { t as tr, locale, usePreferences } from "./i18n";
+import { t as tr, usePreferences } from "./i18n";
 export const TOOL_ICONS = {
   ...GAME_ICONS,
   calculator: Calculator,
@@ -358,83 +357,6 @@ function Converter({
     </>
   );
 }
-const dateKey = (date: Date) =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-function CalendarTool({ value, change }: { value: ToolState; change: Change }) {
-  const today = new Date(),
-    currentMonth = value.month || dateKey(today).slice(0, 7),
-    [year, month] = currentMonth.split("-").map(Number);
-  const first = new Date(year, month - 1, 1),
-    offset = (first.getDay() + 6) % 7,
-    days = new Date(year, month, 0).getDate();
-  const shift = (by: number) => {
-    const next = new Date(year, month - 1 + by, 1);
-    if (next.getFullYear() >= 1900 && next.getFullYear() <= 9999)
-      change({ month: dateKey(next).slice(0, 7) });
-  };
-  return (
-    <>
-      <div className="calendar-heading">
-        <button aria-label={tr("上个月")} onClick={() => shift(-1)}>
-          <ChevronLeft size={18} />
-        </button>
-        <strong aria-live="polite">
-          {new Intl.DateTimeFormat(locale(), {
-            year: "numeric",
-            month: "long",
-          }).format(first)}
-        </strong>
-        <button aria-label={tr("下个月")} onClick={() => shift(1)}>
-          <ChevronRight size={18} />
-        </button>
-      </div>
-      <div className="calendar-grid" role="grid" aria-label={tr("月历")}>
-        {Array.from({ length: 7 }, (_, i) => (
-          <span
-            key={"day" + i}
-            className="calendar-weekday"
-            role="columnheader"
-          >
-            {new Intl.DateTimeFormat(locale(), { weekday: "narrow" }).format(
-              new Date(2024, 0, i + 1),
-            )}
-          </span>
-        ))}
-        {Array.from({ length: offset }, (_, i) => (
-          <span key={"empty" + i} />
-        ))}
-        {Array.from({ length: days }, (_, i) => {
-          const key = `${currentMonth}-${String(i + 1).padStart(2, "0")}`;
-          return (
-            <button
-              key={key}
-              role="gridcell"
-              aria-label={key}
-              aria-selected={value.selected === key}
-              aria-current={key === dateKey(today) ? "date" : undefined}
-              onClick={() => change({ selected: key })}
-            >
-              {i + 1}
-            </button>
-          );
-        })}
-      </div>
-      <div className="calendar-footer">
-        <span>{value.selected || dateKey(today)}</span>
-        <button
-          onClick={() =>
-            change({
-              month: dateKey(today).slice(0, 7),
-              selected: dateKey(today),
-            })
-          }
-        >
-          {tr("今天")}
-        </button>
-      </div>
-    </>
-  );
-}
 const Content = memo(function ToolContent({
   card,
   onChange,
@@ -504,10 +426,12 @@ const Content = memo(function ToolContent({
           />
         ) : kind === "weather" ? (
           <WeatherTool value={value} change={change} showDaily={large} />
-        ) : kind === "calendar" ? (
-          <CalendarTool value={value} change={change} />
         ) : (
-          <Converter kind={kind} value={value} change={change} />
+          <Converter
+            kind={kind as "currency" | "temperature" | "distance"}
+            value={value}
+            change={change}
+          />
         )}
       </div>
     </section>
@@ -521,6 +445,8 @@ export function ToolCard(props: {
     <PreviewBoundary allowTiny>
       {isGameKind(props.card.kind) ? (
         <GameCard kind={props.card.kind} text={props.card.text} onChange={props.onChange} />
+      ) : props.card.kind === "calendar" ? (
+        <ScheduleCard card={props.card} onChange={props.onChange} />
       ) : <Content {...props} />}
     </PreviewBoundary>
   );

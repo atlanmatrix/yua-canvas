@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 
 function escapeXml(value: string): string {
@@ -80,7 +80,7 @@ function localIso(offsetDays = 0): string {
   return `${y}-${m}-${d}`;
 }
 
-async function createScheduleCard(page: Page) {
+async function createCalendarCard(page: Page) {
   await expect(
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
@@ -90,43 +90,111 @@ async function createScheduleCard(page: Page) {
   await page.getByRole("menuitem", { name: "新建工具", exact: true }).hover();
   await page
     .getByRole("menu", { name: "新建工具组件", exact: true })
-    .getByRole("menuitem", { name: "日程", exact: true })
+    .getByRole("menuitem", { name: "日历", exact: true })
     .click();
-  const card = page.locator(".card-schedule").last();
+  const card = page.locator(".card-calendar").last();
   await expect(card).toBeVisible();
   return card;
 }
 
-test("create schedule card manually, add/edit/delete items, and persist across reload", async ({
+async function setDisplayMode(
+  page: Page,
+  card: Locator,
+  label: "小" | "中" | "大",
+) {
+  await card.locator(".tool-heading").click({ button: "right" });
+  await page
+    .getByRole("menuitemradio", { name: `显示模式：${label}` })
+    .click();
+}
+
+test("merged calendar shows normal calendar in medium mode with double-click day popup, and full-month time-range schedule in large mode", async ({
   page,
 }) => {
   await page.goto("/");
-  const card = await createScheduleCard(page);
-
-  await expect(card.getByRole("columnheader", { name: "时段" })).toBeVisible();
-  await expect(card.getByRole("rowheader", { name: "上午" })).toBeVisible();
-  await expect(card.getByRole("rowheader", { name: "午餐" })).toBeVisible();
-  await expect(
-    card.getByRole("rowheader", { name: "下午与晚间" }),
-  ).toBeVisible();
-  await expect(card.locator(".schedule-today-badge")).toHaveText("今日");
-  await expect(card.locator(".schedule-now-pill")).toHaveText(/^\d{2}:\d{2}$/);
-
-  // Create a schedule item manually
+  const card = await createCalendarCard(page);
   const today = localIso(0);
-  await card.getByRole("button", { name: "添加日程", exact: true }).click();
-  const form = card.getByRole("form", { name: "新建日程" });
-  await form.getByLabel("日程日期").fill(today);
-  await form.getByLabel("时间").fill("09:00-10:00");
+  const todayMonth = today.slice(0, 7);
+  const [year, month] = todayMonth.split("-").map(Number);
+  const daysInMonth = new Date(year, month, 0).getDate();
+
+  // Medium mode: normal calendar, no full-month schedule grid
+  await expect(card.locator(".schedule-card-medium")).toBeVisible();
+  await expect(card.locator(".schedule-month-grid")).toHaveCount(0);
+
+  // Double-click today's date in medium mode -> popup modal shows day schedule
+  const todayBtn = card.getByRole("gridcell", { name: today, exact: true });
+  await todayBtn.dblclick();
+  const dayDialog = page.getByRole("dialog", { name: `${today} 日程` });
+  await expect(dayDialog).toBeVisible();
+  await expect(dayDialog).toContainText("当日暂无日程");
+
+  // Add an event from the day popup using time range (no 上午/午餐/下午 period selector)
+  await dayDialog.getByRole("button", { name: "添加日程" }).click();
+  const form = page.getByRole("form", { name: "新建日程" });
+  await expect(form).toBeVisible();
+  await expect(form.getByLabel("时段")).toHaveCount(0);
+  await expect(form.getByLabel("日程日期")).toHaveValue(today);
+  await form.getByLabel("时间段", { exact: true }).fill("09:00-10:00");
   await form.getByLabel("日程样式").selectOption("info");
   await form.getByLabel("日程内容").fill("同行评审启动会 (Kick-off Meeting)");
   await form.getByRole("button", { name: "保存日程" }).click();
 
+  // Event appears in day popup with its time range
+  await expect(dayDialog).toContainText("09:00-10:00");
+  await expect(dayDialog).toContainText("同行评审启动会");
+  await dayDialog.getByRole("button", { name: "关闭" }).first().click();
+  await expect(dayDialog).toHaveCount(0);
+
+  // Medium calendar marks today with indicator dots and shows event count in footer
+  await expect(todayBtn).toHaveAttribute("data-has-items", "true");
+  await expect(card.locator(".calendar-footer-count")).toHaveText("1 项日程");
+
+  // Switch to large mode -> full-month schedule view without 上午/午餐/下午
+  await setDisplayMode(page, card, "大");
+  await expect(card.locator(".schedule-card-large")).toBeVisible();
+  await expect(card.locator(".schedule-month-grid")).toBeVisible();
+  await expect(card).not.toContainText("上午");
+  await expect(card).not.toContainText("午餐");
+  await expect(card).not.toContainText("下午与晚间");
+
+  // Verify the entire month (day 1 through daysInMonth) is rendered
+  const inMonthCells = card.locator(
+    ".schedule-month-cell:not([data-outside-month])",
+  );
+  await expect(inMonthCells).toHaveCount(daysInMonth);
+  await expect(
+    card.locator(
+      `.schedule-month-cell[data-date="${todayMonth}-01"]:not([data-outside-month])`,
+    ),
+  ).toBeVisible();
+  await expect(
+    card.locator(
+      `.schedule-month-cell[data-date="${todayMonth}-${String(daysInMonth).padStart(2, "0")}"]:not([data-outside-month])`,
+    ),
+  ).toBeVisible();
+  await expect(card.locator(".schedule-today-badge")).toHaveText("今日");
+  await expect(card.locator(".schedule-now-pill")).toHaveText(/^\d{2}:\d{2}$/);
+
+  // Existing item is shown inside today's cell with its time range
   const item = card.locator('.schedule-item[data-tone="info"]', {
     hasText: "同行评审启动会",
   });
   await expect(item).toBeVisible();
   await expect(item).toContainText("09:00-10:00");
+
+  // Add a second item in large mode and verify chronological sorting by time range
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form2 = page.getByRole("form", { name: "新建日程" });
+  await form2.getByLabel("日程日期").fill(today);
+  await form2.getByLabel("时间段", { exact: true }).fill("14:00-15:00");
+  await form2.getByLabel("日程内容").fill("架构评审会");
+  await form2.getByRole("button", { name: "保存日程" }).click();
+
+  const todayItems = card.locator(
+    `.schedule-month-cell[data-date="${today}"] .schedule-item-time`,
+  );
+  await expect(todayItems).toHaveText(["09:00-10:00", "14:00-15:00"]);
 
   // Reload and verify IndexedDB persistence
   await expect(page.locator(".save-indicator")).toHaveAttribute(
@@ -134,7 +202,8 @@ test("create schedule card manually, add/edit/delete items, and persist across r
     "已保存至本地",
   );
   await page.reload();
-  const reloadedCard = page.locator(".card-schedule").first();
+  const reloadedCard = page.locator(".card-calendar").first();
+  await expect(reloadedCard.locator(".schedule-card-large")).toBeVisible();
   await expect(
     reloadedCard.locator('.schedule-item[data-tone="info"]', {
       hasText: "同行评审启动会",
@@ -145,7 +214,7 @@ test("create schedule card manually, add/edit/delete items, and persist across r
   await reloadedCard
     .locator('.schedule-item[data-tone="info"]', { hasText: "同行评审启动会" })
     .click();
-  const editForm = reloadedCard.getByRole("form", { name: "编辑日程" });
+  const editForm = page.getByRole("form", { name: "编辑日程" });
   await editForm.getByLabel("日程内容").fill("更新后的启动会");
   await editForm.getByRole("button", { name: "保存日程" }).click();
   await expect(reloadedCard).toContainText("更新后的启动会");
@@ -153,17 +222,25 @@ test("create schedule card manually, add/edit/delete items, and persist across r
   await reloadedCard
     .locator(".schedule-item", { hasText: "更新后的启动会" })
     .click();
-  await reloadedCard.getByRole("button", { name: "删除日程" }).click();
+  await page.getByRole("button", { name: "删除日程" }).click();
   await expect(reloadedCard).not.toContainText("更新后的启动会");
+
+  // Switch back to medium mode -> compact normal calendar with remaining item preserved
+  await setDisplayMode(page, reloadedCard, "中");
+  await expect(reloadedCard.locator(".schedule-card-medium")).toBeVisible();
+  await expect(
+    reloadedCard.getByRole("gridcell", { name: today, exact: true }),
+  ).toHaveAttribute("data-has-items", "true");
 });
 
-test("import weekly matrix and tabular Excel workbooks into schedule card", async ({
+test("import weekly matrix and tabular Excel workbooks into merged calendar schedule", async ({
   page,
 }) => {
   await page.goto("/");
-  const card = await createScheduleCard(page);
+  const card = await createCalendarCard(page);
+  await setDisplayMode(page, card, "大");
 
-  // 1. Matrix weekly schedule workbook (matching the screenshot layout)
+  // 1. Matrix schedule workbook (legacy period rows converted into time-range items on month view)
   const matrixXlsx = buildXlsx([
     [
       "时段",
@@ -216,9 +293,6 @@ test("import weekly matrix and tabular Excel workbooks into schedule card", asyn
   });
 
   await expect(card).toContainText("同行评审日程");
-  await expect(card).toContainText("抵达酒店报到");
-  await expect(card).toContainText("第 0 周");
-  await expect(card).toContainText("第 1 周");
   await expect(
     card.locator('.schedule-item[data-tone="info"]', { hasText: "团队培训" }).first(),
   ).toBeVisible();
@@ -238,13 +312,17 @@ test("import weekly matrix and tabular Excel workbooks into schedule card", asyn
     }),
   ).toBeVisible();
 
-  // 2. Tabular Excel schedule workbook
+  // Navigate to previous month to verify Nov 29 item was also imported cleanly
+  await card.getByRole("button", { name: "上个月" }).click();
+  await expect(card).toContainText("抵达酒店报到");
+
+  // 2. Tabular Excel schedule workbook with 时间段 column
   const today = localIso(0);
   const tomorrow = localIso(1);
   const tabularXlsx = buildXlsx([
-    ["日期", "时段", "时间", "内容", "类型"],
-    [today, "上午", "09:30-11:00", "需求评审会", "重点"],
-    [tomorrow, "下午与晚间", "19:00-20:00", "上线前核验截止", "紧急"],
+    ["日期", "时间段", "内容", "类型"],
+    [today, "09:30-11:00", "需求评审会", "重点"],
+    [tomorrow, "19:00-20:00", "上线前核验截止", "紧急"],
   ]);
   await fileInput.setInputFiles({
     name: "项目排期.xlsx",
@@ -254,6 +332,9 @@ test("import weekly matrix and tabular Excel workbooks into schedule card", asyn
   });
   await expect(
     card.locator('.schedule-item[data-tone="info"]', { hasText: "需求评审会" }),
+  ).toBeVisible();
+  await expect(
+    card.locator('.schedule-item[data-tone="info"]', { hasText: "09:30-11:00" }),
   ).toBeVisible();
   await expect(
     card.locator('.schedule-item[data-tone="danger"]', {
@@ -291,15 +372,16 @@ test("reminder rules request permission on creation, pin no-permission notice wh
   });
 
   await page.goto("/");
-  const card = await createScheduleCard(page);
+  const card = await createCalendarCard(page);
+  await setDisplayMode(page, card, "大");
   const today = localIso(0);
   const tomorrow = localIso(1);
 
   // Create today's schedule item while enabling 当日提醒 & 次日提醒 (first permission attempt -> denied)
   await card.getByRole("button", { name: "添加日程", exact: true }).click();
-  const form = card.getByRole("form", { name: "新建日程" });
+  const form = page.getByRole("form", { name: "新建日程" });
   await form.getByLabel("日程日期").fill(today);
-  await form.getByLabel("时间").fill("10:00-11:00");
+  await form.getByLabel("时间段", { exact: true }).fill("10:00-11:00");
   await form.getByLabel("日程内容").fill("今日晨会");
   await form.getByLabel("当日提醒").check();
   await form.getByLabel("次日提醒").check();
@@ -318,9 +400,9 @@ test("reminder rules request permission on creation, pin no-permission notice wh
 
   // Also add a tomorrow schedule item before granting permission
   await card.getByRole("button", { name: "添加日程", exact: true }).click();
-  const form2 = card.getByRole("form", { name: "新建日程" });
+  const form2 = page.getByRole("form", { name: "新建日程" });
   await form2.getByLabel("日程日期").fill(tomorrow);
-  await form2.getByLabel("时间").fill("14:00-15:00");
+  await form2.getByLabel("时间段", { exact: true }).fill("14:00-15:00");
   await form2.getByLabel("日程内容").fill("次日评审");
   await form2.getByRole("button", { name: "保存日程" }).click();
 
@@ -341,9 +423,9 @@ test("reminder rules request permission on creation, pin no-permission notice wh
   await expect(sameDayPin).toBeVisible();
   await expect(nextDayPin).toBeVisible();
 
-  // Clicking the next-day reminder pin selects tomorrow's column in the schedule card
+  // Clicking the next-day reminder pin selects tomorrow's cell in the calendar card
   await nextDayPin.click();
   await expect(
-    card.locator(`th.schedule-day-head[data-date="${tomorrow}"]`),
+    card.locator(`.schedule-month-cell[data-date="${tomorrow}"]`),
   ).toHaveAttribute("data-selected", "true");
 });

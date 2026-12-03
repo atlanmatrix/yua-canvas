@@ -407,7 +407,7 @@ export const CanvasCard = memo(function CanvasCard({
                 )
               }
             />
-          ) : c.kind === "schedule" ? (
+          ) : c.kind === "calendar" || c.kind === "schedule" ? (
             <ScheduleCard
               card={c}
               notificationPermission={notificationPermission}

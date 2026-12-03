@@ -474,7 +474,7 @@ export function ShareViewer({ token }: { token: string }) {
                       <PreviewFrame card={c}>
                         {c.kind === "agent" ? (
                           <AgentCard card={c} />
-                        ) : c.kind === "schedule" ? (
+                        ) : c.kind === "calendar" || c.kind === "schedule" ? (
                           <ScheduleCard card={c} />
                         ) : isToolKind(c.kind) ? (
                           <ToolCard card={c} />

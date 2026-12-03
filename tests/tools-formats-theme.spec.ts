@@ -108,7 +108,7 @@ test("general tools and converters have separate canvas menus and retain the cli
     page
       .getByRole("menu", { name: "新建工具组件", exact: true })
       .getByRole("menuitem"),
-  ).toHaveText([/^任务T$/, "计算器", "天气", "日历", "日程"]);
+  ).toHaveText([/^任务T$/, "计算器", "天气", "日历"]);
   await page.getByRole("menuitem", { name: "任务", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "任务内容 1" })).toBeFocused();
   await page.getByRole("textbox", { name: "任务内容 1" }).fill("Tool TODO");
@@ -474,7 +474,7 @@ test("English and dark/system preferences update live, preserve user content and
     page
       .getByRole("menu", { name: "New tool menu", exact: true })
       .getByRole("menuitem"),
-  ).toHaveText([/^TODOT$/, "Calculator", "Weather", "Calendar", "Schedule"]);
+  ).toHaveText([/^TODOT$/, "Calculator", "Weather", "Calendar"]);
   await page.getByRole("menuitem", { name: "Conversion tools", exact: true }).hover();
   await expect(
     page

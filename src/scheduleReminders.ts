@@ -3,6 +3,7 @@ import {
   addDaysIso,
   formatIsoDate,
   hasActiveReminderRules,
+  isCalendarKind,
   parseScheduleState,
   sortScheduleItems,
 } from "./scheduleData";
@@ -66,7 +67,7 @@ export function collectScheduleReminderPins(
   now = new Date(),
 ): ScheduleReminderPin[] {
   const activeSchedules = board.cards
-    .filter((card) => card.kind === "schedule" && !card.locked)
+    .filter((card) => isCalendarKind(card.kind) && !card.locked)
     .map((card) => ({ card, state: parseScheduleState(card.text, now) }))
     .filter(({ state }) => hasActiveReminderRules(state.reminderRules));
 
