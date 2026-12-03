@@ -184,16 +184,28 @@ test("merged calendar shows normal calendar in medium mode with double-click day
   await expect(card.locator(".schedule-today-badge")).toHaveText("今日");
   await expect(card.locator(".schedule-now-pill")).toHaveText(/^\d{2}:\d{2}$/);
 
-  // Existing item is shown inside today's cell with its time range
+  // Existing item is shown inside today's cell with title only (time hidden in grid cells)
   const item = card.locator('.schedule-item[data-tone="info"]', {
     hasText: "同行评审启动会",
   });
   await expect(item).toBeVisible();
-  await expect(item).toContainText("09:00-10:00");
+  await expect(item.locator(".schedule-item-time")).toHaveCount(0);
+
+  // Clicking the cell item opens a bubble popover with full time & details
+  await item.click();
+  const detailBubble = page.getByRole("dialog", { name: "日程详情" });
+  await expect(detailBubble).toBeVisible();
+  await expect(detailBubble).toContainText("09:00-10:00");
+  await expect(detailBubble).toContainText("同行评审启动会 (Kick-off Meeting)");
+  await page.keyboard.press("Escape");
+  await expect(detailBubble).toHaveCount(0);
 
   // Add a second item in large mode using custom DatePickerField + TimeRangePickerField columns
   await card.getByRole("button", { name: "添加日程", exact: true }).click();
   const form2 = page.getByRole("form", { name: "新建日程" });
+  await expect(form2.getByLabel("时间段", { exact: true })).toHaveValue(
+    /^\d{2}:\d{2}-\d{2}:\d{2}$/,
+  );
   await form2.getByRole("button", { name: "选择日期" }).click();
   const datePopover = form2.getByRole("dialog", { name: "选择日期" });
   await expect(datePopover).toBeVisible();
@@ -206,18 +218,37 @@ test("merged calendar shows normal calendar in medium mode with double-click day
     .getByRole("option", { name: "14", exact: true })
     .click();
   await timePopover2
+    .getByRole("listbox", { name: "开始分钟" })
+    .getByRole("option", { name: "00", exact: true })
+    .click();
+  await timePopover2
     .getByRole("listbox", { name: "结束小时" })
     .getByRole("option", { name: "15", exact: true })
+    .click();
+  await timePopover2
+    .getByRole("listbox", { name: "结束分钟" })
+    .getByRole("option", { name: "00", exact: true })
     .click();
   await timePopover2.getByRole("button", { name: "确定", exact: true }).click();
   await expect(form2.getByLabel("时间段", { exact: true })).toHaveValue("14:00-15:00");
   await form2.getByLabel("日程内容").fill("架构评审会");
   await form2.getByRole("button", { name: "保存日程" }).click();
 
-  const todayItems = card.locator(
-    `.schedule-month-cell[data-date="${today}"] .schedule-item-time`,
-  );
-  await expect(todayItems).toHaveText(["09:00-10:00", "14:00-15:00"]);
+  const todayCell = card.locator(`.schedule-month-cell[data-date="${today}"]`);
+  await expect(todayCell.locator(".schedule-item-time")).toHaveCount(0);
+  await expect(todayCell.locator(".schedule-item-title")).toHaveText([
+    "同行评审启动会 (Kick-off Meeting)",
+    "架构评审会",
+  ]);
+
+  // Double-clicking day header opens day modal showing full time ranges
+  await todayCell.locator(".schedule-month-cell-head").dblclick();
+  const todayModal = page.getByRole("dialog", { name: `${today} 日程` });
+  await expect(todayModal.locator(".schedule-item-time")).toHaveText([
+    "09:00-10:00",
+    "14:00-15:00",
+  ]);
+  await todayModal.getByRole("button", { name: "关闭" }).first().click();
 
   // Reload and verify IndexedDB persistence
   await expect(page.locator(".save-indicator")).toHaveAttribute(
@@ -233,14 +264,14 @@ test("merged calendar shows normal calendar in medium mode with double-click day
     }),
   ).toBeVisible();
 
-  // Edit and then delete the item (click expands, then click 编辑 to open editor)
+  // Edit and then delete the item via the detail bubble popover
   const reloadedItem = reloadedCard.locator('.schedule-item[data-tone="info"]', {
     hasText: "同行评审启动会",
   });
-  await expect(reloadedItem).toHaveAttribute("data-expanded", "false");
   await reloadedItem.click();
-  await expect(reloadedItem).toHaveAttribute("data-expanded", "true");
-  await reloadedItem.getByRole("button", { name: "编辑日程" }).click();
+  const editBubble = page.getByRole("dialog", { name: "日程详情" });
+  await expect(editBubble).toBeVisible();
+  await editBubble.getByRole("button", { name: "编辑日程" }).click();
   const editForm = page.getByRole("form", { name: "编辑日程" });
   await editForm.getByLabel("日程内容").fill("更新后的启动会");
   await editForm.getByRole("button", { name: "保存日程" }).click();
@@ -249,8 +280,10 @@ test("merged calendar shows normal calendar in medium mode with double-click day
   const updatedItem = reloadedCard.locator(".schedule-item", {
     hasText: "更新后的启动会",
   });
-  await updatedItem.getByRole("button", { name: "编辑日程" }).click();
-  await page.getByRole("button", { name: "删除日程" }).click();
+  await updatedItem.click();
+  const deleteBubble = page.getByRole("dialog", { name: "日程详情" });
+  await expect(deleteBubble).toBeVisible();
+  await deleteBubble.getByRole("button", { name: "删除日程" }).click();
   await expect(reloadedCard).not.toContainText("更新后的启动会");
 
   // Switch back to medium mode -> compact normal calendar with remaining item preserved
@@ -358,12 +391,14 @@ test("import weekly matrix and tabular Excel workbooks into merged calendar sche
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     buffer: tabularXlsx,
   });
-  await expect(
-    card.locator('.schedule-item[data-tone="info"]', { hasText: "需求评审会" }),
-  ).toBeVisible();
-  await expect(
-    card.locator('.schedule-item[data-tone="info"]', { hasText: "09:30-11:00" }),
-  ).toBeVisible();
+  const reviewItem = card.locator('.schedule-item[data-tone="info"]', {
+    hasText: "需求评审会",
+  });
+  await expect(reviewItem).toBeVisible();
+  await reviewItem.click();
+  const importBubble = page.getByRole("dialog", { name: "日程详情" });
+  await expect(importBubble).toContainText("09:30-11:00");
+  await page.keyboard.press("Escape");
   await expect(
     card.locator('.schedule-item[data-tone="danger"]', {
       hasText: "上线前核验截止",
@@ -406,8 +441,8 @@ test("reminder rules default to 1 day in advance, request permission on creation
   const tomorrow = localIso(1);
   const inTwoDays = localIso(2);
 
-  // Default reminder rule button shows 提前 1 天
-  await expect(card.locator(".schedule-rule-btn")).toContainText("提前 1 天");
+  // Global reminder config button/panel is removed in favor of per-item reminder settings
+  await expect(card.locator(".schedule-rule-btn")).toHaveCount(0);
 
   // Create today's schedule item with default 提前 1 天 policy (first permission attempt -> denied)
   await card.getByRole("button", { name: "添加日程", exact: true }).click();
@@ -469,17 +504,35 @@ test("reminder rules default to 1 day in advance, request permission on creation
   await expect(tomorrowPin).toBeVisible();
   await expect(twoDayPin).toHaveCount(0);
 
-  // Change reminder rule to 提前 2 天 -> 后日发布 immediately becomes pinned!
-  await card.locator(".schedule-rule-btn").click();
-  const rulePanel = card.getByRole("region", { name: "提醒策略" });
-  await expect(rulePanel).toBeVisible();
-  await rulePanel.getByLabel("提前提醒数值").fill("2");
-  await expect(card.locator(".schedule-rule-btn")).toContainText("提前 2 天");
+  // Edit ONLY 后日发布 to 提前 2 天 -> 后日发布 becomes pinned while others stay 提前 1 天
+  await card.locator(".schedule-item", { hasText: "后日发布" }).click();
+  await page
+    .getByRole("dialog", { name: "日程详情" })
+    .getByRole("button", { name: "编辑日程" })
+    .click();
+  const editTwoDay = page.getByRole("form", { name: "编辑日程" });
+  await editTwoDay.getByLabel("提前提醒数值").fill("2");
+  await editTwoDay.getByRole("button", { name: "保存日程" }).click();
+
   await expect(
     pinBar.locator('button[data-schedule-pin="reminder"]', {
       hasText: "提前 2 天 · 16:00-17:00 后日发布",
     }),
   ).toBeVisible();
+  await expect(todayPin).toBeVisible();
+  await expect(tomorrowPin).toBeVisible();
+
+  // Disable reminder on ONLY 今日晨会 -> 今日晨会 pin disappears, others remain
+  await card.locator(".schedule-item", { hasText: "今日晨会" }).click();
+  await page
+    .getByRole("dialog", { name: "日程详情" })
+    .getByRole("button", { name: "编辑日程" })
+    .click();
+  const editToday = page.getByRole("form", { name: "编辑日程" });
+  await editToday.getByLabel("开启提醒").uncheck();
+  await editToday.getByRole("button", { name: "保存日程" }).click();
+  await expect(todayPin).toHaveCount(0);
+  await expect(tomorrowPin).toBeVisible();
 
   // Clicking tomorrow's reminder pin selects tomorrow's cell in the calendar card
   await pinBar
@@ -796,7 +849,7 @@ test("recurring checkable schedule clears same-day reminder pin when completed a
   await expect(pins).toHaveCount(1);
 });
 
-test("schedule items render on a single line by default, expand on click, support minute advance reminders, and show full calendar without scrollbars", async ({
+test("schedule cells hide time, open detail bubble without expanding cell, support per-item minute advance reminders, and show full calendar without scrollbars", async ({
   page,
 }) => {
   await page.clock.install({ time: new Date(2026, 11, 3, 9, 44, 0) }); // 2026-12-03 09:44
@@ -825,16 +878,10 @@ test("schedule items render on a single line by default, expand on click, suppor
   const card = await createCalendarCard(page);
   await setDisplayMode(page, card, "大");
 
-  // Configure reminder policy to 提前 15 分钟
-  await card.locator(".schedule-rule-btn").click();
-  const rulePanel = card.getByRole("region", { name: "提醒策略" });
-  await rulePanel.getByLabel("提前提醒数值").fill("15");
-  await rulePanel.getByRole("combobox", { name: "提前提醒单位" }).click();
-  await page.getByRole("option", { name: "分钟", exact: true }).click();
-  await expect(card.locator(".schedule-rule-btn")).toContainText("提前 15 分钟");
-  await card.locator(".schedule-rule-btn").click();
+  // No global reminder rule button
+  await expect(card.locator(".schedule-rule-btn")).toHaveCount(0);
 
-  // Add a multi-line event at 10:00-11:00 (16 minutes from now -> not yet in 15-min window)
+  // Add a multi-line event at 10:00-11:00 with per-item 提前 15 分钟 (16 min from 09:44)
   const longText =
     "产品评审第一行超长标题内容需要单行截断展示\n第二行详细议程说明\n第三行参会人员列表\n第四行待确认事项";
   await card.getByRole("button", { name: "添加日程", exact: true }).click();
@@ -842,39 +889,35 @@ test("schedule items render on a single line by default, expand on click, suppor
   await form.getByLabel("日程日期").fill("2026-12-03");
   await form.getByLabel("时间段", { exact: true }).fill("10:00-11:00");
   await form.getByLabel("日程内容").fill(longText);
+  await form.getByLabel("提前提醒数值").fill("15");
+  await form.getByRole("combobox", { name: "提前提醒单位" }).click();
+  await page.getByRole("option", { name: "分钟", exact: true }).click();
   await form.getByRole("button", { name: "保存日程" }).click();
 
-  const item = card.locator(".schedule-item", { hasText: "产品评审第一行" });
-  await expect(item).toHaveAttribute("data-expanded", "false");
+  const dec3Cell = card.locator('.schedule-month-cell[data-date="2026-12-03"]');
+  const item = dec3Cell.locator(".schedule-item", { hasText: "产品评审第一行" });
   await expect(item.locator(".schedule-item-title")).toBeVisible();
-  await expect(item.locator(".schedule-item-time")).toHaveText("10:00-11:00");
+  await expect(item.locator(".schedule-item-time")).toHaveCount(0);
 
-  // Collapsed item stays compact on a single line (title and time share the same vertical center)
-  const collapsedItemBox = (await item.boundingBox())!;
-  const collapsedTitleBox = (await item
-    .locator(".schedule-item-title")
-    .boundingBox())!;
-  const collapsedTimeBox = (await item
-    .locator(".schedule-item-time")
-    .boundingBox())!;
-  expect(collapsedItemBox.height).toBeLessThan(34);
-  expect(
-    Math.abs(
-      collapsedTitleBox.y +
-        collapsedTitleBox.height / 2 -
-        (collapsedTimeBox.y + collapsedTimeBox.height / 2),
-    ),
-  ).toBeLessThan(4);
+  // Item stays compact on a single line; clicking opens floating bubble popover without stretching cell height
+  const itemBoxBefore = (await item.boundingBox())!;
+  const cellBoxBefore = (await dec3Cell.boundingBox())!;
+  expect(itemBoxBefore.height).toBeLessThan(34);
 
-  // Clicking expands to show full multi-line content
   await item.click();
-  await expect(item).toHaveAttribute("data-expanded", "true");
-  const expandedItemBox = (await item.boundingBox())!;
-  expect(expandedItemBox.height).toBeGreaterThan(collapsedItemBox.height * 2);
+  const bubble = page.getByRole("dialog", { name: "日程详情" });
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toContainText("第二行详细议程说明");
+  await expect(bubble).toContainText("第四行待确认事项");
+  await expect(bubble).toContainText("10:00-11:00");
+  await expect(bubble).toContainText("提醒：提前 15 分钟");
 
-  // Clicking again collapses back to a single line
-  await item.click();
-  await expect(item).toHaveAttribute("data-expanded", "false");
+  const cellBoxAfter = (await dec3Cell.boundingBox())!;
+  expect(cellBoxAfter.height).toBeLessThanOrEqual(cellBoxBefore.height + 1);
+
+  // Pressing Escape closes the bubble popover
+  await page.keyboard.press("Escape");
+  await expect(bubble).toHaveCount(0);
 
   // At 09:44, 15-minute advance reminder for 10:00 is not active yet
   const pinBar = page.getByRole("navigation", { name: "Pin 定位" });
@@ -926,5 +969,232 @@ test("schedule items render on a single line by default, expand on click, suppor
   expect(overflow.overflowY).toBe("visible");
   expect(overflow.scrollHeight).toBeLessThanOrEqual(overflow.clientHeight + 1);
 });
+
+test("wheel scrolling inside schedule dialogs and detail bubble does not pan or zoom the canvas", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 10, 0, 0) });
+  await page.goto("/");
+  const card = await createCalendarCard(page);
+  await setDisplayMode(page, card, "大");
+
+  const getWorldTransform = () =>
+    page.locator(".world").evaluate((el) => (el as HTMLElement).style.transform);
+
+  // Add an item first
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const editorForm = page.getByRole("form", { name: "新建日程" });
+  await expect(editorForm).toBeVisible();
+
+  // 1. Wheel over the editor modal (both normal scroll and ctrl+wheel zoom) must not move canvas
+  const transformBeforeEditor = await getWorldTransform();
+  const editorBox = (await editorForm.boundingBox())!;
+  await page.mouse.move(
+    editorBox.x + editorBox.width / 2,
+    editorBox.y + editorBox.height / 2,
+  );
+  await page.mouse.wheel(0, 320);
+  await page.mouse.wheel(120, -180);
+  expect(await getWorldTransform()).toBe(transformBeforeEditor);
+
+  await editorForm.getByLabel("日程日期").fill("2026-12-03");
+  await editorForm.getByLabel("日程内容").fill("滚动隔离测试事项\n第二行详情内容");
+  await editorForm.getByRole("button", { name: "保存日程" }).click();
+
+  // 2. Wheel over the detail bubble popover must not move canvas
+  await card.locator(".schedule-item", { hasText: "滚动隔离测试事项" }).click();
+  const bubble = page.getByRole("dialog", { name: "日程详情" });
+  await expect(bubble).toBeVisible();
+  const transformBeforeBubble = await getWorldTransform();
+  const bubbleBox = (await bubble.boundingBox())!;
+  await page.mouse.move(
+    bubbleBox.x + bubbleBox.width / 2,
+    bubbleBox.y + bubbleBox.height / 2,
+  );
+  await page.mouse.wheel(0, 260);
+  expect(await getWorldTransform()).toBe(transformBeforeBubble);
+  await page.keyboard.press("Escape");
+
+  // 3. Wheel over the day detail modal must not move canvas
+  await card
+    .locator('.schedule-month-cell[data-date="2026-12-03"] .schedule-month-cell-head')
+    .dblclick();
+  const dayDialog = page.getByRole("dialog", { name: "2026-12-03 日程" });
+  await expect(dayDialog).toBeVisible();
+  const transformBeforeDay = await getWorldTransform();
+  const dayBox = (await dayDialog.boundingBox())!;
+  await page.mouse.move(
+    dayBox.x + dayBox.width / 2,
+    dayBox.y + dayBox.height / 2,
+  );
+  await page.mouse.wheel(0, 300);
+  expect(await getWorldTransform()).toBe(transformBeforeDay);
+});
+
+test("new schedule defaults to open date/time and auto-parses single or multiple date/time groups from input text", async ({
+  page,
+}) => {
+  // 2026-12-03 14:25 (Thursday)
+  await page.clock.install({ time: new Date(2026, 11, 3, 14, 25, 0) });
+  await page.goto("/");
+  const card = await createCalendarCard(page);
+  await setDisplayMode(page, card, "大");
+
+  // 1. Opening form pre-fills current date & time (14:25-15:25), not empty
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form = page.getByRole("form", { name: "新建日程" });
+  await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-03");
+  await expect(form.getByLabel("时间段", { exact: true })).toHaveValue("14:25-15:25");
+
+  // 2. Single date & time in text -> auto-fills date and time with hint
+  await form
+    .getByLabel("日程内容")
+    .fill("明天下午2点半-4点 与客户沟通上线方案");
+  await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-04");
+  await expect(form.getByLabel("时间段", { exact: true })).toHaveValue("14:30-16:00");
+  await expect(form.locator(".schedule-parse-hint")).toContainText("2026-12-04");
+  await expect(form.locator(".schedule-parse-hint")).toContainText("14:30-16:00");
+
+  // 3. Cross-date range in text -> auto-enables 跨日期 and fills start + end date
+  await form
+    .getByLabel("日程内容")
+    .fill("2026-12-15 至 2026-12-18 团队年度复盘会");
+  await expect(form.getByLabel("跨日期")).toBeChecked();
+  await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-15");
+  await expect(form.getByLabel("日程结束日期")).toHaveValue("2026-12-18");
+
+  // 4. Multiple date/time groups -> shows clickable chips and fills selected group on click
+  await form
+    .getByLabel("日程内容")
+    .fill("方案A：12月10日 09:00-10:30；备选B：12月12日 14:00-15:30 评审会议");
+  const suggestions = form.getByRole("group", { name: "识别到的日期与时间" });
+  await expect(suggestions).toBeVisible();
+  const chips = suggestions.locator(".schedule-parse-chip");
+  await expect(chips).toHaveCount(2);
+
+  await chips.nth(0).click();
+  await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-10");
+  await expect(form.getByLabel("时间段", { exact: true })).toHaveValue("09:00-10:30");
+  await expect(form.getByLabel("跨日期")).not.toBeChecked();
+
+  await chips.nth(1).click();
+  await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-12");
+  await expect(form.getByLabel("时间段", { exact: true })).toHaveValue("14:00-15:30");
+
+  await form.getByRole("button", { name: "保存日程" }).click();
+  await expect(
+    card.locator('.schedule-month-cell[data-date="2026-12-12"]'),
+  ).toContainText("评审会议");
+});
+
+test("cross-date schedules span across multiple calendar cells, show date range in bubble/modal, deduplicate reminder pins, and persist across reload", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) }); // 2026-12-03 09:00
+  await page.addInitScript(() => {
+    class MockNotification {
+      static permission: NotificationPermission = "granted";
+      static async requestPermission(): Promise<NotificationPermission> {
+        return "granted";
+      }
+      constructor(_title: string) {}
+    }
+    Object.defineProperty(window, "Notification", {
+      value: MockNotification,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  await page.goto("/");
+  const card = await createCalendarCard(page);
+  await setDisplayMode(page, card, "大");
+
+  await card.getByRole("button", { name: "添加日程", exact: true }).click();
+  const form = page.getByRole("form", { name: "新建日程" });
+  await form.getByLabel("日程日期").fill("2026-12-03");
+  await form.getByLabel("跨日期").check();
+  await expect(form.getByLabel("日程结束日期")).toHaveValue("2026-12-04");
+
+  // Validate end date cannot be earlier than start date
+  await form.getByLabel("日程结束日期").fill("2026-12-02");
+  await form.getByLabel("日程内容").fill("华东区客户巡访");
+  await form.getByRole("button", { name: "保存日程" }).click();
+  await expect(form.getByRole("alert")).toHaveText("结束日期不能早于开始日期");
+
+  // Set valid cross-date range 2026-12-03 to 2026-12-05
+  await form.getByLabel("日程结束日期").fill("2026-12-05");
+  await form.getByLabel("时间段", { exact: true }).fill("09:00-18:00");
+  await form.getByRole("button", { name: "保存日程" }).click();
+  await expect(form).toHaveCount(0);
+
+  const cell = (date: string) =>
+    card.locator(`.schedule-month-cell[data-date="${date}"]`);
+
+  await expect(cell("2026-12-02")).not.toContainText("华东区客户巡访");
+  await expect(
+    cell("2026-12-03").locator('.schedule-item[data-span="start"]', {
+      hasText: "华东区客户巡访",
+    }),
+  ).toBeVisible();
+  await expect(
+    cell("2026-12-04").locator('.schedule-item[data-span="middle"]', {
+      hasText: "华东区客户巡访",
+    }),
+  ).toBeVisible();
+  await expect(
+    cell("2026-12-05").locator('.schedule-item[data-span="end"]', {
+      hasText: "华东区客户巡访",
+    }),
+  ).toBeVisible();
+  await expect(cell("2026-12-06")).not.toContainText("华东区客户巡访");
+
+  // Clicking middle day cell item opens detail bubble with full date range
+  await cell("2026-12-04")
+    .locator(".schedule-item", { hasText: "华东区客户巡访" })
+    .click();
+  const bubble = page.getByRole("dialog", { name: "日程详情" });
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toContainText("2026年12月3日 – 12月5日");
+  await expect(bubble).toContainText("09:00-18:00");
+  await page.keyboard.press("Escape");
+
+  // Double-clicking Dec 4 opens day modal showing span badge
+  await cell("2026-12-04").locator(".schedule-month-cell-head").dblclick();
+  const dayDialog = page.getByRole("dialog", { name: "2026-12-04 日程" });
+  await expect(dayDialog.locator(".schedule-item-span-badge")).toContainText(
+    "2026年12月3日 – 12月5日",
+  );
+  await dayDialog.getByRole("button", { name: "关闭" }).first().click();
+
+  // Reminder pin is deduplicated to a single pin for the multi-day occurrence
+  const pinBar = page.getByRole("navigation", { name: "Pin 定位" });
+  await expect(
+    pinBar.locator('button[data-schedule-pin="reminder"]', {
+      hasText: "华东区客户巡访",
+    }),
+  ).toHaveCount(1);
+
+  // Reload and verify cross-date spans survive IndexedDB persistence
+  await expect(page.locator(".save-indicator")).toHaveAttribute(
+    "data-state",
+    "已保存至本地",
+  );
+  await page.reload();
+  const reloadedCard = page.locator(".card-calendar").first();
+  await expect(
+    reloadedCard.locator(
+      '.schedule-month-cell[data-date="2026-12-03"] .schedule-item[data-span="start"]',
+      { hasText: "华东区客户巡访" },
+    ),
+  ).toBeVisible();
+  await expect(
+    reloadedCard.locator(
+      '.schedule-month-cell[data-date="2026-12-05"] .schedule-item[data-span="end"]',
+      { hasText: "华东区客户巡访" },
+    ),
+  ).toBeVisible();
+});
+
 
 

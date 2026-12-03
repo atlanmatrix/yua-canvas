@@ -1,6 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { createPortal } from "react-dom";
-import { Repeat } from "lucide-react";
+import { Clock, Repeat, Sparkles } from "lucide-react";
 import {
   Bell,
   BellOff,
@@ -19,7 +26,11 @@ import { ModalBackdrop } from "./ModalBackdrop";
 import { SelectField } from "./SelectField";
 import {
   addDaysIso,
+  DEFAULT_SCHEDULE_REMINDER_RULES,
+  defaultTimeRange,
+  effectiveItemReminder,
   formatClockTime,
+  formatDateRange,
   formatFullDate,
   formatIsoDate,
   formatIsoMonth,
@@ -32,6 +43,8 @@ import {
   isRecurringItem,
   isScheduleItemCompleted,
   isValidIsoDate,
+  itemSpanDays,
+  itemSpanRole,
   MONDAY_FIRST_WEEKDAY_INDICES,
   MONTH_WEEKDAYS_EN,
   MONTH_WEEKDAYS_ZH,
@@ -39,6 +52,7 @@ import {
   monthGridDays,
   normalizeAdvanceValue,
   normalizeRepeatWeekdays,
+  occurrenceStartOnDate,
   occursOnDate,
   parseEndMinutes,
   parseScheduleState,
@@ -66,12 +80,19 @@ import {
   getNotificationPermission,
   type ReminderPermission,
 } from "./scheduleReminders";
+import {
+  formatParsedCandidateLabel,
+  parseDateTimeCandidates,
+  type ParsedDateTimeCandidate,
+} from "./scheduleTextParser";
 import type { Card } from "./storage";
 import "./styles/features/schedule.css";
 
 type ItemDraft = {
   id?: string;
   date: string;
+  crossDay: boolean;
+  endDate: string;
   time: string;
   title: string;
   tone: ScheduleTone;
@@ -79,13 +100,62 @@ type ItemDraft = {
   repeatWeekdays: number[];
   repeatUntil: string;
   checkable: boolean;
-  reminderRules: ScheduleReminderRules;
+  reminder: ScheduleReminderRules;
+  appliedCandidateKey?: string;
+  autoAppliedLabel?: string;
+};
+
+type AnchorRect = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+};
+
+type DetailPopoverState = {
+  itemId: string;
+  dateIso: string;
+  rect: AnchorRect;
 };
 
 function makeItemId(): string {
   return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? `sch-${crypto.randomUUID().slice(0, 8)}`
     : `sch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function computePopoverStyle(anchor: AnchorRect): CSSProperties {
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+  const width = Math.min(340, vw - 16);
+  const estimatedHeight = 250;
+  const margin = 8;
+  const gap = 8;
+  const spaceBelow = vh - anchor.bottom - margin - gap;
+  const spaceAbove = anchor.top - margin - gap;
+  const openAbove = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+  const left = Math.max(
+    margin,
+    Math.min(anchor.left, vw - width - margin),
+  );
+  if (openAbove) {
+    return {
+      position: "fixed",
+      left,
+      bottom: Math.max(margin, vh - anchor.top + gap),
+      width,
+      maxHeight: Math.max(180, spaceAbove),
+    };
+  }
+  return {
+    position: "fixed",
+    left,
+    top: Math.max(margin, anchor.bottom + gap),
+    width,
+    maxHeight: Math.max(180, spaceBelow),
+  };
 }
 
 export function ScheduleCard({
@@ -149,9 +219,8 @@ export function ScheduleCard({
   const selectedDate =
     (!editable && readonlySelected) || state.selectedDate || todayIso;
 
-  const [rulesOpen, setRulesOpen] = useState(false);
-  const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>(
-    {},
+  const [detailPopover, setDetailPopover] = useState<DetailPopoverState | null>(
+    null,
   );
   const [dayModalDate, setDayModalDate] = useState<string | null>(null);
   const [draft, setDraft] = useState<ItemDraft | null>(null);
@@ -163,13 +232,22 @@ export function ScheduleCard({
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const largeRootRef = useRef<HTMLElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const measureCallbackRef = useRef(onMeasureHeight);
   measureCallbackRef.current = onMeasureHeight;
 
   const permission = notificationPermission ?? getNotificationPermission();
-  const rulesEnabled = hasActiveReminderRules(state.reminderRules);
+  const anyItemReminderEnabled = useMemo(
+    () =>
+      state.items.some((item) =>
+        hasActiveReminderRules(
+          effectiveItemReminder(item, state.reminderRules),
+        ),
+      ),
+    [state.items, state.reminderRules],
+  );
   const permissionMissing =
-    rulesEnabled && state.items.length > 0 && permission !== "granted";
+    anyItemReminderEnabled && permission !== "granted";
 
   const isDefaultTitle =
     !card.title ||
@@ -180,10 +258,46 @@ export function ScheduleCard({
   const displayTitle = isDefaultTitle ? tr("日历") : card.title;
 
   const commit = (next: ScheduleState) => {
-    onChange?.(JSON.stringify(next));
+    const clean: ScheduleState = {
+      version: 1,
+      month: next.month,
+      selectedDate: next.selectedDate,
+      ...(next.baseDate ? { baseDate: next.baseDate } : {}),
+      items: next.items,
+    };
+    onChange?.(JSON.stringify(clean));
   };
 
+  // Dismiss item detail popover on outside click or Escape
+  useEffect(() => {
+    if (!detailPopover) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (popoverRef.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest(".schedule-item")
+      )
+        return;
+      setDetailPopover(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setDetailPopover(null);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [detailPopover]);
+
   const shiftMonth = (deltaMonths: number) => {
+    setDetailPopover(null);
     const nextMonth = shiftIsoMonth(activeMonth, deltaMonths);
     if (editable) {
       commit({ ...state, month: nextMonth });
@@ -193,6 +307,7 @@ export function ScheduleCard({
   };
 
   const jumpToday = () => {
+    setDetailPopover(null);
     if (editable) {
       commit({
         ...state,
@@ -216,45 +331,39 @@ export function ScheduleCard({
     }
   };
 
-  const updateReminderRules = async (patch: Partial<ScheduleReminderRules>) => {
-    const nextRules: ScheduleReminderRules = {
-      ...state.reminderRules,
-      ...patch,
-      advanceValue: normalizeAdvanceValue(
-        patch.advanceValue ?? state.reminderRules.advanceValue,
-      ),
-    };
-    commit({ ...state, reminderRules: nextRules });
-    if (hasActiveReminderRules(nextRules) && onRequestReminderPermission) {
-      await onRequestReminderPermission();
-    }
-  };
-
   const openNewDraft = (date?: string) => {
     if (!editable) return;
-    const initialDate = date || selectedDate || todayIso;
+    const openedAt = new Date();
+    const initialDate = date || formatIsoDate(openedAt);
+    setDetailPopover(null);
     setNotice(null);
     setDraftError(null);
     setDraft({
       date: initialDate,
-      time: "",
+      crossDay: false,
+      endDate: "",
+      time: defaultTimeRange(openedAt),
       title: "",
       tone: "normal",
       repeat: "none",
       repeatWeekdays: [weekdayIndexIso(initialDate)],
       repeatUntil: "",
       checkable: false,
-      reminderRules: { ...state.reminderRules },
+      reminder: { ...DEFAULT_SCHEDULE_REMINDER_RULES },
     });
   };
 
   const openEditDraft = (item: ScheduleItem) => {
     if (!editable) return;
+    const existingCandidates = parseDateTimeCandidates(item.title, now);
+    setDetailPopover(null);
     setNotice(null);
     setDraftError(null);
     setDraft({
       id: item.id,
       date: item.date,
+      crossDay: !!(item.endDate && item.endDate > item.date),
+      endDate: item.endDate && item.endDate > item.date ? item.endDate : "",
       time: item.time,
       title: item.title,
       tone: item.tone || "normal",
@@ -264,7 +373,9 @@ export function ScheduleCard({
         : [weekdayIndexIso(item.date)],
       repeatUntil: item.repeatUntil || "",
       checkable: !!item.checkable,
-      reminderRules: { ...state.reminderRules },
+      reminder: { ...effectiveItemReminder(item, state.reminderRules) },
+      appliedCandidateKey:
+        existingCandidates.length === 1 ? existingCandidates[0].key : undefined,
     });
   };
 
@@ -276,12 +387,99 @@ export function ScheduleCard({
     commit({ ...state, items: nextItems });
   };
 
+  const deleteItemById = (itemId: string) => {
+    if (!editable) return;
+    commit({
+      ...state,
+      items: state.items.filter((i) => i.id !== itemId),
+    });
+    setDetailPopover((prev) => (prev?.itemId === itemId ? null : prev));
+    if (draft?.id === itemId) {
+      setDraft(null);
+      setDraftError(null);
+    }
+  };
+
+  const applyCandidateToDraft = (
+    current: ItemDraft,
+    candidate: ParsedDateTimeCandidate,
+    auto = false,
+  ): ItemDraft => {
+    const nextDate = candidate.date || current.date;
+    const nextCrossDay = candidate.endDate
+      ? true
+      : candidate.date
+        ? false
+        : current.crossDay;
+    const nextEndDate = candidate.endDate
+      ? candidate.endDate
+      : candidate.date
+        ? ""
+        : current.endDate;
+    const nextTime = candidate.time !== undefined ? candidate.time : current.time;
+    const oldDow = weekdayIndexIso(current.date);
+    const newDow = weekdayIndexIso(nextDate);
+    const nextWeekdays =
+      current.repeatWeekdays.length === 1 &&
+      current.repeatWeekdays[0] === oldDow
+        ? [newDow]
+        : current.repeatWeekdays;
+    return {
+      ...current,
+      date: nextDate,
+      crossDay: nextCrossDay,
+      endDate: nextEndDate,
+      time: nextTime,
+      repeatWeekdays: nextWeekdays,
+      appliedCandidateKey: candidate.key,
+      autoAppliedLabel: auto
+        ? formatParsedCandidateLabel(candidate)
+        : undefined,
+    };
+  };
+
+  const handleDraftTitleChange = (nextTitle: string) => {
+    setDraftError(null);
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const updated: ItemDraft = { ...prev, title: nextTitle };
+      const candidates = parseDateTimeCandidates(nextTitle, now);
+      if (candidates.length === 1) {
+        const only = candidates[0];
+        if (only.key !== prev.appliedCandidateKey) {
+          return applyCandidateToDraft(updated, only, true);
+        }
+        return updated;
+      }
+      if (candidates.length === 0) {
+        return {
+          ...updated,
+          appliedCandidateKey: undefined,
+          autoAppliedLabel: undefined,
+        };
+      }
+      return { ...updated, autoAppliedLabel: undefined };
+    });
+  };
+
+  const parsedCandidates = useMemo(
+    () => (draft ? parseDateTimeCandidates(draft.title, now) : []),
+    [draft?.title, now],
+  );
+
   const saveDraft = async () => {
     if (!draft) return;
     const title = draft.title.trim();
     if (!title) {
       setDraftError(tr("请输入日程内容"));
       return;
+    }
+    const endDateTrimmed = draft.crossDay ? draft.endDate.trim() : "";
+    if (draft.crossDay) {
+      if (!isValidIsoDate(endDateTrimmed) || endDateTrimmed < draft.date) {
+        setDraftError(tr("结束日期不能早于开始日期"));
+        return;
+      }
     }
     const repeat = draft.repeat !== "none" ? draft.repeat : undefined;
     const untilTrimmed = draft.repeatUntil.trim();
@@ -295,13 +493,22 @@ export function ScheduleCard({
     const existing = draft.id
       ? state.items.find((i) => i.id === draft.id)
       : undefined;
+    const itemReminder: ScheduleReminderRules = {
+      enabled: draft.reminder.enabled,
+      advanceValue: normalizeAdvanceValue(draft.reminder.advanceValue),
+      advanceUnit: draft.reminder.advanceUnit,
+    };
     const entry: ScheduleItem = {
       id: draft.id || makeItemId(),
       date: draft.date,
       time,
       title,
       tone: draft.tone,
+      reminder: itemReminder,
     };
+    if (draft.crossDay && endDateTrimmed > draft.date) {
+      entry.endDate = endDateTrimmed;
+    }
     if (repeat) {
       entry.repeat = repeat;
       if (repeat === "weekly") {
@@ -340,14 +547,12 @@ export function ScheduleCard({
     const nextItems = existing
       ? state.items.map((i) => (i.id === entry.id ? entry : i))
       : [...state.items, entry];
-    const nextRules = draft.reminderRules;
     const shouldFocusEntryDate = !existing || existing.date !== entry.date;
     const nextState: ScheduleState = {
       ...state,
       month: shouldFocusEntryDate ? entry.date.slice(0, 7) : state.month,
       selectedDate: shouldFocusEntryDate ? entry.date : state.selectedDate,
       items: nextItems,
-      reminderRules: nextRules,
     };
     commit(nextState);
     if (dayModalDate && !occursOnDate(entry, dayModalDate)) {
@@ -358,11 +563,11 @@ export function ScheduleCard({
     setNotice(null);
     const entryStart = parseStartMinutes(entry.time);
     const hasUpcomingOccurrence =
-      entry.date >= todayIso ||
+      (entry.endDate || entry.date) >= todayIso ||
       (isRecurringItem(entry) &&
         (!entry.repeatUntil || entry.repeatUntil >= todayIso));
     const shouldRequestPermission =
-      hasActiveReminderRules(nextRules) ||
+      hasActiveReminderRules(itemReminder) ||
       (permission === "default" &&
         hasUpcomingOccurrence &&
         entryStart !== undefined &&
@@ -374,12 +579,7 @@ export function ScheduleCard({
 
   const deleteDraftItem = () => {
     if (!draft?.id) return;
-    commit({
-      ...state,
-      items: state.items.filter((i) => i.id !== draft.id),
-    });
-    setDraft(null);
-    setDraftError(null);
+    deleteItemById(draft.id);
   };
 
   const handleExcelImport = async (file: File) => {
@@ -403,10 +603,10 @@ export function ScheduleCard({
         kind: "info",
         text: tr("已导入 {0} 条日程", String(imported.items.length)),
       });
-      if (
-        hasActiveReminderRules(nextState.reminderRules) &&
-        onRequestReminderPermission
-      ) {
+      const importedHasReminder = imported.items.some((item) =>
+        hasActiveReminderRules(effectiveItemReminder(item)),
+      );
+      if (importedHasReminder && onRequestReminderPermission) {
         await onRequestReminderPermission();
       }
     } catch (err) {
@@ -445,21 +645,12 @@ export function ScheduleCard({
     return map;
   }, [state.items, monthCells, selectedDate]);
 
-  const ruleSummary = rulesEnabled
-    ? formatReminderLead(state.reminderRules, lang)
-    : "";
-
-  const toggleExpanded = (key: string) => {
-    setExpandedItems((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
-
   useLayoutEffect(() => {
     if (!isLarge || !measureCallbackRef.current) return;
     const root = largeRootRef.current;
     if (!root) return;
     const measure = () => {
       const header = root.querySelector<HTMLElement>(".schedule-header");
-      const rulePanel = root.querySelector<HTMLElement>(".schedule-rule-panel");
       const noticeEl = root.querySelector<HTMLElement>(".schedule-notice");
       const weekdays = root.querySelector<HTMLElement>(
         ".schedule-month-weekdays",
@@ -499,7 +690,6 @@ export function ScheduleCard({
       }
       const total =
         (header?.offsetHeight || 0) +
-        (rulePanel?.offsetHeight || 0) +
         (noticeEl?.offsetHeight || 0) +
         (weekdays?.offsetHeight || 0) +
         gridHeight +
@@ -515,9 +705,7 @@ export function ScheduleCard({
     isLarge,
     activeMonth,
     state.items,
-    rulesOpen,
     notice,
-    expandedItems,
     todayIso,
     currentMinutes,
   ]);
@@ -610,8 +798,15 @@ export function ScheduleCard({
               ? `${repeatLabel} · ${tr("至 {0}", item.repeatUntil)}`
               : repeatLabel
             : undefined;
-          const expandKey = `${dateIso}:${item.id}`;
-          const expanded = variant === "modal" || !!expandedItems[expandKey];
+          const spanRole = itemSpanRole(item, dateIso);
+          const spanDays = itemSpanDays(item);
+          const occStart = occurrenceStartOnDate(item, dateIso) || item.date;
+          const occEnd =
+            spanDays > 0 ? addDaysIso(occStart, spanDays) : undefined;
+          const isPopoverOpen =
+            variant === "cell" &&
+            detailPopover?.itemId === item.id &&
+            detailPopover?.dateIso === dateIso;
           const checkEl = item.checkable ? (
             <input
               type="checkbox"
@@ -625,6 +820,22 @@ export function ScheduleCard({
               onChange={() => toggleItemCompleted(item.id, dateIso)}
             />
           ) : null;
+          const openPopoverFromEl = (el: HTMLElement) => {
+            const r = el.getBoundingClientRect();
+            const rect: AnchorRect = {
+              left: r.left,
+              top: r.top,
+              right: r.right,
+              bottom: r.bottom,
+              width: r.width,
+              height: r.height,
+            };
+            setDetailPopover((prev) =>
+              prev && prev.itemId === item.id && prev.dateIso === dateIso
+                ? null
+                : { itemId: item.id, dateIso, rect },
+            );
+          };
           return (
             <div key={item.id} className="schedule-item-entry">
               {insertBefore && renderNowLine(`now-before-${item.id}`)}
@@ -632,7 +843,7 @@ export function ScheduleCard({
                 className={
                   variant === "modal"
                     ? "schedule-item schedule-modal-item"
-                    : "schedule-item"
+                    : "schedule-item schedule-cell-item"
                 }
                 data-tone={item.tone || "normal"}
                 data-editable={editable ? "true" : undefined}
@@ -640,14 +851,10 @@ export function ScheduleCard({
                 data-checkable={item.checkable ? "true" : undefined}
                 data-completed={completed ? "true" : undefined}
                 data-recurring={recurring ? "true" : undefined}
-                data-expanded={
-                  variant === "cell"
-                    ? expanded
-                      ? "true"
-                      : "false"
-                    : undefined
-                }
-                aria-expanded={variant === "cell" ? expanded : undefined}
+                data-span={spanRole !== "single" ? spanRole : undefined}
+                data-popover-open={isPopoverOpen ? "true" : undefined}
+                aria-expanded={variant === "cell" ? isPopoverOpen : undefined}
+                aria-haspopup={variant === "cell" ? "dialog" : undefined}
                 role={variant === "cell" || editable ? "button" : undefined}
                 tabIndex={variant === "cell" || editable ? 0 : undefined}
                 onPointerDown={(e) => {
@@ -656,7 +863,7 @@ export function ScheduleCard({
                 onClick={(e) => {
                   e.stopPropagation();
                   if (variant === "cell") {
-                    toggleExpanded(expandKey);
+                    openPopoverFromEl(e.currentTarget);
                   } else {
                     openEditDraft(item);
                   }
@@ -670,7 +877,7 @@ export function ScheduleCard({
                     e.preventDefault();
                     e.stopPropagation();
                     if (variant === "cell") {
-                      toggleExpanded(expandKey);
+                      openPopoverFromEl(e.currentTarget);
                     } else if (editable) {
                       openEditDraft(item);
                     }
@@ -685,70 +892,35 @@ export function ScheduleCard({
                     )}
                     <div className="schedule-modal-item-main">
                       <span className="schedule-item-title">{item.title}</span>
-                      {recurring && (
-                        <span
-                          className="schedule-item-repeat-badge"
-                          title={repeatTitle}
-                        >
-                          <Repeat size={11} aria-hidden="true" />
-                          <span>{repeatLabel}</span>
-                          {item.repeatUntil && (
-                            <span className="schedule-item-repeat-until">
-                              {tr("至 {0}", item.repeatUntil)}
+                      {(occEnd || recurring) && (
+                        <div className="schedule-modal-item-badges">
+                          {occEnd && (
+                            <span className="schedule-item-span-badge">
+                              {formatDateRange(occStart, occEnd, lang)}
                             </span>
                           )}
-                        </span>
-                      )}
-                    </div>
-                  </>
-                ) : !expanded ? (
-                  <>
-                    {checkEl}
-                    <div className="schedule-item-row">
-                      <span className="schedule-item-title">{item.title}</span>
-                      {timeLabel && (
-                        <span className="schedule-item-time">{timeLabel}</span>
+                          {recurring && (
+                            <span
+                              className="schedule-item-repeat-badge"
+                              title={repeatTitle}
+                            >
+                              <Repeat size={11} aria-hidden="true" />
+                              <span>{repeatLabel}</span>
+                              {item.repeatUntil && (
+                                <span className="schedule-item-repeat-until">
+                                  {tr("至 {0}", item.repeatUntil)}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
                   </>
                 ) : (
                   <>
                     {checkEl}
-                    <div className="schedule-item-body">
-                      <div className="schedule-item-meta">
-                        {timeLabel && (
-                          <span className="schedule-item-time">
-                            {timeLabel}
-                          </span>
-                        )}
-                        {recurring && (
-                          <span
-                            className="schedule-item-repeat"
-                            title={repeatTitle}
-                            aria-label={repeatTitle}
-                          >
-                            <Repeat size={10} aria-hidden="true" />
-                            <span>{repeatLabel}</span>
-                          </span>
-                        )}
-                        {editable && (
-                          <button
-                            type="button"
-                            className="schedule-item-edit-btn"
-                            aria-label={tr("编辑日程")}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openEditDraft(item);
-                            }}
-                          >
-                            <Pencil size={10} aria-hidden="true" />
-                            <span>{tr("编辑")}</span>
-                          </button>
-                        )}
-                      </div>
-                      <span className="schedule-item-title">{item.title}</span>
-                    </div>
+                    <span className="schedule-item-title">{item.title}</span>
                   </>
                 )}
                 {overlayTopPct !== undefined &&
@@ -766,15 +938,154 @@ export function ScheduleCard({
     lang === "en-US" ? MONTH_WEEKDAYS_EN : MONTH_WEEKDAYS_ZH;
 
   const dayModalItems = useMemo(
-    () => (dayModalDate ? getScheduleItemsForDate(state.items, dayModalDate) : []),
+    () =>
+      dayModalDate ? getScheduleItemsForDate(state.items, dayModalDate) : [],
     [dayModalDate, state.items],
   );
 
   const weekdayLabels = lang === "en-US" ? WEEKDAY_NAMES_EN : WEEKDAY_NAMES_ZH;
 
+  const activePopoverItem = detailPopover
+    ? state.items.find((i) => i.id === detailPopover.itemId)
+    : undefined;
+
   const portals =
     typeof document !== "undefined" ? (
       <>
+        {detailPopover &&
+          activePopoverItem &&
+          (() => {
+            const item = activePopoverItem;
+            const dateIso = detailPopover.dateIso;
+            const spanDays = itemSpanDays(item);
+            const occStart = occurrenceStartOnDate(item, dateIso) || item.date;
+            const occEnd =
+              spanDays > 0 ? addDaysIso(occStart, spanDays) : undefined;
+            const itemReminder = effectiveItemReminder(
+              item,
+              state.reminderRules,
+            );
+            const reminderEnabled = hasActiveReminderRules(itemReminder);
+            const recurring = isRecurringItem(item);
+            const repeatLabel = recurring
+              ? formatRepeatSummary(item, lang)
+              : "";
+            const completed = isScheduleItemCompleted(item, dateIso);
+            return createPortal(
+              <div
+                ref={popoverRef}
+                className="schedule-item-popover"
+                role="dialog"
+                aria-label={tr("日程详情")}
+                data-tone={item.tone || "normal"}
+                style={computePopoverStyle(detailPopover.rect)}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setDetailPopover(null);
+                  }
+                }}
+              >
+                <div className="schedule-popover-head">
+                  <div className="schedule-popover-title-row">
+                    {item.checkable && (
+                      <input
+                        type="checkbox"
+                        className="schedule-item-check"
+                        checked={completed}
+                        disabled={!editable}
+                        aria-label={tr("完成日程 {0}", item.title)}
+                        onChange={() => toggleItemCompleted(item.id, dateIso)}
+                      />
+                    )}
+                    <span
+                      className="schedule-popover-tone"
+                      data-tone={item.tone || "normal"}
+                    >
+                      {tr(SCHEDULE_TONE_LABELS[item.tone || "normal"])}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="schedule-popover-close"
+                    aria-label={tr("关闭")}
+                    onClick={() => setDetailPopover(null)}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+
+                <div
+                  className="schedule-popover-content"
+                  data-completed={completed ? "true" : undefined}
+                >
+                  {item.title}
+                </div>
+
+                <div className="schedule-popover-meta">
+                  <div className="schedule-popover-meta-row">
+                    <CalendarDays size={13} aria-hidden="true" />
+                    <span>{formatDateRange(occStart, occEnd, lang)}</span>
+                  </div>
+                  <div className="schedule-popover-meta-row">
+                    <Clock size={13} aria-hidden="true" />
+                    <span>{item.time || tr("未指定时间")}</span>
+                  </div>
+                  {recurring && (
+                    <div className="schedule-popover-meta-row">
+                      <Repeat size={13} aria-hidden="true" />
+                      <span>
+                        {repeatLabel}
+                        {item.repeatUntil
+                          ? ` · ${tr("至 {0}", item.repeatUntil)}`
+                          : ""}
+                      </span>
+                    </div>
+                  )}
+                  <div className="schedule-popover-meta-row">
+                    {reminderEnabled ? (
+                      <Bell size={13} aria-hidden="true" />
+                    ) : (
+                      <BellOff size={13} aria-hidden="true" />
+                    )}
+                    <span>
+                      {reminderEnabled
+                        ? tr("提醒：{0}", formatReminderLead(itemReminder, lang))
+                        : tr("提醒：已关闭")}
+                    </span>
+                  </div>
+                </div>
+
+                {editable && (
+                  <div className="schedule-popover-actions">
+                    <button
+                      type="button"
+                      className="schedule-danger-btn"
+                      onClick={() => deleteItemById(item.id)}
+                    >
+                      <Trash2 size={13} />
+                      {tr("删除日程")}
+                    </button>
+                    <button
+                      type="button"
+                      className="schedule-primary"
+                      onClick={() => openEditDraft(item)}
+                    >
+                      <Pencil size={13} />
+                      {tr("编辑日程")}
+                    </button>
+                  </div>
+                )}
+              </div>,
+              document.body,
+            );
+          })()}
+
         {dayModalDate &&
           createPortal(
             <ModalBackdrop
@@ -795,6 +1106,7 @@ export function ScheduleCard({
                 aria-modal="true"
                 aria-label={tr("{0} 日程", dayModalDate)}
                 onPointerDown={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
               >
                 <div className="modal-heading schedule-day-modal-head">
                   <div className="schedule-day-modal-nav">
@@ -895,6 +1207,7 @@ export function ScheduleCard({
                 role="form"
                 aria-label={tr(draft.id ? "编辑日程" : "新建日程")}
                 onPointerDown={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
                 onSubmit={(e) => {
                   e.preventDefault();
                   void saveDraft();
@@ -912,7 +1225,11 @@ export function ScheduleCard({
                 </div>
                 <div className="schedule-editor-row">
                   <DatePickerField
-                    label={tr(draft.repeat === "none" ? "日期" : "开始日期")}
+                    label={tr(
+                      draft.crossDay || draft.repeat !== "none"
+                        ? "开始日期"
+                        : "日期",
+                    )}
                     ariaLabel={tr("日程日期")}
                     compact
                     required
@@ -927,7 +1244,16 @@ export function ScheduleCard({
                         draft.repeatWeekdays[0] === oldDow
                           ? [newDow]
                           : draft.repeatWeekdays;
-                      setDraft({ ...draft, date, repeatWeekdays: nextWeekdays });
+                      const nextEndDate =
+                        draft.crossDay && draft.endDate && draft.endDate < date
+                          ? date
+                          : draft.endDate;
+                      setDraft({
+                        ...draft,
+                        date,
+                        endDate: nextEndDate,
+                        repeatWeekdays: nextWeekdays,
+                      });
                     }}
                   />
                   <SelectField
@@ -948,6 +1274,22 @@ export function ScheduleCard({
                     }
                   />
                 </div>
+                {draft.crossDay && (
+                  <div className="schedule-editor-crossday-box">
+                    <DatePickerField
+                      label={tr("结束日期")}
+                      ariaLabel={tr("日程结束日期")}
+                      compact
+                      required
+                      placement="popover"
+                      value={draft.endDate}
+                      onChange={(endDate) => {
+                        setDraftError(null);
+                        setDraft({ ...draft, endDate });
+                      }}
+                    />
+                  </div>
+                )}
                 <div className="schedule-editor-row">
                   <TimeRangePickerField
                     label={tr("时间段")}
@@ -1029,7 +1371,7 @@ export function ScheduleCard({
                       </div>
                     )}
                     <DatePickerField
-                      label={tr("结束日期")}
+                      label={tr("重复截止")}
                       ariaLabel={tr("重复结束日期")}
                       compact
                       allowEmpty
@@ -1050,15 +1392,80 @@ export function ScheduleCard({
                     required
                     autoFocus
                     maxLength={2000}
-                    placeholder={tr("输入日程事项")}
+                    placeholder={tr("输入或粘贴日程事项（支持自动识别日期和时间）")}
                     value={draft.title}
-                    onChange={(e) => {
-                      setDraftError(null);
-                      setDraft({ ...draft, title: e.target.value });
-                    }}
+                    onChange={(e) => handleDraftTitleChange(e.target.value)}
                   />
                 </label>
+                {parsedCandidates.length === 1 && draft.autoAppliedLabel && (
+                  <div
+                    className="schedule-parse-hint"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <Sparkles size={12} aria-hidden="true" />
+                    <span>
+                      {tr("已自动识别并填入：{0}", draft.autoAppliedLabel)}
+                    </span>
+                  </div>
+                )}
+                {parsedCandidates.length > 1 && (
+                  <div
+                    className="schedule-parse-suggestions"
+                    role="group"
+                    aria-label={tr("识别到的日期与时间")}
+                  >
+                    <span className="schedule-parse-suggestions-label">
+                      <Sparkles size={12} aria-hidden="true" />
+                      {tr("检测到多组日期/时间，点击选择填入：")}
+                    </span>
+                    <div className="schedule-parse-chips">
+                      {parsedCandidates.map((cand) => {
+                        const label = formatParsedCandidateLabel(cand);
+                        const selected = draft.appliedCandidateKey === cand.key;
+                        return (
+                          <button
+                            key={cand.key}
+                            type="button"
+                            className="schedule-parse-chip"
+                            aria-pressed={selected}
+                            data-selected={selected ? "true" : undefined}
+                            onClick={() =>
+                              setDraft((prev) =>
+                                prev
+                                  ? applyCandidateToDraft(prev, cand, false)
+                                  : prev,
+                              )
+                            }
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 <div className="schedule-editor-option">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={draft.crossDay}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setDraftError(null);
+                        setDraft({
+                          ...draft,
+                          crossDay: checked,
+                          endDate: checked
+                            ? draft.endDate && draft.endDate >= draft.date
+                              ? draft.endDate
+                              : addDaysIso(draft.date, 1)
+                            : "",
+                        });
+                      }}
+                    />
+                    {tr("跨日期")}
+                  </label>
                   <label>
                     <input
                       type="checkbox"
@@ -1075,12 +1482,12 @@ export function ScheduleCard({
                   <label>
                     <input
                       type="checkbox"
-                      checked={draft.reminderRules.enabled}
+                      checked={draft.reminder.enabled}
                       onChange={(e) =>
                         setDraft({
                           ...draft,
-                          reminderRules: {
-                            ...draft.reminderRules,
+                          reminder: {
+                            ...draft.reminder,
                             enabled: e.target.checked,
                           },
                         })
@@ -1090,8 +1497,8 @@ export function ScheduleCard({
                   </label>
                   <div
                     className="schedule-rule-advance"
-                    data-disabled={!draft.reminderRules.enabled ? "true" : undefined}
-                    inert={!draft.reminderRules.enabled}
+                    data-disabled={!draft.reminder.enabled ? "true" : undefined}
+                    inert={!draft.reminder.enabled}
                   >
                     <span>{tr("提前")}</span>
                     <input
@@ -1101,12 +1508,12 @@ export function ScheduleCard({
                       max={999}
                       step={1}
                       aria-label={tr("提前提醒数值")}
-                      value={draft.reminderRules.advanceValue}
+                      value={draft.reminder.advanceValue}
                       onChange={(e) =>
                         setDraft({
                           ...draft,
-                          reminderRules: {
-                            ...draft.reminderRules,
+                          reminder: {
+                            ...draft.reminder,
                             advanceValue: normalizeAdvanceValue(e.target.value),
                           },
                         })
@@ -1118,7 +1525,7 @@ export function ScheduleCard({
                       compact
                       placement="popover"
                       className="schedule-rule-unit-select"
-                      value={draft.reminderRules.advanceUnit}
+                      value={draft.reminder.advanceUnit}
                       options={SCHEDULE_REMINDER_UNITS.map((unit) => ({
                         value: unit,
                         label: tr(SCHEDULE_REMINDER_UNIT_LABELS[unit]),
@@ -1126,8 +1533,8 @@ export function ScheduleCard({
                       onChange={(unit) =>
                         setDraft({
                           ...draft,
-                          reminderRules: {
-                            ...draft.reminderRules,
+                          reminder: {
+                            ...draft.reminder,
                             advanceUnit: unit as ScheduleReminderUnit,
                           },
                         })
@@ -1177,14 +1584,14 @@ export function ScheduleCard({
           <header className="tool-heading">
             <CalendarDays size={17} />
             <strong title={displayTitle}>{displayTitle}</strong>
-            {rulesEnabled && (
+            {anyItemReminderEnabled && (
               <span
                 className="calendar-reminder-badge"
                 data-permission-missing={permissionMissing ? "true" : undefined}
                 title={
                   permissionMissing
                     ? tr("未开启提醒权限，已在顶部 Pin 提示")
-                    : tr("提醒：{0}", ruleSummary)
+                    : tr("已配置日程提醒")
                 }
               >
                 {permissionMissing ? <BellOff size={13} /> : <Bell size={13} />}
@@ -1374,108 +1781,9 @@ export function ScheduleCard({
                 <Plus size={13} />
                 {tr("添加日程")}
               </button>
-              <button
-                type="button"
-                className="schedule-rule-btn"
-                aria-expanded={rulesOpen}
-                data-active={rulesEnabled ? "true" : undefined}
-                data-permission-missing={permissionMissing ? "true" : undefined}
-                onClick={() => setRulesOpen((open) => !open)}
-              >
-                {permissionMissing ? <BellOff size={13} /> : <Bell size={13} />}
-                {ruleSummary
-                  ? tr("提醒：{0}", ruleSummary)
-                  : tr("提醒规则")}
-              </button>
             </div>
           )}
         </header>
-
-        {editable && rulesOpen && (
-          <div
-            className="schedule-rule-panel"
-            role="region"
-            aria-label={tr("提醒策略")}
-            onPointerDown={(e) => {
-              if (e.button === 0) e.stopPropagation();
-            }}
-          >
-            <div className="schedule-rule-toggles">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={state.reminderRules.enabled}
-                  onChange={(e) =>
-                    void updateReminderRules({ enabled: e.target.checked })
-                  }
-                />
-                {tr("开启提醒")}
-              </label>
-              <div
-                className="schedule-rule-advance"
-                data-disabled={!state.reminderRules.enabled ? "true" : undefined}
-                inert={!state.reminderRules.enabled}
-              >
-                <span>{tr("提前")}</span>
-                <input
-                  type="number"
-                  className="schedule-rule-value"
-                  min={1}
-                  max={999}
-                  step={1}
-                  aria-label={tr("提前提醒数值")}
-                  value={state.reminderRules.advanceValue}
-                  onChange={(e) =>
-                    void updateReminderRules({
-                      advanceValue: normalizeAdvanceValue(e.target.value),
-                    })
-                  }
-                />
-                <SelectField
-                  ariaLabel={tr("提前提醒单位")}
-                  hideLabel
-                  compact
-                  placement="portal"
-                  className="schedule-rule-unit-select"
-                  value={state.reminderRules.advanceUnit}
-                  options={SCHEDULE_REMINDER_UNITS.map((unit) => ({
-                    value: unit,
-                    label: tr(SCHEDULE_REMINDER_UNIT_LABELS[unit]),
-                  }))}
-                  onChange={(unit) =>
-                    void updateReminderRules({
-                      advanceUnit: unit as ScheduleReminderUnit,
-                    })
-                  }
-                />
-              </div>
-            </div>
-            <div
-              className="schedule-rule-status"
-              data-state={
-                permissionMissing ? "warn" : rulesEnabled ? "ok" : "idle"
-              }
-            >
-              {permissionMissing ? (
-                <>
-                  <span>{tr("未开启提醒权限，已在顶部 Pin 提示")}</span>
-                  <button
-                    type="button"
-                    onClick={() => void onRequestReminderPermission?.()}
-                  >
-                    {tr("重新申请权限")}
-                  </button>
-                </>
-              ) : rulesEnabled ? (
-                <span>{tr("提醒权限已开启，将自动生成 Pin 提醒")}</span>
-              ) : (
-                <span>
-                  {tr("开启后将在创建日程时申请权限并生成 Pin 提醒")}
-                </span>
-              )}
-            </div>
-          </div>
-        )}
 
         {notice && (
           <div

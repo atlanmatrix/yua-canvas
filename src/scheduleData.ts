@@ -20,20 +20,6 @@ export const SCHEDULE_REPEAT_MODES = [
 ] as const;
 export type ScheduleRepeat = (typeof SCHEDULE_REPEAT_MODES)[number];
 
-export type ScheduleItem = {
-  id: string;
-  date: string; // YYYY-MM-DD (start date for recurring items)
-  time: string; // Time range, e.g. "08:30-12:00", "全天", ""
-  title: string;
-  tone?: ScheduleTone;
-  period?: SchedulePeriod; // Optional legacy field kept for backwards compatibility
-  repeat?: ScheduleRepeat;
-  repeatWeekdays?: number[]; // 0 = Sun .. 6 = Sat, optional custom weekdays when repeat === "weekly"
-  repeatUntil?: string; // Optional inclusive YYYY-MM-DD end date for recurring items
-  checkable?: boolean; // Whether the schedule item can be checked off as completed
-  completedDates?: string[]; // YYYY-MM-DD occurrence dates marked completed
-};
-
 export const SCHEDULE_REMINDER_UNITS = ["minute", "hour", "day"] as const;
 export type ScheduleReminderUnit = (typeof SCHEDULE_REMINDER_UNITS)[number];
 
@@ -58,13 +44,29 @@ export const SCHEDULE_REMINDER_UNIT_LABELS: Record<
   day: "天",
 };
 
+export type ScheduleItem = {
+  id: string;
+  date: string; // YYYY-MM-DD (start date)
+  endDate?: string; // Optional inclusive YYYY-MM-DD end date for multi-day items (> date)
+  time: string; // Time range, e.g. "08:30-12:00", "全天", ""
+  title: string;
+  tone?: ScheduleTone;
+  period?: SchedulePeriod; // Optional legacy field kept for backwards compatibility
+  repeat?: ScheduleRepeat;
+  repeatWeekdays?: number[]; // 0 = Sun .. 6 = Sat, optional custom weekdays when repeat === "weekly"
+  repeatUntil?: string; // Optional inclusive YYYY-MM-DD end date for recurring items
+  checkable?: boolean; // Whether the schedule item can be checked off as completed
+  completedDates?: string[]; // YYYY-MM-DD occurrence start dates marked completed
+  reminder?: ScheduleReminderRules; // Per-item advance reminder policy
+};
+
 export type ScheduleState = {
   version: 1;
   month: string; // YYYY-MM
   selectedDate: string; // YYYY-MM-DD
   baseDate?: string;
   items: ScheduleItem[];
-  reminderRules: ScheduleReminderRules;
+  reminderRules?: ScheduleReminderRules; // Legacy board-level fallback only
 };
 
 export const SCHEDULE_TONE_LABELS: Record<ScheduleTone, string> = {
@@ -301,6 +303,50 @@ export function formatClockTime(now: Date): string {
   return `${hh}:${mm}`;
 }
 
+export function defaultTimeRange(now = new Date()): string {
+  const startTotal = now.getHours() * 60 + now.getMinutes();
+  const endTotal = Math.min(23 * 60 + 59, startTotal + 60);
+  const sh = String(Math.floor(startTotal / 60)).padStart(2, "0");
+  const sm = String(startTotal % 60).padStart(2, "0");
+  const eh = String(Math.floor(endTotal / 60)).padStart(2, "0");
+  const em = String(endTotal % 60).padStart(2, "0");
+  return `${sh}:${sm}-${eh}:${em}`;
+}
+
+export function diffDaysIso(startIso: string, endIso: string): number {
+  const [sy, sm, sd] = startIso.split("-").map(Number);
+  const [ey, em, ed] = endIso.split("-").map(Number);
+  const s = Date.UTC(sy, sm - 1, sd);
+  const e = Date.UTC(ey, em - 1, ed);
+  return Math.round((e - s) / 86_400_000);
+}
+
+export function itemSpanDays(
+  item: Pick<ScheduleItem, "date" | "endDate">,
+): number {
+  if (!item.endDate || item.endDate <= item.date) return 0;
+  return Math.max(0, diffDaysIso(item.date, item.endDate));
+}
+
+export function formatDateRange(
+  startIso: string,
+  endIso: string | undefined,
+  lang: "zh-CN" | "en-US" = "zh-CN",
+): string {
+  if (!endIso || endIso <= startIso) {
+    return formatFullDate(startIso, lang);
+  }
+  const sameYear = startIso.slice(0, 4) === endIso.slice(0, 4);
+  if (lang === "en-US") {
+    return sameYear
+      ? `${formatMonthDay(startIso, lang)} – ${formatMonthDay(endIso, lang)}, ${startIso.slice(0, 4)}`
+      : `${startIso} – ${endIso}`;
+  }
+  return sameYear
+    ? `${startIso.slice(0, 4)}年${formatMonthDay(startIso, lang)} – ${formatMonthDay(endIso, lang)}`
+    : `${startIso} – ${endIso}`;
+}
+
 export function parseStartMinutes(time: string): number | undefined {
   const trimmed = time.trim();
   if (!trimmed) return undefined;
@@ -330,6 +376,10 @@ export function sortScheduleItems(items: ScheduleItem[]): ScheduleItem[] {
   return [...items].sort((a, b) => {
     if (a.tone === "note" && b.tone !== "note") return 1;
     if (b.tone === "note" && a.tone !== "note") return -1;
+    const aSpan = itemSpanDays(a);
+    const bSpan = itemSpanDays(b);
+    if (aSpan > 0 && bSpan === 0) return -1;
+    if (bSpan > 0 && aSpan === 0) return 1;
     const am = parseStartMinutes(a.time);
     const bm = parseStartMinutes(b.time);
     if (am !== undefined && bm !== undefined && am !== bm) return am - bm;
@@ -366,7 +416,7 @@ export function isRecurringItem(
   return !!item.repeat && item.repeat !== "none";
 }
 
-export function occursOnDate(
+function startsOnDate(
   item: Pick<ScheduleItem, "date" | "repeat" | "repeatWeekdays" | "repeatUntil">,
   dateIso: string,
 ): boolean {
@@ -411,6 +461,60 @@ export function occursOnDate(
   }
 }
 
+export function occurrenceStartOnDate(
+  item: Pick<
+    ScheduleItem,
+    "date" | "endDate" | "repeat" | "repeatWeekdays" | "repeatUntil"
+  >,
+  dateIso: string,
+): string | undefined {
+  if (dateIso < item.date) return undefined;
+  const span = itemSpanDays(item);
+  if (span === 0) {
+    return startsOnDate(item, dateIso) ? dateIso : undefined;
+  }
+  const repeat = item.repeat || "none";
+  if (repeat === "none") {
+    return dateIso <= item.endDate! ? item.date : undefined;
+  }
+  const maxCheck = Math.min(span, 366);
+  for (let offset = 0; offset <= maxCheck; offset++) {
+    const startCandidate = offset === 0 ? dateIso : addDaysIso(dateIso, -offset);
+    if (startCandidate < item.date) break;
+    if (startsOnDate(item, startCandidate)) return startCandidate;
+  }
+  return undefined;
+}
+
+export function occursOnDate(
+  item: Pick<
+    ScheduleItem,
+    "date" | "endDate" | "repeat" | "repeatWeekdays" | "repeatUntil"
+  >,
+  dateIso: string,
+): boolean {
+  return occurrenceStartOnDate(item, dateIso) !== undefined;
+}
+
+export type ScheduleSpanRole = "single" | "start" | "middle" | "end";
+
+export function itemSpanRole(
+  item: Pick<
+    ScheduleItem,
+    "date" | "endDate" | "repeat" | "repeatWeekdays" | "repeatUntil"
+  >,
+  dateIso: string,
+): ScheduleSpanRole {
+  const span = itemSpanDays(item);
+  if (span === 0) return "single";
+  const start = occurrenceStartOnDate(item, dateIso);
+  if (!start) return "single";
+  if (dateIso === start) return "start";
+  const end = addDaysIso(start, span);
+  if (dateIso === end) return "end";
+  return "middle";
+}
+
 export function getScheduleItemsForDate(
   items: ScheduleItem[],
   dateIso: string,
@@ -419,10 +523,21 @@ export function getScheduleItemsForDate(
 }
 
 export function isScheduleItemCompleted(
-  item: Pick<ScheduleItem, "checkable" | "completedDates">,
+  item: Pick<
+    ScheduleItem,
+    | "date"
+    | "endDate"
+    | "repeat"
+    | "repeatWeekdays"
+    | "repeatUntil"
+    | "checkable"
+    | "completedDates"
+  >,
   dateIso: string,
 ): boolean {
-  return !!item.checkable && !!item.completedDates?.includes(dateIso);
+  if (!item.checkable || !item.completedDates?.length) return false;
+  const key = occurrenceStartOnDate(item, dateIso) || dateIso;
+  return item.completedDates.includes(key) || item.completedDates.includes(dateIso);
 }
 
 export function toggleScheduleItemCompleted(
@@ -430,9 +545,10 @@ export function toggleScheduleItemCompleted(
   dateIso: string,
 ): ScheduleItem {
   if (!item.checkable) return item;
+  const key = occurrenceStartOnDate(item, dateIso) || dateIso;
   const set = new Set(item.completedDates || []);
-  if (set.has(dateIso)) set.delete(dateIso);
-  else set.add(dateIso);
+  if (set.has(key)) set.delete(key);
+  else set.add(key);
   const nextDates = [...set].sort();
   if (nextDates.length === 0) {
     const { completedDates: _, ...rest } = item;
@@ -549,6 +665,41 @@ export function formatReminderLead(
   return `提前 ${value} ${SCHEDULE_REMINDER_UNIT_LABELS[rules.advanceUnit]}`;
 }
 
+export function effectiveItemReminder(
+  item: Pick<ScheduleItem, "reminder">,
+  legacyGlobal?: ScheduleReminderRules,
+): ScheduleReminderRules {
+  if (item.reminder) return normalizeReminderRules(item.reminder);
+  if (legacyGlobal) return normalizeReminderRules(legacyGlobal);
+  return { ...DEFAULT_SCHEDULE_REMINDER_RULES };
+}
+
+function validReminderObject(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const r = raw as Record<string, unknown>;
+  const allowedRuleKeys = new Set([
+    "enabled",
+    "advanceValue",
+    "advanceUnit",
+    "sameDay",
+    "nextDay",
+  ]);
+  return !(
+    Object.keys(r).some((k) => !allowedRuleKeys.has(k)) ||
+    (r.enabled !== undefined && typeof r.enabled !== "boolean") ||
+    (r.advanceValue !== undefined &&
+      (!Number.isInteger(r.advanceValue) ||
+        (r.advanceValue as number) < 1 ||
+        (r.advanceValue as number) > 999)) ||
+    (r.advanceUnit !== undefined &&
+      !SCHEDULE_REMINDER_UNITS.includes(
+        r.advanceUnit as ScheduleReminderUnit,
+      )) ||
+    (r.sameDay !== undefined && typeof r.sameDay !== "boolean") ||
+    (r.nextDay !== undefined && typeof r.nextDay !== "boolean")
+  );
+}
+
 export function defaultScheduleState(now = new Date()): ScheduleState {
   const today = formatIsoDate(now);
   return {
@@ -556,7 +707,6 @@ export function defaultScheduleState(now = new Date()): ScheduleState {
     month: formatIsoMonth(now),
     selectedDate: today,
     items: [],
-    reminderRules: { ...DEFAULT_SCHEDULE_REMINDER_RULES },
   };
 }
 
@@ -568,6 +718,10 @@ export function parseScheduleState(
   try {
     const raw = JSON.parse(text);
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
+    const legacyGlobal =
+      raw.reminderRules !== undefined
+        ? normalizeReminderRules(raw.reminderRules)
+        : undefined;
     const items: ScheduleItem[] = Array.isArray(raw.items)
       ? raw.items.flatMap((entry: unknown) => {
           if (!entry || typeof entry !== "object" || Array.isArray(entry))
@@ -580,6 +734,10 @@ export function parseScheduleState(
             typeof item.title !== "string"
           )
             return [];
+          const endDate =
+            isValidIsoDate(item.endDate) && item.endDate > item.date
+              ? item.endDate
+              : undefined;
           const tone = SCHEDULE_TONES.includes(item.tone as ScheduleTone)
             ? (item.tone as ScheduleTone)
             : "normal";
@@ -609,6 +767,12 @@ export function parseScheduleState(
                   ),
                 ].sort()
               : undefined;
+          const reminder =
+            item.reminder !== undefined
+              ? normalizeReminderRules(item.reminder)
+              : legacyGlobal
+                ? { ...legacyGlobal }
+                : undefined;
           const parsed: ScheduleItem = {
             id: item.id,
             date: item.date,
@@ -616,6 +780,7 @@ export function parseScheduleState(
             title: item.title,
             tone,
           };
+          if (endDate) parsed.endDate = endDate;
           if (repeat) parsed.repeat = repeat;
           if (repeatWeekdays) parsed.repeatWeekdays = repeatWeekdays;
           if (repeatUntil) parsed.repeatUntil = repeatUntil;
@@ -623,6 +788,7 @@ export function parseScheduleState(
           if (completedDates && completedDates.length > 0) {
             parsed.completedDates = completedDates;
           }
+          if (reminder) parsed.reminder = reminder;
           return [parsed];
         })
       : [];
@@ -646,7 +812,7 @@ export function parseScheduleState(
       selectedDate,
       baseDate: isValidIsoDate(raw.baseDate) ? raw.baseDate : undefined,
       items,
-      reminderRules: normalizeReminderRules(raw.reminderRules),
+      ...(legacyGlobal ? { reminderRules: legacyGlobal } : {}),
     };
   } catch {
     return fallback;
@@ -682,37 +848,8 @@ export function validScheduleText(text: unknown): boolean {
   if (obj.weekStart !== undefined && !isValidIsoDate(obj.weekStart))
     return false;
   if (obj.baseDate !== undefined && !isValidIsoDate(obj.baseDate)) return false;
-  if (obj.reminderRules !== undefined) {
-    if (
-      !obj.reminderRules ||
-      typeof obj.reminderRules !== "object" ||
-      Array.isArray(obj.reminderRules)
-    )
-      return false;
-    const r = obj.reminderRules as Record<string, unknown>;
-    const allowedRuleKeys = new Set([
-      "enabled",
-      "advanceValue",
-      "advanceUnit",
-      "sameDay",
-      "nextDay",
-    ]);
-    if (
-      Object.keys(r).some((k) => !allowedRuleKeys.has(k)) ||
-      (r.enabled !== undefined && typeof r.enabled !== "boolean") ||
-      (r.advanceValue !== undefined &&
-        (!Number.isInteger(r.advanceValue) ||
-          (r.advanceValue as number) < 1 ||
-          (r.advanceValue as number) > 999)) ||
-      (r.advanceUnit !== undefined &&
-        !SCHEDULE_REMINDER_UNITS.includes(
-          r.advanceUnit as ScheduleReminderUnit,
-        )) ||
-      (r.sameDay !== undefined && typeof r.sameDay !== "boolean") ||
-      (r.nextDay !== undefined && typeof r.nextDay !== "boolean")
-    )
-      return false;
-  }
+  if (obj.reminderRules !== undefined && !validReminderObject(obj.reminderRules))
+    return false;
   if (obj.items !== undefined) {
     if (!Array.isArray(obj.items) || obj.items.length > 2000) return false;
     const seen = new Set<string>();
@@ -722,6 +859,7 @@ export function validScheduleText(text: unknown): boolean {
       const itemKeys = new Set([
         "id",
         "date",
+        "endDate",
         "period",
         "time",
         "title",
@@ -731,6 +869,7 @@ export function validScheduleText(text: unknown): boolean {
         "repeatUntil",
         "checkable",
         "completedDates",
+        "reminder",
       ]);
       if (Object.keys(item).some((k) => !itemKeys.has(k))) return false;
       if (
@@ -742,6 +881,10 @@ export function validScheduleText(text: unknown): boolean {
         return false;
       seen.add(item.id);
       if (!isValidIsoDate(item.date)) return false;
+      if (item.endDate !== undefined) {
+        if (!isValidIsoDate(item.endDate) || item.endDate < item.date)
+          return false;
+      }
       if (
         item.period !== undefined &&
         !SCHEDULE_PERIODS.includes(item.period as SchedulePeriod)
@@ -799,6 +942,8 @@ export function validScheduleText(text: unknown): boolean {
           if (!isValidIsoDate(d)) return false;
         }
       }
+      if (item.reminder !== undefined && !validReminderObject(item.reminder))
+        return false;
     }
   }
   return true;

@@ -72,7 +72,16 @@ export function ModalBackdrop({
     };
   }, []);
   return (
-    <div {...props} ref={ref} className={className} tabIndex={-1}>
+    <div
+      {...props}
+      ref={ref}
+      className={className}
+      tabIndex={-1}
+      onWheel={(e) => {
+        e.stopPropagation();
+        props.onWheel?.(e);
+      }}
+    >
       {children}
     </div>
   );

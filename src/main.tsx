@@ -3158,6 +3158,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
             setMenu({ kind: "canvas", id: "", x: e.clientX, y: e.clientY });
           }}
           onWheel={(e) => {
+            if (!surface.current?.contains(e.target as Node)) return;
             const rightPan =
               gesture.current?.kind === "pan" && gesture.current.button === 2
                 ? gesture.current

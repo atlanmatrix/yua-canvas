@@ -363,6 +363,7 @@ export function ShareViewer({ token }: { token: string }) {
             if (drag.current?.id === e.pointerId) drag.current = undefined;
           }}
           onWheel={(e) => {
+            if (!surface.current?.contains(e.target as Node)) return;
             if (e.ctrlKey || e.metaKey)
               zoomAt(view.z * Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY);
             else
