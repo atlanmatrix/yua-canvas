@@ -189,45 +189,17 @@
   /* Unit Conversion */
   .conversion-units {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 30px minmax(0, 1fr);
-    gap: 6px 5px;
+    grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr);
+    align-items: end;
+    gap: 6px;
     margin-top: 14px;
   }
 
-  .conversion-units label {
-    display: grid;
-    grid-row: 1 / span 2;
-    grid-template-rows: subgrid;
-    grid-template-columns: minmax(0, 1fr);
-    font-size: var(--text-sm);
-    color: var(--muted);
-  }
-
-  .conversion-units > button {
-    grid-area: 2 / 2;
-    place-self: center stretch;
+  .conversion-units .conversion-swap {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
     padding: 0;
-  }
-
-  .conversion-units select {
-    grid-area: 2 / 1;
-    appearance: none;
-    padding-inline-end: 30px;
-    text-overflow: ellipsis;
-    font-size: var(--text-sm);
-  }
-
-  .conversion-units label::after {
-    content: "";
-    grid-area: 2 / 1;
-    place-self: center end;
-    margin-inline-end: 12px;
-    width: 8px;
-    height: 8px;
-    border: solid var(--ink);
-    border-width: 0 1.5px 1.5px 0;
-    transform: translateY(-2px) rotate(45deg);
-    pointer-events: none;
   }
 
   .conversion-result {

@@ -452,12 +452,15 @@
     color: var(--accent-strong);
   }
 
-  .text-format-toolbar select {
-    width: 82px;
+  .text-format-toolbar .text-format-font-select > button {
+    width: 88px;
+    min-height: 28px;
     height: 28px;
     font: var(--text-sm) var(--font-sans);
     border-radius: var(--radius-sm);
-    padding-inline: 6px;
+    padding: 0 7px;
+    justify-content: space-between;
+    color: var(--ink);
   }
 
   .text-format-toolbar input[type="number"] {

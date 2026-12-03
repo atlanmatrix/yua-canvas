@@ -161,7 +161,8 @@ test("double-click text offers formatting, Escape restores it, format-only edits
   await toolbar.getByRole("button", { name: "倾斜" }).click();
   await toolbar.getByRole("button", { name: "下划线" }).click();
   await toolbar.getByRole("button", { name: "删除线" }).click();
-  await toolbar.getByLabel("字体", { exact: true }).selectOption("Georgia");
+  await toolbar.getByRole("combobox", { name: "字体", exact: true }).click();
+  await page.getByRole("option", { name: "Georgia", exact: true }).click();
   await toolbar.getByLabel("字号", { exact: true }).fill("24");
   await toolbar.getByLabel("文字颜色").fill("#dc2626");
   await toolbar.getByLabel("文本背景色").fill("#fef9c3");

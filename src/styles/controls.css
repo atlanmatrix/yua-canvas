@@ -318,30 +318,60 @@
     opacity: 0.6;
   }
 
-  /* Custom Select Field (SelectField.tsx — unified from cloud.css & typography.css) */
+  /* Custom Select Field (SelectField.tsx — unified across dialogs, cards, and toolbars) */
   .app-select {
     position: relative;
     display: grid;
     gap: var(--action-gap);
+    min-width: 0;
   }
 
   .app-select-label {
     color: var(--muted);
     font-size: var(--text-base);
+    font-weight: 500;
   }
 
   .app-select > button {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px;
     width: 100%;
+    min-width: 0;
     min-height: var(--action-height);
     text-align: left;
     padding: 4px var(--action-pad-x);
     font-size: var(--text-font-size);
     background: var(--surface-muted);
     color: var(--ink);
+  }
+
+  .app-select > button > svg {
+    flex-shrink: 0;
+    color: var(--muted);
+  }
+
+  .app-select-value {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .app-select-compact {
+    gap: 4px;
+  }
+
+  .app-select-compact .app-select-label {
+    font-size: var(--text-xs);
+  }
+
+  .app-select-compact > button {
+    min-height: 32px;
+    padding: 4px 10px;
+    font-size: var(--text-sm);
+    border-radius: var(--radius-sm);
   }
 
   .app-select-options {
@@ -354,27 +384,396 @@
     box-shadow: var(--panel-shadow);
   }
 
-  .app-select-options > button {
+  .app-select-floating {
+    z-index: 95;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .app-select-entry {
+    display: grid;
+    gap: 2px;
+  }
+
+  .app-select-group {
+    padding: 6px 10px 2px;
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    color: var(--muted);
+    user-select: none;
+  }
+
+  .app-select-options button[role="option"] {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
+    width: 100%;
     text-align: left;
-    min-height: var(--action-height);
+    min-height: 32px;
     padding: 4px 10px;
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--ink);
-    font-size: var(--text-font-size);
+    font-size: var(--text-sm);
   }
 
-  .app-select-options > button[data-active="true"]:not([aria-selected="true"]) {
+  .app-select-options button[role="option"] > svg {
+    flex-shrink: 0;
+  }
+
+  .app-select-options button[role="option"][data-active="true"]:not([aria-selected="true"]) {
     background: var(--surface-muted);
     color: var(--ink);
   }
 
-  .app-select-options > button[aria-selected="true"] {
+  .app-select-options button[role="option"][aria-selected="true"] {
     background: var(--accent-tint);
     color: var(--accent-strong);
+    font-weight: 600;
+  }
+
+  /* Custom Platform Date & Time Pickers (DateTimePickers.tsx) */
+  .app-picker {
+    position: relative;
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .app-picker .app-select-label {
+    font-size: var(--text-xs);
+  }
+
+  .app-picker-control {
+    display: flex;
+    align-items: center;
+    min-height: 34px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    overflow: hidden;
+    transition:
+      border-color var(--motion-micro) ease,
+      box-shadow var(--motion-micro) ease,
+      background-color var(--motion-micro) ease;
+  }
+
+  .app-picker-control:focus-within,
+  .app-picker-control[data-open="true"] {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+    background: var(--surface);
+  }
+
+  .app-picker-control > input {
+    flex: 1;
+    min-width: 0;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    outline: none !important;
+    padding: 6px 9px !important;
+    font-size: var(--text-sm) !important;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+
+  .app-picker-trigger {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent) !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    color: var(--muted) !important;
+    cursor: pointer;
+  }
+
+  .app-picker-trigger:hover {
+    background: color-mix(in srgb, var(--accent) 10%, transparent) !important;
+    color: var(--accent-strong) !important;
+  }
+
+  .app-picker-popover {
+    z-index: 95;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    background: var(--float-surface);
+    color: var(--ink);
+    border: 1px solid var(--float-edge);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--panel-shadow);
+    overflow: auto;
+    overscroll-behavior: contain;
+    user-select: none;
+  }
+
+  .app-date-popover-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+  }
+
+  .app-date-popover-head > button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .app-date-popover-head > button:hover {
+    background: var(--surface-muted);
+    color: var(--ink);
+  }
+
+  .app-date-popover-month {
+    flex: 1;
+    text-align: center;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .app-date-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 3px;
+    text-align: center;
+  }
+
+  .app-date-weekday {
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    color: var(--muted);
+    padding: 2px 0 4px;
+  }
+
+  .app-date-grid > button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+
+  .app-date-grid > button:hover {
+    background: var(--surface-muted);
+  }
+
+  .app-date-grid > button[data-outside="true"] {
+    color: var(--muted);
+    opacity: 0.55;
+  }
+
+  .app-date-grid > button[aria-current="date"] {
+    box-shadow: inset 0 0 0 1px var(--accent);
+    color: var(--accent-strong);
+    font-weight: 600;
+  }
+
+  .app-date-grid > button[aria-selected="true"] {
+    background: var(--accent);
+    color: var(--primary-ink);
+    font-weight: 600;
+    opacity: 1;
+  }
+
+  .app-picker-popover-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  }
+
+  .app-picker-summary {
+    font-size: var(--text-xs);
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .app-picker-today-btn {
+    height: 24px !important;
+    padding: 0 8px !important;
+    border: 0 !important;
+    border-radius: var(--radius-sm);
+    background: var(--accent-tint) !important;
+    color: var(--accent-strong) !important;
+    font-size: var(--text-xs) !important;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .app-picker-today-btn:hover {
+    background: color-mix(in srgb, var(--accent) 20%, transparent) !important;
+  }
+
+  /* Time Range Popover */
+  .app-time-popover-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  }
+
+  .app-time-preview {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .app-time-top-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .app-time-mode-btn,
+  .app-time-clear-btn,
+  .app-time-preset-chip {
+    height: 24px !important;
+    padding: 0 8px !important;
+    border: 1px solid var(--border) !important;
+    border-radius: var(--radius-pill) !important;
+    background: var(--surface) !important;
+    color: var(--ink) !important;
+    font-size: var(--text-2xs) !important;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+
+  .app-time-mode-btn[data-active="true"],
+  .app-time-preset-chip[data-active="true"] {
+    background: var(--accent-tint) !important;
+    border-color: var(--accent-border) !important;
+    color: var(--accent-strong) !important;
+    font-weight: 600;
+  }
+
+  .app-time-columns-wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+
+  .app-time-side {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .app-time-side-label {
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  .app-time-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+
+  .app-time-col {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    height: 168px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: 3px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+  }
+
+  .app-time-col > button {
+    flex-shrink: 0;
+    height: 26px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: var(--radius-xs) !important;
+    background: transparent !important;
+    color: var(--ink) !important;
+    font-size: var(--text-xs) !important;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+
+  .app-time-col > button:hover {
+    background: var(--surface) !important;
+  }
+
+  .app-time-col > button[aria-selected="true"] {
+    background: var(--accent) !important;
+    color: var(--primary-ink) !important;
+    font-weight: 600;
+  }
+
+  .app-time-sep {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    padding-top: 14px;
+  }
+
+  .app-time-footer {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .app-time-presets {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .app-picker-confirm-btn {
+    height: 26px !important;
+    padding: 0 10px !important;
+    border: 1px solid var(--accent) !important;
+    border-radius: var(--radius-sm) !important;
+    background: var(--accent) !important;
+    color: var(--primary-ink) !important;
+    font-size: var(--text-xs) !important;
+    font-weight: 600;
+    cursor: pointer;
   }
 
   /* Control Tooltips */

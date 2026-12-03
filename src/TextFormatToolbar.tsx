@@ -9,6 +9,7 @@ import {
   Highlighter,
 } from "./icons";
 import { FONT_FAMILIES, type TextStyle } from "./presentation";
+import { SelectField } from "./SelectField";
 export function TextFormatToolbar({
   style = {},
   onChange,
@@ -21,6 +22,7 @@ export function TextFormatToolbar({
   const update = (patch: Partial<TextStyle>) => onChange(patch);
   const [fontSize, setFontSize] = useState(String(style.fontSize || 13));
   useEffect(() => setFontSize(String(style.fontSize || 13)), [style.fontSize]);
+  const fontLabels = [tr("等宽"), tr("无衬线"), tr("衬线"), "Georgia"];
   return (
     <div
       role="toolbar"
@@ -33,17 +35,21 @@ export function TextFormatToolbar({
         if (e.key !== "Escape") e.stopPropagation();
       }}
     >
-      <select
-        aria-label={tr("字体")}
+      <SelectField
+        ariaLabel={tr("字体")}
+        hideLabel
+        compact
+        placement="portal"
+        preserveFocus
+        className="text-format-font-select"
+        menuClassName="canvas-editor"
         value={style.fontFamily || "monospace"}
-        onChange={(e) => update({ fontFamily: e.target.value })}
-      >
-        {FONT_FAMILIES.map((v, i) => (
-          <option key={v} value={v}>
-            {[tr("等宽"), tr("无衬线"), tr("衬线"), "Georgia"][i]}
-          </option>
-        ))}
-      </select>
+        options={FONT_FAMILIES.map((v, i) => ({
+          value: v,
+          label: fontLabels[i],
+        }))}
+        onChange={(fontFamily) => update({ fontFamily })}
+      />
       <input
         type="number"
         min="8"

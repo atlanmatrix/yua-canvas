@@ -12,7 +12,9 @@ import {
   X,
 } from "./icons";
 import { locale, t as tr, usePreferences } from "./i18n";
+import { DatePickerField, TimeRangePickerField } from "./DateTimePickers";
 import { ModalBackdrop } from "./ModalBackdrop";
+import { SelectField } from "./SelectField";
 import {
   addDaysIso,
   formatClockTime,
@@ -45,13 +47,6 @@ import {
 } from "./scheduleReminders";
 import type { Card } from "./storage";
 import "./styles/features/schedule.css";
-
-const QUICK_TIME_RANGES = [
-  "全天",
-  "09:00-10:00",
-  "14:00-15:00",
-  "19:00-20:00",
-] as const;
 
 type ItemDraft = {
   id?: string;
@@ -615,71 +610,39 @@ export function ScheduleCard({
                   </button>
                 </div>
                 <div className="schedule-editor-row">
-                  <label>
-                    {tr("日期")}
-                    <input
-                      type="date"
-                      aria-label={tr("日程日期")}
-                      required
-                      value={draft.date}
-                      onChange={(e) =>
-                        setDraft({ ...draft, date: e.target.value })
-                      }
-                    />
-                  </label>
-                  <label>
-                    {tr("样式")}
-                    <select
-                      aria-label={tr("日程样式")}
-                      value={draft.tone}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          tone: e.target.value as ScheduleTone,
-                        })
-                      }
-                    >
-                      {SCHEDULE_TONES.map((tone) => (
-                        <option key={tone} value={tone}>
-                          {tr(SCHEDULE_TONE_LABELS[tone])}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <label>
-                  {tr("时间段")}
-                  <input
-                    type="text"
-                    aria-label={tr("时间段")}
-                    maxLength={80}
-                    placeholder={tr("例如 08:30-12:00 或 全天")}
-                    value={draft.time}
-                    onChange={(e) =>
-                      setDraft({ ...draft, time: e.target.value })
+                  <DatePickerField
+                    label={tr("日期")}
+                    ariaLabel={tr("日程日期")}
+                    required
+                    placement="popover"
+                    value={draft.date}
+                    onChange={(date) => setDraft({ ...draft, date })}
+                  />
+                  <SelectField
+                    label={tr("样式")}
+                    ariaLabel={tr("日程样式")}
+                    compact
+                    placement="popover"
+                    value={draft.tone}
+                    options={SCHEDULE_TONES.map((tone) => ({
+                      value: tone,
+                      label: tr(SCHEDULE_TONE_LABELS[tone]),
+                    }))}
+                    onChange={(tone) =>
+                      setDraft({
+                        ...draft,
+                        tone: tone as ScheduleTone,
+                      })
                     }
                   />
-                </label>
-                <div
-                  className="schedule-time-presets"
-                  role="group"
-                  aria-label={tr("常用时间段")}
-                >
-                  {QUICK_TIME_RANGES.map((preset) => {
-                    const label = preset === "全天" ? tr("全天") : preset;
-                    return (
-                      <button
-                        key={preset}
-                        type="button"
-                        className="schedule-time-chip"
-                        data-active={draft.time === label ? "true" : undefined}
-                        onClick={() => setDraft({ ...draft, time: label })}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
                 </div>
+                <TimeRangePickerField
+                  label={tr("时间段")}
+                  ariaLabel={tr("时间段")}
+                  placement="popover"
+                  value={draft.time}
+                  onChange={(time) => setDraft({ ...draft, time })}
+                />
                 <label>
                   {tr("日程内容")}
                   <textarea

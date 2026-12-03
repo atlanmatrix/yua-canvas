@@ -21,6 +21,7 @@ import {
   validAgentText,
   type AgentState,
 } from "./agent";
+import { SelectField } from "./SelectField";
 import { t as tr, usePreferences } from "./i18n";
 import "./styles/features/agent.css";
 
@@ -234,24 +235,26 @@ export function AgentCard({
               }}
             />
           </label>
-          <label>
-            {tr("接口协议")}
-            <select
-              aria-label={tr("接口协议")}
-              value={draft.protocol}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  protocol: e.target.value as AgentState["protocol"],
-                })
-              }
-            >
-              <option value="responses">OpenAI Responses</option>
-              <option value="chat">
-                OpenAI Chat Completions ({tr("兼容接口")})
-              </option>
-            </select>
-          </label>
+          <SelectField
+            label={tr("接口协议")}
+            ariaLabel={tr("接口协议")}
+            compact
+            placement="portal"
+            value={draft.protocol}
+            options={[
+              { value: "responses", label: "OpenAI Responses" },
+              {
+                value: "chat",
+                label: `OpenAI Chat Completions (${tr("兼容接口")})`,
+              },
+            ]}
+            onChange={(protocol) =>
+              setDraft({
+                ...draft,
+                protocol: protocol as AgentState["protocol"],
+              })
+            }
+          />
           <label>
             {tr("模型")}
             <input

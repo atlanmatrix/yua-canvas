@@ -13,6 +13,7 @@ import {
 import { GameCard, GAME_ICONS } from "./GameCard";
 import { isGameKind, type GameKind } from "./relaxGames";
 import { ScheduleCard } from "./ScheduleCard";
+import { SelectField } from "./SelectField";
 import { WeatherTool } from "./WeatherTool";
 import type { Card } from "./storage";
 import { PreviewBoundary } from "./PreviewBoundary";
@@ -286,41 +287,33 @@ function Converter({
         />
       </label>
       <div className="conversion-units">
-        <label>
-          {tr("从")}
-          <select
-            aria-label={tr("原始单位")}
-            value={from}
-            onChange={(e) => change({ from: e.target.value })}
-          >
-            {units.map((unit) => (
-              <option key={unit} value={unit}>
-                {label(unit)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField
+          label={tr("从")}
+          ariaLabel={tr("原始单位")}
+          compact
+          placement="portal"
+          value={from}
+          options={units.map((unit) => ({ value: unit, label: label(unit) }))}
+          onChange={(nextFrom) => change({ from: nextFrom })}
+        />
         <button
+          type="button"
+          className="conversion-swap"
           title={tr("交换单位")}
           aria-label={tr("交换单位")}
           onClick={() => change({ from: to, to: from })}
         >
           <ArrowLeftRight size={17} />
         </button>
-        <label>
-          {tr("到")}
-          <select
-            aria-label={tr("目标单位")}
-            value={to}
-            onChange={(e) => change({ to: e.target.value })}
-          >
-            {units.map((unit) => (
-              <option key={unit} value={unit}>
-                {label(unit)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField
+          label={tr("到")}
+          ariaLabel={tr("目标单位")}
+          compact
+          placement="portal"
+          value={to}
+          options={units.map((unit) => ({ value: unit, label: label(unit) }))}
+          onChange={(nextTo) => change({ to: nextTo })}
+        />
       </div>
       <output className="conversion-result" aria-label={tr("转换结果")}>
         {numberText(result)}{" "}

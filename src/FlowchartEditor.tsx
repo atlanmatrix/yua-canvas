@@ -1,4 +1,5 @@
 import { ModalBackdrop } from "./ModalBackdrop";
+import { SelectField } from "./SelectField";
 import {
   useLayoutEffect,
   useMemo,
@@ -842,23 +843,23 @@ export function FlowchartEditor({
                 </label>
                 {node && (
                   <>
-                    <label className="flow-field">
-                      {tr("图形")}
-                      <select
+                    <div className="flow-field">
+                      <SelectField
+                        label={tr("图形")}
+                        compact
+                        placement="popover"
                         value={node.shape}
-                        onChange={(event) =>
+                        options={shapes.map((shape) => ({
+                          value: shape,
+                          label: tr(FLOW_SHAPES[shape].name),
+                        }))}
+                        onChange={(shape) =>
                           updateNode(node.id, {
-                            shape: event.target.value as FlowShape,
+                            shape: shape as FlowShape,
                           })
                         }
-                      >
-                        {shapes.map((shape) => (
-                          <option key={shape} value={shape}>
-                            {tr(FLOW_SHAPES[shape].name)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                      />
+                    </div>
                     <div className="flow-field">
                       <span>{tr("颜色")}</span>
                       <div className="flow-colors">

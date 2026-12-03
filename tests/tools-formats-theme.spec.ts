@@ -181,13 +181,17 @@ test("temperature and distance converters support negatives, swapping and indepe
   await temperature.getByRole("button", { name: "交换单位" }).click();
   await expect(
     temperature.getByRole("combobox", { name: "原始单位" }),
-  ).toHaveValue("F");
+  ).toContainText("°F");
   const distance = await tool(page, "距离单位转换");
+  await expect(distance.locator("select")).toHaveCount(0);
   await distance.getByRole("spinbutton", { name: "数值" }).fill("1609.344");
-  await distance.getByRole("combobox", { name: "目标单位" }).selectOption("mi");
+  await distance.getByRole("combobox", { name: "目标单位" }).click();
+  await page.getByRole("option", { name: /\(mi\)/ }).click();
   await expect(distance.getByLabel("转换结果")).toContainText("1 mi");
-  await distance.getByRole("combobox", { name: "原始单位" }).selectOption("in");
-  await distance.getByRole("combobox", { name: "目标单位" }).selectOption("cm");
+  await distance.getByRole("combobox", { name: "原始单位" }).click();
+  await page.getByRole("option", { name: /\(in\)/ }).click();
+  await distance.getByRole("combobox", { name: "目标单位" }).click();
+  await page.getByRole("option", { name: /\(cm\)/ }).click();
   await distance.getByRole("spinbutton", { name: "数值" }).fill("1");
   await expect(distance.getByLabel("转换结果")).toContainText("2.54");
   const snapshot = await exported(page);
@@ -218,7 +222,8 @@ test("currency uses dated live rates, reuses offline cache and reports failures 
   await expect(page.getByLabel("转换结果")).toContainText("72.5");
   await page.getByRole("button", { name: "刷新汇率" }).click();
   await expect(page.locator(".tool-data-status")).toContainText("离线缓存");
-  await page.getByRole("combobox", { name: "原始单位" }).selectOption("EUR");
+  await page.getByRole("combobox", { name: "原始单位" }).click();
+  await page.getByRole("option", { name: "EUR", exact: true }).click();
   await expect(page.getByLabel("转换结果")).toContainText("—");
   await expect(page.locator(".tool-data-status")).toContainText(
     "暂时无法获取汇率",

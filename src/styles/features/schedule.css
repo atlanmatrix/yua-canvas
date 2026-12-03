@@ -749,7 +749,7 @@
     font-weight: 500;
   }
 
-  .schedule-editor-form :is(input:not([type="checkbox"]), select, textarea) {
+  .schedule-editor-form textarea {
     width: 100%;
     padding: 7px 9px;
     border: 1px solid var(--border);
@@ -758,32 +758,8 @@
     color: var(--ink);
     font: inherit;
     font-size: var(--text-sm);
-  }
-
-  .schedule-editor-form textarea {
     min-height: 76px;
     resize: vertical;
-  }
-
-  .schedule-time-presets {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-    margin-top: -4px;
-  }
-
-  .schedule-editor-form .schedule-time-chip {
-    height: 24px;
-    padding: 0 8px;
-    border-radius: var(--radius-pill);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .schedule-editor-form .schedule-time-chip[data-active="true"] {
-    background: var(--accent-soft);
-    border-color: var(--accent-border);
-    color: var(--accent-strong);
   }
 
   .schedule-editor-rules {

@@ -719,7 +719,8 @@ test("keyboard ports create, cancel and reconnect without changing the line hit 
   await expect(page.locator(".connection-hit")).toHaveCount(0);
 
   await page.keyboard.press("Enter");
-  await picker.getByRole("combobox").selectOption({ label: "连接 目标 w" });
+  await picker.getByRole("combobox").click();
+  await picker.getByRole("option", { name: "连接 目标 w", exact: true }).click();
   await picker
     .getByRole("button", { name: "连接", exact: true })
     .press("Enter");
@@ -738,9 +739,10 @@ test("keyboard ports create, cancel and reconnect without changing the line hit 
   await line.press("Enter");
   const end = page.getByRole("button", { name: "拖动连线终点" });
   await end.press("Enter");
+  await picker.getByRole("combobox").click();
   await picker
-    .getByRole("combobox")
-    .selectOption({ label: "连接任务 第一项 e" });
+    .getByRole("option", { name: "连接任务 第一项 e", exact: true })
+    .click();
   const initial = await line.getAttribute("d");
   await picker
     .getByRole("button", { name: "连接", exact: true })

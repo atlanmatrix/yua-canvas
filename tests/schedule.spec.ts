@@ -129,14 +129,22 @@ test("merged calendar shows normal calendar in medium mode with double-click day
   await expect(dayDialog).toBeVisible();
   await expect(dayDialog).toContainText("当日暂无日程");
 
-  // Add an event from the day popup using time range (no 上午/午餐/下午 period selector)
+  // Add an event from the day popup using custom platform pickers (no native date/select inputs)
   await dayDialog.getByRole("button", { name: "添加日程" }).click();
   const form = page.getByRole("form", { name: "新建日程" });
   await expect(form).toBeVisible();
+  await expect(form.locator('select, input[type="date"], input[type="time"]')).toHaveCount(0);
   await expect(form.getByLabel("时段")).toHaveCount(0);
   await expect(form.getByLabel("日程日期")).toHaveValue(today);
-  await form.getByLabel("时间段", { exact: true }).fill("09:00-10:00");
-  await form.getByLabel("日程样式").selectOption("info");
+  // Pick time range via custom TimeRangePickerField popover (09:00-10:00)
+  await form.getByRole("button", { name: "选择时间段" }).click();
+  const timePopover = form.getByRole("dialog", { name: "选择时间段" });
+  await expect(timePopover).toBeVisible();
+  await timePopover.getByRole("button", { name: "09:00-10:00", exact: true }).click();
+  await expect(form.getByLabel("时间段", { exact: true })).toHaveValue("09:00-10:00");
+  // Pick style via custom SelectField combobox
+  await form.getByRole("combobox", { name: "日程样式" }).click();
+  await form.getByRole("option", { name: "重点", exact: true }).click();
   await form.getByLabel("日程内容").fill("同行评审启动会 (Kick-off Meeting)");
   await form.getByRole("button", { name: "保存日程" }).click();
 
@@ -183,11 +191,26 @@ test("merged calendar shows normal calendar in medium mode with double-click day
   await expect(item).toBeVisible();
   await expect(item).toContainText("09:00-10:00");
 
-  // Add a second item in large mode and verify chronological sorting by time range
+  // Add a second item in large mode using custom DatePickerField + TimeRangePickerField columns
   await card.getByRole("button", { name: "添加日程", exact: true }).click();
   const form2 = page.getByRole("form", { name: "新建日程" });
-  await form2.getByLabel("日程日期").fill(today);
-  await form2.getByLabel("时间段", { exact: true }).fill("14:00-15:00");
+  await form2.getByRole("button", { name: "选择日期" }).click();
+  const datePopover = form2.getByRole("dialog", { name: "选择日期" });
+  await expect(datePopover).toBeVisible();
+  await datePopover.getByRole("gridcell", { name: today, exact: true }).click();
+  await expect(form2.getByLabel("日程日期")).toHaveValue(today);
+  await form2.getByRole("button", { name: "选择时间段" }).click();
+  const timePopover2 = form2.getByRole("dialog", { name: "选择时间段" });
+  await timePopover2
+    .getByRole("listbox", { name: "开始小时" })
+    .getByRole("option", { name: "14", exact: true })
+    .click();
+  await timePopover2
+    .getByRole("listbox", { name: "结束小时" })
+    .getByRole("option", { name: "15", exact: true })
+    .click();
+  await timePopover2.getByRole("button", { name: "确定", exact: true }).click();
+  await expect(form2.getByLabel("时间段", { exact: true })).toHaveValue("14:00-15:00");
   await form2.getByLabel("日程内容").fill("架构评审会");
   await form2.getByRole("button", { name: "保存日程" }).click();
 

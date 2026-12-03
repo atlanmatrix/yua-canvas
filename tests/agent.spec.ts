@@ -138,7 +138,8 @@ test("compatible chat API, authentication errors, retries, endpoint-bound creden
     .getByLabel("接口地址", { exact: true })
     .fill("https://compatible.example/v1");
   await expect(page.getByLabel("API Key", { exact: true })).toHaveValue("");
-  await page.getByLabel("接口协议", { exact: true }).selectOption("chat");
+  await page.getByRole("combobox", { name: "接口协议", exact: true }).click();
+  await page.getByRole("option", { name: /OpenAI Chat Completions/ }).click();
   await page.getByLabel("API Key", { exact: true }).fill(fakeKey);
   await page.getByRole("button", { name: "保存配置", exact: true }).click();
   await send(page, "测试");
