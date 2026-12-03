@@ -271,6 +271,66 @@ for (const theme of ["light", "dark"]) {
   });
 }
 
+test("cloud switches keep full track bounds without stray button borders or hover fills", async ({
+  page,
+}) => {
+  await page.route(origin + "/api/**", (r) =>
+    r.fulfill({
+      json: r.request().url().endsWith("/session")
+        ? { user: { owner_id: "owner", name: "Switch Tester" } }
+        : { shares: [] },
+    }),
+  );
+  await page.goto("/");
+  const list = await menu(page);
+  const menuSwitch = list.getByRole("switch", {
+    name: "自动同步：Yua Cloud",
+    exact: true,
+  });
+  await menuSwitch.click();
+  await expect(menuSwitch).toHaveAttribute("aria-checked", "true");
+  await menuSwitch.hover();
+  const menuStyle = await menuSwitch.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const before = getComputedStyle(el, "::before");
+    const rect = el.getBoundingClientRect();
+    return {
+      width: rect.width,
+      height: rect.height,
+      trackWidth: parseFloat(before.width),
+      borderTopWidth: s.borderTopWidth,
+      backgroundColor: s.backgroundColor,
+      paddingLeft: s.paddingLeft,
+    };
+  });
+  expect(menuStyle.width).toBeGreaterThanOrEqual(40);
+  expect(menuStyle.width).toBeGreaterThanOrEqual(menuStyle.trackWidth);
+  expect(menuStyle.height).toBe(32);
+  expect(menuStyle.borderTopWidth).toBe("0px");
+  expect(menuStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+  expect(menuStyle.paddingLeft).toBe("0px");
+
+  await list.getByRole("menuitem", { name: "Yua Cloud", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const panelSwitch = panel.getByRole("switch", { name: "自动同步", exact: true });
+  await expect(panelSwitch).toHaveAttribute("aria-checked", "true");
+  await panelSwitch.hover();
+  const panelStyle = await panelSwitch.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    return {
+      width: rect.width,
+      height: rect.height,
+      borderTopWidth: s.borderTopWidth,
+      backgroundColor: s.backgroundColor,
+    };
+  });
+  expect(panelStyle.width).toBeGreaterThanOrEqual(40);
+  expect(panelStyle.height).toBe(32);
+  expect(panelStyle.borderTopWidth).toBe("0px");
+  expect(panelStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+});
+
 test.describe("mobile cloud UI", () => {
   test.use({
     hasTouch: true,

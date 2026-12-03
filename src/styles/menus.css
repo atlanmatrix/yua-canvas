@@ -20,7 +20,7 @@
     padding-top: 4px;
   }
 
-  .context-menu button {
+  .context-menu button:where(:not(.cloud-switch)) {
     justify-content: flex-start;
     width: 100%;
     padding: 4px var(--action-pad-x);
@@ -37,7 +37,7 @@
   }
 
   .context-menu
-    button:not(.color-swatch, .danger, .connection-style-option):is(
+    button:not(.color-swatch, .danger, .connection-style-option, .cloud-switch):is(
       :enabled:hover,
       :focus-visible,
       [aria-expanded="true"]
@@ -418,8 +418,8 @@
     color: var(--muted);
   }
 
-  .settings-popover button:enabled:hover,
-  .settings-popover button:focus-visible,
+  .settings-popover button:where(:not(.cloud-switch)):enabled:hover,
+  .settings-popover button:where(:not(.cloud-switch)):focus-visible,
   .settings-action[aria-expanded="true"] {
     background: var(--accent-tint);
     color: var(--accent-strong);
@@ -429,7 +429,7 @@
     color: inherit;
   }
 
-  .settings-popover button:disabled {
+  .settings-popover button:where(:not(.cloud-switch)):disabled {
     opacity: 0.45;
     cursor: default;
   }

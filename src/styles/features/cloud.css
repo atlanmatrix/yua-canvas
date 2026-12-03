@@ -21,7 +21,11 @@
     gap: var(--action-gap);
   }
 
-  .cloud-panel :is(button:where(:not(.app-select-trigger, .app-select-option)), input) {
+  .cloud-panel
+    :is(
+      button:where(:not(.app-select-trigger, .app-select-option, .cloud-switch)),
+      input
+    ) {
     min-height: var(--action-height);
     background: var(--surface-muted);
     color: var(--ink);
@@ -71,7 +75,10 @@
     margin: 0;
   }
 
-  .cloud-panel button:where(:not(.app-select-trigger, .app-select-option)):enabled:hover {
+  .cloud-panel
+    button:where(
+      :not(.app-select-trigger, .app-select-option, .cloud-switch)
+    ):enabled:hover {
     background: var(--accent-tint);
     color: var(--accent-strong);
   }
@@ -114,7 +121,7 @@
     height: 18px;
   }
 
-  .cloud-panel button:disabled {
+  .cloud-panel button:where(:not(.cloud-switch)):disabled {
     opacity: 1;
     background: var(--disabled-surface);
     color: var(--disabled-ink);
@@ -122,7 +129,8 @@
     cursor: not-allowed;
   }
 
-  :is(.cloud-panel, .cloud-server-row) :is(button, input):focus-visible {
+  :is(.cloud-panel, .cloud-server-row)
+    :is(button:where(:not(.cloud-switch)), input):focus-visible {
     border-color: var(--focus-color);
   }
 
@@ -288,20 +296,10 @@
     text-align: left;
   }
 
-  .cloud-server-row > button:last-child {
-    width: auto;
-    flex: none;
-  }
-
   .cloud-server-row [role="menuitem"] > span {
     min-width: 0;
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-
-  .cloud-panel .cloud-switch {
-    background: transparent;
-    padding: 0;
   }
 
   .context-submenu .cloud-menu-divider {

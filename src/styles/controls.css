@@ -50,7 +50,7 @@
     button:where(
       :not(.primary):not(.agent-primary):not(.cloud-primary):not(
         .cloud-login
-      ):not(.app-select-trigger):not(.app-select-option):not(
+      ):not(.cloud-switch):not(.app-select-trigger):not(.app-select-option):not(
         .app-picker-trigger
       ):not(.app-picker-popover button)
     ):enabled:hover {
@@ -79,12 +79,12 @@
   }
 
   :is(input:not(.app-picker-input), textarea):focus,
-  :is(button:not(.app-picker-trigger), input:not(.app-picker-input), textarea, select):is(
-    :focus-visible,
-    .active,
-    [aria-pressed="true"],
-    [aria-checked="true"]
-  ) {
+  :is(
+    button:not(.app-picker-trigger, .cloud-switch),
+    input:not(.app-picker-input),
+    textarea,
+    select
+  ):is(:focus-visible, .active, [aria-pressed="true"], [aria-checked="true"]) {
     border-color: var(--accent);
   }
 
@@ -292,9 +292,10 @@
     min-height: var(--action-height);
     padding: 0;
     background: transparent;
-    border: 1px solid transparent;
+    border: 0;
     border-radius: var(--radius-pill);
     cursor: pointer;
+    outline: none;
   }
 
   .cloud-switch::before {
@@ -326,6 +327,11 @@
 
   .cloud-switch[aria-checked="true"] > span {
     transform: translateX(16px);
+  }
+
+  .cloud-switch:focus-visible::before {
+    outline: 2px solid var(--focus-color);
+    outline-offset: 2px;
   }
 
   .cloud-switch:disabled {
@@ -929,11 +935,12 @@
 
   @media (forced-colors: active) {
     :is(
-      button:not(.app-picker-trigger),
+      button:not(.app-picker-trigger, .cloud-switch),
       input:not(.app-picker-input),
       select,
       textarea
     ),
+    .cloud-switch::before,
     .app-picker-control,
     .preference-slider {
       border: 1px solid ButtonText !important;
