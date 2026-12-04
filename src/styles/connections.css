@@ -1,7 +1,8 @@
 @layer features {
   /* Connection SVG Layers */
   .connection-layer,
-  .connection-label-layer {
+  .connection-label-layer,
+  .connection-anchor-layer {
     position: absolute;
     left: 0;
     top: 0;
@@ -10,6 +11,10 @@
     overflow: visible;
     pointer-events: none;
     z-index: var(--z-connection);
+  }
+
+  .connection-anchor-layer {
+    z-index: var(--z-connection-anchor);
   }
 
   .connection-halo {
@@ -81,12 +86,14 @@
   }
 
   /* Style the visible path independently of the transparent 14px hit path. */
-  .connection-layer g:has(> .connection-hit:focus-visible) > .connection-path {
+  .connection-layer g:has(> .connection-hit:focus-visible) > .connection-path,
+  .connection-anchor-layer g.focused > .connection-path {
     stroke: var(--accent);
     stroke-width: 3.5px;
   }
 
-  .connection-layer g:has(> .connection-hit:focus-visible) > .connection-halo {
+  .connection-layer g:has(> .connection-hit:focus-visible) > .connection-halo,
+  .connection-anchor-layer g.focused > .connection-halo {
     opacity: 0.3;
     stroke-width: 12;
   }
@@ -124,6 +131,66 @@
     pointer-events: auto;
   }
 
+  .connection-port.image-anchor-port {
+    opacity: 1;
+    pointer-events: auto;
+    background-color: transparent;
+  }
+
+  .connection-port.image-anchor-port::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 10px;
+    height: 10px;
+    border: 2px solid var(--surface);
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 1px 4px rgb(15 23 42 / 32%);
+    transform: translate(-50%, -50%);
+    transition:
+      opacity 140ms ease-out,
+      transform 140ms ease-out;
+  }
+
+  .connection-port.image-anchor-port > svg {
+    opacity: 0;
+    transform: scale(0.6);
+    transition:
+      opacity 140ms ease-out,
+      transform 140ms ease-out;
+  }
+
+  .card:is(:hover, :focus-within, [data-menu-open])
+    > .connection-port.image-anchor-port,
+  .connecting .connection-port.image-anchor-port,
+  .connection-port.image-anchor-port:is(:hover, :focus-visible, .target-active) {
+    background-color: var(--accent);
+  }
+
+  .card:is(:hover, :focus-within, [data-menu-open])
+    > .connection-port.image-anchor-port::before,
+  .connecting .connection-port.image-anchor-port::before,
+  .connection-port.image-anchor-port:is(
+      :hover,
+      :focus-visible,
+      .target-active
+    )::before {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.4);
+  }
+
+  .card:is(:hover, :focus-within, [data-menu-open])
+    > .connection-port.image-anchor-port
+    > svg,
+  .connecting .connection-port.image-anchor-port > svg,
+  .connection-port.image-anchor-port:is(:hover, :focus-visible, .target-active)
+    > svg {
+    opacity: 1;
+    transform: scale(1);
+  }
+
   .port-n {
     left: 50%;
     top: -1px;
@@ -144,7 +211,9 @@
     top: 50%;
   }
 
-  .connection-port:is(:hover, :focus-visible) {
+  .connection-port:is(:hover, :focus-visible),
+  .card:is(:hover, :focus-within, [data-menu-open])
+    > .connection-port.image-anchor-port:is(:hover, :focus-visible) {
     background-color: var(--accent-strong);
     color: var(--primary-ink);
   }
@@ -316,10 +385,12 @@
   }
 
   @media (forced-colors: active) {
-    .connection-layer g:has(> .connection-hit:focus-visible) > .connection-path {
+    .connection-layer g:has(> .connection-hit:focus-visible) > .connection-path,
+    .connection-anchor-layer g.focused > .connection-path {
       stroke: Highlight;
     }
-    .connection-layer g:has(> .connection-hit:focus-visible) > .connection-halo {
+    .connection-layer g:has(> .connection-hit:focus-visible) > .connection-halo,
+    .connection-anchor-layer g.focused > .connection-halo {
       stroke: Highlight;
       opacity: 0.35;
     }
@@ -327,6 +398,8 @@
 
   @media (prefers-reduced-motion: reduce) {
     .connection-port,
+    .connection-port.image-anchor-port::before,
+    .connection-port.image-anchor-port > svg,
     .connection-halo,
     .connection-path,
     .connection-label,

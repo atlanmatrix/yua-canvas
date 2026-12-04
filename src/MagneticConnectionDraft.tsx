@@ -1,5 +1,10 @@
 import { useEffect, useRef } from "react";
-import { connectionPath, type ConnectionStyle, type Side } from "./connections";
+import {
+  connectionPath,
+  dynamicSide,
+  type ConnectionStyle,
+  type Side,
+} from "./connections";
 import { connectionMarkers } from "./ConnectionArrow";
 
 type Point = { x: number; y: number };
@@ -9,26 +14,33 @@ function draftPath(
   props: {
     from: Point;
     fromSide: Side;
+    fromDynamic?: boolean;
     toSide?: Side;
+    toDynamic?: boolean;
     reverse?: boolean;
     style?: ConnectionStyle;
   },
   position: Point,
 ) {
-  const endSide = props.toSide ?? OPPOSITE[props.fromSide];
+  const startSide = props.fromDynamic
+    ? dynamicSide(props.from, position, props.fromSide)
+    : props.fromSide;
+  const endSide = props.toDynamic
+    ? dynamicSide(position, props.from, props.toSide ?? OPPOSITE[startSide])
+    : (props.toSide ?? OPPOSITE[startSide]);
   return props.reverse
     ? connectionPath(
         props.style?.routing,
         position,
         props.from,
         endSide,
-        props.fromSide,
+        startSide,
       )
     : connectionPath(
         props.style?.routing,
         props.from,
         position,
-        props.fromSide,
+        startSide,
         endSide,
       );
 }
@@ -37,7 +49,9 @@ export function MagneticConnectionDraft(props: {
   from: Point;
   point: Point;
   fromSide: Side;
+  fromDynamic?: boolean;
   toSide?: Side;
+  toDynamic?: boolean;
   zoom: number;
   strength?: number;
   reverse?: boolean;
@@ -142,7 +156,9 @@ export function MagneticConnectionDraft(props: {
     props.point.x,
     props.point.y,
     props.fromSide,
+    props.fromDynamic,
     props.toSide,
+    props.toDynamic,
     props.zoom,
     props.reverse,
     props.style?.routing,

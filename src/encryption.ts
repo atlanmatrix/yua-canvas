@@ -303,6 +303,10 @@ async function encryptContent(card: Card, lock: Envelope, key: CryptoKey) {
       dataIV: b64(iv),
       taskIds:
         card.kind === "todo" ? card.tasks?.map((t) => t.id) || [] : undefined,
+      anchorIds:
+        card.kind === "image" && card.anchors?.length
+          ? card.anchors.map((a) => a.id)
+          : undefined,
     },
     new Blob([ciphertext], { type: "application/octet-stream" }),
   );
@@ -340,6 +344,9 @@ async function lockWithKey(
     dataIV: "",
     ...(card.kind === "todo"
       ? { taskIds: card.tasks?.map((t) => t.id) || [] }
+      : {}),
+    ...(card.kind === "image" && card.anchors?.length
+      ? { anchorIds: card.anchors.map((a) => a.id) }
       : {}),
   };
   return encryptContent(card, lock, key);

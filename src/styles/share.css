@@ -171,6 +171,10 @@
     pointer-events: none;
   }
 
+  .share-anchor-connections {
+    z-index: var(--z-connection-anchor);
+  }
+
   .share-connections text {
     fill: var(--ink);
     font-size: var(--text-base);

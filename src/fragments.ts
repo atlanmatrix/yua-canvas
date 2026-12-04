@@ -61,6 +61,11 @@ export function duplicateFragment(
       (c.tasks || []).map((t) => [`${c.id}:${t.id}`, crypto.randomUUID()]),
     ),
   );
+  const anchorIds = new Map(
+    fragment.cards.flatMap((c) =>
+      (c.anchors || []).map((a) => [`${c.id}:${a.id}`, crypto.randomUUID()]),
+    ),
+  );
   const cards = fragment.cards.map((c) => ({
     ...c,
     id: cardIds.get(c.id)!,
@@ -83,6 +88,14 @@ export function duplicateFragment(
         }
       : undefined,
     tasks: c.tasks?.map((t) => ({ ...t, id: taskIds.get(`${c.id}:${t.id}`)! })),
+    ...(c.anchors
+      ? {
+          anchors: c.anchors.map((a) => ({
+            ...a,
+            id: anchorIds.get(`${c.id}:${a.id}`)!,
+          })),
+        }
+      : {}),
     ...(c.strokes
       ? {
           strokes: c.strokes.map((s) => ({
@@ -124,12 +137,18 @@ export function duplicateFragment(
             task: c.from.task
               ? taskIds.get(`${c.from.card}:${c.from.task}`)
               : undefined,
+            anchor: c.from.anchor
+              ? anchorIds.get(`${c.from.card}:${c.from.anchor}`)
+              : undefined,
           },
           to: {
             ...c.to,
             card: cardIds.get(c.to.card)!,
             task: c.to.task
               ? taskIds.get(`${c.to.card}:${c.to.task}`)
+              : undefined,
+            anchor: c.to.anchor
+              ? anchorIds.get(`${c.to.card}:${c.to.anchor}`)
               : undefined,
           },
         })),

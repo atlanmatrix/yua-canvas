@@ -2,7 +2,11 @@ import { t as tr } from "./i18n";
 import { useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { type Card } from "./storage";
-import { connectionGeometry, type Connection } from "./connections";
+import {
+  connectionGeometry,
+  hasVisibleAnchor,
+  type Connection,
+} from "./connections";
 import { connectionMarkers } from "./ConnectionArrow";
 
 function ConnectionLabelEditor({
@@ -61,6 +65,7 @@ export function ConnectionView({
   onEditingChange,
   editorLayer,
   labelLayer,
+  anchorLayer,
   onSelect,
   onOpenMenu,
   onReconnect,
@@ -75,6 +80,7 @@ export function ConnectionView({
   onEditingChange?: (editing: boolean) => void;
   editorLayer: RefObject<HTMLDivElement | null>;
   labelLayer: RefObject<SVGSVGElement | null>;
+  anchorLayer?: SVGSVGElement | null;
   onSelect: () => void;
   onOpenMenu: (point: { x: number; y: number }) => void;
   onReconnect?: (e: React.PointerEvent, end: "from" | "to") => void;
@@ -82,6 +88,7 @@ export function ConnectionView({
   onLabelChange: (label: string) => void;
 }) {
   const [hovered, setHovered] = useState(false);
+  const [focusVisible, setFocusVisible] = useState(false);
   const [localEditing, setLocalEditing] = useState(false);
   const editing = controlledEditing ?? localEditing;
   const setEditing = (next: boolean) => {
@@ -95,17 +102,16 @@ export function ConnectionView({
     cards,
     offsets,
   );
+  const fromAnchor = hasVisibleAnchor(connection.from, cards);
+  const toAnchor = hasVisibleAnchor(connection.to, cards);
+  const aboveCards = !!anchorLayer && (fromAnchor || toAnchor);
   const edit = () => {
     onSelect();
     setEditing(true);
   };
   const stateClass = selected ? "selected" : hovered ? "hovered" : "";
-  return (
-    <g
-      data-connection-id={connection.id}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-    >
+  const strokes = (
+    <>
       <path
         className={
           "connection-halo" + (stateClass ? " " + stateClass : "")
@@ -123,6 +129,20 @@ export function ConnectionView({
             : "canvas-connection-arrow",
         )}
       />
+    </>
+  );
+  return (
+    <g
+      data-connection-id={connection.id}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+    >
+      {aboveCards
+        ? createPortal(
+            <g className={focusVisible ? "focused" : undefined}>{strokes}</g>,
+            anchorLayer,
+          )
+        : strokes}
       <path
         ref={hit}
         className="connection-hit"
@@ -132,6 +152,8 @@ export function ConnectionView({
         aria-pressed={selected}
         aria-haspopup="menu"
         tabIndex={0}
+        onFocus={(e) => setFocusVisible(e.currentTarget.matches(":focus-visible"))}
+        onBlur={() => setFocusVisible(false)}
         onKeyDown={(e) => {
           if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
             e.preventDefault();
@@ -185,12 +207,13 @@ export function ConnectionView({
         createPortal(
           (["from", "to"] as const).map((end) => {
             const point = end === "from" ? from : to;
+            const anchored = end === "from" ? fromAnchor : toAnchor;
             return (
               <button
                 type="button"
                 key={end}
                 className="connection-reconnect"
-                data-side={connection[end].side}
+                data-side={anchored ? undefined : connection[end].side}
                 aria-label={tr(
                   end === "from" ? "拖动连线起点" : "拖动连线终点",
                 )}

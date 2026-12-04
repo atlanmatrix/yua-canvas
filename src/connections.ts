@@ -1,8 +1,14 @@
-import type { Board, Card } from "./storage";
+import type { Board, Card, ImageAnchor } from "./storage";
 import { cardRect } from "./geometry";
+import { cardContentBox } from "./presentation";
 export type Side = "n" | "e" | "s" | "w";
 type Point = { x: number; y: number };
-export type Endpoint = { card: string; side: Side; task?: string };
+export type Endpoint = {
+  card: string;
+  side: Side;
+  task?: string;
+  anchor?: string;
+};
 export type MagneticTarget = Endpoint & {
   pullX: number;
   pullY: number;
@@ -21,8 +27,44 @@ export type Connection = ConnectionStyle & {
   label?: string;
 };
 export type Reconnect = { id: string; end: "from" | "to" };
+export function anchorSide(anchor: Pick<ImageAnchor, "x" | "y">): Side {
+  const distances: [Side, number][] = [
+    ["w", anchor.x],
+    ["e", 1 - anchor.x],
+    ["n", anchor.y],
+    ["s", 1 - anchor.y],
+  ];
+  return distances.sort((a, b) => a[1] - b[1])[0][0];
+}
+export function dynamicSide(from: Point, to: Point, fallback: Side): Side {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (Math.abs(dx) < 1e-3 && Math.abs(dy) < 1e-3) return fallback;
+  return Math.abs(dx) >= Math.abs(dy)
+    ? dx >= 0
+      ? "e"
+      : "w"
+    : dy >= 0
+      ? "s"
+      : "n";
+}
+export function hasVisibleAnchor(endpoint: Endpoint, cards: Card[]): boolean {
+  if (!endpoint.anchor) return false;
+  const card = cards.find((c) => c.id === endpoint.card);
+  return (
+    !!card &&
+    card.kind === "image" &&
+    !card.masked &&
+    !card.locked &&
+    card.displayMode !== "small" &&
+    !!card.anchors?.some((a) => a.id === endpoint.anchor)
+  );
+}
 export const sameEndpoint = (a: Endpoint, b: Endpoint) =>
-  a.card === b.card && a.side === b.side && a.task === b.task;
+  a.card === b.card &&
+  a.task === b.task &&
+  a.anchor === b.anchor &&
+  (!!a.anchor || a.side === b.side);
 
 // Keep identity, label and order when changing an existing connection.
 export function connectEndpoints(
@@ -64,16 +106,26 @@ export function validEndpoint(
   if (!value || typeof value !== "object") return false;
   const e = value as Endpoint,
     c = cards.find((c) => c.id === e.card);
-  return (
-    !!c &&
-    ["n", "e", "s", "w"].includes(e.side) &&
-    (e.task === undefined ||
-      (typeof e.task === "string" &&
-        (c.kind === "todo" || c.locked === true) &&
-        (e.side === "e" || e.side === "w") &&
-        (!!c.tasks?.some((t) => t.id === e.task) ||
-          (c.locked === true && !!c.lock?.taskIds?.includes(e.task)))))
-  );
+  if (!c || !["n", "e", "s", "w"].includes(e.side)) return false;
+  if (e.task !== undefined && e.anchor !== undefined) return false;
+  if (e.task !== undefined) {
+    return (
+      typeof e.task === "string" &&
+      (c.kind === "todo" || c.locked === true) &&
+      (e.side === "e" || e.side === "w") &&
+      (!!c.tasks?.some((t) => t.id === e.task) ||
+        (c.locked === true && !!c.lock?.taskIds?.includes(e.task)))
+    );
+  }
+  if (e.anchor !== undefined) {
+    return (
+      typeof e.anchor === "string" &&
+      (c.kind === "image" || c.locked === true) &&
+      (!!c.anchors?.some((a) => a.id === e.anchor) ||
+        (c.locked === true && !!c.lock?.anchorIds?.includes(e.anchor)))
+    );
+  }
+  return true;
 }
 export function pruneConnections(board: Board): Board {
   const next = board.connections?.filter(
@@ -93,8 +145,24 @@ export function endpointPoint(
 ) {
   const card = cards.find((c) => c.id === endpoint.card);
   if (!card) return { x: 0, y: 0 };
-  const b = cardRect(card),
-    index = card.tasks?.findIndex((t) => t.id === endpoint.task) ?? 0;
+  const b = cardRect(card);
+  if (
+    endpoint.anchor &&
+    card.kind === "image" &&
+    !card.masked &&
+    !card.locked &&
+    card.displayMode !== "small"
+  ) {
+    const anchor = card.anchors?.find((a) => a.id === endpoint.anchor);
+    if (anchor) {
+      const box = cardContentBox(card, b);
+      return {
+        x: b.x + box.x + anchor.x * box.width,
+        y: b.y + box.y + anchor.y * box.height,
+      };
+    }
+  }
+  const index = card.tasks?.findIndex((t) => t.id === endpoint.task) ?? 0;
   const taskY =
     offsets[`${card.id}:${endpoint.task}`]?.y ??
     Math.min(b.height - 10, 54 + index * 32);
@@ -267,7 +335,13 @@ export function connectionGeometry(
 ) {
   const from = endpointPoint(connection.from, cards, offsets);
   const to = endpointPoint(connection.to, cards, offsets);
-  const args = [from, to, connection.from.side, connection.to.side] as const;
+  const fromSide = hasVisibleAnchor(connection.from, cards)
+    ? dynamicSide(from, to, connection.from.side)
+    : connection.from.side;
+  const toSide = hasVisibleAnchor(connection.to, cards)
+    ? dynamicSide(to, from, connection.to.side)
+    : connection.to.side;
+  const args = [from, to, fromSide, toSide] as const;
   const elbow = connection.routing === "elbow";
   const points = elbow
     ? elbowPoints(...args, (vertical) => {

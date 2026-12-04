@@ -180,6 +180,58 @@ export function validCardStrokes(
     return true;
   });
 }
+export type ImageAnchor = { id: string; x: number; y: number };
+export function validImageAnchors(
+  value: unknown,
+  kind?: unknown,
+): value is ImageAnchor[] | undefined {
+  if (value === undefined) return true;
+  if (kind !== undefined && kind !== "image") return false;
+  if (!Array.isArray(value) || value.length > 1000) return false;
+  const ids = new Set<string>();
+  return value.every((a: any) => {
+    if (
+      !a ||
+      typeof a !== "object" ||
+      typeof a.id !== "string" ||
+      !a.id ||
+      a.id.length > 200 ||
+      ids.has(a.id) ||
+      typeof a.x !== "number" ||
+      typeof a.y !== "number" ||
+      !Number.isFinite(a.x) ||
+      !Number.isFinite(a.y) ||
+      a.x < 0 ||
+      a.x > 1 ||
+      a.y < 0 ||
+      a.y > 1
+    )
+      return false;
+    ids.add(a.id);
+    return true;
+  });
+}
+export function cardContentBox(
+  card: { width?: number; height?: number; contentAspectRatio?: number },
+  rect: { width: number; height: number },
+) {
+  const innerW = Math.max(1, rect.width - 2);
+  const innerH = Math.max(1, rect.height - 2);
+  const aspect =
+    card.contentAspectRatio ||
+    (card.width && card.height ? card.width / card.height : undefined);
+  if (!aspect || !Number.isFinite(aspect) || aspect <= 0) {
+    return { x: 1, y: 1, width: innerW, height: innerH };
+  }
+  const width = Math.min(innerW, innerH * aspect);
+  const height = width / aspect;
+  return {
+    x: 1 + (innerW - width) / 2,
+    y: 1 + (innerH - height) / 2,
+    width,
+    height,
+  };
+}
 export function strokePath({ points }: Stroke): string {
   const [first] = points;
   if (!first) return "";

@@ -13,6 +13,7 @@ export type Envelope = {
   wrappedKey: CipherBox;
   dataIV: string;
   taskIds?: string[];
+  anchorIds?: string[];
 };
 const base64 = (v: unknown, bytes: number) => {
   if (
@@ -48,7 +49,15 @@ export function validLockProfile(v: any): v is LockProfile {
 }
 export function validEnvelope(v: any): v is Envelope {
   return (
-    keys(v, ["version", "id", "profile", "wrappedKey", "dataIV", "taskIds"]) &&
+    keys(v, [
+      "version",
+      "id",
+      "profile",
+      "wrappedKey",
+      "dataIV",
+      "taskIds",
+      "anchorIds",
+    ]) &&
     v.version === 1 &&
     typeof v.id === "string" &&
     /^[0-9a-f-]{36}$/i.test(v.id) &&
@@ -58,6 +67,10 @@ export function validEnvelope(v: any): v is Envelope {
     (v.taskIds === undefined ||
       (Array.isArray(v.taskIds) &&
         v.taskIds.length <= 100000 &&
-        v.taskIds.every((id: unknown) => typeof id === "string")))
+        v.taskIds.every((id: unknown) => typeof id === "string"))) &&
+    (v.anchorIds === undefined ||
+      (Array.isArray(v.anchorIds) &&
+        v.anchorIds.length <= 1000 &&
+        v.anchorIds.every((id: unknown) => typeof id === "string")))
   );
 }

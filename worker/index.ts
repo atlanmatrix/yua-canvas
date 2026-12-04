@@ -2,7 +2,11 @@ import { parseFlowchart } from "../src/flowchartData";
 import { parseMindMap } from "../src/mindMapData";
 import { validAgentText } from "../src/agent";
 import { validScheduleText } from "../src/scheduleData";
-import { validPresentation, validStrokes } from "../src/presentation";
+import {
+  validImageAnchors,
+  validPresentation,
+  validStrokes,
+} from "../src/presentation";
 import { TOOL_KINDS, isToolKind, validToolText } from "../src/tools";
 import { miniatureUrl, miniatureViewUrl } from "../src/miniatureScene";
 import { validEnvelope, validLockProfile } from "../src/encryptionSchema";
@@ -163,6 +167,7 @@ function validateSnapshot(data: any): string[] {
       if (c.kind === "schedule" && !validScheduleText(c.text))
         fail(400, "日程数据无效");
       if (!validPresentation(c)) fail(400, "组件显示设置无效");
+      if (!validImageAnchors(c.anchors, c.kind)) fail(400, "锚点数据无效");
       if (c.lock !== undefined || c.locked !== undefined) {
         if (
           !validEnvelope(c.lock) ||
@@ -172,6 +177,7 @@ function validateSnapshot(data: any): string[] {
           c.title !== "已锁定组件" ||
           c.canvas !== undefined ||
           c.tasks !== undefined ||
+          c.anchors !== undefined ||
           c.remark !== undefined ||
           c.pin !== undefined ||
           c.mime !== undefined ||

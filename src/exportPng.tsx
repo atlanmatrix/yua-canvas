@@ -6,7 +6,7 @@ import type { CSSProperties } from "react";
 import { Folder, PanelsTopLeft, FileText } from "./icons";
 import { cardRect } from "./geometry";
 import { strokeBounds, surfaceColor, customColor } from "./presentation";
-import { connectionGeometry } from "./connections";
+import { connectionGeometry, hasVisibleAnchor } from "./connections";
 import { ConnectionArrow, connectionMarkers } from "./ConnectionArrow";
 import { StrokeView } from "./PaintLayer";
 import { cardStrokeWorldBounds } from "./cardPaint";
@@ -91,35 +91,48 @@ export function ExportMarks({
   board,
   cards,
   includeStrokes = true,
+  layer = "all",
 }: {
   board: Board;
   cards: Card[];
   includeStrokes?: boolean;
+  layer?: "all" | "back" | "anchor";
 }) {
   const arrow = `export-arrow-${crypto.randomUUID()}`;
-  const edges = (board.connections || []).filter((edge) =>
-    [edge.from.card, edge.to.card].every((id) =>
-      cards.some((card) => card.id === id),
-    ),
+  const isAnchorEdge = (edge: NonNullable<Board["connections"]>[number]) =>
+    hasVisibleAnchor(edge.from, cards) || hasVisibleAnchor(edge.to, cards);
+  const edges = (board.connections || []).filter(
+    (edge) =>
+      [edge.from.card, edge.to.card].every((id) =>
+        cards.some((card) => card.id === id),
+      ) &&
+      (layer === "all" ||
+        (layer === "anchor" ? isAnchorEdge(edge) : !isAnchorEdge(edge))),
   );
+  if (layer === "anchor" && !edges.length) return null;
   return (
     <svg
-      data-export-layer="connections"
+      data-export-layer={
+        layer === "anchor" ? "anchor-connections" : "connections"
+      }
       style={{
         position: "absolute",
         width: 1,
         height: 1,
         overflow: "visible",
+        ...(layer === "anchor"
+          ? { pointerEvents: "none", zIndex: 999 }
+          : undefined),
       }}
     >
       <defs>
         <ConnectionArrow id={arrow} size={8} color="var(--connection-color)" />
       </defs>
-      {includeStrokes && (
+      {includeStrokes && layer !== "anchor" && (
         <StrokeView strokes={board.strokesHidden ? [] : board.strokes} />
       )}
       {edges.map((c) => {
-        const { d, midpoint } = connectionGeometry(c, cards);
+        const { from, to, d, midpoint } = connectionGeometry(c, cards);
         return (
           <g key={c.id}>
             <path
@@ -129,6 +142,26 @@ export function ExportMarks({
               fill="none"
               {...connectionMarkers(c.arrowheads, arrow)}
             />
+            {hasVisibleAnchor(c.from, cards) && (
+              <circle
+                cx={from.x}
+                cy={from.y}
+                r={4.5}
+                fill="var(--accent)"
+                stroke="var(--surface)"
+                strokeWidth={2}
+              />
+            )}
+            {hasVisibleAnchor(c.to, cards) && (
+              <circle
+                cx={to.x}
+                cy={to.y}
+                r={4.5}
+                fill="var(--accent)"
+                stroke="var(--surface)"
+                strokeWidth={2}
+              />
+            )}
             {c.label && (
               <text
                 x={midpoint.x}
@@ -270,7 +303,12 @@ export async function withExportScene(
                   {!g.masked && <Remark text={g.remark} />}
                 </div>
               ))}
-              <ExportMarks board={board} cards={cards} includeStrokes={false} />
+              <ExportMarks
+                board={board}
+                cards={cards}
+                includeStrokes={false}
+                layer="back"
+              />
               {cards.map((c) => {
                 const r = cardRect(c),
                   address = noteCardHref(c);
@@ -310,6 +348,12 @@ export async function withExportScene(
                   </div>
                 );
               })}
+              <ExportMarks
+                board={board}
+                cards={cards}
+                includeStrokes={false}
+                layer="anchor"
+              />
               <ExportStrokes board={board} />
             </div>
           </div>

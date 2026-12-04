@@ -218,6 +218,10 @@ export function exportHtml(board: Board) {
       }
       layout.append(article);
     }
+    const anchorConnectionsSvg = world.querySelector(
+      ':scope > svg[data-export-layer="anchor-connections"]',
+    );
+    if (anchorConnectionsSvg) layout.append(anchorConnectionsSvg.cloneNode(true));
     const strokesSvg = world.querySelector(
       ':scope > svg[data-export-layer="strokes"]',
     );

@@ -20,7 +20,7 @@ import {
   ArrowUpRight,
   Paintbrush,
 } from "./icons";
-import { supportsCardPaint } from "./cardPaint";
+import { cardContentBox, supportsCardPaint } from "./cardPaint";
 import { CardStrokeLayer } from "./CardPaintOverlay";
 import type { Card, Task } from "./storage";
 import { replaceBoard, type useCanvasWorkspace } from "./workspace";
@@ -65,6 +65,8 @@ export type CanvasCardActions = {
       id: string;
       kind: "card" | "group" | "canvas";
       noteLinkIcon?: boolean;
+      anchorId?: string;
+      fromMoreButton?: boolean;
     } | null,
   ) => void;
   setSelectedGroup: (id?: string) => void;
@@ -77,6 +79,7 @@ export type CanvasCardActions = {
   resizeCard: (e: React.PointerEvent, card: Card, edge: string) => void;
   chooseConnectionTarget: (from: Endpoint) => void;
   startConnection: (e: React.PointerEvent, endpoint: Endpoint) => void;
+  removeImageAnchor: (cardId: string, anchorId: string) => void;
   runApplication: (card: Card) => void;
   copyCommands: (text: string) => Promise<boolean>;
   openCard: (
@@ -256,6 +259,9 @@ export const CanvasCard = memo(function CanvasCard({
           id: c.id,
           kind: "card",
           noteLinkIcon: !!(e.target as Element).closest(".note-link-icon"),
+          anchorId: (e.target as Element).closest<HTMLElement>(
+            "[data-port-anchor]",
+          )?.dataset.portAnchor,
         });
       }}
       className={
@@ -724,70 +730,115 @@ export const CanvasCard = memo(function CanvasCard({
       )}
       <CardStrokeLayer card={c} rect={rect} />
       {!c.masked && <Remark text={c.remark} />}
-      {ports.map(({ endpoint, label, row }) => {
-        const { side, task } = endpoint;
-        const magnet =
-          connectionTarget && sameEndpoint(connectionTarget, endpoint)
-            ? connectionTarget
+      {(() => {
+        const imageBox =
+          c.kind === "image" && c.anchors?.length
+            ? cardContentBox(c, rect)
             : undefined;
-        const offset = task ? taskOffsets[`${c.id}:${task}`] : undefined;
-        return (
-          <button
-            key={JSON.stringify(endpoint)}
-            style={
-              {
-                "--magnet-x": `${magnet?.pullX ?? 0}px`,
-                "--magnet-y": `${magnet?.pullY ?? 0}px`,
-                top:
-                  row !== undefined
-                    ? (offset?.y ?? 54 + row * 32) - 1
-                    : undefined,
-                visibility: offset && !offset.visible ? "hidden" : undefined,
-              } as React.CSSProperties
-            }
-            className={`connection-port ${task ? "task-port " : ""}port-${side} ${magnet ? "target-active" : ""}`}
-            aria-label={label}
-            aria-haspopup="dialog"
-            tabIndex={
-              endpoint === portTabStop && (!diagramFrame || selected) ? 0 : -1
-            }
-            onFocus={() => setLastPort(endpoint)}
-            onKeyDown={(e) => {
-              if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-              const step = {
-                ArrowUp: -1,
-                ArrowLeft: -1,
-                ArrowDown: 1,
-                ArrowRight: 1,
-              }[e.key];
-              if (!step) return;
-              e.preventDefault();
-              e.stopPropagation();
-              const siblings = Array.from(
-                e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>(
-                  ":scope > .connection-port",
-                ),
-              ).filter(
-                (port) => getComputedStyle(port).visibility === "visible",
-              );
-              const index = siblings.indexOf(e.currentTarget);
-              siblings[
-                (index + step + siblings.length) % siblings.length
-              ]?.focus({ preventScroll: true });
-            }}
-            data-port-card={c.id}
-            data-port-side={side}
-            data-port-task={task}
-            onPointerDown={(e) => startConnection(e, endpoint)}
-            onClick={(e) => {
-              if (e.detail === 0) actions.chooseConnectionTarget(endpoint);
-            }}
-            onDoubleClick={(e) => e.stopPropagation()}
-          >
-            <Plus size={12} aria-hidden="true" />
-          </button>
-        );
-      })}
+        return ports.map(({ endpoint, label, row, anchor }) => {
+          const { side, task } = endpoint;
+          const magnet =
+            connectionTarget && sameEndpoint(connectionTarget, endpoint)
+              ? connectionTarget
+              : undefined;
+          const offset = task ? taskOffsets[`${c.id}:${task}`] : undefined;
+          return (
+            <button
+              key={JSON.stringify(endpoint)}
+              style={
+                {
+                  "--magnet-x": `${magnet?.pullX ?? 0}px`,
+                  "--magnet-y": `${magnet?.pullY ?? 0}px`,
+                  left:
+                    anchor && imageBox
+                      ? imageBox.x + anchor.x * imageBox.width
+                      : undefined,
+                  top:
+                    anchor && imageBox
+                      ? imageBox.y + anchor.y * imageBox.height
+                      : row !== undefined
+                        ? (offset?.y ?? 54 + row * 32) - 1
+                        : undefined,
+                  visibility: offset && !offset.visible ? "hidden" : undefined,
+                } as React.CSSProperties
+              }
+              className={`connection-port ${anchor ? "image-anchor-port" : `${task ? "task-port " : ""}port-${side}`} ${magnet ? "target-active" : ""}`}
+              aria-label={label}
+              aria-haspopup="dialog"
+              tabIndex={
+                endpoint === portTabStop && (!diagramFrame || selected) ? 0 : -1
+              }
+              onFocus={() => setLastPort(endpoint)}
+              onKeyDown={(e) => {
+                if (
+                  anchor &&
+                  (e.key === "Delete" || e.key === "Backspace") &&
+                  !e.altKey &&
+                  !e.ctrlKey &&
+                  !e.metaKey &&
+                  !e.shiftKey
+                ) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  actions.removeImageAnchor(c.id, anchor.id);
+                  return;
+                }
+                if (
+                  anchor &&
+                  (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))
+                ) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const bounds = e.currentTarget.getBoundingClientRect();
+                  setSelectedGroup(undefined);
+                  setSelectedConnection(undefined);
+                  if (!selected) setSelection([c.id]);
+                  setMenu({
+                    x: bounds.left + bounds.width / 2,
+                    y: bounds.top + bounds.height / 2,
+                    id: c.id,
+                    kind: "card",
+                    anchorId: anchor.id,
+                  });
+                  return;
+                }
+                if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                const step = {
+                  ArrowUp: -1,
+                  ArrowLeft: -1,
+                  ArrowDown: 1,
+                  ArrowRight: 1,
+                }[e.key];
+                if (!step) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const siblings = Array.from(
+                  e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>(
+                    ":scope > .connection-port",
+                  ),
+                ).filter(
+                  (port) => getComputedStyle(port).visibility === "visible",
+                );
+                const index = siblings.indexOf(e.currentTarget);
+                siblings[
+                  (index + step + siblings.length) % siblings.length
+                ]?.focus({ preventScroll: true });
+              }}
+              data-port-card={c.id}
+              data-port-side={side}
+              data-port-task={task}
+              data-port-anchor={anchor?.id}
+              onPointerDown={(e) => startConnection(e, endpoint)}
+              onClick={(e) => {
+                if (e.detail === 0) actions.chooseConnectionTarget(endpoint);
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              <Plus size={12} aria-hidden="true" />
+            </button>
+          );
+        });
+      })()}
       <div
         className="card-toolbar"
         role="toolbar"
@@ -937,6 +988,7 @@ export const CanvasCard = memo(function CanvasCard({
               y: bounds.bottom + 8,
               id: c.id,
               kind: "card",
+              fromMoreButton: true,
             });
           }}
         >

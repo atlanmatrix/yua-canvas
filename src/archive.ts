@@ -144,6 +144,7 @@ export async function createArchive(fragment: Fragment): Promise<Blob> {
           editableFile: card.editableFile,
           strokes: card.strokes,
           strokesHidden: card.strokesHidden,
+          anchors: card.anchors,
           name: card.title,
           x: card.x,
           y: card.y,

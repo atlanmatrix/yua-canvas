@@ -14,12 +14,15 @@ import {
   validPresentation,
   validStrokes,
   validCardStrokes,
+  validImageAnchors,
   type DisplayMode,
   type TextStyle,
   type TextRun,
   type Stroke,
   type CardStroke,
+  type ImageAnchor,
 } from "./presentation";
+export type { ImageAnchor };
 import { validEndpoint, type Connection } from "./connections";
 import { cardRect } from "./geometry";
 import { miniatureUrl, miniatureViewUrl } from "./miniatureScene";
@@ -79,6 +82,7 @@ export type Card = {
   editableFile?: boolean;
   strokes?: CardStroke[];
   strokesHidden?: boolean;
+  anchors?: ImageAnchor[];
 };
 export type Task = { id: string; text: string; done: boolean };
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -465,6 +469,7 @@ export async function importBoard(
           c.title !== "已锁定组件" ||
           c.canvas !== undefined ||
           c.tasks !== undefined ||
+          c.anchors !== undefined ||
           c.remark !== undefined ||
           c.pin !== undefined ||
           c.mime !== undefined ||
@@ -513,6 +518,7 @@ export async function importBoard(
       )
         throw Error("画笔显示设置无效");
       if (!validCardStrokes(c.strokes)) throw Error("画笔数据无效");
+      if (!validImageAnchors(c.anchors, c.kind)) throw Error("锚点数据无效");
       if (c.mime !== undefined && typeof c.mime !== "string")
         throw Error("附件 MIME 类型无效");
       if (c.blobType !== undefined && typeof c.blobType !== "string")
@@ -608,6 +614,14 @@ export async function importBoard(
           return { id: t.id, text: t.text, done: t.done };
         });
       }
+      const anchors: ImageAnchor[] | undefined =
+        c.kind === "image" && Array.isArray(c.anchors) && c.anchors.length
+          ? (c.anchors as ImageAnchor[]).map((a) => ({
+              id: a.id,
+              x: a.x,
+              y: a.y,
+            }))
+          : undefined;
       if (c.kind === "canvas" && (!c.canvas || typeof c.canvas !== "object"))
         throw Error("子画布数据无效");
       const canvas =
@@ -632,6 +646,7 @@ export async function importBoard(
         textRuns: c.textRuns as Card["textRuns"],
         canvas,
         tasks,
+        ...(anchors ? { anchors } : {}),
         textMode: c.textMode as Card["textMode"],
         linkDisabled: c.linkDisabled as Card["linkDisabled"],
         textAutoHeight: c.textAutoHeight as boolean | undefined,
@@ -700,8 +715,18 @@ export async function importBoard(
         label: c.label,
         routing: c.routing,
         arrowheads: c.arrowheads,
-        from: { card: c.from.card, side: c.from.side, task: c.from.task },
-        to: { card: c.to.card, side: c.to.side, task: c.to.task },
+        from: {
+          card: c.from.card,
+          side: c.from.side,
+          ...(c.from.task !== undefined ? { task: c.from.task } : {}),
+          ...(c.from.anchor !== undefined ? { anchor: c.from.anchor } : {}),
+        },
+        to: {
+          card: c.to.card,
+          side: c.to.side,
+          ...(c.to.task !== undefined ? { task: c.to.task } : {}),
+          ...(c.to.anchor !== undefined ? { anchor: c.to.anchor } : {}),
+        },
       };
     },
   );

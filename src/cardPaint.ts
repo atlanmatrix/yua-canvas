@@ -3,6 +3,7 @@ import { cardDownload } from "./downloads";
 import { cardRect } from "./geometry";
 import { t as tr } from "./i18n";
 import {
+  cardContentBox,
   strokeBounds,
   strokePath,
   type CardStroke,
@@ -11,30 +12,10 @@ import {
 import type { PdfBitmap } from "./previewDisk";
 import type { Card, Rect } from "./storage";
 
+export { cardContentBox };
+
 export const supportsCardPaint = (card: Card) =>
   card.kind === "image" || isPdfFile(card);
-
-export function cardContentBox(
-  card: Pick<Card, "kind" | "mime" | "title" | "width" | "height" | "contentAspectRatio">,
-  rect: Pick<Rect, "width" | "height">,
-): Rect {
-  const innerW = Math.max(1, rect.width - 2);
-  const innerH = Math.max(1, rect.height - 2);
-  const aspect =
-    card.contentAspectRatio ||
-    (card.width && card.height ? card.width / card.height : undefined);
-  if (!aspect || !Number.isFinite(aspect) || aspect <= 0) {
-    return { x: 1, y: 1, width: innerW, height: innerH };
-  }
-  const width = Math.min(innerW, innerH * aspect);
-  const height = width / aspect;
-  return {
-    x: 1 + (innerW - width) / 2,
-    y: 1 + (innerH - height) / 2,
-    width,
-    height,
-  };
-}
 
 export function cardStrokesForPage(card: Card, page?: number): CardStroke[] {
   const strokes = card.strokes;

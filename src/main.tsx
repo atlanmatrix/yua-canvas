@@ -206,6 +206,7 @@ import {
   TEXT_MAX_WIDTH,
 } from "./geometry";
 import {
+  cardContentBox,
   cardStrokeWorldBounds,
   cardStrokesForPage,
   exportCardFile,
@@ -219,6 +220,7 @@ import {
   type MagneticTarget,
   type Side,
   endpointPoint,
+  hasVisibleAnchor,
   sameEndpoint,
 } from "./connections";
 import { useAutosave } from "./autosave";
@@ -315,12 +317,16 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       Record<string, { y: number; visible: boolean }>
     >({});
   const [selectedGroup, setSelectedGroup] = useState<string>(),
+    [connectionAnchorLayer, setConnectionAnchorLayer] =
+      useState<SVGSVGElement | null>(null),
     [menu, setMenu] = useState<{
       x: number;
       y: number;
       id: string;
       kind: "card" | "group" | "canvas" | "connection";
       noteLinkIcon?: boolean;
+      anchorId?: string;
+      fromMoreButton?: boolean;
     } | null>(null);
   const [applicationDraft, setApplicationDraft] = useState<ApplicationDraft>();
   const [launcherSetup, setLauncherSetup] = useState<{ commands?: string }>();
@@ -484,6 +490,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       context?: {
         id: string;
         kind: "card" | "group" | "canvas" | "connection";
+        anchorId?: string;
       };
       bounds?: Rect;
       edge?: string;
@@ -1596,6 +1603,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     const x = (e.clientX - r.left - view.x) / view.z,
       y = (e.clientY - r.top - view.y) / view.z;
     const target = e.target as Element,
+      anchorTarget = target.closest<HTMLElement>("[data-port-anchor]"),
       cardTarget = target.closest("[data-card-id],[data-context-card-id]"),
       groupTarget = target.closest("[data-group-id]"),
       connectionTarget = target.closest("[data-connection-id]"),
@@ -1622,6 +1630,9 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
             id: (cardTarget.getAttribute("data-card-id") ||
               cardTarget.getAttribute("data-context-card-id"))!,
             kind: "card",
+            ...(anchorTarget?.dataset.portAnchor
+              ? { anchorId: anchorTarget.dataset.portAnchor }
+              : {}),
           }
         : groupTarget
           ? { id: groupTarget.getAttribute("data-group-id")!, kind: "group" }
@@ -1693,6 +1704,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
           card: port.dataset.portCard!,
           side: port.dataset.portSide as Side,
           task: port.dataset.portTask || undefined,
+          anchor: port.dataset.portAnchor || undefined,
         };
         // Measure the fixed anchor, never the magnetically displaced button.
         const anchor = endpointPoint(endpoint, board.cards, taskOffsets);
@@ -1702,10 +1714,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
           dy = y - py;
         const d = Math.hypot(dx, dy);
         const previous = linkDraft?.to;
-        const retained =
-          previous?.card === endpoint.card &&
-          previous.side === endpoint.side &&
-          previous.task === endpoint.task;
+        const retained = !!previous && sameEndpoint(previous, endpoint);
         const radius = retained ? 72 : 56;
         const hit = document.elementFromPoint(px, py);
         if (
@@ -1985,6 +1994,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
             card: port.dataset.portCard!,
             side: port.dataset.portSide as Side,
             task: port.dataset.portTask || undefined,
+            anchor: port.dataset.portAnchor || undefined,
           };
         else if (!to && cardNode) {
           const target = board.cards.find(
@@ -2008,6 +2018,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
               card: to.card,
               side: to.side,
               ...(to.task ? { task: to.task } : {}),
+              ...(to.anchor ? { anchor: to.anchor } : {}),
             };
           setBoard((b) => connectEndpoints(b, from, target, g.reconnect));
         }
@@ -2885,6 +2896,105 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       setLockBusy(false);
     }
   }
+  const addImageAnchor = (
+    cardId: string,
+    clientX: number,
+    clientY: number,
+    useCenter = false,
+  ) => {
+    const r = surface.current?.getBoundingClientRect();
+    setBoard(
+      (b) => ({
+        ...b,
+        cards: b.cards.map((card) => {
+          if (
+            card.id !== cardId ||
+            card.kind !== "image" ||
+            card.masked ||
+            card.locked ||
+            card.displayMode === "small"
+          )
+            return card;
+          const rect = cardRect(card);
+          const box = cardContentBox(card, rect);
+          let nx = 0.5,
+            ny = 0.5;
+          if (!useCenter && r) {
+            const worldX = (clientX - r.left - view.x) / view.z;
+            const worldY = (clientY - r.top - view.y) / view.z;
+            const insideCard =
+              worldX >= rect.x &&
+              worldX <= rect.x + rect.width &&
+              worldY >= rect.y &&
+              worldY <= rect.y + rect.height;
+            if (insideCard) {
+              nx = Math.max(
+                0,
+                Math.min(
+                  1,
+                  (worldX - (rect.x + box.x)) / Math.max(1, box.width),
+                ),
+              );
+              ny = Math.max(
+                0,
+                Math.min(
+                  1,
+                  (worldY - (rect.y + box.y)) / Math.max(1, box.height),
+                ),
+              );
+            }
+          }
+          const existing = card.anchors || [];
+          if (useCenter && existing.length) {
+            for (let step = 0; step < 32; step++) {
+              const candidateX = Math.max(
+                0.05,
+                Math.min(0.95, 0.5 + ((step % 5) - 2) * 0.08 * (step ? 1 : 0)),
+              );
+              const candidateY = Math.max(
+                0.05,
+                Math.min(
+                  0.95,
+                  0.5 + Math.floor(step / 5) * 0.08 * (step % 2 ? 1 : -1),
+                ),
+              );
+              if (
+                !existing.some(
+                  (a) => Math.hypot(a.x - candidateX, a.y - candidateY) < 0.03,
+                )
+              ) {
+                nx = candidateX;
+                ny = candidateY;
+                break;
+              }
+            }
+          }
+          return {
+            ...card,
+            anchors: [...existing, { id: crypto.randomUUID(), x: nx, y: ny }],
+          };
+        }),
+      }),
+      { preserveLayout: true },
+    );
+  };
+  const removeImageAnchor = (cardId: string, anchorId: string) => {
+    setBoard(
+      (b) => ({
+        ...b,
+        cards: b.cards.map((card) => {
+          if (card.id !== cardId || !card.anchors?.length) return card;
+          const next = card.anchors.filter((a) => a.id !== anchorId);
+          if (next.length === card.anchors.length) return card;
+          const updated = { ...card };
+          if (next.length) updated.anchors = next;
+          else delete updated.anchors;
+          return updated;
+        }),
+      }),
+      { preserveLayout: true },
+    );
+  };
   const cardActions = useLatestActions(
     {
       setBoard,
@@ -2900,6 +3010,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       resizeCard,
       chooseConnectionTarget,
       startConnection,
+      removeImageAnchor,
       runApplication,
       copyCommands,
       openCard,
@@ -3280,6 +3391,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                       }
                       editorLayer={connectionEditors}
                       labelLayer={connectionLabels}
+                      anchorLayer={connectionAnchorLayer}
                       onSelect={() => selectConnection(c.id)}
                       onOpenMenu={({ x, y }) => {
                         selectConnection(c.id);
@@ -3298,21 +3410,29 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                     />
                   );
                 })}
-              {linkDraft && (
-                <MagneticConnectionDraft
-                  from={endpointPoint(linkDraft.from, board.cards, taskOffsets)}
-                  point={linkDraft.point}
-                  fromSide={linkDraft.from.side}
-                  toSide={linkDraft.to?.side}
-                  zoom={view.z}
-                  reverse={linkDraft.reconnect?.end === "from"}
-                  style={
-                    linkDraft.reconnect &&
-                    board.connections?.find((c) => c.id === linkDraft.reconnect?.id)
-                  }
-                  strength={linkDraft.to?.strength}
-                />
-              )}
+              {linkDraft &&
+                !hasVisibleAnchor(linkDraft.from, board.cards) &&
+                !(linkDraft.to && hasVisibleAnchor(linkDraft.to, board.cards)) && (
+                  <MagneticConnectionDraft
+                    from={endpointPoint(
+                      linkDraft.from,
+                      board.cards,
+                      taskOffsets,
+                    )}
+                    point={linkDraft.point}
+                    fromSide={linkDraft.from.side}
+                    toSide={linkDraft.to?.side}
+                    zoom={view.z}
+                    reverse={linkDraft.reconnect?.end === "from"}
+                    style={
+                      linkDraft.reconnect &&
+                      board.connections?.find(
+                        (c) => c.id === linkDraft.reconnect?.id,
+                      )
+                    }
+                    strength={linkDraft.to?.strength}
+                  />
+                )}
             </svg>
             <svg
               className="connection-label-layer"
@@ -3353,6 +3473,41 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                 actions={cardActions}
               />
             ))}
+            <svg
+              className="connection-anchor-layer"
+              ref={setConnectionAnchorLayer}
+              aria-hidden="true"
+            >
+              {linkDraft &&
+                (hasVisibleAnchor(linkDraft.from, board.cards) ||
+                  (linkDraft.to &&
+                    hasVisibleAnchor(linkDraft.to, board.cards))) && (
+                  <MagneticConnectionDraft
+                    from={endpointPoint(
+                      linkDraft.from,
+                      board.cards,
+                      taskOffsets,
+                    )}
+                    point={linkDraft.point}
+                    fromSide={linkDraft.from.side}
+                    fromDynamic={hasVisibleAnchor(linkDraft.from, board.cards)}
+                    toSide={linkDraft.to?.side}
+                    toDynamic={
+                      !!linkDraft.to &&
+                      hasVisibleAnchor(linkDraft.to, board.cards)
+                    }
+                    zoom={view.z}
+                    reverse={linkDraft.reconnect?.end === "from"}
+                    style={
+                      linkDraft.reconnect &&
+                      board.connections?.find(
+                        (c) => c.id === linkDraft.reconnect?.id,
+                      )
+                    }
+                    strength={linkDraft.to?.strength}
+                  />
+                )}
+            </svg>
             <div className="connection-edit-layer" ref={connectionEditors} />
             {marquee && (
               <div
@@ -3782,6 +3937,34 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
               <Unlink size={14} />
               {tr("取消链接")}
             </button>
+          ) : menu.anchorId &&
+            menuCard &&
+            menuCard.kind === "image" &&
+            menuCard.anchors?.some((a) => a.id === menu.anchorId) ? (
+            <button
+              role="menuitem"
+              className="danger"
+              autoFocus
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setMenu(null);
+                  surface.current
+                    ?.querySelector<HTMLButtonElement>(
+                      `[data-card-id="${CSS.escape(menuCard.id)}"] [data-port-anchor="${CSS.escape(menu.anchorId!)}"]`,
+                    )
+                    ?.focus({ preventScroll: true });
+                }
+              }}
+              onClick={() => {
+                removeImageAnchor(menuCard.id, menu.anchorId!);
+                setMenu(null);
+              }}
+            >
+              <Trash2 size={14} />
+              {tr("删除锚点")}
+            </button>
           ) : menuConnection ? (
             <ConnectionStyleMenu
               routing={menuConnection.routing}
@@ -4069,6 +4252,27 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                         : tr("打开")}
                     </MenuButton>
                   )}
+                  {menuCard.kind === "image" &&
+                    !menuCard.masked &&
+                    !menuCard.locked &&
+                    menuCard.displayMode !== "small" &&
+                    menuCardIds.length === 1 && (
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          addImageAnchor(
+                            menuCard.id,
+                            menu.x,
+                            menu.y,
+                            !!menu.fromMoreButton,
+                          );
+                          setMenu(null);
+                        }}
+                      >
+                        <Plus size={14} />
+                        {tr("添加锚点")}
+                      </button>
+                    )}
                   {menuAddress && menuCard.linkDisabled && (
                     <button
                       role="menuitem"

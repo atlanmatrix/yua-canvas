@@ -241,7 +241,7 @@ export async function exportPdf(input: Board): Promise<Blob> {
             <ExportPreviewContext.Provider value={2}>
               <div className="pdf-export">
                 <div className="pdf-export-world">
-                  <ExportMarks board={board} cards={anchors} />
+                  <ExportMarks board={board} cards={anchors} layer="back" />
                   {items.map((item, i) => (
                     <article
                       key={(item.card ? "card-" : "group-") + item.id}
@@ -254,6 +254,12 @@ export async function exportPdf(input: Board): Promise<Blob> {
                       {item.body}
                     </article>
                   ))}
+                  <ExportMarks
+                    board={board}
+                    cards={anchors}
+                    includeStrokes={false}
+                    layer="anchor"
+                  />
                 </div>
               </div>
             </ExportPreviewContext.Provider>

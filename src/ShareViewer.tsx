@@ -43,7 +43,7 @@ import {
 import { cardRect } from "./geometry";
 import { cardStrokeWorldBounds } from "./cardPaint";
 import { CardStrokeLayer } from "./CardPaintOverlay";
-import { connectionGeometry } from "./connections";
+import { connectionGeometry, hasVisibleAnchor } from "./connections";
 import { ConnectionArrow, connectionMarkers } from "./ConnectionArrow";
 import { Diagram } from "./Markdown";
 import { isXlsxFile, officeKind } from "./files";
@@ -409,11 +409,14 @@ export function ShareViewer({ token }: { token: string }) {
                 color="var(--connection-color)"
               />
               {board.connections
-                ?.filter((c) =>
-                  [c.from.card, c.to.card].every((id) => {
-                    const card = board.cards.find((c) => c.id === id);
-                    return card && !presentationHidden(board, card.group);
-                  }),
+                ?.filter(
+                  (c) =>
+                    !hasVisibleAnchor(c.from, board.cards) &&
+                    !hasVisibleAnchor(c.to, board.cards) &&
+                    [c.from.card, c.to.card].every((id) => {
+                      const card = board.cards.find((c) => c.id === id);
+                      return card && !presentationHidden(board, card.group);
+                    }),
                 )
                 .map((c) => {
                   const { d, midpoint } = connectionGeometry(c, board.cards);
@@ -546,6 +549,63 @@ export function ShareViewer({ token }: { token: string }) {
                   </article>
                 );
               })}
+            <svg className="share-connections share-anchor-connections">
+              {board.connections
+                ?.filter(
+                  (c) =>
+                    (hasVisibleAnchor(c.from, board.cards) ||
+                      hasVisibleAnchor(c.to, board.cards)) &&
+                    [c.from.card, c.to.card].every((id) => {
+                      const card = board.cards.find((c) => c.id === id);
+                      return card && !presentationHidden(board, card.group);
+                    }),
+                )
+                .map((c) => {
+                  const { from, to, d, midpoint } = connectionGeometry(
+                    c,
+                    board.cards,
+                  );
+                  return (
+                    <g key={c.id}>
+                      <path
+                        d={d}
+                        stroke="var(--connection-color)"
+                        strokeWidth="2"
+                        fill="none"
+                        {...connectionMarkers(
+                          c.arrowheads,
+                          "canvas-connection-arrow",
+                        )}
+                      />
+                      {hasVisibleAnchor(c.from, board.cards) && (
+                        <circle
+                          cx={from.x}
+                          cy={from.y}
+                          r={4.5}
+                          fill="var(--accent)"
+                          stroke="var(--surface)"
+                          strokeWidth={2}
+                        />
+                      )}
+                      {hasVisibleAnchor(c.to, board.cards) && (
+                        <circle
+                          cx={to.x}
+                          cy={to.y}
+                          r={4.5}
+                          fill="var(--accent)"
+                          stroke="var(--surface)"
+                          strokeWidth={2}
+                        />
+                      )}
+                      {c.label && (
+                        <text x={midpoint.x} y={midpoint.y} textAnchor="middle">
+                          {c.label}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+            </svg>
             <svg className="share-paint">
               {!board.strokesHidden && <StrokeView strokes={board.strokes} />}
             </svg>
