@@ -5,6 +5,7 @@ import { type Card } from "./storage";
 import {
   connectionGeometry,
   hasVisibleAnchor,
+  projectConnectionLabelPosition,
   type Connection,
 } from "./connections";
 import { connectionMarkers } from "./ConnectionArrow";
@@ -71,6 +72,10 @@ export function ConnectionView({
   onReconnect,
   onKeyboardReconnect,
   onLabelChange,
+  onLabelPositionChange,
+  onLabelDragStart,
+  onLabelDragEnd,
+  onLabelDragCancel,
 }: {
   connection: Connection;
   cards: Card[];
@@ -86,8 +91,13 @@ export function ConnectionView({
   onReconnect?: (e: React.PointerEvent, end: "from" | "to") => void;
   onKeyboardReconnect: (end: "from" | "to") => void;
   onLabelChange: (label: string) => void;
+  onLabelPositionChange?: (position: number) => void;
+  onLabelDragStart?: () => void;
+  onLabelDragEnd?: () => void;
+  onLabelDragCancel?: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
+  const [draggingLabel, setDraggingLabel] = useState(false);
   const [localEditing, setLocalEditing] = useState(false);
   const editing = controlledEditing ?? localEditing;
   const setEditing = (next: boolean) => {
@@ -96,6 +106,13 @@ export function ConnectionView({
   };
   const hit = useRef<SVGPathElement>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const labelDrag = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressLabelClick = useRef(false);
   const { from, to, d, hitD, midpoint } = connectionGeometry(
     connection,
     cards,
@@ -207,6 +224,17 @@ export function ConnectionView({
     </g>
   );
   const labelTarget = aboveCards ? anchorLayer : labelLayer.current;
+  const finishLabelDrag = (cancelled: boolean) => {
+    const drag = labelDrag.current;
+    labelDrag.current = null;
+    if (!drag) return;
+    if (drag.moved) {
+      suppressLabelClick.current = true;
+      setDraggingLabel(false);
+      if (cancelled) onLabelDragCancel?.();
+      else onLabelDragEnd?.();
+    }
+  };
   return (
     <>
       {aboveCards ? createPortal(group, anchorLayer) : group}
@@ -269,16 +297,96 @@ export function ConnectionView({
             height={36}
           >
             <div
-              className={
-                "connection-label" + (stateClass ? " " + stateClass : "")
-              }
+              className={[
+                "connection-label",
+                stateClass,
+                draggingLabel ? "dragging" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
               data-connection-id={connection.id}
               onPointerEnter={() => setHovered(true)}
               onPointerLeave={() => setHovered(false)}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={onSelect}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (
+                  e.button !== 0 ||
+                  e.ctrlKey ||
+                  e.metaKey ||
+                  !onLabelPositionChange
+                )
+                  return;
+                suppressLabelClick.current = false;
+                labelDrag.current = {
+                  pointerId: e.pointerId,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  moved: false,
+                };
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {}
+              }}
+              onPointerMove={(e) => {
+                const drag = labelDrag.current;
+                if (
+                  !drag ||
+                  drag.pointerId !== e.pointerId ||
+                  !onLabelPositionChange
+                )
+                  return;
+                if (
+                  !drag.moved &&
+                  Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) <=
+                    4
+                )
+                  return;
+                if (!drag.moved) {
+                  drag.moved = true;
+                  onLabelDragStart?.();
+                  setDraggingLabel(true);
+                }
+                const svg = e.currentTarget.closest("svg");
+                const ctm = svg?.getScreenCTM();
+                if (!ctm) return;
+                const world = new DOMPoint(
+                  e.clientX,
+                  e.clientY,
+                ).matrixTransform(ctm.inverse());
+                onLabelPositionChange(
+                  projectConnectionLabelPosition(
+                    connection,
+                    cards,
+                    world,
+                    offsets,
+                  ),
+                );
+              }}
+              onPointerUp={(e) => {
+                if (labelDrag.current?.pointerId !== e.pointerId) return;
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {}
+                finishLabelDrag(false);
+              }}
+              onPointerCancel={(e) => {
+                if (labelDrag.current?.pointerId !== e.pointerId) return;
+                finishLabelDrag(true);
+              }}
+              onLostPointerCapture={() => finishLabelDrag(false)}
+              onClick={() => {
+                if (suppressLabelClick.current) {
+                  suppressLabelClick.current = false;
+                  return;
+                }
+                onSelect();
+              }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
+                if (suppressLabelClick.current) {
+                  suppressLabelClick.current = false;
+                  return;
+                }
                 edit();
               }}
               title={connection.label}

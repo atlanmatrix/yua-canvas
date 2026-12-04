@@ -710,13 +710,21 @@ export async function importBoard(
           c.selectionEffect !== "flow") ||
         (c.alwaysFlow !== undefined && typeof c.alwaysFlow !== "boolean") ||
         (c.label !== undefined &&
-          (typeof c.label !== "string" || c.label.length > 1000))
+          (typeof c.label !== "string" || c.label.length > 1000)) ||
+        (c.labelPosition !== undefined &&
+          (typeof c.labelPosition !== "number" ||
+            !Number.isFinite(c.labelPosition) ||
+            c.labelPosition < 0 ||
+            c.labelPosition > 1))
       )
         throw new Error("连线数据无效");
       connectionIds.add(c.id);
       return {
         id: c.id,
         label: c.label,
+        ...(c.labelPosition !== undefined
+          ? { labelPosition: c.labelPosition }
+          : {}),
         routing: c.routing,
         arrowheads: c.arrowheads,
         ...(c.selectionEffect !== undefined

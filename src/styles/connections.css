@@ -297,7 +297,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    cursor: text;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
     pointer-events: auto;
     transition:
       border-color var(--motion-state) ease,
@@ -308,9 +310,14 @@
     border-color: var(--accent-border);
   }
 
-  .connection-label.selected {
+  .connection-label.selected,
+  .connection-label.dragging {
     border-color: var(--accent);
     box-shadow: 0 0 0 2.5px var(--accent-tint), var(--control-shadow);
+  }
+
+  .connection-label.dragging {
+    cursor: grabbing;
   }
 
   .connection-edit-layer {

@@ -947,3 +947,135 @@ test("connection supports switching selection effect between highlight and flow,
   await expect(path).toHaveClass(/flowing/);
 });
 
+test("connection labels can be dragged along curves and elbows, stay on the path, preserve position on reverse, undo cleanly, and persist", async ({
+  page,
+}) => {
+  await setup(page, 240);
+  const source = page.locator('.card[data-card-id="来源"]');
+  const target = page.locator('.card[data-card-id="目标"]');
+  await connect(page, source.locator(".port-e"), target.locator(".port-w"));
+
+  const hit = page.locator(".connection-hit");
+  const path = page.locator(".connection-path:not(.draft)");
+  const label = page.locator(".connection-label");
+  const pointAt = (fraction: number) =>
+    path.evaluate((el: SVGPathElement, t: number) => {
+      const pt = el
+        .getPointAtLength(el.getTotalLength() * t)
+        .matrixTransform(el.getScreenCTM()!);
+      return { x: pt.x, y: pt.y };
+    }, fraction);
+
+  // Add a label by double-clicking the midpoint.
+  const mid = await pointAt(0.5);
+  await page.mouse.dblclick(mid.x, mid.y);
+  const input = page.getByRole("textbox", { name: "连线文字" });
+  await input.fill("沿线文字");
+  await input.press("Enter");
+  await expect(label).toHaveText("沿线文字");
+
+  // Drag the label toward 25% of the curve with a perpendicular offset:
+  // it should slide smoothly and stay constrained onto the curve path.
+  const initialBox = (await label.boundingBox())!;
+  const quarter = await pointAt(0.25);
+  await page.mouse.move(
+    initialBox.x + initialBox.width / 2,
+    initialBox.y + initialBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(quarter.x, quarter.y - 60, { steps: 10 });
+  await expect(label).toHaveClass(/dragging/);
+  await page.mouse.up();
+  await expect(label).not.toHaveClass(/dragging/);
+
+  const draggedBox = (await label.boundingBox())!;
+  const draggedCenter = {
+    x: draggedBox.x + draggedBox.width / 2,
+    y: draggedBox.y + draggedBox.height / 2,
+  };
+  expect(draggedCenter.x).toBeLessThan(initialBox.x + initialBox.width / 2 - 40);
+  // Label center stays right on the SVG path (not pulled 60px off the curve).
+  const distToCurve = await path.evaluate(
+    (el: SVGPathElement, pt) => {
+      const ctm = el.getScreenCTM()!;
+      const total = el.getTotalLength();
+      let min = Infinity;
+      for (let i = 0; i <= 100; i++) {
+        const p = el.getPointAtLength((total * i) / 100).matrixTransform(ctm);
+        min = Math.min(min, Math.hypot(p.x - pt.x, p.y - pt.y));
+      }
+      return min;
+    },
+    draggedCenter,
+  );
+  expect(distToCurve).toBeLessThan(5);
+
+  // Double-clicking the moved label opens the editor right at the dragged position.
+  await page.mouse.dblclick(draggedCenter.x, draggedCenter.y);
+  const editor = page.getByRole("textbox", { name: "连线文字" });
+  await expect(editor).toBeVisible();
+  const editorBox = (await editor.boundingBox())!;
+  expect(
+    Math.abs(editorBox.x + editorBox.width / 2 - draggedCenter.x),
+  ).toBeLessThan(8);
+  await editor.press("Escape");
+
+  // Reversing the connection keeps the label in the same physical spot.
+  await label.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "反转方向", exact: true }).click();
+  const afterReverseBox = (await label.boundingBox())!;
+  expect(
+    Math.abs(afterReverseBox.x + afterReverseBox.width / 2 - draggedCenter.x),
+  ).toBeLessThan(5);
+  expect(
+    Math.abs(afterReverseBox.y + afterReverseBox.height / 2 - draggedCenter.y),
+  ).toBeLessThan(5);
+  await page.keyboard.press("ControlOrMeta+z");
+
+  // Switch to elbow routing and drag label toward 80% along the elbow path.
+  await label.click({ button: "right" });
+  await page.getByRole("menuitemradio", { name: "折线", exact: true }).click();
+  await expect(path).toHaveAttribute("d", /^M .* L /);
+  const elbowStartBox = (await label.boundingBox())!;
+  const elbowTarget = await pointAt(0.8);
+  await page.mouse.move(
+    elbowStartBox.x + elbowStartBox.width / 2,
+    elbowStartBox.y + elbowStartBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(elbowTarget.x, elbowTarget.y + 40, { steps: 10 });
+  await page.mouse.up();
+  const elbowDraggedBox = (await label.boundingBox())!;
+  expect(elbowDraggedBox.x).toBeGreaterThan(elbowStartBox.x + 60);
+
+  // Undo restores the previous label position in one step, redo restores it.
+  await page.keyboard.press("ControlOrMeta+z");
+  const undoneBox = (await label.boundingBox())!;
+  expect(Math.abs(undoneBox.x - elbowStartBox.x)).toBeLessThan(5);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  const redoneBox = (await label.boundingBox())!;
+  expect(Math.abs(redoneBox.x - elbowDraggedBox.x)).toBeLessThan(5);
+
+  // Persists across reload and JSON backup export/import.
+  await expect(
+    page.locator('.save-indicator[data-state="已保存至本地"]'),
+  ).toBeVisible();
+  await page.reload();
+  const reloadedBox = (await label.boundingBox())!;
+  expect(Math.abs(reloadedBox.x - elbowDraggedBox.x)).toBeLessThan(5);
+
+  const bytes = await backup(page);
+  const saved = JSON.parse(bytes.toString()).connections[0];
+  expect(saved.labelPosition).toBeGreaterThan(0.65);
+  expect(saved.labelPosition).toBeLessThanOrEqual(0.95);
+  await page.getByTestId("import").setInputFiles({
+    name: "dragged-label.json",
+    mimeType: "application/json",
+    buffer: bytes,
+  });
+  await page.getByRole("button", { name: "确认替换" }).click();
+  const importedBox = (await label.boundingBox())!;
+  expect(Math.abs(importedBox.x - elbowDraggedBox.x)).toBeLessThan(5);
+});
+
+

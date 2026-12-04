@@ -3402,11 +3402,31 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                           ...b,
                           connections: b.connections?.map((connection) =>
                             connection.id === c.id
-                              ? { ...connection, label: label || undefined }
+                              ? {
+                                  ...connection,
+                                  label: label || undefined,
+                                  ...(label ? {} : { labelPosition: undefined }),
+                                }
                               : connection,
                           ),
                         }))
                       }
+                      onLabelPositionChange={(labelPosition) =>
+                        setBoard(
+                          (b) => ({
+                            ...b,
+                            connections: b.connections?.map((connection) =>
+                              connection.id === c.id
+                                ? { ...connection, labelPosition }
+                                : connection,
+                            ),
+                          }),
+                          { preserveLayout: true },
+                        )
+                      }
+                      onLabelDragStart={begin}
+                      onLabelDragEnd={end}
+                      onLabelDragCancel={cancel}
                     />
                   );
                 })}
@@ -4011,6 +4031,13 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                             ...connection,
                             from: connection.to,
                             to: connection.from,
+                            ...(connection.labelPosition !== undefined
+                              ? {
+                                  labelPosition: Number(
+                                    (1 - connection.labelPosition).toFixed(4),
+                                  ),
+                                }
+                              : {}),
                           }
                         : connection,
                     ),

@@ -28,6 +28,7 @@ export type Connection = ConnectionStyle & {
   from: Endpoint;
   to: Endpoint;
   label?: string;
+  labelPosition?: number;
 };
 export type Reconnect = { id: string; end: "from" | "to" };
 export function anchorSide(anchor: Pick<ImageAnchor, "x" | "y">): Side {
@@ -430,7 +431,105 @@ function trimPolyline(
   return result.length >= 2 ? result : undefined;
 }
 
-export function connectionGeometry(
+const LABEL_MIN_POSITION = 0.05;
+const LABEL_MAX_POSITION = 0.95;
+
+function polylinePointAt(points: Point[], fraction: number): Point {
+  if (!points.length) return { x: 0, y: 0 };
+  if (points.length === 1) return points[0];
+  const clamped = Math.max(0, Math.min(1, fraction));
+  const lengths = points
+    .slice(1)
+    .map((point, i) => Math.hypot(point.x - points[i].x, point.y - points[i].y));
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  if (total <= 1e-6) return points[0];
+  let remaining = total * clamped;
+  for (const [i, length] of lengths.entries()) {
+    if (remaining <= length || i === lengths.length - 1) {
+      const [a, b] = [points[i], points[i + 1]];
+      const t = length > 1e-6 ? Math.max(0, Math.min(1, remaining / length)) : 0;
+      return lerpPoint(a, b, t);
+    }
+    remaining -= length;
+  }
+  return points[points.length - 1];
+}
+
+function sampleCubic(points: Point[], steps = 64): Point[] {
+  const result: Point[] = [];
+  for (let i = 0; i <= steps; i++) result.push(cubicPoint(points, i / steps));
+  return result;
+}
+
+function cubicPointAtFraction(points: Point[], fraction: number): Point {
+  const clamped = Math.max(0, Math.min(1, fraction));
+  if (clamped === 0) return points[0];
+  if (clamped === 1) return points[3];
+  const steps = 64;
+  const lengths = [0];
+  let prev = points[0];
+  for (let i = 1; i <= steps; i++) {
+    const next = cubicPoint(points, i / steps);
+    lengths.push(lengths[i - 1] + Math.hypot(next.x - prev.x, next.y - prev.y));
+    prev = next;
+  }
+  const total = lengths[steps];
+  if (total <= 1e-6) return points[0];
+  const target = total * clamped;
+  for (let i = 1; i <= steps; i++) {
+    if (lengths[i] >= target) {
+      const seg = lengths[i] - lengths[i - 1];
+      const frac = seg > 0 ? (target - lengths[i - 1]) / seg : 0;
+      return cubicPoint(points, (i - 1 + frac) / steps);
+    }
+  }
+  return points[3];
+}
+
+function projectOnPolyline(points: Point[], target: Point): number {
+  let total = 0;
+  const segLengths: number[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const len = Math.hypot(
+      points[i + 1].x - points[i].x,
+      points[i + 1].y - points[i].y,
+    );
+    segLengths.push(len);
+    total += len;
+  }
+  if (total <= 1e-6) return 0.5;
+  let bestDistSq = Infinity;
+  let bestLen = total / 2;
+  let walked = 0;
+  for (let i = 0; i < segLengths.length; i++) {
+    const a = points[i],
+      b = points[i + 1];
+    const len = segLengths[i];
+    const dx = b.x - a.x,
+      dy = b.y - a.y;
+    const t =
+      len > 1e-6
+        ? Math.max(
+            0,
+            Math.min(
+              1,
+              ((target.x - a.x) * dx + (target.y - a.y) * dy) / (len * len),
+            ),
+          )
+        : 0;
+    const px = a.x + dx * t;
+    const py = a.y + dy * t;
+    const distSq = (target.x - px) ** 2 + (target.y - py) ** 2;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestLen = walked + t * len;
+    }
+    walked += len;
+  }
+  return bestLen / total;
+}
+
+function connectionRoute(
   connection: Connection,
   cards: Card[],
   offsets?: Parameters<typeof endpointPoint>[2],
@@ -458,6 +557,37 @@ export function connectionGeometry(
         );
       })
     : curvePoints(...args);
+  return { from, to, fromAnchor, toAnchor, elbow, points };
+}
+
+export function projectConnectionLabelPosition(
+  connection: Connection,
+  cards: Card[],
+  target: Point,
+  offsets?: Parameters<typeof endpointPoint>[2],
+): number {
+  const { elbow, points } = connectionRoute(connection, cards, offsets);
+  const raw = projectOnPolyline(
+    elbow ? points : sampleCubic(points),
+    target,
+  );
+  const clamped = Math.max(
+    LABEL_MIN_POSITION,
+    Math.min(LABEL_MAX_POSITION, raw),
+  );
+  return Number(clamped.toFixed(4));
+}
+
+export function connectionGeometry(
+  connection: Connection,
+  cards: Card[],
+  offsets?: Parameters<typeof endpointPoint>[2],
+) {
+  const { from, to, fromAnchor, toAnchor, elbow, points } = connectionRoute(
+    connection,
+    cards,
+    offsets,
+  );
   const d = elbow ? polylinePath(points) : curvePath(points);
   let hitD = d;
   if (fromAnchor || toAnchor) {
@@ -468,12 +598,20 @@ export function connectionGeometry(
       : trimCubic(points, startTrim, endTrim);
     if (trimmed) hitD = elbow ? polylinePath(trimmed) : curvePath(trimmed);
   }
+  const midpoint =
+    connection.labelPosition !== undefined
+      ? elbow
+        ? polylinePointAt(points, connection.labelPosition)
+        : cubicPointAtFraction(points, connection.labelPosition)
+      : elbow
+        ? polylineMidpoint(points)
+        : bezierMidpoint(points);
   return {
     from,
     to,
     d,
     hitD,
-    midpoint: elbow ? polylineMidpoint(points) : bezierMidpoint(points),
+    midpoint,
     bounds: routeBounds(points),
   };
 }
