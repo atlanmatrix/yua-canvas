@@ -631,6 +631,7 @@ export const english: Record<string, string> = {
   添加锚点: "Add anchor",
   删除锚点: "Delete anchor",
   锚点数据无效: "Invalid anchor data",
+  锚点连线: "Anchor connections",
   连线文字: "Connection label",
   连线标签: "Connection labels",
   选择连线: "Select connection",

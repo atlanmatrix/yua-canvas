@@ -311,3 +311,91 @@ test("anchor connections support style menu, reconnection, and survive masking o
   await expect(anchorPath).toHaveCount(1);
 });
 
+test("hovering, clicking, double-clicking, and right-clicking a connection inside an image card activates the connection first while keeping the anchor port usable", async ({
+  page,
+}) => {
+  await setupImageAndNote(page);
+  const photo = page.locator('.card[data-card-id="photo"]');
+  const note = page.locator('.card[data-card-id="note"]');
+
+  // Place an anchor near the left interior of the image so a long segment of the
+  // connection crosses over the image card itself.
+  const photoBox = (await photo.boundingBox())!;
+  await page.mouse.click(
+    photoBox.x + photoBox.width * 0.2,
+    photoBox.y + photoBox.height * 0.5,
+    { button: "right" },
+  );
+  await page.getByRole("menuitem", { name: "添加锚点", exact: true }).click();
+  const anchor = photo.locator(".image-anchor-port");
+  await expect(anchor).toHaveCount(1);
+
+  await dragConnect(page, anchor, note.locator(".port-w"));
+  const path = page.locator(
+    ".connection-anchor-layer .connection-path:not(.draft)",
+  );
+  const halo = page.locator(".connection-anchor-layer .connection-halo");
+  await expect(path).toHaveCount(1);
+
+  // Pick a point along the connection that is strictly inside the image card's bounds
+  // and well outside the anchor dot itself.
+  const insidePoint = await path.evaluate(
+    (el: SVGPathElement, rect) => {
+      const ctm = el.getScreenCTM()!;
+      const total = el.getTotalLength();
+      for (let d = 32; d < total; d += 8) {
+        const pt = el.getPointAtLength(d).matrixTransform(ctm);
+        if (
+          pt.x > rect.x + 20 &&
+          pt.x < rect.x + rect.width - 20 &&
+          pt.y > rect.y + 10 &&
+          pt.y < rect.y + rect.height - 10
+        ) {
+          return { x: pt.x, y: pt.y };
+        }
+      }
+      return null;
+    },
+    photoBox,
+  );
+  expect(insidePoint).not.toBeNull();
+
+  // Moving the mouse onto the connection inside the image card triggers hover immediately.
+  await page.mouse.move(photoBox.x + 12, photoBox.y + 12);
+  await expect(path).not.toHaveClass(/hovered/);
+  await page.mouse.move(insidePoint!.x, insidePoint!.y);
+  await expect(path).toHaveClass(/hovered/);
+  await expect(halo).toHaveClass(/hovered/);
+
+  // Clicking the connection inside the image card selects the connection, not the image.
+  await page.mouse.click(insidePoint!.x, insidePoint!.y);
+  await expect(path).toHaveClass(/selected/);
+  await expect(photo).not.toHaveClass(/selected/);
+
+  // Right-clicking the connection inside the image card opens the connection style menu.
+  await page.mouse.click(insidePoint!.x, insidePoint!.y, { button: "right" });
+  await expect(
+    page.getByRole("menuitemradio", { name: "折线", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Double-clicking the connection inside the image card edits the connection label
+  // instead of opening fullscreen image preview.
+  await page.mouse.dblclick(insidePoint!.x, insidePoint!.y);
+  const labelInput = page.getByRole("textbox", { name: "连线文字" });
+  await expect(labelInput).toBeVisible();
+  await expect(page.locator("dialog.image-preview")).toHaveCount(0);
+  await labelInput.fill("图内连线");
+  await labelInput.press("Enter");
+  await expect(page.locator(".connection-label")).toHaveText("图内连线");
+
+  // The anchor itself still accepts another inbound connection and right-click deletion.
+  await dragConnect(page, note.locator(".port-s"), anchor);
+  await expect(path).toHaveCount(2);
+  await anchor.click({ button: "right" });
+  await expect(
+    page.getByRole("menuitem", { name: "删除锚点", exact: true }),
+  ).toBeVisible();
+});
+
+

@@ -85,15 +85,23 @@
     cursor: pointer;
   }
 
+  .connecting .connection-anchor-layer .connection-hit {
+    pointer-events: none;
+  }
+
   /* Style the visible path independently of the transparent 14px hit path. */
   .connection-layer g:has(> .connection-hit:focus-visible) > .connection-path,
-  .connection-anchor-layer g.focused > .connection-path {
+  .connection-anchor-layer
+    g:has(> .connection-hit:focus-visible)
+    > .connection-path {
     stroke: var(--accent);
     stroke-width: 3.5px;
   }
 
   .connection-layer g:has(> .connection-hit:focus-visible) > .connection-halo,
-  .connection-anchor-layer g.focused > .connection-halo {
+  .connection-anchor-layer
+    g:has(> .connection-hit:focus-visible)
+    > .connection-halo {
     opacity: 0.3;
     stroke-width: 12;
   }
@@ -386,11 +394,15 @@
 
   @media (forced-colors: active) {
     .connection-layer g:has(> .connection-hit:focus-visible) > .connection-path,
-    .connection-anchor-layer g.focused > .connection-path {
+    .connection-anchor-layer
+      g:has(> .connection-hit:focus-visible)
+      > .connection-path {
       stroke: Highlight;
     }
     .connection-layer g:has(> .connection-hit:focus-visible) > .connection-halo,
-    .connection-anchor-layer g.focused > .connection-halo {
+    .connection-anchor-layer
+      g:has(> .connection-hit:focus-visible)
+      > .connection-halo {
       stroke: Highlight;
       opacity: 0.35;
     }

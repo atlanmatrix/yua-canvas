@@ -3476,7 +3476,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
             <svg
               className="connection-anchor-layer"
               ref={setConnectionAnchorLayer}
-              aria-hidden="true"
+              aria-label={tr("锚点连线")}
             >
               {linkDraft &&
                 (hasVisibleAnchor(linkDraft.from, board.cards) ||

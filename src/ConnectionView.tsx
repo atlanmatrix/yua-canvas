@@ -88,7 +88,6 @@ export function ConnectionView({
   onLabelChange: (label: string) => void;
 }) {
   const [hovered, setHovered] = useState(false);
-  const [focusVisible, setFocusVisible] = useState(false);
   const [localEditing, setLocalEditing] = useState(false);
   const editing = controlledEditing ?? localEditing;
   const setEditing = (next: boolean) => {
@@ -97,7 +96,7 @@ export function ConnectionView({
   };
   const hit = useRef<SVGPathElement>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
-  const { from, to, d, midpoint } = connectionGeometry(
+  const { from, to, d, hitD, midpoint } = connectionGeometry(
     connection,
     cards,
     offsets,
@@ -110,12 +109,14 @@ export function ConnectionView({
     setEditing(true);
   };
   const stateClass = selected ? "selected" : hovered ? "hovered" : "";
-  const strokes = (
-    <>
+  const group = (
+    <g
+      data-connection-id={connection.id}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+    >
       <path
-        className={
-          "connection-halo" + (stateClass ? " " + stateClass : "")
-        }
+        className={"connection-halo" + (stateClass ? " " + stateClass : "")}
         d={d}
         aria-hidden="true"
       />
@@ -129,31 +130,15 @@ export function ConnectionView({
             : "canvas-connection-arrow",
         )}
       />
-    </>
-  );
-  return (
-    <g
-      data-connection-id={connection.id}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-    >
-      {aboveCards
-        ? createPortal(
-            <g className={focusVisible ? "focused" : undefined}>{strokes}</g>,
-            anchorLayer,
-          )
-        : strokes}
       <path
         ref={hit}
         className="connection-hit"
-        d={d}
+        d={hitD}
         role="button"
         aria-label={tr("选择连线")}
         aria-pressed={selected}
         aria-haspopup="menu"
         tabIndex={0}
-        onFocus={(e) => setFocusVisible(e.currentTarget.matches(":focus-visible"))}
-        onBlur={() => setFocusVisible(false)}
         onKeyDown={(e) => {
           if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
             e.preventDefault();
@@ -201,6 +186,12 @@ export function ConnectionView({
           edit();
         }}
       />
+    </g>
+  );
+  const labelTarget = aboveCards ? anchorLayer : labelLayer.current;
+  return (
+    <>
+      {aboveCards ? createPortal(group, anchorLayer) : group}
       {!editing &&
         onReconnect &&
         editorLayer.current &&
@@ -250,7 +241,7 @@ export function ConnectionView({
         )}
       {!editing &&
         connection.label &&
-        labelLayer.current &&
+        labelTarget &&
         createPortal(
           <foreignObject
             className="connection-label-host"
@@ -277,8 +268,8 @@ export function ConnectionView({
               {connection.label}
             </div>
           </foreignObject>,
-          labelLayer.current,
+          labelTarget,
         )}
-    </g>
+    </>
   );
 }

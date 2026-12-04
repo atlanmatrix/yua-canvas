@@ -328,6 +328,105 @@ export function connectionPath(
     : curve(...args);
 }
 
+const ANCHOR_HIT_TRIM = 12;
+
+const lerpPoint = (a: Point, b: Point, t: number): Point => ({
+  x: a.x + (b.x - a.x) * t,
+  y: a.y + (b.y - a.y) * t,
+});
+
+function splitCubic([p0, p1, p2, p3]: Point[], t: number): [Point[], Point[]] {
+  const q0 = lerpPoint(p0, p1, t);
+  const q1 = lerpPoint(p1, p2, t);
+  const q2 = lerpPoint(p2, p3, t);
+  const r0 = lerpPoint(q0, q1, t);
+  const r1 = lerpPoint(q1, q2, t);
+  const s = lerpPoint(r0, r1, t);
+  return [
+    [p0, q0, r0, s],
+    [s, r1, q2, p3],
+  ];
+}
+
+function cubicPoint([p0, p1, p2, p3]: Point[], t: number): Point {
+  const u = 1 - t;
+  return {
+    x:
+      u * u * u * p0.x +
+      3 * u * u * t * p1.x +
+      3 * u * t * t * p2.x +
+      t * t * t * p3.x,
+    y:
+      u * u * u * p0.y +
+      3 * u * u * t * p1.y +
+      3 * u * t * t * p2.y +
+      t * t * t * p3.y,
+  };
+}
+
+function trimCubic(
+  points: Point[],
+  startTrim: number,
+  endTrim: number,
+): Point[] | undefined {
+  const steps = 32;
+  const lengths = [0];
+  let prev = points[0];
+  for (let i = 1; i <= steps; i++) {
+    const next = cubicPoint(points, i / steps);
+    lengths.push(lengths[i - 1] + Math.hypot(next.x - prev.x, next.y - prev.y));
+    prev = next;
+  }
+  const total = lengths[steps];
+  if (total <= startTrim + endTrim + 1) return undefined;
+  const tAt = (target: number) => {
+    if (target <= 0) return 0;
+    if (target >= total) return 1;
+    for (let i = 1; i <= steps; i++) {
+      if (lengths[i] >= target) {
+        const seg = lengths[i] - lengths[i - 1];
+        const frac = seg > 0 ? (target - lengths[i - 1]) / seg : 0;
+        return (i - 1 + frac) / steps;
+      }
+    }
+    return 1;
+  };
+  const t0 = tAt(startTrim);
+  const t1 = tAt(total - endTrim);
+  if (t1 <= t0) return undefined;
+  const [, tail] = t0 > 0 ? splitCubic(points, t0) : [points, points];
+  if (t1 >= 1) return tail;
+  const [trimmed] = splitCubic(tail, (t1 - t0) / (1 - t0));
+  return trimmed;
+}
+
+function trimPolylineStart(points: Point[], distance: number): Point[] {
+  if (distance <= 0 || points.length < 2) return points;
+  let remaining = distance;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i],
+      b = points[i + 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (remaining < len) {
+      return [lerpPoint(a, b, remaining / len), ...points.slice(i + 1)];
+    }
+    remaining -= len;
+  }
+  return [];
+}
+
+function trimPolyline(
+  points: Point[],
+  startTrim: number,
+  endTrim: number,
+): Point[] | undefined {
+  let result = trimPolylineStart(points, startTrim);
+  if (endTrim > 0 && result.length >= 2) {
+    result = trimPolylineStart([...result].reverse(), endTrim).reverse();
+  }
+  return result.length >= 2 ? result : undefined;
+}
+
 export function connectionGeometry(
   connection: Connection,
   cards: Card[],
@@ -335,10 +434,12 @@ export function connectionGeometry(
 ) {
   const from = endpointPoint(connection.from, cards, offsets);
   const to = endpointPoint(connection.to, cards, offsets);
-  const fromSide = hasVisibleAnchor(connection.from, cards)
+  const fromAnchor = hasVisibleAnchor(connection.from, cards);
+  const toAnchor = hasVisibleAnchor(connection.to, cards);
+  const fromSide = fromAnchor
     ? dynamicSide(from, to, connection.from.side)
     : connection.from.side;
-  const toSide = hasVisibleAnchor(connection.to, cards)
+  const toSide = toAnchor
     ? dynamicSide(to, from, connection.to.side)
     : connection.to.side;
   const args = [from, to, fromSide, toSide] as const;
@@ -354,10 +455,21 @@ export function connectionGeometry(
         );
       })
     : curvePoints(...args);
+  const d = elbow ? polylinePath(points) : curvePath(points);
+  let hitD = d;
+  if (fromAnchor || toAnchor) {
+    const startTrim = fromAnchor ? ANCHOR_HIT_TRIM : 0;
+    const endTrim = toAnchor ? ANCHOR_HIT_TRIM : 0;
+    const trimmed = elbow
+      ? trimPolyline(points, startTrim, endTrim)
+      : trimCubic(points, startTrim, endTrim);
+    if (trimmed) hitD = elbow ? polylinePath(trimmed) : curvePath(trimmed);
+  }
   return {
     from,
     to,
-    d: elbow ? polylinePath(points) : curvePath(points),
+    d,
+    hitD,
     midpoint: elbow ? polylineMidpoint(points) : bezierMidpoint(points),
     bounds: routeBounds(points),
   };
