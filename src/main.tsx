@@ -3969,6 +3969,8 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
             <ConnectionStyleMenu
               routing={menuConnection.routing}
               arrowheads={menuConnection.arrowheads}
+              selectionEffect={menuConnection.selectionEffect}
+              alwaysFlow={menuConnection.alwaysFlow}
               hasLabel={!!menuConnection.label}
               canReverse={
                 !(board.connections || []).some(

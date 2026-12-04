@@ -175,6 +175,17 @@
     z-index: var(--z-connection-anchor);
   }
 
+  .share-connection-flowing {
+    stroke-dasharray: 8 6;
+    animation: connection-flow 0.75s linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .share-connection-flowing {
+      animation: none;
+    }
+  }
+
   .share-connections text {
     fill: var(--ink);
     font-size: var(--text-base);

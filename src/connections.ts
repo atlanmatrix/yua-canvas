@@ -16,9 +16,12 @@ export type MagneticTarget = Endpoint & {
 };
 export type ConnectionRouting = "curve" | "elbow";
 export type ConnectionArrowheads = "none" | "end" | "both";
+export type ConnectionSelectionEffect = "highlight" | "flow";
 export type ConnectionStyle = {
   routing?: ConnectionRouting;
   arrowheads?: ConnectionArrowheads;
+  selectionEffect?: ConnectionSelectionEffect;
+  alwaysFlow?: boolean;
 };
 export type Connection = ConnectionStyle & {
   id: string;

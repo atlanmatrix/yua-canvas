@@ -139,6 +139,7 @@ export function ExportMarks({
               d={d}
               stroke="var(--connection-color)"
               strokeWidth={2}
+              strokeDasharray={c.alwaysFlow ? "8 6" : undefined}
               fill="none"
               {...connectionMarkers(c.arrowheads, arrow)}
             />

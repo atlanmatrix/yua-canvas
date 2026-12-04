@@ -839,3 +839,111 @@ test("selecting a connection uses a path halo without a rectangular outline, and
   await page.keyboard.press("ControlOrMeta+z");
   await expect(path).toHaveCount(1);
 });
+
+test("connection supports switching selection effect between highlight and flow, and always-flow when unselected", async ({
+  page,
+}) => {
+  await setup(page, 240);
+  const source = page.locator('.card[data-card-id="来源"]');
+  const target = page.locator('.card[data-card-id="目标"]');
+  await connect(page, source.locator(".port-e"), target.locator(".port-w"));
+
+  const hit = page.locator(".connection-hit");
+  const halo = page.locator(".connection-halo");
+  const path = page.locator(".connection-path:not(.draft)");
+  const midpoint = () =>
+    hit.evaluate((el: SVGPathElement) => {
+      const { x, y } = el
+        .getPointAtLength(el.getTotalLength() / 2)
+        .matrixTransform(el.getScreenCTM()!);
+      return { x, y };
+    });
+
+  // Default: highlight when selected, no flow when unselected or selected.
+  const pt = await midpoint();
+  await page.mouse.click(pt.x, pt.y);
+  await expect(path).toHaveClass(/selected/);
+  await expect(path).not.toHaveClass(/flowing/);
+  await expect(halo).toHaveClass(/selected/);
+
+  // Open context menu: default is 高亮 + 始终流动 unchecked.
+  await page.mouse.click(pt.x, pt.y, { button: "right" });
+  const highlightOption = page.getByRole("menuitemradio", {
+    name: "高亮",
+    exact: true,
+  });
+  const flowOption = page.getByRole("menuitemradio", {
+    name: "流动",
+    exact: true,
+  });
+  const alwaysFlowToggle = page.getByRole("menuitemcheckbox", {
+    name: "始终流动",
+    exact: true,
+  });
+  await expect(highlightOption).toHaveAttribute("aria-checked", "true");
+  await expect(flowOption).toHaveAttribute("aria-checked", "false");
+  await expect(alwaysFlowToggle).toHaveAttribute("aria-checked", "false");
+
+  // Switch selection effect to 流动: selected line flows without static highlight halo.
+  await flowOption.click();
+  await expect(path).toHaveClass(/selected/);
+  await expect(path).toHaveClass(/flowing/);
+  await expect(path).toHaveCSS("animation-name", "connection-flow");
+  await expect(halo).not.toHaveClass(/selected/);
+
+  // Clicking empty canvas deselects: flow stops when 始终流动 is off.
+  await page.mouse.click(20, 20);
+  await expect(path).not.toHaveClass(/selected/);
+  await expect(path).not.toHaveClass(/flowing/);
+
+  // Enable 始终流动: unselected line keeps flowing.
+  await page.mouse.click(pt.x, pt.y, { button: "right" });
+  await expect(flowOption).toHaveAttribute("aria-checked", "true");
+  await alwaysFlowToggle.click();
+  await page.mouse.click(20, 20);
+  await expect(path).not.toHaveClass(/selected/);
+  await expect(path).toHaveClass(/flowing/);
+  await expect(path).toHaveCSS("animation-name", "connection-flow");
+
+  // Switch selection effect back to 高亮 while 始终流动 stays on:
+  // selected shows both highlight halo and flow; unselected still flows.
+  await page.mouse.click(pt.x, pt.y, { button: "right" });
+  await expect(alwaysFlowToggle).toHaveAttribute("aria-checked", "true");
+  await highlightOption.click();
+  await expect(path).toHaveClass(/selected/);
+  await expect(path).toHaveClass(/flowing/);
+  await expect(halo).toHaveClass(/selected/);
+  await page.mouse.click(20, 20);
+  await expect(path).not.toHaveClass(/selected/);
+  await expect(path).toHaveClass(/flowing/);
+
+  // Persist across reload and JSON backup export/import.
+  await expect(
+    page.locator('.save-indicator[data-state="已保存至本地"]'),
+  ).toBeVisible();
+  await page.reload();
+  await expect(path).toHaveClass(/flowing/);
+
+  const bytes = await backup(page);
+  expect(JSON.parse(bytes.toString()).connections[0]).toMatchObject({
+    selectionEffect: "highlight",
+    alwaysFlow: true,
+  });
+  await page.getByTestId("import").setInputFiles({
+    name: "flow-links.json",
+    mimeType: "application/json",
+    buffer: bytes,
+  });
+  await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(path).toHaveClass(/flowing/);
+
+  // Turning off 始终流动 stops unselected flow and supports undo.
+  const reloadedPt = await midpoint();
+  await page.mouse.click(reloadedPt.x, reloadedPt.y, { button: "right" });
+  await alwaysFlowToggle.click();
+  await page.mouse.click(20, 20);
+  await expect(path).not.toHaveClass(/flowing/);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(path).toHaveClass(/flowing/);
+});
+

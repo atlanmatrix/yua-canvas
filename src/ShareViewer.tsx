@@ -423,6 +423,9 @@ export function ShareViewer({ token }: { token: string }) {
                   return (
                     <g key={c.id}>
                       <path
+                        className={
+                          c.alwaysFlow ? "share-connection-flowing" : undefined
+                        }
                         d={d}
                         stroke="var(--connection-color)"
                         strokeWidth="2"
@@ -568,6 +571,9 @@ export function ShareViewer({ token }: { token: string }) {
                   return (
                     <g key={c.id}>
                       <path
+                        className={
+                          c.alwaysFlow ? "share-connection-flowing" : undefined
+                        }
                         d={d}
                         stroke="var(--connection-color)"
                         strokeWidth="2"

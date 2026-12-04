@@ -72,6 +72,24 @@
     stroke-width: 3;
   }
 
+  @keyframes connection-flow {
+    from {
+      stroke-dashoffset: 0;
+    }
+    to {
+      stroke-dashoffset: -14;
+    }
+  }
+
+  .connection-path.flowing {
+    stroke-dasharray: 8 6;
+    animation: connection-flow 0.75s linear infinite;
+  }
+
+  .connection-path.flowing.selected {
+    animation-duration: 0.55s;
+  }
+
   .connection-path.draft {
     stroke-dasharray: none;
   }
@@ -419,6 +437,10 @@
     .connecting .card,
     .magnetic-field {
       transition: none;
+    }
+
+    .connection-path.flowing {
+      animation: none;
     }
   }
 }

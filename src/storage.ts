@@ -705,6 +705,10 @@ export async function importBoard(
           c.arrowheads !== "none" &&
           c.arrowheads !== "end" &&
           c.arrowheads !== "both") ||
+        (c.selectionEffect !== undefined &&
+          c.selectionEffect !== "highlight" &&
+          c.selectionEffect !== "flow") ||
+        (c.alwaysFlow !== undefined && typeof c.alwaysFlow !== "boolean") ||
         (c.label !== undefined &&
           (typeof c.label !== "string" || c.label.length > 1000))
       )
@@ -715,6 +719,10 @@ export async function importBoard(
         label: c.label,
         routing: c.routing,
         arrowheads: c.arrowheads,
+        ...(c.selectionEffect !== undefined
+          ? { selectionEffect: c.selectionEffect }
+          : {}),
+        ...(c.alwaysFlow ? { alwaysFlow: true } : {}),
         from: {
           card: c.from.card,
           side: c.from.side,

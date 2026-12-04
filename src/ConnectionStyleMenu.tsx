@@ -4,6 +4,7 @@ import { MenuButton } from "./MenuShortcut";
 import type {
   ConnectionArrowheads,
   ConnectionRouting,
+  ConnectionSelectionEffect,
   ConnectionStyle,
 } from "./connections";
 import { t as tr } from "./i18n";
@@ -66,6 +67,57 @@ function ArrowGlyph({ arrowheads }: { arrowheads: ConnectionArrowheads }) {
   );
 }
 
+function EffectGlyph({ effect }: { effect: ConnectionSelectionEffect }) {
+  return (
+    <svg
+      className="connection-style-glyph"
+      viewBox="0 0 24 14"
+      width="20"
+      height="12"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {effect === "highlight" ? (
+        <>
+          <line
+            x1="3.5"
+            y1="7"
+            x2="20.5"
+            y2="7"
+            stroke="currentColor"
+            strokeWidth="5.5"
+            strokeOpacity="0.25"
+            strokeLinecap="round"
+          />
+          <line
+            x1="3.5"
+            y1="7"
+            x2="20.5"
+            y2="7"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+        </>
+      ) : (
+        <>
+          <line
+            x1="3"
+            y1="7"
+            x2="17"
+            y2="7"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeDasharray="3.5 2.5"
+            strokeLinecap="round"
+          />
+          <path d="M 16.5 3.5 L 22 7 L 16.5 10.5 Z" fill="currentColor" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 function onSegmentKeyDown(e: KeyboardEvent<HTMLDivElement>) {
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   e.preventDefault();
@@ -84,6 +136,8 @@ function onSegmentKeyDown(e: KeyboardEvent<HTMLDivElement>) {
 export function ConnectionStyleMenu({
   routing = "curve",
   arrowheads = "end",
+  selectionEffect = "highlight",
+  alwaysFlow = false,
   hasLabel = false,
   canReverse = true,
   onChange,
@@ -166,6 +220,54 @@ export function ConnectionStyleMenu({
             </button>
           ))}
         </div>
+      </MenuSection>
+      <MenuSection label={tr("选中效果")}>
+        <div className="connection-menu-heading" aria-hidden="true">
+          {tr("选中效果")}
+        </div>
+        <div
+          className="connection-style-grid connection-style-effect"
+          onKeyDown={onSegmentKeyDown}
+        >
+          {(
+            [
+              ["highlight", "高亮"],
+              ["flow", "流动"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className="connection-style-option"
+              role="menuitemradio"
+              aria-checked={selectionEffect === value}
+              aria-label={tr(label)}
+              title={tr(label)}
+              onClick={() =>
+                onChange(
+                  selectionEffect === value
+                    ? undefined
+                    : { selectionEffect: value },
+                )
+              }
+            >
+              <EffectGlyph effect={value} />
+              <span>{tr(label)}</span>
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="connection-style-toggle"
+          role="menuitemcheckbox"
+          aria-checked={alwaysFlow}
+          onClick={() =>
+            onChange({ alwaysFlow: alwaysFlow ? undefined : true })
+          }
+        >
+          <span>{tr("始终流动")}</span>
+          <span className="connection-style-switch" aria-hidden="true" />
+        </button>
       </MenuSection>
       <MenuSection label={tr("连线操作")}>
         <MenuButton

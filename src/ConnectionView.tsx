@@ -109,6 +109,22 @@ export function ConnectionView({
     setEditing(true);
   };
   const stateClass = selected ? "selected" : hovered ? "hovered" : "";
+  const selectionEffect = connection.selectionEffect ?? "highlight";
+  const flowing =
+    !!connection.alwaysFlow || (selected && selectionEffect === "flow");
+  const haloStateClass =
+    selected && selectionEffect !== "flow"
+      ? "selected"
+      : hovered
+        ? "hovered"
+        : "";
+  const pathClass = [
+    "connection-path",
+    stateClass,
+    flowing ? "flowing" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const group = (
     <g
       data-connection-id={connection.id}
@@ -116,12 +132,14 @@ export function ConnectionView({
       onPointerLeave={() => setHovered(false)}
     >
       <path
-        className={"connection-halo" + (stateClass ? " " + stateClass : "")}
+        className={
+          "connection-halo" + (haloStateClass ? " " + haloStateClass : "")
+        }
         d={d}
         aria-hidden="true"
       />
       <path
-        className={"connection-path " + stateClass}
+        className={pathClass}
         d={d}
         {...connectionMarkers(
           connection.arrowheads,
