@@ -216,3 +216,73 @@ test("clicking another card ends editing before a new drag starts", async ({
   await page.keyboard.press("ControlOrMeta+z");
   await expect(card(page)).toContainText("新的内容");
 });
+
+test("narrow text card keeps format toolbar on one row without a spurious editor scrollbar", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("import").setInputFiles({
+    name: "narrow-text.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        version: 1,
+        groups: [],
+        cards: [
+          {
+            id: "narrow",
+            kind: "text",
+            title: "",
+            text: "账号: ",
+            color: "#ffffff",
+            x: 160,
+            y: 180,
+            width: 240,
+            height: 50,
+            textMode: "wrap",
+            textAutoHeight: true,
+          },
+        ],
+        connections: [],
+      }),
+    ),
+  });
+  await page.getByRole("button", { name: "确认替换" }).click();
+  await page.getByRole("button", { name: "关闭提示" }).click();
+
+  const narrowCard = page.locator('[data-card-id="narrow"]');
+  await narrowCard.dblclick();
+  const editor = content(page);
+  await expect(editor).toBeFocused();
+
+  const toolbar = page.getByRole("toolbar", { name: "文本格式" });
+  await expect(toolbar).toBeVisible();
+  await expect(toolbar).toHaveCSS("border-radius", "14px");
+
+  const toolbarLayout = await toolbar.evaluate((el) => {
+    const items = Array.from(el.children).map((child) => {
+      const r = child.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, mid: (r.top + r.bottom) / 2 };
+    });
+    const box = el.getBoundingClientRect();
+    return {
+      width: box.width,
+      height: box.height,
+      maxMidSpread:
+        Math.max(...items.map((i) => i.mid)) -
+        Math.min(...items.map((i) => i.mid)),
+    };
+  });
+  expect(toolbarLayout.height).toBeLessThanOrEqual(46);
+  expect(toolbarLayout.maxMidSpread).toBeLessThanOrEqual(1);
+  expect(toolbarLayout.width).toBeGreaterThan(240);
+
+  const editorScroll = await editor.evaluate((el) => ({
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+  }));
+  expect(editorScroll.scrollHeight).toBeLessThanOrEqual(
+    editorScroll.clientHeight,
+  );
+});
+

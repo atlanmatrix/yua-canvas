@@ -393,7 +393,7 @@
     height: 100%;
     margin: 0;
     padding: 12px;
-    border: 1px solid transparent;
+    border: 0;
     border-radius: calc(var(--element-radius) - 1px);
     outline: none;
     resize: none;
@@ -443,8 +443,10 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 3px;
+    width: max-content;
     max-width: min(520px, calc(100vw - 24px));
     padding: 6px;
+    border-radius: var(--radius-menu);
     z-index: var(--z-menu);
     pointer-events: auto;
     color: var(--muted);
@@ -454,6 +456,10 @@
     bottom: calc(100% + 12px / var(--canvas-zoom, 1));
     transform-origin: bottom left;
     scale: calc(1 / var(--canvas-zoom, 1));
+  }
+
+  .text-format-toolbar > * {
+    flex-shrink: 0;
   }
 
   .text-format-toolbar > button {
@@ -500,6 +506,13 @@
     border-radius: var(--radius-sm);
   }
 
+  .text-format-toolbar
+    .text-format-font-select
+    > button.app-select-trigger:is([aria-expanded="true"], :focus-visible),
+  .text-format-toolbar input[type="number"]:focus {
+    border-color: var(--accent);
+  }
+
   .text-format-toolbar label {
     position: relative;
     display: flex;
@@ -507,6 +520,13 @@
     align-items: center;
     width: 28px;
     height: 28px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+
+  .text-format-toolbar label:hover {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
   }
 
   .text-format-toolbar input[type="color"] {
@@ -1516,6 +1536,7 @@
   .group-component-editor > .text-format-toolbar {
     position: static;
     width: max-content;
+    max-width: 100%;
     margin-bottom: 12px;
   }
 
