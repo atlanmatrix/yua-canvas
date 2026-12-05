@@ -173,7 +173,7 @@
     position: relative;
     min-height: 0;
     overflow: hidden;
-    background-color: color-mix(in srgb, var(--canvas-bg) 70%, var(--surface));
+    background-color: var(--canvas-bg);
     background-image: radial-gradient(var(--border) 1px, transparent 1px);
     background-size: 16px 16px;
   }

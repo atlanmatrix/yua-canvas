@@ -305,7 +305,7 @@ export const CanvasCard = memo(function CanvasCard({
             ? "transparent"
             : surfaceColor(
                 c.color,
-                address ? "var(--surface-muted)" : undefined,
+                address ? "var(--address-surface)" : undefined,
               ),
         ...diagramFrame,
       }}

@@ -469,7 +469,7 @@ export function ShareViewer({ token }: { token: string }) {
                           ? "transparent"
                           : surfaceColor(
                               c.color,
-                              address ? "var(--surface-muted)" : undefined,
+                              address ? "var(--address-surface)" : undefined,
                             ),
                       ...diagramFrameStyle(c),
                     }}

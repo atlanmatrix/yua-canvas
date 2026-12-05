@@ -20,19 +20,22 @@
     --text-font-size: var(--text-base);
 
     /* Surfaces & Neutrals */
-    --canvas-bg: #f6f8fb;
-    --canvas-dot: #cbd5e1;
+    --canvas-bg: #efefef;
+    --canvas-dot: #c8cbd0;
     --surface: #ffffff;
     --surface-muted: #f1f5f9;
     --surface-subtle: #e7eaf1;
+    --address-surface: var(--surface);
+    --group-surface: color-mix(in srgb, var(--surface) 52%, transparent);
     --float-surface: #ffffff;
     --float-edge: rgb(15 23 42 / 8%);
     --border: #d5dae4;
     --border-subtle: rgb(15 23 42 / 8%);
     --card-border: #cfd4df;
-    --card-outline: rgba(15, 23, 42, 0.06);
+    --card-outline: rgba(15, 23, 42, 0.08);
     --card-outline-hover: var(--accent-border);
-    --connection-color: #d1d5db;
+    --connection-color: #bfc5ce;
+    --minimap-boundary-stroke: #d1d5db;
     --ink: #0f172a;
     --muted: #64748b;
 
@@ -111,16 +114,16 @@
     --syntax-attr: #815c10;
 
     /* Canvas 3D & Minimap */
-    --stage-3d-bg: #edf1f5;
-    --layer-3d-surface: #e2eaf260;
-    --layer-3d-border: #b9c8db;
-    --layer-3d-grid: #a4b6ca1c;
+    --stage-3d-bg: #e7e9ec;
+    --layer-3d-surface: #e4e6ea60;
+    --layer-3d-border: #c5cad2;
+    --layer-3d-grid: #9ca3af1c;
     --minimap-surface: var(--glass-surface);
     --minimap-card-fill: var(--surface);
     --minimap-card-stroke: #aeb9c9;
     --minimap-group-fill: #eff6ff66;
     --minimap-group-stroke: var(--accent-border);
-    --creation-preview-bg: rgb(236 240 248 / 74%);
+    --creation-preview-bg: rgb(255 255 255 / 78%);
 
     /* Radii */
     --radius-xs: 4px;
@@ -134,7 +137,7 @@
     --element-radius: var(--radius-card);
 
     /* Shadows */
-    --card-rest-shadow: 0 2px 4px rgba(15, 23, 42, 0.04);
+    --card-rest-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
     --card-hover-shadow:
       0 3px 6px rgba(15, 23, 42, 0.04), 0 12px 28px rgba(15, 23, 42, 0.1);
     --control-shadow: 0 4px 16px rgb(15 23 42 / 8%);
@@ -197,6 +200,8 @@
     --surface: #131c2e;
     --surface-muted: #22304a;
     --surface-subtle: #1e2a40;
+    --address-surface: var(--surface-muted);
+    --group-surface: color-mix(in srgb, var(--surface-muted) 42%, transparent);
     --float-surface: #1a253a;
     --float-edge: rgb(255 255 255 / 10%);
     --border: #454e5e;
@@ -276,6 +281,7 @@
     --minimap-card-stroke: #475569;
     --minimap-group-fill: rgb(59 130 246 / 14%);
     --minimap-group-stroke: #5572a6;
+    --minimap-boundary-stroke: var(--connection-color);
     --creation-preview-bg: rgb(30 41 59 / 75%);
 
     /* Shadows */

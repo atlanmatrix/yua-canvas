@@ -800,7 +800,7 @@
 
   .minimap-boundary {
     fill: none;
-    stroke: var(--connection-color);
+    stroke: var(--minimap-boundary-stroke);
     stroke-width: 1;
     pointer-events: none;
   }

@@ -43,7 +43,7 @@ function apply() {
   const meta = document.querySelector<HTMLMetaElement>(
     'meta[name="theme-color"]',
   );
-  if (meta) meta.content = resolved === "dark" ? "#0b111e" : "#f6f8fb";
+  if (meta) meta.content = resolved === "dark" ? "#0b111e" : "#efefef";
 }
 apply();
 media.addEventListener("change", () => {

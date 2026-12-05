@@ -1106,7 +1106,7 @@
 
   .card-miniature:has(.miniature-placeholder) {
     border-color: var(--border);
-    background: var(--surface-muted);
+    background: var(--surface);
   }
 
   .card-miniature.selected {
@@ -1320,7 +1320,7 @@
     z-index: var(--z-group);
     border: 1px dashed var(--accent-border);
     border-radius: var(--element-radius);
-    background: color-mix(in srgb, var(--surface-muted) 42%, transparent);
+    background: var(--group-surface);
     pointer-events: none;
   }
 
@@ -1426,7 +1426,7 @@
     pointer-events: auto;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    background: var(--surface-muted);
+    background: var(--canvas-bg);
   }
 
   .group-list > nav {

@@ -329,7 +329,7 @@ export async function withExportScene(
                           ? "transparent"
                           : surfaceColor(
                               c.color,
-                              address ? "var(--surface-muted)" : undefined,
+                              address ? "var(--address-surface)" : undefined,
                             ),
                       ...diagramFrameStyle(c),
                       transform: "none",

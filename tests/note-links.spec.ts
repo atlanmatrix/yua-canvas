@@ -244,7 +244,7 @@ test("link icons only offer unlink, and pasted email and web addresses can be re
     await expect(icon).toHaveCSS("border-radius", "999px");
     await expect(icon).toHaveCSS("width", "32px");
     await expect(icon).toHaveCSS("height", "32px");
-    await expect(card).toHaveCSS("background-color", "rgb(241, 245, 249)");
+    await expect(card).toHaveCSS("background-color", "rgb(255, 255, 255)");
     await expect(icon).toHaveCSS("background-color", "rgb(255, 255, 255)");
     await expect(icon.locator("svg")).toHaveAttribute(
       "data-ui-icon",

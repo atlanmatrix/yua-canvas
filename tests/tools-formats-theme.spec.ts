@@ -603,9 +603,22 @@ test("English and dark/system preferences update live, preserve user content and
   page,
 }) => {
   await start(page);
+  await expect(page.locator(".canvas")).toHaveCSS(
+    "background-color",
+    "rgb(239, 239, 239)",
+  );
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
+    "content",
+    "#efefef",
+  );
   await paste(page, "使用说明");
   const card = await tool(page, "日历");
   await expect(card).toContainText("日历");
+  await expect(page.locator(".card-text")).toHaveCSS(
+    "background-color",
+    "rgb(255, 255, 255)",
+  );
+  await expect(card).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await openSettings(page);
   await page.getByRole("slider", { name: "语言", exact: true }).press("End");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
