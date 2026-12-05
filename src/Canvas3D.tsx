@@ -2,6 +2,7 @@ import { FlowchartPreview } from "./Flowchart";
 import { MindMap } from "./MindMap";
 import { StyledNoteText } from "./NoteText";
 import { AgentCard } from "./AgentCard";
+import { MatterCard } from "./MatterCard";
 import { ScheduleCard } from "./ScheduleCard";
 import { LockedContent } from "./ComponentLock";
 import { t as tr, useDarkTheme, usePreferences } from "./i18n";
@@ -23,6 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
   Bot,
+  CalendarCheck,
   CalendarRange,
   FileText,
   Network,
@@ -69,10 +71,17 @@ const icons = {
   iterm2: Terminal,
   agent: Bot,
   schedule: CalendarRange,
+  matter: CalendarCheck,
   ...TOOL_ICONS,
 };
 
-function ComponentPreview({ card }: { card: Card }) {
+function ComponentPreview({
+  card,
+  workspaceRoot,
+}: {
+  card: Card;
+  workspaceRoot: Board;
+}) {
   const [image, setImage] = useState("");
   const [text, setText] = useState("");
   useEffect(() => {
@@ -104,7 +113,9 @@ function ComponentPreview({ card }: { card: Card }) {
   if (card.masked) return <Mask />;
   if (card.displayMode === "small") return <TypeIcon card={card} showName />;
   if (card.kind === "agent") return <AgentCard card={card} />;
-  if (card.kind === "calendar" || card.kind === "schedule") return <ScheduleCard card={card} />;
+  if (card.kind === "matter") return <MatterCard card={card} />;
+  if (card.kind === "calendar" || card.kind === "schedule")
+    return <ScheduleCard card={card} workspaceRoot={workspaceRoot} />;
   if (isToolKind(card.kind)) return <ToolCard card={card} />;
   if ((card.kind === "image" || card.kind === "miniature") && image)
     return <img src={image} alt={card.title} draggable={false} />;
@@ -418,7 +429,9 @@ export function Canvas3D({
                           ? card.text.slice(0, 60)
                           : card.kind === "todo"
                             ? tr("任务")
-                            : tr("组件"));
+                            : card.kind === "matter"
+                              ? tr("事项")
+                              : tr("组件"));
                   return (
                     <div
                       key={card.id}
@@ -458,7 +471,7 @@ export function Canvas3D({
                           </div>
                         )}
                       <div className="canvas3d-component-body">
-                        <ComponentPreview card={card} />
+                        <ComponentPreview card={card} workspaceRoot={root} />
                         <CardStrokeLayer card={card} rect={r} />
                         {!card.masked && <Remark text={card.remark} />}
                       </div>
@@ -475,7 +488,7 @@ export function Canvas3D({
         ))}
       </>
     ),
-    [layers, layerByKey, pathKey, gap, activate, onOpen],
+    [layers, layerByKey, pathKey, gap, activate, onOpen, root],
   );
 
   return (

@@ -6,6 +6,7 @@ import { ComponentLockDialog, LockedContent } from "./ComponentLock";
 import { unlockIsolated } from "./encryption";
 import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
 import { AgentCard } from "./AgentCard";
+import { MatterCard } from "./MatterCard";
 import { ScheduleCard } from "./ScheduleCard";
 import { Attachment } from "./Attachment";
 import { ToolCard } from "./ToolCard";
@@ -484,8 +485,10 @@ export function ShareViewer({ token }: { token: string }) {
                       <PreviewFrame card={c}>
                         {c.kind === "agent" ? (
                           <AgentCard card={c} />
+                        ) : c.kind === "matter" ? (
+                          <MatterCard card={c} />
                         ) : c.kind === "calendar" || c.kind === "schedule" ? (
-                          <ScheduleCard card={c} />
+                          <ScheduleCard card={c} workspaceRoot={root} />
                         ) : isToolKind(c.kind) ? (
                           <ToolCard card={c} />
                         ) : isApplicationKind(c.kind) ? (

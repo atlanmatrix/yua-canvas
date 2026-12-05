@@ -79,7 +79,7 @@ for (const [family, names] of Object.entries({
   agent: "Bot Send Play Terminal Code2 VSCodeIcon",
   spatial: "Box Network Workflow",
   files: "Image ImagePlus FileText Folder",
-  tools: "Calculator CalendarDays CalendarRange Thermometer Ruler CloudSun",
+  tools: "Calculator CalendarDays CalendarRange CalendarCheck Thermometer Ruler CloudSun",
   status: "Cloud WifiOff CircleAlert FileWarning Bell BellOff",
 }))
   for (const name of names.split(" ")) iconMotionFamilies[name] = family;
@@ -920,6 +920,17 @@ export function iconMotionRecipe(
         "page",
       );
       break;
+    case "CalendarCheck": {
+      const check = list(paths, (node) => /^m9 15/i.test(d(node)));
+      draw(check.length ? check : paths.slice(-1), "check");
+      move(
+        list(paths, (node) => /^M3 9/.test(d(node))),
+        0,
+        -0.8,
+        "page",
+      );
+      break;
+    }
     case "Thermometer":
       draw(paths, "tube");
       result.push({

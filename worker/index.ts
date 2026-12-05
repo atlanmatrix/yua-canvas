@@ -1,7 +1,7 @@
 import { parseFlowchart } from "../src/flowchartData";
 import { parseMindMap } from "../src/mindMapData";
 import { validAgentText } from "../src/agent";
-import { validScheduleText } from "../src/scheduleData";
+import { validMatterText, validScheduleText } from "../src/scheduleData";
 import {
   validImageAnchors,
   validPresentation,
@@ -138,6 +138,7 @@ function validateSnapshot(data: any): string[] {
           "iterm2",
           "agent",
           "schedule",
+          "matter",
           ...TOOL_KINDS,
         ].includes(c.kind) ||
         typeof c.id !== "string" ||
@@ -148,6 +149,13 @@ function validateSnapshot(data: any): string[] {
         c.blob !== undefined
       )
         fail(400, "卡片格式无效");
+      if (
+        c.createdAt !== undefined &&
+        (typeof c.createdAt !== "number" ||
+          !Number.isFinite(c.createdAt) ||
+          c.createdAt <= 0)
+      )
+        fail(400, "卡片创建时间无效");
       if (c.kind === "mindmap") {
         try {
           parseMindMap(c.text);
@@ -166,6 +174,8 @@ function validateSnapshot(data: any): string[] {
         fail(400, "Agent 配置无效");
       if (c.kind === "schedule" && !validScheduleText(c.text))
         fail(400, "日程数据无效");
+      if (c.kind === "matter" && !validMatterText(c.text))
+        fail(400, "事项数据无效");
       if (!validPresentation(c)) fail(400, "组件显示设置无效");
       if (!validImageAnchors(c.anchors, c.kind)) fail(400, "锚点数据无效");
       if (c.lock !== undefined || c.locked !== undefined) {
@@ -181,7 +191,8 @@ function validateSnapshot(data: any): string[] {
           c.remark !== undefined ||
           c.pin !== undefined ||
           c.mime !== undefined ||
-          c.textStyle !== undefined
+          c.textStyle !== undefined ||
+          c.createdAt !== undefined
         )
           fail(400, "加密组件数据无效");
       }

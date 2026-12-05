@@ -1,0 +1,679 @@
+import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { Sparkles } from "lucide-react";
+import { Trash2, X } from "./icons";
+import { t as tr, usePreferences } from "./i18n";
+import { DatePickerField, TimeRangePickerField } from "./DateTimePickers";
+import { ModalBackdrop } from "./ModalBackdrop";
+import { SelectField } from "./SelectField";
+import {
+  addDaysIso,
+  DEFAULT_SCHEDULE_REMINDER_RULES,
+  defaultTimeRange,
+  formatIsoDate,
+  isValidIsoDate,
+  MONDAY_FIRST_WEEKDAY_INDICES,
+  normalizeAdvanceValue,
+  normalizeRepeatWeekdays,
+  SCHEDULE_REMINDER_UNIT_LABELS,
+  SCHEDULE_REMINDER_UNITS,
+  SCHEDULE_REPEAT_LABELS,
+  SCHEDULE_REPEAT_MODES,
+  SCHEDULE_TONE_LABELS,
+  SCHEDULE_TONES,
+  WEEKDAY_NAMES_EN,
+  WEEKDAY_NAMES_ZH,
+  weekdayIndexIso,
+  type ScheduleReminderRules,
+  type ScheduleReminderUnit,
+  type ScheduleRepeat,
+  type ScheduleTone,
+} from "./scheduleData";
+import {
+  formatParsedCandidateLabel,
+  parseDateTimeCandidates,
+  type ParsedDateTimeCandidate,
+} from "./scheduleTextParser";
+import { locale } from "./i18n";
+
+export type ScheduleItemDraftInput = {
+  id?: string;
+  date: string;
+  endDate?: string;
+  time: string;
+  title: string;
+  tone?: ScheduleTone;
+  repeat?: ScheduleRepeat;
+  repeatWeekdays?: number[];
+  repeatUntil?: string;
+  checkable?: boolean;
+  reminder?: ScheduleReminderRules;
+};
+
+export type ScheduleItemSavePayload = {
+  id?: string;
+  date: string;
+  endDate?: string;
+  time: string;
+  title: string;
+  tone: ScheduleTone;
+  repeat?: ScheduleRepeat;
+  repeatWeekdays?: number[];
+  repeatUntil?: string;
+  checkable: boolean;
+  reminder: ScheduleReminderRules;
+};
+
+type ItemDraftState = {
+  id?: string;
+  date: string;
+  crossDay: boolean;
+  endDate: string;
+  time: string;
+  title: string;
+  tone: ScheduleTone;
+  repeat: ScheduleRepeat;
+  repeatWeekdays: number[];
+  repeatUntil: string;
+  checkable: boolean;
+  reminder: ScheduleReminderRules;
+  appliedCandidateKey?: string;
+  autoAppliedLabel?: string;
+};
+
+function createInitialDraft(
+  mode: "schedule" | "matter",
+  initial: ScheduleItemDraftInput | undefined,
+  defaultDate: string | undefined,
+  now: Date,
+): ItemDraftState {
+  if (initial) {
+    const existingCandidates = parseDateTimeCandidates(initial.title, now);
+    const hasCrossDay = !!(initial.endDate && initial.endDate > initial.date);
+    return {
+      id: initial.id,
+      date: initial.date,
+      crossDay: hasCrossDay,
+      endDate: hasCrossDay ? initial.endDate! : "",
+      time: initial.time,
+      title: initial.title,
+      tone: initial.tone || "normal",
+      repeat: initial.repeat || "none",
+      repeatWeekdays: initial.repeatWeekdays?.length
+        ? [...initial.repeatWeekdays]
+        : [weekdayIndexIso(initial.date)],
+      repeatUntil: initial.repeatUntil || "",
+      checkable:
+        initial.checkable !== undefined
+          ? initial.checkable
+          : mode === "matter",
+      reminder: initial.reminder
+        ? { ...initial.reminder }
+        : { ...DEFAULT_SCHEDULE_REMINDER_RULES },
+      appliedCandidateKey:
+        existingCandidates.length === 1 ? existingCandidates[0].key : undefined,
+    };
+  }
+  const openedAt = new Date();
+  const initialDate = defaultDate || formatIsoDate(openedAt);
+  return {
+    date: initialDate,
+    crossDay: false,
+    endDate: "",
+    time: defaultTimeRange(openedAt),
+    title: "",
+    tone: "normal",
+    repeat: "none",
+    repeatWeekdays: [weekdayIndexIso(initialDate)],
+    repeatUntil: "",
+    checkable: mode === "matter",
+    reminder: { ...DEFAULT_SCHEDULE_REMINDER_RULES },
+  };
+}
+
+export function ScheduleItemEditor({
+  mode,
+  initial,
+  defaultDate,
+  now,
+  onSave,
+  onDelete,
+  onClose,
+}: {
+  mode: "schedule" | "matter";
+  initial?: ScheduleItemDraftInput;
+  defaultDate?: string;
+  now: Date;
+  onSave: (payload: ScheduleItemSavePayload) => void | Promise<void>;
+  onDelete?: () => void;
+  onClose: () => void;
+}) {
+  usePreferences();
+  const lang = locale();
+  const weekdayLabels = lang === "en-US" ? WEEKDAY_NAMES_EN : WEEKDAY_NAMES_ZH;
+  const isMatter = mode === "matter";
+
+  const [draft, setDraft] = useState<ItemDraftState>(() =>
+    createInitialDraft(mode, initial, defaultDate, now),
+  );
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  const isEdit = !!draft.id;
+  const headingLabel = tr(
+    isMatter
+      ? isEdit
+        ? "编辑事项"
+        : "新建事项"
+      : isEdit
+        ? "编辑日程"
+        : "新建日程",
+  );
+  const dateAriaLabel = tr(isMatter ? "事项日期" : "日程日期");
+  const endDateAriaLabel = tr(isMatter ? "事项结束日期" : "日程结束日期");
+  const toneAriaLabel = tr(isMatter ? "事项样式" : "日程样式");
+  const contentLabel = tr(isMatter ? "事项内容" : "日程内容");
+  const contentPlaceholder = tr(
+    isMatter
+      ? "输入或粘贴任务事项（支持自动识别日期和时间）"
+      : "输入或粘贴日程事项（支持自动识别日期和时间）",
+  );
+  const emptyTitleError = tr(isMatter ? "请输入事项内容" : "请输入日程内容");
+  const deleteLabel = tr(isMatter ? "删除事项" : "删除日程");
+  const saveLabel = tr(isMatter ? "保存事项" : "保存日程");
+
+  const applyCandidateToDraft = (
+    current: ItemDraftState,
+    candidate: ParsedDateTimeCandidate,
+    auto = false,
+  ): ItemDraftState => {
+    const nextDate = candidate.date || current.date;
+    const nextCrossDay = candidate.endDate
+      ? true
+      : candidate.date
+        ? false
+        : current.crossDay;
+    const nextEndDate = candidate.endDate
+      ? candidate.endDate
+      : candidate.date
+        ? ""
+        : current.endDate;
+    const nextTime =
+      candidate.time !== undefined ? candidate.time : current.time;
+    const oldDow = weekdayIndexIso(current.date);
+    const newDow = weekdayIndexIso(nextDate);
+    const nextWeekdays =
+      current.repeatWeekdays.length === 1 &&
+      current.repeatWeekdays[0] === oldDow
+        ? [newDow]
+        : current.repeatWeekdays;
+    return {
+      ...current,
+      date: nextDate,
+      crossDay: nextCrossDay,
+      endDate: nextEndDate,
+      time: nextTime,
+      repeatWeekdays: nextWeekdays,
+      appliedCandidateKey: candidate.key,
+      autoAppliedLabel: auto
+        ? formatParsedCandidateLabel(candidate)
+        : undefined,
+    };
+  };
+
+  const handleTitleChange = (nextTitle: string) => {
+    setDraftError(null);
+    setDraft((prev) => {
+      const updated: ItemDraftState = { ...prev, title: nextTitle };
+      const candidates = parseDateTimeCandidates(nextTitle, now);
+      if (candidates.length === 1) {
+        const only = candidates[0];
+        if (only.key !== prev.appliedCandidateKey) {
+          return applyCandidateToDraft(updated, only, true);
+        }
+        return updated;
+      }
+      if (candidates.length === 0) {
+        return {
+          ...updated,
+          appliedCandidateKey: undefined,
+          autoAppliedLabel: undefined,
+        };
+      }
+      return { ...updated, autoAppliedLabel: undefined };
+    });
+  };
+
+  const parsedCandidates = useMemo(
+    () => parseDateTimeCandidates(draft.title, now),
+    [draft.title, now],
+  );
+
+  const handleSubmit = async () => {
+    const title = draft.title.trim();
+    if (!title) {
+      setDraftError(emptyTitleError);
+      return;
+    }
+    const endDateTrimmed = draft.crossDay ? draft.endDate.trim() : "";
+    if (draft.crossDay) {
+      if (!isValidIsoDate(endDateTrimmed) || endDateTrimmed < draft.date) {
+        setDraftError(tr("结束日期不能早于开始日期"));
+        return;
+      }
+    }
+    const repeat = draft.repeat !== "none" ? draft.repeat : undefined;
+    const untilTrimmed = draft.repeatUntil.trim();
+    if (repeat && untilTrimmed) {
+      if (!isValidIsoDate(untilTrimmed) || untilTrimmed < draft.date) {
+        setDraftError(tr("结束日期不能早于开始日期"));
+        return;
+      }
+    }
+    const itemReminder: ScheduleReminderRules = {
+      enabled: draft.reminder.enabled,
+      advanceValue: normalizeAdvanceValue(draft.reminder.advanceValue),
+      advanceUnit: draft.reminder.advanceUnit,
+    };
+    const payload: ScheduleItemSavePayload = {
+      ...(draft.id ? { id: draft.id } : {}),
+      date: draft.date,
+      ...(draft.crossDay && endDateTrimmed > draft.date
+        ? { endDate: endDateTrimmed }
+        : {}),
+      time: draft.time.trim(),
+      title,
+      tone: draft.tone,
+      ...(repeat
+        ? {
+            repeat,
+            ...(repeat === "weekly"
+              ? {
+                  repeatWeekdays: normalizeRepeatWeekdays(
+                    draft.repeatWeekdays,
+                  ) || [weekdayIndexIso(draft.date)],
+                }
+              : {}),
+            ...(untilTrimmed ? { repeatUntil: untilTrimmed } : {}),
+          }
+        : {}),
+      checkable: draft.checkable,
+      reminder: itemReminder,
+    };
+    await onSave(payload);
+  };
+
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
+    <ModalBackdrop
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+    >
+      <form
+        className="modal schedule-editor-form"
+        role="form"
+        aria-label={headingLabel}
+        onPointerDown={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleSubmit();
+        }}
+      >
+        <div className="modal-heading schedule-editor-head">
+          <h2>{headingLabel}</h2>
+          <button
+            type="button"
+            aria-label={tr("关闭")}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <div className="schedule-editor-row">
+          <DatePickerField
+            label={tr(
+              draft.crossDay || draft.repeat !== "none" ? "开始日期" : "日期",
+            )}
+            ariaLabel={dateAriaLabel}
+            compact
+            required
+            placement="popover"
+            value={draft.date}
+            onChange={(date) => {
+              setDraftError(null);
+              const oldDow = weekdayIndexIso(draft.date);
+              const newDow = weekdayIndexIso(date);
+              const nextWeekdays =
+                draft.repeatWeekdays.length === 1 &&
+                draft.repeatWeekdays[0] === oldDow
+                  ? [newDow]
+                  : draft.repeatWeekdays;
+              const nextEndDate =
+                draft.crossDay && draft.endDate && draft.endDate < date
+                  ? date
+                  : draft.endDate;
+              setDraft({
+                ...draft,
+                date,
+                endDate: nextEndDate,
+                repeatWeekdays: nextWeekdays,
+              });
+            }}
+          />
+          <SelectField
+            label={tr("样式")}
+            ariaLabel={toneAriaLabel}
+            compact
+            placement="popover"
+            value={draft.tone}
+            options={SCHEDULE_TONES.map((tone) => ({
+              value: tone,
+              label: tr(SCHEDULE_TONE_LABELS[tone]),
+            }))}
+            onChange={(tone) =>
+              setDraft({
+                ...draft,
+                tone: tone as ScheduleTone,
+              })
+            }
+          />
+        </div>
+        {draft.crossDay && (
+          <div className="schedule-editor-crossday-box">
+            <DatePickerField
+              label={tr("结束日期")}
+              ariaLabel={endDateAriaLabel}
+              compact
+              required
+              placement="popover"
+              value={draft.endDate}
+              onChange={(endDate) => {
+                setDraftError(null);
+                setDraft({ ...draft, endDate });
+              }}
+            />
+          </div>
+        )}
+        <div className="schedule-editor-row">
+          <TimeRangePickerField
+            label={tr("时间段")}
+            ariaLabel={tr("时间段")}
+            compact
+            placement="popover"
+            value={draft.time}
+            onChange={(time) => setDraft({ ...draft, time })}
+          />
+          <SelectField
+            label={tr("频率")}
+            ariaLabel={tr("重复频率")}
+            compact
+            placement="popover"
+            value={draft.repeat}
+            options={SCHEDULE_REPEAT_MODES.map((modeOption) => ({
+              value: modeOption,
+              label: tr(SCHEDULE_REPEAT_LABELS[modeOption]),
+            }))}
+            onChange={(value) => {
+              setDraftError(null);
+              const nextRepeat = value as ScheduleRepeat;
+              setDraft({
+                ...draft,
+                repeat: nextRepeat,
+                repeatWeekdays:
+                  nextRepeat === "weekly" && draft.repeatWeekdays.length === 0
+                    ? [weekdayIndexIso(draft.date)]
+                    : draft.repeatWeekdays,
+              });
+            }}
+          />
+        </div>
+        {draft.repeat !== "none" && (
+          <div className="schedule-editor-repeat-box">
+            {draft.repeat === "weekly" && (
+              <div
+                className="schedule-weekday-picker"
+                role="group"
+                aria-label={tr("重复星期")}
+              >
+                <span className="schedule-weekday-picker-label">
+                  {tr("重复日")}
+                </span>
+                <div className="schedule-weekday-pills">
+                  {MONDAY_FIRST_WEEKDAY_INDICES.map((dow) => {
+                    const active = draft.repeatWeekdays.includes(dow);
+                    return (
+                      <button
+                        key={dow}
+                        type="button"
+                        className="schedule-weekday-pill"
+                        aria-pressed={active}
+                        data-active={active ? "true" : undefined}
+                        onClick={() => {
+                          setDraftError(null);
+                          const has = draft.repeatWeekdays.includes(dow);
+                          if (has && draft.repeatWeekdays.length === 1) return;
+                          const next = has
+                            ? draft.repeatWeekdays.filter((d) => d !== dow)
+                            : [...draft.repeatWeekdays, dow];
+                          setDraft({
+                            ...draft,
+                            repeatWeekdays: normalizeRepeatWeekdays(next) || [
+                              dow,
+                            ],
+                          });
+                        }}
+                      >
+                        {weekdayLabels[dow]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            <DatePickerField
+              label={tr("重复截止")}
+              ariaLabel={tr("重复结束日期")}
+              compact
+              allowEmpty
+              placeholder={tr("不限（持续重复）")}
+              placement="popover"
+              value={draft.repeatUntil}
+              onChange={(repeatUntil) => {
+                setDraftError(null);
+                setDraft({ ...draft, repeatUntil });
+              }}
+            />
+          </div>
+        )}
+        <label>
+          {contentLabel}
+          <textarea
+            aria-label={contentLabel}
+            required
+            autoFocus
+            maxLength={2000}
+            placeholder={contentPlaceholder}
+            value={draft.title}
+            onChange={(e) => handleTitleChange(e.target.value)}
+          />
+        </label>
+        {parsedCandidates.length === 1 && draft.autoAppliedLabel && (
+          <div
+            className="schedule-parse-hint"
+            role="status"
+            aria-live="polite"
+          >
+            <Sparkles size={12} aria-hidden="true" />
+            <span>
+              {tr("已自动识别并填入：{0}", draft.autoAppliedLabel)}
+            </span>
+          </div>
+        )}
+        {parsedCandidates.length > 1 && (
+          <div
+            className="schedule-parse-suggestions"
+            role="group"
+            aria-label={tr("识别到的日期与时间")}
+          >
+            <span className="schedule-parse-suggestions-label">
+              <Sparkles size={12} aria-hidden="true" />
+              {tr("检测到多组日期/时间，点击选择填入：")}
+            </span>
+            <div className="schedule-parse-chips">
+              {parsedCandidates.map((cand) => {
+                const label = formatParsedCandidateLabel(cand);
+                const selected = draft.appliedCandidateKey === cand.key;
+                return (
+                  <button
+                    key={cand.key}
+                    type="button"
+                    className="schedule-parse-chip"
+                    aria-pressed={selected}
+                    data-selected={selected ? "true" : undefined}
+                    onClick={() =>
+                      setDraft((prev) =>
+                        applyCandidateToDraft(prev, cand, false),
+                      )
+                    }
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        <div className="schedule-editor-option">
+          <label>
+            <input
+              type="checkbox"
+              checked={draft.crossDay}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setDraftError(null);
+                setDraft({
+                  ...draft,
+                  crossDay: checked,
+                  endDate: checked
+                    ? draft.endDate && draft.endDate >= draft.date
+                      ? draft.endDate
+                      : addDaysIso(draft.date, 1)
+                    : "",
+                });
+              }}
+            />
+            {tr("跨日期")}
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={draft.checkable}
+              onChange={(e) =>
+                setDraft({ ...draft, checkable: e.target.checked })
+              }
+            />
+            {tr("允许勾选完成")}
+          </label>
+        </div>
+        <div className="schedule-editor-rules">
+          <span>{tr("提醒策略")}</span>
+          <label>
+            <input
+              type="checkbox"
+              checked={draft.reminder.enabled}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  reminder: {
+                    ...draft.reminder,
+                    enabled: e.target.checked,
+                  },
+                })
+              }
+            />
+            {tr("开启提醒")}
+          </label>
+          <div
+            className="schedule-rule-advance"
+            data-disabled={!draft.reminder.enabled ? "true" : undefined}
+            inert={!draft.reminder.enabled}
+          >
+            <span>{tr("提前")}</span>
+            <input
+              type="number"
+              className="schedule-rule-value"
+              min={1}
+              max={999}
+              step={1}
+              aria-label={tr("提前提醒数值")}
+              value={draft.reminder.advanceValue}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  reminder: {
+                    ...draft.reminder,
+                    advanceValue: normalizeAdvanceValue(e.target.value),
+                  },
+                })
+              }
+            />
+            <SelectField
+              ariaLabel={tr("提前提醒单位")}
+              hideLabel
+              compact
+              placement="popover"
+              className="schedule-rule-unit-select"
+              value={draft.reminder.advanceUnit}
+              options={SCHEDULE_REMINDER_UNITS.map((unit) => ({
+                value: unit,
+                label: tr(SCHEDULE_REMINDER_UNIT_LABELS[unit]),
+              }))}
+              onChange={(unit) =>
+                setDraft({
+                  ...draft,
+                  reminder: {
+                    ...draft.reminder,
+                    advanceUnit: unit as ScheduleReminderUnit,
+                  },
+                })
+              }
+            />
+          </div>
+        </div>
+        {draftError && (
+          <p className="schedule-editor-error" role="alert">
+            {draftError}
+          </p>
+        )}
+        <div className="schedule-editor-actions">
+          {draft.id && onDelete && (
+            <button
+              type="button"
+              className="schedule-danger-btn"
+              onClick={onDelete}
+            >
+              <Trash2 size={13} />
+              {deleteLabel}
+            </button>
+          )}
+          <button type="button" onClick={onClose}>
+            {tr("取消")}
+          </button>
+          <button type="submit" className="schedule-primary">
+            {saveLabel}
+          </button>
+        </div>
+      </form>
+    </ModalBackdrop>,
+    document.body,
+  );
+}

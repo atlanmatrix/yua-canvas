@@ -10,6 +10,7 @@ import {
   Bot as BaseBot,
   Box as BaseBox,
   Calculator as BaseCalculator,
+  CalendarCheck as BaseCalendarCheck,
   CalendarDays as BaseCalendarDays,
   CalendarRange as BaseCalendarRange,
   Check as BaseCheck,
@@ -100,6 +101,7 @@ export const Bold = animatedIcon("Bold", BaseBold);
 export const Bot = animatedIcon("Bot", BaseBot);
 export const Box = animatedIcon("Box", BaseBox);
 export const Calculator = animatedIcon("Calculator", BaseCalculator);
+export const CalendarCheck = animatedIcon("CalendarCheck", BaseCalendarCheck);
 export const CalendarDays = animatedIcon("CalendarDays", BaseCalendarDays);
 export const CalendarRange = animatedIcon("CalendarRange", BaseCalendarRange);
 export const Check = animatedIcon("Check", BaseCheck);

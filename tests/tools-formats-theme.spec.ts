@@ -110,7 +110,7 @@ test("general tools omit the standalone conversion submenu and retain the clicke
     page
       .getByRole("menu", { name: "新建工具组件", exact: true })
       .getByRole("menuitem"),
-  ).toHaveText([/^任务T$/, "计算器", "天气", "日历"]);
+  ).toHaveText([/^任务T$/, "事项", "计算器", "天气", "日历"]);
   await page.getByRole("menuitem", { name: "任务", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "任务内容 1" })).toBeFocused();
   await page.getByRole("textbox", { name: "任务内容 1" }).fill("Tool TODO");
@@ -646,6 +646,7 @@ test("English and dark/system preferences update live, preserve user content and
   });
   await expect(newToolMenu.getByRole("menuitem")).toHaveText([
     /^TODOT$/,
+    "Matter",
     "Calculator",
     "Weather",
     "Calendar",

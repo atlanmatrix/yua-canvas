@@ -71,6 +71,7 @@ export async function createArchive(fragment: Fragment): Promise<Blob> {
             pin: card.pin,
             pinColor: card.pinColor,
             group: card.group,
+            createdAt: card.createdAt,
             canvas: {
               ...(await pack(card.canvas, directory + "/")),
               version: 1,
@@ -162,6 +163,7 @@ export async function createArchive(fragment: Fragment): Promise<Blob> {
             card.blob instanceof File ? card.blob.lastModified : undefined,
           pin: card.pin,
           pinColor: card.pinColor,
+          createdAt: card.createdAt,
           taskIds: card.tasks?.map((t) => t.id),
         };
       }),
@@ -276,6 +278,7 @@ export async function readArchive(
             meta.kind === "iterm2" ||
             meta.kind === "agent" ||
             meta.kind === "schedule" ||
+            meta.kind === "matter" ||
             isToolKind(meta.kind))
         )
           text = strFromU8(content);

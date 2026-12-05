@@ -31,7 +31,13 @@ import { t as tr } from "./i18n";
 const frame = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-function ExportContent({ card }: { card: Card }) {
+function ExportContent({
+  card,
+  workspaceRoot,
+}: {
+  card: Card;
+  workspaceRoot?: Board;
+}) {
   if (card.kind === "canvas")
     return (
       <>
@@ -60,7 +66,7 @@ function ExportContent({ card }: { card: Card }) {
           </span>
         </div>
       )}
-      <StaticContent card={card} />
+      <StaticContent card={card} workspaceRoot={workspaceRoot} />
     </>
   );
 }
@@ -341,7 +347,7 @@ export async function withExportScene(
                       <TypeIcon card={c} showName />
                     ) : (
                       <PreviewFrame card={c}>
-                        <ExportContent card={c} />
+                        <ExportContent card={c} workspaceRoot={board} />
                       </PreviewFrame>
                     )}
                     <CardStrokeLayer card={c} rect={r} />

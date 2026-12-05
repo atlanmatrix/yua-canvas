@@ -28,7 +28,7 @@ import { cardRect } from "./geometry";
 import { miniatureUrl, miniatureViewUrl } from "./miniatureScene";
 import { isApplicationKind, validApplicationText } from "./appAssociations";
 import { TOOL_KINDS, isToolKind, validToolText, type ToolKind } from "./tools";
-import { validScheduleText } from "./scheduleData";
+import { validMatterText, validScheduleText } from "./scheduleData";
 export type PinColor = "info" | "warn" | "danger" | "normal";
 export type Card = {
   inheritedLock?: Envelope;
@@ -51,6 +51,7 @@ export type Card = {
     | "iterm2"
     | "agent"
     | "schedule"
+    | "matter"
     | ToolKind;
   title: string;
   text: string;
@@ -83,6 +84,7 @@ export type Card = {
   strokes?: CardStroke[];
   strokesHidden?: boolean;
   anchors?: ImageAnchor[];
+  createdAt?: number;
 };
 export type Task = { id: string; text: string; done: boolean };
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -447,6 +449,7 @@ export async function importBoard(
           "iterm2",
           "agent",
           "schedule",
+          "matter",
           ...TOOL_KINDS,
         ].includes(c.kind as string) ||
         typeof c.title !== "string" ||
@@ -457,6 +460,13 @@ export async function importBoard(
         Math.abs(c.y as number) > 1e7
       )
         throw new Error("卡片数据无效");
+      if (
+        c.createdAt !== undefined &&
+        (typeof c.createdAt !== "number" ||
+          !Number.isFinite(c.createdAt) ||
+          c.createdAt <= 0)
+      )
+        throw Error("卡片创建时间无效");
       if (c.kind === "mindmap") parseMindMap(c.text);
       if (c.kind === "flowchart") parseFlowchart(c.text);
       if (!validPresentation(c)) throw Error("组件显示设置无效");
@@ -474,7 +484,8 @@ export async function importBoard(
           c.pin !== undefined ||
           c.mime !== undefined ||
           c.textStyle !== undefined ||
-          c.linkDisabled !== undefined
+          c.linkDisabled !== undefined ||
+          c.createdAt !== undefined
         )
           throw Error("加密组件数据无效");
       }
@@ -487,6 +498,8 @@ export async function importBoard(
         throw Error("Agent 配置无效");
       if (c.kind === "schedule" && !validScheduleText(c.text))
         throw Error("日程数据无效");
+      if (c.kind === "matter" && !validMatterText(c.text))
+        throw Error("事项数据无效");
       ids.add(c.id);
       if (
         isApplicationKind(c.kind as string) &&
@@ -653,6 +666,7 @@ export async function importBoard(
         width: c.width as number | undefined,
         height: c.height as number | undefined,
         id: c.id,
+        ...(typeof c.createdAt === "number" ? { createdAt: c.createdAt } : {}),
         ...(validPin(c.pin) !== undefined ? { pin: validPin(c.pin) } : {}),
         pinColor: validPinColor(c.pinColor),
         kind: c.kind as Card["kind"],

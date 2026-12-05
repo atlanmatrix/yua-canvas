@@ -141,6 +141,7 @@ export async function cardsFromFiles(
         color: "#ffffff",
         blob: file,
         mime,
+        createdAt: Date.now(),
         ...size,
       };
     }),

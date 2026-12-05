@@ -1091,3 +1091,263 @@ export function validScheduleText(text: unknown): boolean {
 export function hasActiveReminderRules(rules: ScheduleReminderRules): boolean {
   return rules.enabled && normalizeAdvanceValue(rules.advanceValue) >= 1;
 }
+
+export const MATTER_ID_PREFIX = "matter:";
+
+export const matterScheduleItemId = (cardId: string) =>
+  `${MATTER_ID_PREFIX}${cardId}`;
+
+export function matterCardIdFromItemId(id: string): string | undefined {
+  return id.startsWith(MATTER_ID_PREFIX)
+    ? id.slice(MATTER_ID_PREFIX.length)
+    : undefined;
+}
+
+export type MatterState = {
+  version: 1;
+  date: string; // YYYY-MM-DD (start date)
+  endDate?: string; // Optional inclusive YYYY-MM-DD end date (> date)
+  time: string; // Time range, e.g. "08:30-12:00", "全天", ""
+  title: string;
+  tone?: ScheduleTone;
+  repeat?: ScheduleRepeat;
+  repeatWeekdays?: number[];
+  repeatUntil?: string;
+  checkable?: boolean;
+  completedDates?: string[];
+  reminder?: ScheduleReminderRules;
+};
+
+export function defaultMatterState(now = new Date()): MatterState {
+  return {
+    version: 1,
+    date: formatIsoDate(now),
+    time: defaultTimeRange(now),
+    title: "",
+    tone: "normal",
+    checkable: true,
+    reminder: { ...DEFAULT_SCHEDULE_REMINDER_RULES },
+  };
+}
+
+export function matterCardTitle(title: string): string {
+  const first = title
+    .split("\n")
+    .map((line) => line.trim())
+    .find(Boolean);
+  if (!first) return "事项";
+  return first.length > 60 ? `${first.slice(0, 60)}…` : first;
+}
+
+export function parseMatterState(
+  text: string,
+  now = new Date(),
+): MatterState {
+  const fallback = defaultMatterState(now);
+  try {
+    const raw = JSON.parse(text);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
+    const obj = raw as Record<string, unknown>;
+    const date = isValidIsoDate(obj.date) ? obj.date : fallback.date;
+    const endDate =
+      isValidIsoDate(obj.endDate) && obj.endDate > date
+        ? obj.endDate
+        : undefined;
+    const tone = SCHEDULE_TONES.includes(obj.tone as ScheduleTone)
+      ? (obj.tone as ScheduleTone)
+      : "normal";
+    const repeat =
+      SCHEDULE_REPEAT_MODES.includes(obj.repeat as ScheduleRepeat) &&
+      obj.repeat !== "none"
+        ? (obj.repeat as ScheduleRepeat)
+        : undefined;
+    const repeatWeekdays =
+      repeat === "weekly"
+        ? normalizeRepeatWeekdays(obj.repeatWeekdays)
+        : undefined;
+    const repeatUntil =
+      repeat && isValidIsoDate(obj.repeatUntil) && obj.repeatUntil >= date
+        ? obj.repeatUntil
+        : undefined;
+    const checkable = obj.checkable !== false;
+    const completedDates =
+      checkable && Array.isArray(obj.completedDates)
+        ? [
+            ...new Set(
+              obj.completedDates.filter((d): d is string => isValidIsoDate(d)),
+            ),
+          ].sort()
+        : undefined;
+    const reminder =
+      obj.reminder !== undefined
+        ? normalizeReminderRules(obj.reminder)
+        : { ...DEFAULT_SCHEDULE_REMINDER_RULES };
+    const parsed: MatterState = {
+      version: 1,
+      date,
+      time: typeof obj.time === "string" ? obj.time : "",
+      title: typeof obj.title === "string" ? obj.title : "",
+      tone,
+      checkable,
+      reminder,
+    };
+    if (endDate) parsed.endDate = endDate;
+    if (repeat) parsed.repeat = repeat;
+    if (repeatWeekdays) parsed.repeatWeekdays = repeatWeekdays;
+    if (repeatUntil) parsed.repeatUntil = repeatUntil;
+    if (completedDates && completedDates.length > 0) {
+      parsed.completedDates = completedDates;
+    }
+    return parsed;
+  } catch {
+    return fallback;
+  }
+}
+
+export function validMatterText(text: unknown): boolean {
+  if (typeof text !== "string" || text.length > 16_000) return false;
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const item = data as Record<string, unknown>;
+  const allowedKeys = new Set([
+    "version",
+    "date",
+    "endDate",
+    "time",
+    "title",
+    "tone",
+    "repeat",
+    "repeatWeekdays",
+    "repeatUntil",
+    "checkable",
+    "completedDates",
+    "reminder",
+  ]);
+  if (Object.keys(item).some((k) => !allowedKeys.has(k))) return false;
+  if (item.version !== undefined && item.version !== 1) return false;
+  if (!isValidIsoDate(item.date)) return false;
+  if (item.endDate !== undefined) {
+    if (!isValidIsoDate(item.endDate) || item.endDate < item.date) return false;
+  }
+  if (typeof item.time !== "string" || item.time.length > 80) return false;
+  if (
+    typeof item.title !== "string" ||
+    !item.title.trim() ||
+    item.title.length > 2000
+  )
+    return false;
+  if (
+    item.tone !== undefined &&
+    !SCHEDULE_TONES.includes(item.tone as ScheduleTone)
+  )
+    return false;
+  if (
+    item.repeat !== undefined &&
+    !SCHEDULE_REPEAT_MODES.includes(item.repeat as ScheduleRepeat)
+  )
+    return false;
+  if (item.repeatWeekdays !== undefined) {
+    if (
+      !Array.isArray(item.repeatWeekdays) ||
+      item.repeatWeekdays.length === 0 ||
+      item.repeatWeekdays.length > 7
+    )
+      return false;
+    const seenDays = new Set<number>();
+    for (const d of item.repeatWeekdays) {
+      if (
+        !Number.isInteger(d) ||
+        (d as number) < 0 ||
+        (d as number) > 6 ||
+        seenDays.has(d as number)
+      )
+        return false;
+      seenDays.add(d as number);
+    }
+  }
+  if (item.repeatUntil !== undefined) {
+    if (!isValidIsoDate(item.repeatUntil) || item.repeatUntil < item.date)
+      return false;
+  }
+  if (item.checkable !== undefined && typeof item.checkable !== "boolean")
+    return false;
+  if (item.completedDates !== undefined) {
+    if (
+      !Array.isArray(item.completedDates) ||
+      item.completedDates.length > 2000
+    )
+      return false;
+    for (const d of item.completedDates) {
+      if (!isValidIsoDate(d)) return false;
+    }
+  }
+  if (item.reminder !== undefined && !validReminderObject(item.reminder))
+    return false;
+  return true;
+}
+
+export function matterToScheduleItem(
+  cardId: string,
+  matter: MatterState,
+): ScheduleItem {
+  const item: ScheduleItem = {
+    id: matterScheduleItemId(cardId),
+    date: matter.date,
+    time: matter.time,
+    title: matter.title,
+    tone: matter.tone || "normal",
+  };
+  if (matter.endDate && matter.endDate > matter.date) {
+    item.endDate = matter.endDate;
+  }
+  if (matter.repeat && matter.repeat !== "none") {
+    item.repeat = matter.repeat;
+    if (matter.repeat === "weekly" && matter.repeatWeekdays?.length) {
+      item.repeatWeekdays = [...matter.repeatWeekdays];
+    }
+    if (matter.repeatUntil) item.repeatUntil = matter.repeatUntil;
+  }
+  if (matter.checkable !== false) {
+    item.checkable = true;
+    if (matter.completedDates?.length) {
+      item.completedDates = [...matter.completedDates];
+    }
+  }
+  if (matter.reminder) {
+    item.reminder = { ...matter.reminder };
+  }
+  return item;
+}
+
+export function toggleMatterCompleted(
+  matter: MatterState,
+  dateIso: string,
+): MatterState {
+  if (matter.checkable === false) return matter;
+  const toggled = toggleScheduleItemCompleted(
+    matterToScheduleItem("tmp", matter),
+    dateIso,
+  );
+  const next: MatterState = { ...matter };
+  if (toggled.completedDates?.length) {
+    next.completedDates = toggled.completedDates;
+  } else {
+    delete next.completedDates;
+  }
+  return next;
+}
+
+export function matterTargetDate(
+  matter: Pick<
+    MatterState,
+    "date" | "endDate" | "repeat" | "repeatWeekdays" | "repeatUntil"
+  >,
+  todayIso: string,
+): string {
+  return occurrenceStartOnDate(matter, todayIso) || matter.date;
+}

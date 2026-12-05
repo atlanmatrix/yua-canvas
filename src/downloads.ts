@@ -15,6 +15,7 @@ export function cardDownload(card: Card): { blob: Blob; name: string } {
     };
   if (card.kind === "agent") return { blob: new Blob([card.text], { type: "application/json" }), name: "agent.json" };
   if (card.kind === "schedule") return { blob: new Blob([card.text], { type: "application/json" }), name: "schedule.json" };
+  if (card.kind === "matter") return { blob: new Blob([card.text], { type: "application/json" }), name: "matter.json" };
   if (isToolKind(card.kind)) return { blob: new Blob([card.text], { type: "application/json" }), name: `${card.kind}.json` };
   if (card.kind === "mermaid")
     return {

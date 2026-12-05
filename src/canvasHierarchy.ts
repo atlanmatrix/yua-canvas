@@ -213,3 +213,30 @@ export function locateBoard(root: Board, path: string[]) {
   }
   return { board, path: valid, names, matched };
 }
+
+export function findCardPath(
+  root: Board,
+  cardId: string,
+  preferredPath?: string[],
+): string[] | undefined {
+  if (preferredPath) {
+    const preferred = locateBoard(root, preferredPath);
+    if (
+      preferred.matched === preferredPath.length &&
+      preferred.board.cards.some((c) => c.id === cardId)
+    ) {
+      return preferred.path;
+    }
+  }
+  const visit = (board: Board, currentPath: string[]): string[] | undefined => {
+    if (board.cards.some((c) => c.id === cardId)) return currentPath;
+    for (const card of board.cards) {
+      if (card.kind === "canvas" && card.canvas && !card.locked) {
+        const found = visit(card.canvas, [...currentPath, card.id]);
+        if (found) return found;
+      }
+    }
+    return undefined;
+  };
+  return visit(root, []);
+}

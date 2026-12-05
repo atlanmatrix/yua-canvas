@@ -186,6 +186,12 @@ export const cardRect = (c: CardGeometry): Rect => {
   if ((c.kind === "calendar" || c.kind === "schedule") && c.displayMode === "medium" && !c.previewWidth && !c.previewHeight) {
     return { x: c.x, y: c.y, width: 336, height: 356 };
   }
+  if (c.kind === "matter" && c.displayMode === "large") {
+    return { x: c.x, y: c.y, width: 420, height: 260 };
+  }
+  if (c.kind === "matter" && c.displayMode === "medium" && !c.previewWidth && !c.previewHeight) {
+    return { x: c.x, y: c.y, width: 300, height: 184 };
+  }
   if (c.kind !== "canvas" && c.displayMode === "medium") {
     const mediumWidth = documentLayouts.medium.contentWidth;
     const scale = pdfGeometry(c)

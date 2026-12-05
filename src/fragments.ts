@@ -69,6 +69,7 @@ export function duplicateFragment(
   const cards = fragment.cards.map((c) => ({
     ...c,
     id: cardIds.get(c.id)!,
+    createdAt: Date.now(),
     x: c.x + delta.x,
     y: c.y + delta.y,
     group:

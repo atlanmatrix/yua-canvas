@@ -1,14 +1,28 @@
 import "./styles/index.css";
 import { ModalBackdrop } from "./ModalBackdrop";
-import { moveIntoCanvas } from "./canvasHierarchy";
+import { findCardPath, moveIntoCanvas } from "./canvasHierarchy";
 import { useCanvasTouch } from "./useCanvasTouch";
 import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
 import { defaultAgent } from "./agent";
 import {
   defaultScheduleState,
+  formatIsoDate,
+  hasActiveReminderRules,
   isCalendarKind,
+  isRecurringItem,
+  matterCardTitle,
+  occursOnDate,
+  parseMatterState,
   parseScheduleState,
+  parseStartMinutes,
+  toggleMatterCompleted as toggleMatterItemCompleted,
+  type MatterState,
 } from "./scheduleData";
+import {
+  ScheduleItemEditor,
+  type ScheduleItemDraftInput,
+  type ScheduleItemSavePayload,
+} from "./ScheduleItemEditor";
 import {
   collectScheduleReminderPins,
   dispatchScheduleNotification,
@@ -58,7 +72,12 @@ import { SettingsMenu } from "./SettingsMenu";
 import { t as tr, usePreferences } from "./i18n";
 import { detectTextFormat } from "./textFormats";
 import { GroupNameEditor } from "./GroupNameEditor";
-import { readCanvasPath, writeCanvasPath } from "./canvasUrl";
+import {
+  clearCardTarget,
+  readCanvasPath,
+  readCardTarget,
+  writeCanvasPath,
+} from "./canvasUrl";
 import { useLatestActions } from "./useLatestActions";
 import React, {
   useEffect,
@@ -108,6 +127,7 @@ import {
   Paintbrush,
   Link2,
   Unlink,
+  CalendarCheck,
 } from "./icons";
 import {
   type Board,
@@ -297,6 +317,17 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
   const [pending3DOpen, setPending3DOpen] = useState<{
     path: string[];
     card: string;
+  }>();
+  const [pendingCardJump, setPendingCardJump] = useState<{
+    path: string[];
+    cardId: string;
+  }>();
+  const [matterDraft, setMatterDraft] = useState<{
+    id?: string;
+    path: string[];
+    x: number;
+    y: number;
+    initial?: ScheduleItemDraftInput;
   }>();
   const [connectionPicker, setConnectionPicker] = useState<{
     from: Endpoint;
@@ -596,18 +627,27 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     ])
       .then(([b, savedView, savedNavigation, clipboard]) => {
         if (clipboard) internalCopy.current = clipboard;
+        const initialRoot = b || emptyBoard;
         const urlPath = readCanvasPath();
+        const urlCardId = readCardTarget();
+        const resolvedCardPath = urlCardId
+          ? findCardPath(initialRoot, urlCardId, urlPath)
+          : undefined;
+        if (urlCardId && !resolvedCardPath) clearCardTarget();
+        const targetPath = resolvedCardPath ?? urlPath;
         restore(
-          b || emptyBoard,
-          urlPath === undefined ||
-            JSON.stringify(urlPath) ===
+          initialRoot,
+          targetPath === undefined ||
+            JSON.stringify(targetPath) ===
               JSON.stringify(savedNavigation?.path || [])
             ? savedView
             : undefined,
-          urlPath === undefined
+          targetPath === undefined
             ? savedNavigation
-            : { path: urlPath, views: savedNavigation?.views || {} },
+            : { path: targetPath, views: savedNavigation?.views || {} },
         );
+        if (urlCardId && resolvedCardPath)
+          setPendingCardJump({ path: resolvedCardPath, cardId: urlCardId });
         setReady(true);
         setSaveStatus("已保存至本地");
       })
@@ -865,6 +905,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         {
           id,
           kind: diagram !== undefined ? "mermaid" : format ? "file" : "text",
+          createdAt: Date.now(),
           displayMode: "medium",
           title: format ? `pasted.${format.extension}` : "",
           text: diagram ?? (format ? "" : text),
@@ -1031,6 +1072,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       {
         id: uid(),
         kind: "text",
+        createdAt: Date.now(),
         displayMode: "medium",
         title: "",
         text: "",
@@ -1099,6 +1141,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     setConfirmImport(null);
     setToast("");
     setRemarkDraft(undefined);
+    setMatterDraft(undefined);
     setPaintingCardId(undefined);
     setTool("select");
   };
@@ -1114,7 +1157,17 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     if (!ready) return;
     const onPopState = () => {
       clearCanvasUI();
-      workspace.navigate(readCanvasPath() || []);
+      const urlPath = readCanvasPath();
+      const urlCardId = readCardTarget();
+      const rootNow = latestWorkspace.current.root;
+      const resolvedCardPath = urlCardId
+        ? findCardPath(rootNow, urlCardId, urlPath)
+        : undefined;
+      if (urlCardId && !resolvedCardPath) clearCardTarget();
+      const nextPath = resolvedCardPath ?? urlPath ?? [];
+      workspace.navigate(nextPath);
+      if (urlCardId && resolvedCardPath)
+        setPendingCardJump({ path: resolvedCardPath, cardId: urlCardId });
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -1150,10 +1203,13 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     }
     if (kind === "text") addText(point);
     else if (kind === "todo") addTodo(point);
-    else if (kind === "schedule") {
+    else if (kind === "matter") {
+      setMatterDraft({ path: [...path], x: point.x, y: point.y });
+    } else if (kind === "schedule") {
       const card: Card = {
         id: uid(),
         kind: "calendar",
+        createdAt: Date.now(),
         title: tr("日历"),
         text: JSON.stringify(defaultScheduleState(scheduleNow)),
         color: colors[0],
@@ -1177,6 +1233,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       const card: Card = {
         id: uid(),
         kind,
+        createdAt: Date.now(),
         title: kind === "agent" ? "Agent" : tr(TOOL_NAMES[kind]),
         text: JSON.stringify(
           kind === "agent"
@@ -1228,6 +1285,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       const card: Card = {
         id,
         kind,
+        createdAt: Date.now(),
         displayMode: mind ? "large" : "medium",
         title: mind
           ? tr("思维导图")
@@ -1347,6 +1405,10 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       isToolKind(card.kind)
     )
       return;
+    if (card.kind === "matter") {
+      openMatterEditor(card.id, [...path]);
+      return;
+    }
     if (isApplicationKind(card.kind))
       setApplicationDraft({
         kind: card.kind,
@@ -1407,6 +1469,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
               {
                 id,
                 kind: draft.kind,
+                createdAt: Date.now(),
                 displayMode: "medium",
                 title,
                 text,
@@ -1458,6 +1521,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         title: "",
         text: "",
         color: colors[0],
+        createdAt: Date.now(),
         tasks: [{ id: uid(), text: "", done: false }],
         ...(point || center()),
       },
@@ -1499,6 +1563,217 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     setSelection([card.id]);
     openCard(card);
   }, [preview3D, ready, pending3DOpen, board, JSON.stringify(path)]);
+  useEffect(() => {
+    if (
+      preview3D ||
+      !ready ||
+      !pendingCardJump ||
+      JSON.stringify(path) !== JSON.stringify(pendingCardJump.path)
+    )
+      return;
+    setPendingCardJump(undefined);
+    clearCardTarget();
+    const card = board.cards.find((c) => c.id === pendingCardJump.cardId);
+    if (!card) return;
+    const r = cardRect(card),
+      viewport = surface.current?.getBoundingClientRect();
+    if (viewport) {
+      const z = Math.max(
+        0.2,
+        Math.min(
+          1,
+          (viewport.width - 120) / r.width,
+          (viewport.height - 170) / r.height,
+        ),
+      );
+      setView({
+        z,
+        x: viewport.width / 2 - (r.x + r.width / 2) * z,
+        y: viewport.height / 2 - (r.y + r.height / 2) * z,
+      });
+    }
+    setSelection([card.id]);
+    setSelectedGroup(undefined);
+    setSelectedConnection(undefined);
+  }, [preview3D, ready, pendingCardJump, board, JSON.stringify(path)]);
+  const flushSave = () => {
+    void saveBoard(
+      latestWorkspace.current.root,
+      latestWorkspace.current.view,
+      latestWorkspace.current.navigation,
+    );
+  };
+  const openMatterEditor = (cardId: string, targetPath: string[]) => {
+    const targetBoard = locateBoard(
+      latestWorkspace.current.root,
+      targetPath,
+    ).board;
+    const card = targetBoard.cards.find(
+      (c) => c.id === cardId && c.kind === "matter" && !c.locked,
+    );
+    if (!card) return;
+    const parsed = parseMatterState(card.text, scheduleNow);
+    setMatterDraft({
+      id: card.id,
+      path: targetPath,
+      x: card.x,
+      y: card.y,
+      initial: {
+        id: card.id,
+        date: parsed.date,
+        endDate: parsed.endDate,
+        time: parsed.time,
+        title: parsed.title,
+        tone: parsed.tone,
+        repeat: parsed.repeat,
+        repeatWeekdays: parsed.repeatWeekdays,
+        repeatUntil: parsed.repeatUntil,
+        checkable: parsed.checkable !== false,
+        reminder: parsed.reminder,
+      },
+    });
+  };
+  const saveMatterDraft = async (payload: ScheduleItemSavePayload) => {
+    if (!matterDraft) return;
+    const targetPath = matterDraft.path;
+    const targetId = matterDraft.id;
+    const buildState = (prev?: MatterState): MatterState => {
+      const next: MatterState = {
+        version: 1,
+        date: payload.date,
+        time: payload.time,
+        title: payload.title,
+        tone: payload.tone,
+        checkable: payload.checkable,
+        reminder: payload.reminder,
+      };
+      if (payload.endDate && payload.endDate > payload.date) {
+        next.endDate = payload.endDate;
+      }
+      if (payload.repeat && payload.repeat !== "none") {
+        next.repeat = payload.repeat;
+        if (payload.repeat === "weekly" && payload.repeatWeekdays?.length) {
+          next.repeatWeekdays = payload.repeatWeekdays;
+        }
+        if (payload.repeatUntil && payload.repeatUntil >= payload.date) {
+          next.repeatUntil = payload.repeatUntil;
+        }
+      }
+      if (next.checkable) {
+        let completedDates = prev?.completedDates
+          ? [...prev.completedDates]
+          : [];
+        if (
+          prev &&
+          !isRecurringItem(prev) &&
+          !isRecurringItem(next) &&
+          prev.date !== next.date &&
+          completedDates.includes(prev.date)
+        ) {
+          completedDates = [next.date];
+        }
+        completedDates = completedDates.filter((d) => occursOnDate(next, d));
+        if (completedDates.length > 0) {
+          next.completedDates = completedDates;
+        }
+      }
+      return next;
+    };
+    if (targetId) {
+      workspace.updateRoot((r) =>
+        replaceBoard(r, targetPath, (b) => ({
+          ...b,
+          cards: b.cards.map((c) => {
+            if (c.id !== targetId || c.kind !== "matter") return c;
+            const prev = parseMatterState(c.text, scheduleNow);
+            const next = buildState(prev);
+            return {
+              ...c,
+              title: matterCardTitle(payload.title),
+              text: JSON.stringify(next),
+            };
+          }),
+        })),
+      );
+    } else {
+      const id = uid();
+      const next = buildState();
+      const card: Card = {
+        id,
+        kind: "matter",
+        createdAt: Date.now(),
+        displayMode: "medium",
+        title: matterCardTitle(payload.title),
+        text: JSON.stringify(next),
+        color: colors[0],
+        x: matterDraft.x,
+        y: matterDraft.y,
+        width: 300,
+        height: 184,
+      };
+      workspace.updateRoot((r) =>
+        replaceBoard(r, targetPath, (b) => ({
+          ...b,
+          cards: [
+            ...b.cards,
+            { ...card, group: containingGroup(card, b.groups) },
+          ],
+        })),
+      );
+      if (JSON.stringify(targetPath) === JSON.stringify(path)) {
+        setSelection([id]);
+        setSelectedGroup(undefined);
+        setSelectedConnection(undefined);
+      }
+    }
+    setMatterDraft(undefined);
+    const todayIso = formatIsoDate(scheduleNow);
+    const entryStart = parseStartMinutes(payload.time);
+    const hasUpcomingOccurrence =
+      (payload.endDate || payload.date) >= todayIso ||
+      (isRecurringItem(payload) &&
+        (!payload.repeatUntil || payload.repeatUntil >= todayIso));
+    const shouldRequestPermission =
+      hasActiveReminderRules(payload.reminder) ||
+      (notificationPermission === "default" &&
+        hasUpcomingOccurrence &&
+        entryStart !== undefined &&
+        entryStart >= 0);
+    if (shouldRequestPermission) {
+      await requestSchedulePermission(false);
+    }
+  };
+  const deleteMatter = (cardId: string, targetPath: string[]) => {
+    workspace.updateRoot((r) =>
+      replaceBoard(r, targetPath, (b) => ({
+        ...b,
+        cards: b.cards.filter(
+          (c) => !(c.id === cardId && c.kind === "matter"),
+        ),
+      })),
+    );
+    if (JSON.stringify(targetPath) === JSON.stringify(path)) {
+      setSelection((ids) => ids.filter((id) => id !== cardId));
+    }
+    if (matterDraft?.id === cardId) setMatterDraft(undefined);
+  };
+  const toggleMatterCompleted = (
+    cardId: string,
+    targetPath: string[],
+    dateIso: string,
+  ) => {
+    workspace.updateRoot((r) =>
+      replaceBoard(r, targetPath, (b) => ({
+        ...b,
+        cards: b.cards.map((c) => {
+          if (c.id !== cardId || c.kind !== "matter" || c.locked) return c;
+          const prev = parseMatterState(c.text, scheduleNow);
+          const next = toggleMatterItemCompleted(prev, dateIso);
+          return { ...c, text: JSON.stringify(next) };
+        }),
+      })),
+    );
+  };
   const zoom = (delta: number | "reset") => {
     const r = surface.current!.getBoundingClientRect();
     setView((v) => {
@@ -2667,8 +2942,9 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         path,
         notificationPermission,
         scheduleNow,
+        root,
       ),
-    [board, path, notificationPermission, scheduleNow],
+    [board, path, notificationPermission, scheduleNow, root],
   );
   const jumpToScheduleReminder = (pin: ScheduleReminderPin) => {
     if (pin.date) {
@@ -3037,6 +3313,10 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         setPaintingCardId((prev) => (prev === id ? undefined : id));
       },
       requestSchedulePermission: () => requestSchedulePermission(false),
+      openMatterEditor,
+      deleteMatter,
+      toggleMatterCompleted,
+      flushSave,
     },
     (board.id || "") + JSON.stringify(path),
   );
@@ -3488,7 +3768,12 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                 notificationPermission={
                   isCalendarKind(c.kind) ? notificationPermission : undefined
                 }
-                scheduleNow={isCalendarKind(c.kind) ? scheduleNow : undefined}
+                scheduleNow={
+                  isCalendarKind(c.kind) || c.kind === "matter"
+                    ? scheduleNow
+                    : undefined
+                }
+                workspaceRoot={isCalendarKind(c.kind) ? root : undefined}
                 actions={cardActions}
               />
             ))}
@@ -4169,6 +4454,14 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                     <ListTodo size={14} />
                     {tr("任务")}
                   </MenuButton>
+                  <button
+                    role="menuitem"
+                    disabled={!ready}
+                    onClick={() => createFromMenu("matter")}
+                  >
+                    <CalendarCheck size={14} />
+                    {tr("事项")}
+                  </button>
                   {GENERAL_TOOL_KINDS.map(renderToolMenuItem)}
                 </ContextSubmenu>
                 <ContextSubmenu
@@ -5018,6 +5311,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                     ...b.cards,
                     {
                       ...card,
+                      createdAt: card.createdAt || Date.now(),
                       displayMode:
                         card.kind === "canvas"
                           ? undefined
@@ -5035,6 +5329,25 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
             setSelectedGroup(undefined);
             setMiniatureDraft(undefined);
           }}
+        />
+      )}
+      {matterDraft && (
+        <ScheduleItemEditor
+          key={
+            matterDraft.id
+              ? `matter-edit-${matterDraft.id}`
+              : `matter-new-${matterDraft.x}-${matterDraft.y}`
+          }
+          mode="matter"
+          initial={matterDraft.initial}
+          now={scheduleNow}
+          onSave={saveMatterDraft}
+          onDelete={
+            matterDraft.id
+              ? () => deleteMatter(matterDraft.id!, matterDraft.path)
+              : undefined
+          }
+          onClose={() => setMatterDraft(undefined)}
         />
       )}
       {createPreview && (

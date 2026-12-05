@@ -31,6 +31,7 @@ export const canvasCard = (
   width: 240,
   height: 180,
   ...point,
+  createdAt: Date.now(),
   canvas,
 });
 export function replaceBoard(

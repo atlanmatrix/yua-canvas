@@ -1,6 +1,7 @@
 import { FlowchartPreview } from "./Flowchart";
 import { MindMap } from "./MindMap";
 import { AgentCard } from "./AgentCard";
+import { MatterCard } from "./MatterCard";
 import { ScheduleCard } from "./ScheduleCard";
 import { t as tr } from "./i18n";
 import {
@@ -13,6 +14,7 @@ import {
 import {
   Type,
   Bot,
+  CalendarCheck,
   CalendarRange,
   Image,
   FileText,
@@ -104,6 +106,7 @@ export function TypeIcon({
     iterm2: Terminal,
     agent: Bot,
     schedule: CalendarRange,
+    matter: CalendarCheck,
     ...TOOL_ICONS,
   }[card.kind];
   return (
@@ -224,6 +227,7 @@ export function groupFrame(g: Group) {
 }
 export function StaticContent({
   card,
+  workspaceRoot,
   onPdfPageChange,
   onOpenCanvas,
   onToggleTask,
@@ -233,6 +237,7 @@ export function StaticContent({
   onActiveMiniatureChange,
 }: {
   card: Card;
+  workspaceRoot?: Board;
   onPdfPageChange?: (page: number) => void;
   onOpenCanvas?: (card: Card) => void;
   onToggleTask?: (card: Card, id: string) => void;
@@ -252,10 +257,18 @@ export function StaticContent({
         onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
       />
     );
+  if (card.kind === "matter")
+    return (
+      <MatterCard
+        card={card}
+        onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
+      />
+    );
   if (card.kind === "calendar" || card.kind === "schedule")
     return (
       <ScheduleCard
         card={card}
+        workspaceRoot={workspaceRoot}
         onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
       />
     );

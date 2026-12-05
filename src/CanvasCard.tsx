@@ -2,7 +2,9 @@ import { FlowchartPreview } from "./Flowchart";
 import { MindMap } from "./MindMap";
 import { cardPorts } from "./connectionPorts";
 import { AgentCard } from "./AgentCard";
+import { MatterCard } from "./MatterCard";
 import { ScheduleCard } from "./ScheduleCard";
+import type { Board } from "./storage";
 import type { ReminderPermission } from "./scheduleReminders";
 import { LockedContent } from "./ComponentLock";
 import React, { memo, useEffect, useState } from "react";
@@ -97,6 +99,10 @@ export type CanvasCardActions = {
   downloadCard: (card: Card) => void;
   toggleCardPaint: (id: string) => void;
   requestSchedulePermission: () => Promise<ReminderPermission>;
+  openMatterEditor: (cardId: string, path: string[]) => void;
+  deleteMatter: (cardId: string, path: string[]) => void;
+  toggleMatterCompleted: (cardId: string, path: string[], dateIso: string) => void;
+  flushSave: () => void;
 };
 function CopyCommandButton({ copy }: { copy: () => Promise<boolean> }) {
   const [copiedAt, setCopiedAt] = useState(0);
@@ -139,6 +145,7 @@ export const CanvasCard = memo(function CanvasCard({
   lastPointerMoved,
   notificationPermission,
   scheduleNow,
+  workspaceRoot,
   actions,
 }: {
   card: Card;
@@ -161,6 +168,7 @@ export const CanvasCard = memo(function CanvasCard({
   lastPointerMoved: React.RefObject<boolean>;
   notificationPermission?: ReminderPermission;
   scheduleNow?: Date;
+  workspaceRoot?: Board;
   actions: CanvasCardActions;
 }) {
   previewMetrics.cardRenders++;
@@ -292,7 +300,8 @@ export const CanvasCard = memo(function CanvasCard({
               ? c.text.slice(0, 80)
               : c.kind === "mermaid"
                 ? tr("Mermaid 图表")
-                : c.title || tr("任务")
+                : c.title ||
+                  (c.kind === "matter" ? tr("事项") : tr("任务"))
       }
       data-group-name={groupName || ""}
       style={{
@@ -420,11 +429,29 @@ export const CanvasCard = memo(function CanvasCard({
                 )
               }
             />
+          ) : c.kind === "matter" ? (
+            <MatterCard
+              card={c}
+              now={scheduleNow}
+              onChange={(text) =>
+                updateCards((cards) =>
+                  cards.map((card) =>
+                    card.id === c.id ? { ...card, text } : card,
+                  ),
+                )
+              }
+              onEdit={() => actions.openMatterEditor(c.id, path)}
+            />
           ) : c.kind === "calendar" || c.kind === "schedule" ? (
             <ScheduleCard
               card={c}
+              workspaceRoot={workspaceRoot}
               notificationPermission={notificationPermission}
               onRequestReminderPermission={actions.requestSchedulePermission}
+              onEditMatter={actions.openMatterEditor}
+              onDeleteMatter={actions.deleteMatter}
+              onToggleMatterCompleted={actions.toggleMatterCompleted}
+              onBeforeOpenLink={actions.flushSave}
               now={scheduleNow}
               onMeasureHeight={(height) => {
                 if (c.height === height) return;
@@ -950,9 +977,11 @@ export const CanvasCard = memo(function CanvasCard({
                 c.title ||
                   (c.kind === "todo"
                     ? tr("任务")
-                    : c.kind === "mermaid"
-                      ? "Mermaid"
-                      : tr("文本")),
+                    : c.kind === "matter"
+                      ? tr("事项")
+                      : c.kind === "mermaid"
+                        ? "Mermaid"
+                        : tr("文本")),
               )}
               data-tooltip={tr("下载")}
               onPointerDown={(e) => {
