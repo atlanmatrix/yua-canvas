@@ -1,0 +1,78 @@
+@layer overrides {
+  /* Card Host Shell Contract:
+     The outer .card owns canvas chrome (connection ports, selection outline/halo,
+     floating toolbar, resize handles, remarks, overflow paint strokes) and must
+     never clip overflow. Content clipping and internal stacking isolation belong
+     exclusively to .component-viewport. */
+  .card {
+    overflow: visible !important;
+    overflow-x: visible !important;
+    overflow-y: visible !important;
+    clip-path: none !important;
+  }
+
+  .card > .component-viewport {
+    position: relative;
+    z-index: 0 !important;
+    isolation: isolate !important;
+  }
+
+  .card > :is(.component-locked, .component-mask, .component-type-icon) {
+    z-index: 0;
+  }
+
+  /* Guarantee card selection/painting/drop-target outlines and halo stay above
+     isolated component content (z-index: 0) and below chrome handles/ports. */
+  .card.selected:not(:is(.card-miniature, [data-diagram-frame])) {
+    border-color: var(--accent);
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  .card.selected:not(:is(.card-miniature, [data-diagram-frame]))::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    inset: -2px;
+    z-index: 1;
+    border-radius: inherit;
+    box-shadow: 0 0 0 4px var(--accent-tint);
+  }
+
+  .card[data-diagram-frame].selected::after {
+    z-index: 1;
+  }
+
+  .card[data-painting="true"] {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .card[data-drop-target="true"] {
+    outline: 3px solid var(--accent);
+    outline-offset: 3px;
+  }
+
+  /* Guarantee card chrome stacking order above Layer 0 (.component-viewport). */
+  .card > :is(.card-paint-strokes, .component-remark, .card-resize) {
+    z-index: var(--z-card-handle);
+  }
+
+  .touch-input
+    .card
+    > .card-resize:is(.resize-ne, .resize-nw, .resize-se, .resize-sw) {
+    z-index: var(--z-touch-resize);
+  }
+
+  .card > .connection-port {
+    z-index: var(--z-port);
+  }
+
+  .card > .card-toolbar {
+    z-index: var(--z-card-action);
+  }
+
+  .connecting .card:has(> .connection-port.target-active) {
+    z-index: var(--z-card-elevated);
+  }
+}

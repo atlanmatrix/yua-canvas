@@ -59,6 +59,8 @@
 | 组件连接点 | 按钮命中框 28×28px，1px 边框内留 5px，可见圆面直径 16px。常态隐藏，卡片悬浮、内部焦点或连接时显示 | 命中框 28×28px，1px 边框内留 4px，可见圆面直径 18px，常态可见。吸附以固定锚点为准，屏幕距离 56px 内捕获、72px 内维持 |
 | 连线与换接 | 普通线宽 2px，选中 3px，透明命中描边 14px。键盘焦点线宽 3.5px、实段 6px、间隔 2px | 换接手柄命中框 24×24 屏幕像素。键盘和指针共用端点合法性和撤销逻辑 |
 
+**卡片外框与内容分层契约（Card Shell Contract）**：外层 `.card` 容器仅承担画布级控件（连接锚点、选中 `outline`/光晕、悬浮工具栏、尺寸手柄、外置备注与溢笔画），在最高层 `@layer overrides`（[card-shell.css](../src/styles/card-shell.css)）中强制保持 `overflow: visible` 与 `clip-path: none`；所有组件内部的裁剪与层叠上下文统一隔离在 `.component-viewport`（`z-index: 0; isolation: isolate`）内。组件内需要跨越卡片边界的悬浮气泡或下拉菜单必须通过 `createPortal(..., document.body)` 挂载。构建期由 `npm run check:chrome`（[check-card-chrome.mjs](../scripts/check-card-chrome.mjs)）静态校验 CSS 规则，运行时由 [card-chrome-integrity.spec.ts](../tests/card-chrome-integrity.spec.ts) 对所有组件类型执行几何与命中测试。
+
 缩放按钮每次增减 20 个百分点，范围为 10% 至 400%，点击百分比返回 100%。点阵按 24px 间距随画布缩放，低于 40% 时改用 48px 间距。
 
 窗口宽 ≤700px 且使用精细指针时，底栏采用 44px 高的紧凑布局。宽 ≤385px 时缩放工具改为两列，避免遮挡左侧小地图。在触屏上将画布缩到 100% 以下时，选中卡片的操作按钮保持屏幕尺寸，方便点按下载和更多操作。

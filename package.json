@@ -4,7 +4,9 @@
   "description": "A local-first infinite canvas for ideas, images, and files",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc --noEmit && vite build",
+    "build": "node scripts/check-card-chrome.mjs && tsc --noEmit && vite build",
+    "check:chrome": "node scripts/check-card-chrome.mjs",
+    "test:chrome": "node --test tests/card-chrome-check.mjs",
     "build:dsh": "node scripts/build-dsh.mjs",
     "pack:dsh": "npm run build:dsh && node scripts/pack-dsh.mjs",
     "publish:dsh": "npm run build:dsh && node scripts/publish-dsh.mjs",

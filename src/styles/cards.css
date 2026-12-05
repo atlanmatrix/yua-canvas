@@ -84,7 +84,7 @@
     position: absolute;
     right: 0;
     bottom: calc(100% + 8px / var(--canvas-zoom, 1));
-    z-index: var(--z-card-elevated);
+    z-index: var(--z-card-action);
     display: flex;
     align-items: center;
     gap: var(--toolbar-gap);
