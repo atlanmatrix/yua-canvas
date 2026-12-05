@@ -46,7 +46,6 @@ import {
 } from "./encryption";
 import {
   GENERAL_TOOL_KINDS,
-  CONVERSION_TOOL_KINDS,
   TOOL_NAMES,
   isToolKind,
   type ToolKind,
@@ -4171,9 +4170,6 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                     {tr("任务")}
                   </MenuButton>
                   {GENERAL_TOOL_KINDS.map(renderToolMenuItem)}
-                </ContextSubmenu>
-                <ContextSubmenu label={tr("转换工具")}>
-                  {CONVERSION_TOOL_KINDS.map(renderToolMenuItem)}
                 </ContextSubmenu>
                 <ContextSubmenu
                   key={`applications-${menu.x}:${menu.y}`}

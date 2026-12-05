@@ -1,9 +1,23 @@
 import { GAME_KINDS, isGameKind, validGame } from "./relaxGames";
 import { validScheduleText } from "./scheduleData";
 export const GENERAL_TOOL_KINDS = ["calculator", "weather", "calendar"] as const;
-export const CONVERSION_TOOL_KINDS = ["distance", "temperature", "currency"] as const;
-export const TOOL_KINDS = [...GENERAL_TOOL_KINDS, ...CONVERSION_TOOL_KINDS, ...GAME_KINDS] as const;
+export const LEGACY_CONVERSION_TOOL_KINDS = ["distance", "temperature", "currency"] as const;
+export const TOOL_KINDS = [...GENERAL_TOOL_KINDS, ...LEGACY_CONVERSION_TOOL_KINDS, ...GAME_KINDS] as const;
 export type ToolKind = (typeof TOOL_KINDS)[number];
+export const CONVERSION_MODES = ["none", "distance", "temperature", "currency"] as const;
+export type ConversionMode = (typeof CONVERSION_MODES)[number];
+export type ActiveConversionMode = Exclude<ConversionMode, "none">;
+export const CONVERSION_MODE_NAMES: Record<ConversionMode, string> = {
+  none: "不转换",
+  distance: "距离单位转换",
+  temperature: "摄氏度 / 华氏度",
+  currency: "汇率计算",
+};
+export const CONVERSION_DEFAULTS: Record<ActiveConversionMode, { from: string; to: string }> = {
+  distance: { from: "m", to: "km" },
+  temperature: { from: "C", to: "F" },
+  currency: { from: "USD", to: "CNY" },
+};
 export const TOOL_NAMES: Record<ToolKind, string> = {
   calculator: "计算器",
   currency: "汇率计算",
@@ -17,9 +31,14 @@ export const TOOL_NAMES: Record<ToolKind, string> = {
 };
 export const isToolKind = (kind: string): kind is ToolKind =>
   (TOOL_KINDS as readonly string[]).includes(kind);
+export const isLegacyConversionKind = (kind: string): kind is ActiveConversionMode =>
+  (LEGACY_CONVERSION_TOOL_KINDS as readonly string[]).includes(kind);
+export const isCalculatorToolKind = (kind: string): boolean =>
+  kind === "calculator" || isLegacyConversionKind(kind);
 export type ToolState = {
   expression?: string;
   history?: string[];
+  conversion?: ConversionMode;
   amount?: string;
   from?: string;
   to?: string;
@@ -72,12 +91,33 @@ export const DISTANCES = {
   mi: 1609.344,
   nmi: 1852,
 };
+export function conversionUnits(mode: ConversionMode): readonly string[] {
+  if (mode === "currency") return CURRENCIES;
+  if (mode === "distance") return Object.keys(DISTANCES);
+  if (mode === "temperature") return ["C", "F"];
+  return [];
+}
 export function toolState(text: string): ToolState {
   try {
     return JSON.parse(text);
   } catch {
     return {};
   }
+}
+export function effectiveConversionMode(
+  kind: string,
+  textOrState?: string | ToolState,
+): ConversionMode {
+  if (!isCalculatorToolKind(kind)) return "none";
+  const state =
+    typeof textOrState === "string" ? toolState(textOrState) : textOrState;
+  if (
+    state?.conversion &&
+    (CONVERSION_MODES as readonly string[]).includes(state.conversion)
+  ) {
+    return state.conversion;
+  }
+  return isLegacyConversionKind(kind) ? kind : "none";
 }
 export function validToolText(kind: ToolKind, text: unknown): boolean {
   if (kind === "calendar") return validScheduleText(text);
@@ -96,6 +136,7 @@ export function validToolText(kind: ToolKind, text: unknown): boolean {
         ![
           "expression",
           "history",
+          "conversion",
           "amount",
           "from",
           "to",
@@ -128,6 +169,12 @@ export function validToolText(kind: ToolKind, text: unknown): boolean {
   )
     return false;
   if (
+    state.conversion !== undefined &&
+    (!isCalculatorToolKind(kind) ||
+      !(CONVERSION_MODES as readonly string[]).includes(state.conversion))
+  )
+    return false;
+  if (
     state.latitude !== undefined &&
     (!Number.isFinite(state.latitude) || Math.abs(state.latitude) > 90)
   )
@@ -137,14 +184,7 @@ export function validToolText(kind: ToolKind, text: unknown): boolean {
     (!Number.isFinite(state.longitude) || Math.abs(state.longitude) > 180)
   )
     return false;
-  const units =
-    kind === "currency"
-      ? CURRENCIES
-      : kind === "distance"
-        ? Object.keys(DISTANCES)
-        : kind === "temperature"
-          ? ["C", "F"]
-          : [];
+  const units = conversionUnits(effectiveConversionMode(kind, state));
   if ([state.from, state.to].some((v) => v !== undefined && !units.includes(v)))
     return false;
   if (state.month !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(state.month))
@@ -159,6 +199,36 @@ export function validToolText(kind: ToolKind, text: unknown): boolean {
 }
 export const numberText = (value: number) =>
   Number.isFinite(value) ? Number(value.toPrecision(12)).toString() : "—";
+
+export function tryCalculate(input: string): number {
+  if (!input.trim()) return NaN;
+  try {
+    return calculate(input);
+  } catch {
+    return NaN;
+  }
+}
+
+export function convertValue(
+  mode: ActiveConversionMode,
+  value: number,
+  from: string,
+  to: string,
+  rate?: number,
+): number {
+  if (!Number.isFinite(value)) return NaN;
+  if (mode === "temperature") {
+    if (from === to) return value;
+    return from === "C" ? (value * 9) / 5 + 32 : ((value - 32) * 5) / 9;
+  }
+  if (mode === "distance") {
+    const f = DISTANCES[from as keyof typeof DISTANCES];
+    const t = DISTANCES[to as keyof typeof DISTANCES];
+    if (!f || !t) return NaN;
+    return (value * f) / t;
+  }
+  return from === to ? value : rate === undefined ? NaN : value * rate;
+}
 
 // Small expression parser: pasted expressions never execute JavaScript.
 export function calculate(input: string): number {

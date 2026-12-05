@@ -136,6 +136,35 @@ test("calculator size presets align every row with the display and share calcula
   await expect(card.locator(".calculator-history")).toContainText(
     "2+sin(π÷2)+sqrt(9)+2^3 = 14",
   );
+
+  const body = card.locator(".tool-body");
+  await card.getByRole("combobox", { name: "转换方式" }).click();
+  await page.getByRole("option", { name: "距离单位转换", exact: true }).click();
+  await expect(card.getByLabel("转换结果")).toContainText("0.014 km");
+  await checkRows(4);
+  expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(
+    0,
+  );
+  await switchSize("大");
+  await checkRows(6);
+  await expect(card.getByLabel("转换结果")).toContainText("0.014 km");
+  expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(
+    0,
+  );
+  await switchSize("中");
+
+  await page.route("https://api.frankfurter.dev/**", (route) =>
+    route.fulfill({
+      json: { base: "USD", date: "2026-10-28", rates: { CNY: 7.25 } },
+    }),
+  );
+  await card.getByRole("combobox", { name: "转换方式" }).click();
+  await page.getByRole("option", { name: "汇率计算", exact: true }).click();
+  await expect(card.getByLabel("转换结果")).toContainText("101.5 CNY");
+  await checkRows(4);
+  expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(
+    0,
+  );
 });
 
 test("zoom steps, limits and sparse dots survive a reload", async ({
@@ -258,17 +287,21 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
   await scheduleForm.getByRole("button", { name: "取消" }).click();
   await dayDialog.getByRole("button", { name: "关闭" }).first().click();
 
-  // 2. Unit conversion tool: amount input, From/To SelectFields, and Swap button share exact height
+  // 2. Calculator conversion controls: mode SelectField, From/To SelectFields, and Swap button share exact height
   await page
     .locator(".canvas")
     .click({ button: "right", position: { x: 520, y: 120 } });
-  await page.getByRole("menuitem", { name: "转换工具", exact: true }).hover();
+  await page.getByRole("menuitem", { name: "新建工具", exact: true }).hover();
   await page
-    .getByRole("menu", { name: "转换工具组件", exact: true })
-    .getByRole("menuitem", { name: "摄氏度 / 华氏度", exact: true })
+    .getByRole("menu", { name: "新建工具组件", exact: true })
+    .getByRole("menuitem", { name: "计算器", exact: true })
     .click();
-  const convCard = page.locator(".card-temperature").last();
-  const amountBox = await convCard.getByLabel("数值").boundingBox();
+  const convCard = page.locator(".card-calculator").last();
+  await convCard.getByRole("combobox", { name: "转换方式" }).click();
+  await page.getByRole("option", { name: "摄氏度 / 华氏度", exact: true }).click();
+  const modeBox = await convCard
+    .getByRole("combobox", { name: "转换方式" })
+    .boundingBox();
   const fromBox = await convCard
     .getByRole("combobox", { name: "原始单位" })
     .boundingBox();
@@ -278,10 +311,10 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
   const toBox = await convCard
     .getByRole("combobox", { name: "目标单位" })
     .boundingBox();
-  expect(amountBox!.height).toBeCloseTo(34, 1);
-  expect(fromBox!.height).toBeCloseTo(amountBox!.height, 1);
-  expect(swapBox!.height).toBeCloseTo(amountBox!.height, 1);
-  expect(toBox!.height).toBeCloseTo(amountBox!.height, 1);
+  expect(modeBox!.height).toBeCloseTo(34, 1);
+  expect(fromBox!.height).toBeCloseTo(34, 1);
+  expect(swapBox!.height).toBeCloseTo(34, 1);
+  expect(toBox!.height).toBeCloseTo(34, 1);
   expect(fromBox!.y).toBeCloseTo(swapBox!.y, 1);
   expect(toBox!.y).toBeCloseTo(swapBox!.y, 1);
   if (shotDir) {

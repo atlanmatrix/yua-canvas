@@ -69,6 +69,7 @@ async function previewImage(frame: HTMLElement) {
       copy.replaceWith(text);
     });
     preview.querySelector(".calculator-keys")?.remove();
+    preview.querySelector(".calculator-conversion-panel")?.remove();
     frame.after(preview);
   }
   // The rasterizer copies both physical and logical CSS insets. Measure the

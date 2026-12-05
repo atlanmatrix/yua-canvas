@@ -40,7 +40,9 @@ test("malformed currency and weather caches or responses show errors without cra
       }),
     );
   });
-  const currency = await tool(page, "汇率计算");
+  const currency = await tool(page, "计算器");
+  await currency.getByRole("combobox", { name: "转换方式" }).click();
+  await page.getByRole("option", { name: "汇率计算", exact: true }).click();
   await expect(currency).toContainText("暂时无法获取汇率");
   await expect(currency.getByLabel("转换结果")).toContainText("—");
   const weather = await tool(page, "天气");
@@ -54,17 +56,15 @@ async function start(page: Page) {
   await page.goto("/");
   await saved(page);
 }
-const converterNames = ["距离单位转换", "摄氏度 / 华氏度", "汇率计算"];
 const toolSpacing = 440;
 async function tool(page: Page, name: string) {
   const count = await page.getByTestId("card").count();
   await page
     .locator(".canvas")
     .click({ button: "right", position: { x: 100 + count * toolSpacing, y: 100 } });
-  const menu = converterNames.includes(name) ? "转换工具" : "新建工具";
-  await page.getByRole("menuitem", { name: menu, exact: true }).hover();
+  await page.getByRole("menuitem", { name: "新建工具", exact: true }).hover();
   await page
-    .getByRole("menu", { name: menu + "组件", exact: true })
+    .getByRole("menu", { name: "新建工具组件", exact: true })
     .getByRole("menuitem", { name, exact: true })
     .click();
   return page.getByTestId("card").last();
@@ -85,7 +85,7 @@ async function exported(page: Page) {
   for await (const chunk of stream!) chunks.push(chunk);
   return JSON.parse(Buffer.concat(chunks).toString());
 }
-test("general tools and converters have separate canvas menus and retain the clicked anchor", async ({
+test("general tools omit the standalone conversion submenu and retain the clicked anchor", async ({
   page,
 }) => {
   await start(page);
@@ -98,11 +98,9 @@ test("general tools and converters have separate canvas menus and retain the cli
       .getByRole("menu", { name: "新建组件", exact: true })
       .getByRole("menuitem", { name: "任务", exact: true }),
   ).toHaveCount(0);
-  await page.getByRole("menuitem", { name: "转换工具", exact: true }).press("ArrowRight");
-  const converters = page.getByRole("menu", { name: "转换工具组件", exact: true });
-  await expect(converters.getByRole("menuitem")).toHaveText(converterNames);
-  await expect(converters.getByRole("menuitem").first()).toBeFocused();
-  await page.keyboard.press("ArrowLeft");
+  await expect(
+    page.getByRole("menuitem", { name: "转换工具", exact: true }),
+  ).toHaveCount(0);
   await page.getByRole("menuitem", { name: "新建工具", exact: true }).hover();
   await expect(
     page
@@ -169,22 +167,37 @@ test("calculator evaluates arithmetic safely and keeps its expression/history af
       throw Error("Tool state lost in ZIP");
   }, snapshot);
 });
-test("temperature and distance converters support negatives, swapping and independent saved state", async ({
+test("calculator conversion modes support live calculation, negatives, swapping, clearing, independent saved state, and legacy cards", async ({
   page,
 }) => {
   await start(page);
-  const temperature = await tool(page, "摄氏度 / 华氏度");
-  await temperature.getByRole("spinbutton", { name: "数值" }).fill("0");
+  const temperature = await tool(page, "计算器");
+  await temperature.getByRole("combobox", { name: "转换方式" }).click();
+  await page.getByRole("option", { name: "摄氏度 / 华氏度", exact: true }).click();
+  const tempInput = temperature.getByRole("textbox", { name: "计算表达式" });
+  await tempInput.fill("0");
   await expect(temperature.getByLabel("转换结果")).toContainText("32");
-  await temperature.getByRole("spinbutton", { name: "数值" }).fill("-40");
+  await tempInput.fill("-40");
   await expect(temperature.getByLabel("转换结果")).toContainText("-40");
+  await tempInput.fill("10 + 15");
+  await expect(
+    temperature.locator(".calculator-conversion-source"),
+  ).toContainText("= 25 °C");
+  await expect(temperature.getByLabel("转换结果")).toContainText("77");
+  await tempInput.press("Enter");
+  await expect(tempInput).toHaveValue("25");
+  await expect(temperature.getByLabel("转换结果")).toContainText("77");
   await temperature.getByRole("button", { name: "交换单位" }).click();
   await expect(
     temperature.getByRole("combobox", { name: "原始单位" }),
   ).toContainText("°F");
-  const distance = await tool(page, "距离单位转换");
+
+  const distance = await tool(page, "计算器");
+  await distance.getByRole("combobox", { name: "转换方式" }).click();
+  await page.getByRole("option", { name: "距离单位转换", exact: true }).click();
   await expect(distance.locator("select")).toHaveCount(0);
-  await distance.getByRole("spinbutton", { name: "数值" }).fill("1609.344");
+  const distInput = distance.getByRole("textbox", { name: "计算表达式" });
+  await distInput.fill("1609.344");
   await distance.getByRole("combobox", { name: "目标单位" }).click();
   await page.getByRole("option", { name: /\(mi\)/ }).click();
   await expect(distance.getByLabel("转换结果")).toContainText("1 mi");
@@ -192,15 +205,101 @@ test("temperature and distance converters support negatives, swapping and indepe
   await page.getByRole("option", { name: /\(in\)/ }).click();
   await distance.getByRole("combobox", { name: "目标单位" }).click();
   await page.getByRole("option", { name: /\(cm\)/ }).click();
-  await distance.getByRole("spinbutton", { name: "数值" }).fill("1");
+  await distInput.fill("2 × 5");
+  await expect(distance.getByLabel("转换结果")).toContainText("25.4");
+  await distInput.fill("1");
   await expect(distance.getByLabel("转换结果")).toContainText("2.54");
+
   const snapshot = await exported(page);
-  expect(JSON.parse(snapshot.cards[0].text).from).toBe("F");
+  expect(JSON.parse(snapshot.cards[0].text)).toMatchObject({
+    conversion: "temperature",
+    expression: "25",
+    from: "F",
+    to: "C",
+  });
   expect(JSON.parse(snapshot.cards[1].text)).toMatchObject({
-    amount: "1",
+    conversion: "distance",
+    expression: "1",
     from: "in",
     to: "cm",
   });
+
+  await distance.getByRole("combobox", { name: "转换方式" }).click();
+  await page.getByRole("option", { name: "不转换", exact: true }).click();
+  await expect(distance.getByLabel("转换结果")).toHaveCount(0);
+  await expect(
+    distance.getByRole("combobox", { name: "原始单位" }),
+  ).toHaveCount(0);
+  const afterClear = await exported(page);
+  const clearedState = JSON.parse(afterClear.cards[1].text);
+  expect(clearedState.conversion).toBe("none");
+  expect(clearedState.from).toBeUndefined();
+  expect(clearedState.to).toBeUndefined();
+
+  await page.route("https://api.frankfurter.dev/**", (route) =>
+    route.fulfill({
+      json: { base: "USD", date: "2026-10-28", rates: { CNY: 7.25 } },
+    }),
+  );
+  await page.evaluate(async () => {
+    const storage = await import("/src/storage.ts" as string);
+    const legacyBoard = await storage.importBoard(
+      JSON.stringify({
+        version: 1,
+        groups: [],
+        cards: [
+          {
+            id: "legacy-dist",
+            kind: "distance",
+            title: "距离单位转换",
+            text: JSON.stringify({ amount: "2", from: "in", to: "cm" }),
+            x: 80,
+            y: 100,
+            color: "#ffffff",
+            displayMode: "medium",
+          },
+          {
+            id: "legacy-temp",
+            kind: "temperature",
+            title: "摄氏度 / 华氏度",
+            text: JSON.stringify({ amount: "100", from: "C", to: "F" }),
+            x: 420,
+            y: 100,
+            color: "#ffffff",
+            displayMode: "medium",
+          },
+          {
+            id: "legacy-curr",
+            kind: "currency",
+            title: "汇率计算",
+            text: JSON.stringify({ amount: "10", from: "USD", to: "CNY" }),
+            x: 760,
+            y: 100,
+            color: "#ffffff",
+            displayMode: "medium",
+          },
+        ],
+      }),
+    );
+    await storage.saveBoard(legacyBoard);
+  });
+  await page.reload();
+  const legacyDist = page.locator('[data-card-id="legacy-dist"]');
+  await expect(
+    legacyDist.getByRole("textbox", { name: "计算表达式" }),
+  ).toHaveValue("2");
+  await expect(
+    legacyDist.getByRole("combobox", { name: "转换方式" }),
+  ).toContainText("距离单位转换");
+  await expect(legacyDist.getByLabel("转换结果")).toContainText("5.08 cm");
+  await legacyDist.getByRole("textbox", { name: "计算表达式" }).fill("2 + 3");
+  await expect(legacyDist.getByLabel("转换结果")).toContainText("12.7 cm");
+  await expect(
+    page.locator('[data-card-id="legacy-temp"]').getByLabel("转换结果"),
+  ).toContainText("212 °F");
+  await expect(
+    page.locator('[data-card-id="legacy-curr"]').getByLabel("转换结果"),
+  ).toContainText("72.5 CNY");
 });
 test("currency uses dated live rates, reuses offline cache and reports failures without inventing rates", async ({
   page,
@@ -211,9 +310,11 @@ test("currency uses dated live rates, reuses offline cache and reports failures 
     }),
   );
   await start(page);
-  const card = await tool(page, "汇率计算");
-  await card.getByRole("spinbutton", { name: "数值" }).fill("10");
-  await expect(card.getByLabel("转换结果")).toContainText("72.5");
+  const card = await tool(page, "计算器");
+  await card.getByRole("combobox", { name: "转换方式" }).click();
+  await page.getByRole("option", { name: "汇率计算", exact: true }).click();
+  await card.getByRole("textbox", { name: "计算表达式" }).fill("4 + 6");
+  await expect(card.getByLabel("转换结果")).toContainText("72.5 CNY");
   await expect(card).toContainText("2026-10-28");
   await saved(page);
   await page.unroute("https://api.frankfurter.dev/**");
@@ -473,21 +574,35 @@ test("English and dark/system preferences update live, preserve user content and
   );
   await page
     .locator(".canvas")
-    .click({ button: "right", position: { x: 20, y: 400 } });
+    .click({ button: "right", position: { x: 100, y: 80 } });
+  await expect(
+    page.getByRole("menuitem", { name: "Conversion tools", exact: true }),
+  ).toHaveCount(0);
   await page.getByRole("menuitem", { name: "New tool", exact: true }).hover();
+  const newToolMenu = page.getByRole("menu", {
+    name: "New tool menu",
+    exact: true,
+  });
+  await expect(newToolMenu.getByRole("menuitem")).toHaveText([
+    /^TODOT$/,
+    "Calculator",
+    "Weather",
+    "Calendar",
+  ]);
+  await newToolMenu.getByRole("menuitem", { name: "Calculator", exact: true }).click();
+  const calc = page.locator(".card-calculator").last();
+  await calc.getByRole("combobox", { name: "Conversion", exact: true }).click();
   await expect(
-    page
-      .getByRole("menu", { name: "New tool menu", exact: true })
-      .getByRole("menuitem"),
-  ).toHaveText([/^TODOT$/, "Calculator", "Weather", "Calendar"]);
-  await page.getByRole("menuitem", { name: "Conversion tools", exact: true }).hover();
-  await expect(
-    page
-      .getByRole("menu", { name: "Conversion tools menu", exact: true })
-      .getByRole("menuitem"),
-  ).toHaveText(["Distance converter", "Celsius / Fahrenheit", "Currency exchange"]);
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
+    page.getByRole("listbox", { name: "Conversion", exact: true }).getByRole("option"),
+  ).toHaveText([
+    "None",
+    "Distance converter",
+    "Celsius / Fahrenheit",
+    "Currency exchange",
+  ]);
+  await page.getByRole("option", { name: "Distance converter", exact: true }).click();
+  await calc.getByRole("textbox", { name: "Expression", exact: true }).fill("10");
+  await expect(calc.getByLabel("Converted value")).toContainText("0.01 km");
   await page.getByRole("button", { name: "Help", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "Help", exact: true }),

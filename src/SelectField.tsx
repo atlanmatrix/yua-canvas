@@ -12,6 +12,7 @@ import { Check, ChevronDown } from "./icons";
 export type SelectOption = {
   value: string;
   label: string;
+  shortLabel?: string;
   group?: string;
 };
 
@@ -309,7 +310,12 @@ export function SelectField({
           }
         }}
       >
-        <span className="app-select-value">{currentOption?.label ?? ""}</span>
+        <span
+          className="app-select-value"
+          title={currentOption?.shortLabel ? currentOption.label : undefined}
+        >
+          {currentOption?.shortLabel ?? currentOption?.label ?? ""}
+        </span>
         <ChevronDown size={compact ? 14 : 16} />
       </button>
       {placement === "portal" && typeof document !== "undefined"

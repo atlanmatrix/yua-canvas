@@ -19,11 +19,19 @@ import type { Card } from "./storage";
 import { PreviewBoundary } from "./PreviewBoundary";
 import {
   TOOL_NAMES,
-  CURRENCIES,
-  DISTANCES,
+  CONVERSION_MODES,
+  CONVERSION_MODE_NAMES,
+  CONVERSION_DEFAULTS,
   calculate,
+  tryCalculate,
+  convertValue,
+  conversionUnits,
+  effectiveConversionMode,
+  isCalculatorToolKind,
   numberText,
   toolState,
+  type ConversionMode,
+  type ActiveConversionMode,
   type ToolKind,
   type ToolState,
 } from "./tools";
@@ -77,23 +85,110 @@ const scientificTokens: Record<string, string> = {
   xʸ: "^",
 };
 
+type Rates = { base: string; date: string; rates: Record<string, number> };
+function validRates(data: any, base: string): data is Rates {
+  return (
+    !!data &&
+    data.base === base &&
+    /^\d{4}-\d{2}-\d{2}$/.test(data.date) &&
+    !!data.rates &&
+    typeof data.rates === "object" &&
+    !Array.isArray(data.rates) &&
+    Object.values(data.rates).every(
+      (v) => typeof v === "number" && Number.isFinite(v) && v > 0,
+    )
+  );
+}
+
+const unitSymbol = (unit: string) =>
+  unit === "C" || unit === "F" ? "°" + unit : unit;
+
 function CalculatorTool({
+  kind,
   value,
   change,
   scientific,
 }: {
+  kind: string;
   value: ToolState;
   change: Change;
   scientific: boolean;
 }) {
   const full = useContext(FullContentExportContext);
   const [error, setError] = useState("");
-  const expression = value.expression || "";
+  const expression = value.expression ?? value.amount ?? "";
+  const conversion = effectiveConversionMode(kind, value);
+  const rememberedUnits = useRef<
+    Partial<Record<ActiveConversionMode, { from: string; to: string }>>
+  >({});
+  const activeMode = conversion === "none" ? undefined : conversion;
+  const units = conversionUnits(conversion);
+  const defaults = activeMode ? CONVERSION_DEFAULTS[activeMode] : undefined;
+  const from =
+    activeMode && value.from && units.includes(value.from)
+      ? value.from
+      : (defaults?.from ?? "");
+  const to =
+    activeMode && value.to && units.includes(value.to)
+      ? value.to
+      : (defaults?.to ?? "");
+
+  const [rates, setRates] = useState<Rates>(),
+    [rateError, setRateError] = useState(""),
+    [loading, setLoading] = useState(false),
+    [stale, setStale] = useState(false),
+    [revision, refresh] = useState(0);
+
+  useEffect(() => {
+    if (conversion !== "currency") {
+      setLoading(false);
+      setRateError("");
+      return;
+    }
+    const controller = new AbortController(),
+      key = "rates:" + from,
+      stored = readToolCache<Rates>(key),
+      cached = validRates(stored?.data, from) ? stored : undefined;
+    setRates(cached?.data);
+    setRateError("");
+    setStale(!!cached);
+    if (!revision && cached && Date.now() - cached.saved < 3600000) {
+      setStale(false);
+      return;
+    }
+    setLoading(true);
+    toolJson(
+      `https://api.frankfurter.dev/v1/latest?base=${encodeURIComponent(from)}`,
+      controller.signal,
+    )
+      .then((data) => {
+        if (!validRates(data, from)) throw Error("汇率数据无效");
+        if (!controller.signal.aborted) {
+          saveToolCache(key, data);
+          setRates(data);
+          setStale(false);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setRateError(
+            cached ? "离线缓存，数据可能已过期" : "暂时无法获取汇率，请重试",
+          );
+          setStale(!!cached);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [conversion, from, revision]);
+
   const run = () => {
     try {
       const result = numberText(calculate(expression));
       change({
         expression: result,
+        amount: undefined,
         history: [`${expression} = ${result}`, ...(value.history || [])].slice(
           0,
           5,
@@ -112,9 +207,48 @@ function CalculatorTool({
           : key === "⌫"
             ? expression.slice(0, -1)
             : (expression + (scientificTokens[key] ?? key)).slice(0, 2000),
+      amount: undefined,
     });
     setError("");
   };
+  const changeConversion = (nextMode: ConversionMode) => {
+    if (conversion !== "none") {
+      rememberedUnits.current[conversion] = { from, to };
+    }
+    if (nextMode === "none") {
+      change({ conversion: "none", from: undefined, to: undefined });
+      return;
+    }
+    const nextUnits =
+      rememberedUnits.current[nextMode] ?? CONVERSION_DEFAULTS[nextMode];
+    change({
+      conversion: nextMode,
+      from: nextUnits.from,
+      to: nextUnits.to,
+    });
+  };
+
+  const evaluated = tryCalculate(expression);
+  const evaluatedText = Number.isFinite(evaluated) ? numberText(evaluated) : "";
+  const showSourcePreview =
+    !!evaluatedText && expression.trim() !== evaluatedText;
+  const rate =
+    conversion === "currency"
+      ? from === to
+        ? 1
+        : rates?.base === from
+          ? rates.rates[to]
+          : undefined
+      : undefined;
+  const converted =
+    conversion === "none"
+      ? NaN
+      : convertValue(conversion, evaluated, from, to, rate);
+  const unitLabel = (unit: string) =>
+    unitNames[unit]
+      ? `${tr(unitNames[unit])} (${unitSymbol(unit)})`
+      : unit;
+
   return (
     <>
       <input
@@ -125,7 +259,7 @@ function CalculatorTool({
         maxLength={2000}
         spellCheck={false}
         onChange={(e) => {
-          change({ expression: e.target.value });
+          change({ expression: e.target.value, amount: undefined });
           setError("");
         }}
         onKeyDown={(e) => {
@@ -136,6 +270,22 @@ function CalculatorTool({
           }
         }}
       />
+      {conversion !== "none" && (
+        <div className="calculator-conversion-bar">
+          <span className="calculator-conversion-source">
+            {showSourcePreview
+              ? `= ${evaluatedText} ${unitSymbol(from)} →`
+              : `${unitSymbol(from)} →`}
+          </span>
+          <output
+            className="calculator-conversion-result"
+            aria-label={tr("转换结果")}
+          >
+            {numberText(converted)}{" "}
+            <small>{unitSymbol(to)}</small>
+          </output>
+        </div>
+      )}
       {error && (
         <p role="alert" className="tool-error">
           {tr(error)}
@@ -170,186 +320,96 @@ function CalculatorTool({
           ),
         )}
       </div>
-    </>
-  );
-}
-type Rates = { base: string; date: string; rates: Record<string, number> };
-function validRates(data: any, base: string): data is Rates {
-  return (
-    !!data &&
-    data.base === base &&
-    /^\d{4}-\d{2}-\d{2}$/.test(data.date) &&
-    !!data.rates &&
-    typeof data.rates === "object" &&
-    !Array.isArray(data.rates) &&
-    Object.values(data.rates).every(
-      (v) => typeof v === "number" && Number.isFinite(v) && v > 0,
-    )
-  );
-}
-function Converter({
-  kind,
-  value,
-  change,
-}: {
-  kind: "currency" | "temperature" | "distance";
-  value: ToolState;
-  change: Change;
-}) {
-  const units =
-    kind === "currency"
-      ? CURRENCIES
-      : kind === "temperature"
-        ? ["C", "F"]
-        : Object.keys(DISTANCES);
-  const from =
-      value.from ||
-      (kind === "currency" ? "USD" : kind === "temperature" ? "C" : "m"),
-    to =
-      value.to ||
-      (kind === "currency" ? "CNY" : kind === "temperature" ? "F" : "km");
-  const [rates, setRates] = useState<Rates>(),
-    [error, setError] = useState(""),
-    [loading, setLoading] = useState(false),
-    [stale, setStale] = useState(false),
-    [revision, refresh] = useState(0);
-  useEffect(() => {
-    if (kind !== "currency") return;
-    const controller = new AbortController(),
-      key = "rates:" + from,
-      stored = readToolCache<Rates>(key),
-      cached = validRates(stored?.data, from) ? stored : undefined;
-    setRates(cached?.data);
-    setError("");
-    setStale(!!cached);
-    if (!revision && cached && Date.now() - cached.saved < 3600000) {
-      setStale(false);
-      return;
-    }
-    setLoading(true);
-    toolJson(
-      `https://api.frankfurter.dev/v1/latest?base=${encodeURIComponent(from)}`,
-      controller.signal,
-    )
-      .then((data) => {
-        if (!validRates(data, from)) throw Error("汇率数据无效");
-        if (!controller.signal.aborted) {
-          saveToolCache(key, data);
-          setRates(data);
-          setStale(false);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setError(
-            cached ? "离线缓存，数据可能已过期" : "暂时无法获取汇率，请重试",
-          );
-          setStale(!!cached);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [kind, from, revision]);
-  const amount = value.amount ?? "1",
-    numeric = amount.trim() ? Number(amount) : NaN;
-  const rate =
-    from === to ? 1 : rates?.base === from ? rates.rates[to] : undefined;
-  const result = !Number.isFinite(numeric)
-    ? NaN
-    : kind === "temperature"
-      ? from === to
-        ? numeric
-        : from === "C"
-          ? (numeric * 9) / 5 + 32
-          : ((numeric - 32) * 5) / 9
-      : kind === "distance"
-        ? (numeric * DISTANCES[from as keyof typeof DISTANCES]) /
-          DISTANCES[to as keyof typeof DISTANCES]
-        : rate === undefined
-          ? NaN
-          : numeric * rate;
-  const label = (unit: string) =>
-    unitNames[unit]
-      ? `${tr(unitNames[unit])} (${unit === "C" || unit === "F" ? "°" : ""}${unit})`
-      : unit;
-  return (
-    <>
-      <label className="tool-field">
-        {tr("数值")}
-        <input
-          aria-label={tr("数值")}
-          type="number"
-          step="any"
-          value={amount}
-          onChange={(e) => change({ amount: e.target.value })}
-        />
-      </label>
-      <div className="conversion-units">
-        <SelectField
-          label={tr("从")}
-          ariaLabel={tr("原始单位")}
-          compact
-          placement="portal"
-          value={from}
-          options={units.map((unit) => ({ value: unit, label: label(unit) }))}
-          onChange={(nextFrom) => change({ from: nextFrom })}
-        />
-        <button
-          type="button"
-          className="conversion-swap"
-          title={tr("交换单位")}
-          aria-label={tr("交换单位")}
-          onClick={() => change({ from: to, to: from })}
-        >
-          <ArrowLeftRight size={17} />
-        </button>
-        <SelectField
-          label={tr("到")}
-          ariaLabel={tr("目标单位")}
-          compact
-          placement="portal"
-          value={to}
-          options={units.map((unit) => ({ value: unit, label: label(unit) }))}
-          onChange={(nextTo) => change({ to: nextTo })}
-        />
-      </div>
-      <output className="conversion-result" aria-label={tr("转换结果")}>
-        {numberText(result)}{" "}
-        <small>{to === "C" || to === "F" ? "°" + to : to}</small>
-      </output>
-      {kind === "currency" && (
-        <div className="tool-data-status">
-          <span>
-            {loading
-              ? tr("正在更新…")
-              : error
-                ? tr(error)
-                : rates
-                  ? tr("汇率日期：{0}", rates.date)
-                  : ""}
-            {stale && !error ? tr("（缓存）") : ""}
+      <div
+        className="calculator-conversion-panel"
+        data-active={conversion !== "none"}
+      >
+        <div className="calculator-conversion-mode">
+          <span className="calculator-conversion-label" aria-hidden="true">
+            {tr("转换方式")}
           </span>
-          <button
-            aria-label={tr("刷新汇率")}
-            disabled={loading}
-            onClick={() => refresh((n) => n + 1)}
-          >
-            <RotateCw size={14} motionBusy={loading} />
-          </button>
-          <a
-            href="https://frankfurter.dev"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Frankfurter / ECB
-          </a>
+          <SelectField
+            ariaLabel={tr("转换方式")}
+            compact
+            placement="portal"
+            value={conversion}
+            options={CONVERSION_MODES.map((m) => ({
+              value: m,
+              label: tr(CONVERSION_MODE_NAMES[m]),
+            }))}
+            onChange={(next) => changeConversion(next as ConversionMode)}
+          />
         </div>
-      )}
+        {conversion !== "none" && (
+          <div className="conversion-units">
+            <SelectField
+              ariaLabel={tr("原始单位")}
+              compact
+              placement="portal"
+              value={from}
+              options={units.map((unit) => ({
+                value: unit,
+                label: unitLabel(unit),
+                shortLabel: unitSymbol(unit),
+              }))}
+              onChange={(nextFrom) => change({ from: nextFrom })}
+            />
+            <button
+              type="button"
+              className="conversion-swap"
+              title={tr("交换单位")}
+              aria-label={tr("交换单位")}
+              onClick={() => change({ from: to, to: from })}
+            >
+              <ArrowLeftRight size={17} />
+            </button>
+            <SelectField
+              ariaLabel={tr("目标单位")}
+              compact
+              placement="portal"
+              value={to}
+              options={units.map((unit) => ({
+                value: unit,
+                label: unitLabel(unit),
+                shortLabel: unitSymbol(unit),
+              }))}
+              onChange={(nextTo) => change({ to: nextTo })}
+            />
+          </div>
+        )}
+        {conversion === "currency" && (
+          <div className="tool-data-status">
+            <span>
+              {loading
+                ? tr("正在更新…")
+                : rateError
+                  ? tr(rateError)
+                  : rates
+                    ? tr("汇率日期：{0}", rates.date)
+                    : ""}
+              {stale && !rateError ? tr("（缓存）") : ""}
+            </span>
+            <button
+              aria-label={tr("刷新汇率")}
+              disabled={loading}
+              onClick={() => refresh((n) => n + 1)}
+            >
+              <RotateCw size={14} motionBusy={loading} />
+            </button>
+            <a
+              href="https://frankfurter.dev"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Frankfurter / ECB
+            </a>
+          </div>
+        )}
+      </div>
     </>
   );
 }
+
 const Content = memo(function ToolContent({
   card,
   onChange,
@@ -370,21 +430,31 @@ const Content = memo(function ToolContent({
     setValue(next);
   }, [card.text]);
   const change: Change = (next) => {
-    const updated = { ...latest.current, ...next };
+    const updated = Object.fromEntries(
+      Object.entries({ ...latest.current, ...next }).filter(
+        ([, v]) => v !== undefined,
+      ),
+    ) as ToolState;
     latest.current = updated;
     setValue(updated);
     onChange?.(JSON.stringify(updated));
   };
-  const kind = card.kind as Exclude<ToolKind, GameKind>,
-    Icon = TOOL_ICONS[kind];
+  const kind = card.kind as Exclude<ToolKind, GameKind>;
+  const isCalculator = isCalculatorToolKind(kind);
+  const conversion = isCalculator
+    ? effectiveConversionMode(kind, value)
+    : undefined;
+  const Icon = isCalculator ? Calculator : TOOL_ICONS[kind];
   const large =
     card.displayMode === "large" ||
     (card.displayMode === "custom" && card.customSize?.base === "large");
-  const scientific = kind === "calculator" && large;
-  const title = tr(scientific ? "科学计算器" : TOOL_NAMES[kind]);
+  const scientific = isCalculator && large;
+  const title = tr(
+    scientific ? "科学计算器" : isCalculator ? "计算器" : TOOL_NAMES[kind],
+  );
   return (
     <section
-      className={`tool-component tool-${kind}`}
+      className={`tool-component ${isCalculator ? "tool-calculator" : `tool-${kind}`}`}
       aria-label={title}
       onDoubleClick={(e) => e.stopPropagation()}
     >
@@ -399,6 +469,7 @@ const Content = memo(function ToolContent({
       </header>
       <div
         className="tool-body"
+        data-conversion={conversion}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
@@ -411,20 +482,15 @@ const Content = memo(function ToolContent({
             e.stopPropagation();
         }}
       >
-        {kind === "calculator" ? (
+        {isCalculator ? (
           <CalculatorTool
+            kind={kind}
             value={value}
             change={change}
             scientific={scientific}
           />
-        ) : kind === "weather" ? (
-          <WeatherTool value={value} change={change} showDaily={large} />
         ) : (
-          <Converter
-            kind={kind as "currency" | "temperature" | "distance"}
-            value={value}
-            change={change}
-          />
+          <WeatherTool value={value} change={change} showDaily={large} />
         )}
       </div>
     </section>

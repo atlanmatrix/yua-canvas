@@ -107,11 +107,26 @@
     --display-height: 48px;
     --history-height: 35px;
     --section-gap: 6px;
+    --conversion-result-height: 0px;
+    --conversion-panel-height: var(--field-height-compact);
+    --section-gaps: 3;
     display: flex;
     flex-direction: column;
     gap: var(--section-gap);
     padding: 4px 16px 8px;
     font-size: clamp(16px, 10cqw, 24px);
+  }
+
+  .tool-calculator .tool-body:is([data-conversion="distance"], [data-conversion="temperature"]) {
+    --conversion-result-height: 36px;
+    --conversion-panel-height: calc(2 * var(--field-height-compact) + 13px);
+    --section-gaps: 4;
+  }
+
+  .tool-calculator .tool-body[data-conversion="currency"] {
+    --conversion-result-height: 36px;
+    --conversion-panel-height: calc(2 * var(--field-height-compact) + 60px);
+    --section-gaps: 4;
   }
 
   .tool-calculator input.calculator-display {
@@ -126,6 +141,50 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .calculator-conversion-bar {
+    flex: none;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    height: var(--conversion-result-height);
+    min-height: var(--conversion-result-height);
+    padding: 7px 12px 5px;
+    border-radius: var(--radius-md);
+    background: var(--glass-field);
+    -webkit-backdrop-filter: var(--glass-field-filter);
+    backdrop-filter: var(--glass-field-filter);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .calculator-conversion-source {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font: 500 var(--text-xs) / 1.3 var(--font-mono);
+  }
+
+  .calculator-conversion-result {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+    color: var(--ink);
+    font: 600 var(--text-lg) / 1.3 var(--font-mono);
+  }
+
+  .calculator-conversion-result small {
+    font-size: var(--text-xs);
+    font-weight: 500;
+    color: var(--muted);
+  }
+
   .calculator-keys {
     --columns: 4;
     /* Keep the keys round and distribute spare width between the columns. */
@@ -135,7 +194,8 @@
         (100cqw - (var(--columns) - 1) * var(--key-space)) / var(--columns),
         (
             100cqh - var(--display-height) - var(--history-height) -
-              2 * var(--section-gap) - 4 * var(--key-space)
+              var(--conversion-result-height) - var(--conversion-panel-height) -
+              var(--section-gaps) * var(--section-gap) - 4 * var(--key-space)
           ) / 5
       ),
       48px
@@ -160,7 +220,7 @@
     width: 100%;
     min-height: 0;
     padding: 0;
-    font-size: var(--text-xl);
+    font-size: clamp(13px, calc(var(--key-size) * 0.44), var(--text-xl));
     border-radius: var(--radius-pill);
   }
 
@@ -192,6 +252,35 @@
     margin: 0;
   }
 
+  .calculator-conversion-panel {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: auto;
+    font-size: var(--text-xs);
+  }
+
+  .calculator-conversion-panel[data-active="true"] {
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .calculator-conversion-mode {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+
+  .calculator-conversion-label {
+    color: var(--muted);
+    font-size: var(--text-xs);
+    line-height: 1.35;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
   /* Unit Conversion */
   .conversion-units {
     display: grid;
@@ -210,17 +299,37 @@
     border-radius: var(--field-radius-compact);
   }
 
-  .conversion-result {
-    display: block;
-    font: 30px / 1.3 var(--font-mono);
-    margin-top: 20px;
-    overflow-wrap: anywhere;
-    color: var(--ink);
+  .tool-calculator .conversion-units {
+    margin-top: 0;
   }
 
-  .conversion-result small {
-    font-size: var(--text-base);
-    color: var(--muted);
+  .tool-calculator .conversion-units .app-select-trigger {
+    padding: 0 8px;
+    gap: 4px;
+  }
+
+  .tool-calculator .conversion-units .conversion-swap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .tool-calculator .tool-data-status {
+    margin-top: 0;
+    gap: 3px 6px;
+    line-height: 1.3;
+    font-size: var(--text-2xs);
+  }
+
+  .tool-calculator .tool-data-status button {
+    width: 24px;
+    height: 24px;
+    min-height: 24px;
+    padding: 0;
+    border-radius: var(--radius-xs);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   /* Weather */
