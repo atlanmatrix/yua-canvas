@@ -138,8 +138,14 @@ test("calculator size presets align every row with the display and share calcula
   );
 
   const body = card.locator(".tool-body");
-  await card.getByRole("combobox", { name: "转换方式" }).click();
-  await page.getByRole("option", { name: "距离单位转换", exact: true }).click();
+  const dockButtons = card.locator(".calculator-conversion-dock button");
+  const dockBox0 = (await dockButtons.nth(0).boundingBox())!;
+  const dockBox1 = (await dockButtons.nth(1).boundingBox())!;
+  const dockBox2 = (await dockButtons.nth(2).boundingBox())!;
+  expect(dockBox0.y).toBeCloseTo(dockBox1.y, 1);
+  expect(dockBox1.y).toBeCloseTo(dockBox2.y, 1);
+
+  await card.getByRole("button", { name: "距离", exact: true }).click();
   await expect(card.getByLabel("转换结果")).toContainText("0.014 km");
   await checkRows(4);
   expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(
@@ -151,16 +157,30 @@ test("calculator size presets align every row with the display and share calcula
   expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(
     0,
   );
-  await switchSize("中");
+
+  await card.getByRole("button", { name: "温度", exact: true }).click();
+  await expect(card.locator(".calculator-conversion-bar")).toHaveCount(2);
+  await checkRows(6);
+  expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(
+    0,
+  );
 
   await page.route("https://api.frankfurter.dev/**", (route) =>
     route.fulfill({
       json: { base: "USD", date: "2026-10-28", rates: { CNY: 7.25 } },
     }),
   );
-  await card.getByRole("combobox", { name: "转换方式" }).click();
-  await page.getByRole("option", { name: "汇率计算", exact: true }).click();
-  await expect(card.getByLabel("转换结果")).toContainText("101.5 CNY");
+  await card.getByRole("button", { name: "汇率", exact: true }).click();
+  await expect(card.locator(".calculator-conversion-bar")).toHaveCount(3);
+  await expect(
+    card.locator('.calculator-conversion-bar[data-conversion-mode="currency"]'),
+  ).toContainText("101.5 CNY");
+  await checkRows(6);
+  expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(
+    0,
+  );
+
+  await switchSize("中");
   await checkRows(4);
   expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(
     0,
@@ -287,7 +307,7 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
   await scheduleForm.getByRole("button", { name: "取消" }).click();
   await dayDialog.getByRole("button", { name: "关闭" }).first().click();
 
-  // 2. Calculator conversion controls: mode SelectField, From/To SelectFields, and Swap button share exact height
+  // 2. Calculator conversion controls: bubble popover From/To SelectFields and Swap button share exact height & y
   await page
     .locator(".canvas")
     .click({ button: "right", position: { x: 520, y: 120 } });
@@ -297,21 +317,20 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
     .getByRole("menuitem", { name: "计算器", exact: true })
     .click();
   const convCard = page.locator(".card-calculator").last();
-  await convCard.getByRole("combobox", { name: "转换方式" }).click();
-  await page.getByRole("option", { name: "摄氏度 / 华氏度", exact: true }).click();
-  const modeBox = await convCard
-    .getByRole("combobox", { name: "转换方式" })
-    .boundingBox();
-  const fromBox = await convCard
+  await convCard.getByRole("button", { name: "温度", exact: true }).click();
+  await convCard
+    .locator('.calculator-conversion-bar[data-conversion-mode="temperature"]')
+    .click();
+  const convDialog = page.getByRole("dialog", { name: "摄氏度 / 华氏度" });
+  const fromBox = await convDialog
     .getByRole("combobox", { name: "原始单位" })
     .boundingBox();
-  const swapBox = await convCard
+  const swapBox = await convDialog
     .getByRole("button", { name: "交换单位" })
     .boundingBox();
-  const toBox = await convCard
+  const toBox = await convDialog
     .getByRole("combobox", { name: "目标单位" })
     .boundingBox();
-  expect(modeBox!.height).toBeCloseTo(34, 1);
   expect(fromBox!.height).toBeCloseTo(34, 1);
   expect(swapBox!.height).toBeCloseTo(34, 1);
   expect(toBox!.height).toBeCloseTo(34, 1);
@@ -320,6 +339,8 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
   if (shotDir) {
     await convCard.screenshot({ path: `${shotDir}/unit-conversion.png` });
   }
+  await page.keyboard.press("Escape");
+  await expect(convDialog).toHaveCount(0);
 
   // 3. Agent settings: URL input, protocol SelectField, model input, and API key input share height & radius
   await page

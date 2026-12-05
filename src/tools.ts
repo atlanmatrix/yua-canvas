@@ -6,14 +6,21 @@ export const TOOL_KINDS = [...GENERAL_TOOL_KINDS, ...LEGACY_CONVERSION_TOOL_KIND
 export type ToolKind = (typeof TOOL_KINDS)[number];
 export const CONVERSION_MODES = ["none", "distance", "temperature", "currency"] as const;
 export type ConversionMode = (typeof CONVERSION_MODES)[number];
-export type ActiveConversionMode = Exclude<ConversionMode, "none">;
+export const ACTIVE_CONVERSION_MODES = ["distance", "temperature", "currency"] as const;
+export type ActiveConversionMode = (typeof ACTIVE_CONVERSION_MODES)[number];
 export const CONVERSION_MODE_NAMES: Record<ConversionMode, string> = {
   none: "不转换",
   distance: "距离单位转换",
   temperature: "摄氏度 / 华氏度",
   currency: "汇率计算",
 };
-export const CONVERSION_DEFAULTS: Record<ActiveConversionMode, { from: string; to: string }> = {
+export const CONVERSION_SHORT_NAMES: Record<ActiveConversionMode, string> = {
+  distance: "距离",
+  temperature: "温度",
+  currency: "汇率",
+};
+export type ConversionUnitPair = { from: string; to: string };
+export const CONVERSION_DEFAULTS: Record<ActiveConversionMode, ConversionUnitPair> = {
   distance: { from: "m", to: "km" },
   temperature: { from: "C", to: "F" },
   currency: { from: "USD", to: "CNY" },
@@ -38,6 +45,8 @@ export const isCalculatorToolKind = (kind: string): boolean =>
 export type ToolState = {
   expression?: string;
   history?: string[];
+  conversions?: ActiveConversionMode[];
+  conversionUnits?: Partial<Record<ActiveConversionMode, ConversionUnitPair>>;
   conversion?: ConversionMode;
   amount?: string;
   from?: string;
@@ -119,6 +128,42 @@ export function effectiveConversionMode(
   }
   return isLegacyConversionKind(kind) ? kind : "none";
 }
+export function activeConversionModes(
+  kind: string,
+  textOrState?: string | ToolState,
+): ActiveConversionMode[] {
+  if (!isCalculatorToolKind(kind)) return [];
+  const state =
+    typeof textOrState === "string" ? toolState(textOrState) : textOrState;
+  if (Array.isArray(state?.conversions)) {
+    return ACTIVE_CONVERSION_MODES.filter((m) =>
+      state.conversions!.includes(m),
+    );
+  }
+  if (state?.conversion) {
+    return isLegacyConversionKind(state.conversion) ? [state.conversion] : [];
+  }
+  return isLegacyConversionKind(kind) ? [kind] : [];
+}
+export function conversionPair(
+  kind: string,
+  textOrState: string | ToolState | undefined,
+  mode: ActiveConversionMode,
+): ConversionUnitPair {
+  const units = conversionUnits(mode);
+  const defaults = CONVERSION_DEFAULTS[mode];
+  const state =
+    typeof textOrState === "string" ? toolState(textOrState) : textOrState;
+  const saved = state?.conversionUnits?.[mode];
+  const legacyMatch =
+    state?.conversion === mode || (!state?.conversion && kind === mode);
+  const rawFrom = saved?.from ?? (legacyMatch ? state?.from : undefined);
+  const rawTo = saved?.to ?? (legacyMatch ? state?.to : undefined);
+  return {
+    from: rawFrom && units.includes(rawFrom) ? rawFrom : defaults.from,
+    to: rawTo && units.includes(rawTo) ? rawTo : defaults.to,
+  };
+}
 export function validToolText(kind: ToolKind, text: unknown): boolean {
   if (kind === "calendar") return validScheduleText(text);
   if (typeof text !== "string" || text.length > 16000) return false;
@@ -136,6 +181,8 @@ export function validToolText(kind: ToolKind, text: unknown): boolean {
         ![
           "expression",
           "history",
+          "conversions",
+          "conversionUnits",
           "conversion",
           "amount",
           "from",
@@ -168,6 +215,42 @@ export function validToolText(kind: ToolKind, text: unknown): boolean {
       state.history.some((s) => typeof s !== "string" || s.length > 2500))
   )
     return false;
+  if (
+    state.conversions !== undefined &&
+    (!isCalculatorToolKind(kind) ||
+      !Array.isArray(state.conversions) ||
+      state.conversions.length > ACTIVE_CONVERSION_MODES.length ||
+      new Set(state.conversions).size !== state.conversions.length ||
+      state.conversions.some(
+        (m) => !(ACTIVE_CONVERSION_MODES as readonly string[]).includes(m),
+      ))
+  )
+    return false;
+  if (state.conversionUnits !== undefined) {
+    if (
+      !isCalculatorToolKind(kind) ||
+      !state.conversionUnits ||
+      typeof state.conversionUnits !== "object" ||
+      Array.isArray(state.conversionUnits)
+    )
+      return false;
+    for (const [mode, pair] of Object.entries(state.conversionUnits)) {
+      if (!(ACTIVE_CONVERSION_MODES as readonly string[]).includes(mode))
+        return false;
+      const units = conversionUnits(mode as ActiveConversionMode);
+      if (
+        !pair ||
+        typeof pair !== "object" ||
+        Array.isArray(pair) ||
+        Object.keys(pair).some((k) => k !== "from" && k !== "to") ||
+        typeof pair.from !== "string" ||
+        typeof pair.to !== "string" ||
+        !units.includes(pair.from) ||
+        !units.includes(pair.to)
+      )
+        return false;
+    }
+  }
   if (
     state.conversion !== undefined &&
     (!isCalculatorToolKind(kind) ||

@@ -7,7 +7,7 @@ import {
   type TextStyle,
 } from "./presentation";
 import { type Board, type Card, type Rect, attachParents } from "./storage";
-import { effectiveConversionMode, isCalculatorToolKind } from "./tools";
+import { activeConversionModes, isCalculatorToolKind } from "./tools";
 const textContext = document.createElement("canvas").getContext("2d")!;
 textContext.font = "13px monospace";
 export const TEXT_MAX_WIDTH =
@@ -171,8 +171,8 @@ export const cardRect = (c: CardGeometry): Rect => {
     };
   }
   if (isCalculatorToolKind(c.kind || "")) {
-    const mode = effectiveConversionMode(c.kind!, c.text);
-    const extraHeight = mode === "currency" ? 136 : mode !== "none" ? 92 : 0;
+    const count = activeConversionModes(c.kind!, c.text).length;
+    const extraHeight = count > 0 ? count * 38 + 2 : 0;
     if (c.displayMode === "large") {
       return { x: c.x, y: c.y, width: 384, height: 408 + extraHeight };
     }

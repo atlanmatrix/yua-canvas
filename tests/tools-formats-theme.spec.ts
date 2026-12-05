@@ -41,10 +41,14 @@ test("malformed currency and weather caches or responses show errors without cra
     );
   });
   const currency = await tool(page, "计算器");
-  await currency.getByRole("combobox", { name: "转换方式" }).click();
-  await page.getByRole("option", { name: "汇率计算", exact: true }).click();
-  await expect(currency).toContainText("暂时无法获取汇率");
+  await currency.getByRole("button", { name: "汇率", exact: true }).click();
   await expect(currency.getByLabel("转换结果")).toContainText("—");
+  await currency
+    .locator('.calculator-conversion-bar[data-conversion-mode="currency"]')
+    .click();
+  const currErrorDialog = page.getByRole("dialog", { name: "汇率计算" });
+  await expect(currErrorDialog).toContainText("暂时无法获取汇率");
+  await currErrorDialog.getByRole("button", { name: "关闭单位设置" }).click();
   const weather = await tool(page, "天气");
   await expect(weather).toContainText("暂时无法获取天气");
   await expect(
@@ -167,74 +171,108 @@ test("calculator evaluates arithmetic safely and keeps its expression/history af
       throw Error("Tool state lost in ZIP");
   }, snapshot);
 });
-test("calculator conversion modes support live calculation, negatives, swapping, clearing, independent saved state, and legacy cards", async ({
+test("calculator conversion dock supports horizontal multi-select without checkboxes, live multi-row conversion, unit bubble popovers, saved state, and legacy cards", async ({
   page,
 }) => {
   await start(page);
-  const temperature = await tool(page, "计算器");
-  await temperature.getByRole("combobox", { name: "转换方式" }).click();
-  await page.getByRole("option", { name: "摄氏度 / 华氏度", exact: true }).click();
-  const tempInput = temperature.getByRole("textbox", { name: "计算表达式" });
-  await tempInput.fill("0");
-  await expect(temperature.getByLabel("转换结果")).toContainText("32");
-  await tempInput.fill("-40");
-  await expect(temperature.getByLabel("转换结果")).toContainText("-40");
-  await tempInput.fill("10 + 15");
-  await expect(
-    temperature.locator(".calculator-conversion-source"),
-  ).toContainText("= 25 °C");
-  await expect(temperature.getByLabel("转换结果")).toContainText("77");
-  await tempInput.press("Enter");
-  await expect(tempInput).toHaveValue("25");
-  await expect(temperature.getByLabel("转换结果")).toContainText("77");
-  await temperature.getByRole("button", { name: "交换单位" }).click();
-  await expect(
-    temperature.getByRole("combobox", { name: "原始单位" }),
-  ).toContainText("°F");
+  const calc = await tool(page, "计算器");
+  await expect(calc.locator('input[type="checkbox"]')).toHaveCount(0);
+  const dockButtons = calc.locator(".calculator-conversion-dock button");
+  await expect(dockButtons).toHaveText(["距离", "温度", "汇率"]);
+  const box0 = (await dockButtons.nth(0).boundingBox())!;
+  const box1 = (await dockButtons.nth(1).boundingBox())!;
+  const box2 = (await dockButtons.nth(2).boundingBox())!;
+  expect(box0.y).toBeCloseTo(box1.y, 1);
+  expect(box1.y).toBeCloseTo(box2.y, 1);
+  expect(box0.x).toBeLessThan(box1.x);
+  expect(box1.x).toBeLessThan(box2.x);
 
-  const distance = await tool(page, "计算器");
-  await distance.getByRole("combobox", { name: "转换方式" }).click();
-  await page.getByRole("option", { name: "距离单位转换", exact: true }).click();
-  await expect(distance.locator("select")).toHaveCount(0);
-  const distInput = distance.getByRole("textbox", { name: "计算表达式" });
-  await distInput.fill("1609.344");
-  await distance.getByRole("combobox", { name: "目标单位" }).click();
+  const tempToggle = calc.getByRole("button", { name: "温度", exact: true });
+  const bgBefore = await tempToggle.evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  );
+  await tempToggle.click();
+  await expect(tempToggle).toHaveAttribute("aria-pressed", "true");
+  const bgAfter = await tempToggle.evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  );
+  expect(bgAfter).not.toBe(bgBefore);
+
+  const input = calc.getByRole("textbox", { name: "计算表达式" });
+  const tempRow = calc.locator(
+    '.calculator-conversion-bar[data-conversion-mode="temperature"]',
+  );
+  await input.fill("0");
+  await expect(tempRow.getByLabel("转换结果")).toContainText("32");
+  await input.fill("-40");
+  await expect(tempRow.getByLabel("转换结果")).toContainText("-40");
+  await input.fill("10 + 15");
+  await expect(tempRow.locator(".calculator-conversion-source")).toContainText(
+    "= 25 °C",
+  );
+  await expect(tempRow.getByLabel("转换结果")).toContainText("77");
+  await input.press("Enter");
+  await expect(input).toHaveValue("25");
+  await expect(tempRow.getByLabel("转换结果")).toContainText("77");
+
+  await tempRow.click();
+  const tempDialog = page.getByRole("dialog", { name: "摄氏度 / 华氏度" });
+  await expect(tempDialog).toBeVisible();
+  await tempDialog.getByRole("button", { name: "交换单位" }).click();
+  await expect(
+    tempDialog.getByRole("combobox", { name: "原始单位" }),
+  ).toContainText("°F");
+  await page.keyboard.press("Escape");
+  await expect(tempDialog).toHaveCount(0);
+
+  const distToggle = calc.getByRole("button", { name: "距离", exact: true });
+  await distToggle.click();
+  await expect(distToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(tempToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(calc.locator(".calculator-conversion-bar")).toHaveCount(2);
+
+  const distRow = calc.locator(
+    '.calculator-conversion-bar[data-conversion-mode="distance"]',
+  );
+  await input.fill("1609.344");
+  await distRow.click();
+  const distDialog = page.getByRole("dialog", { name: "距离单位转换" });
+  await expect(distDialog.locator("select")).toHaveCount(0);
+  await distDialog.getByRole("combobox", { name: "目标单位" }).click();
   await page.getByRole("option", { name: /\(mi\)/ }).click();
-  await expect(distance.getByLabel("转换结果")).toContainText("1 mi");
-  await distance.getByRole("combobox", { name: "原始单位" }).click();
+  await expect(distDialog).toBeVisible();
+  await expect(distRow.getByLabel("转换结果")).toContainText("1 mi");
+  await distDialog.getByRole("combobox", { name: "原始单位" }).click();
   await page.getByRole("option", { name: /\(in\)/ }).click();
-  await distance.getByRole("combobox", { name: "目标单位" }).click();
+  await distDialog.getByRole("combobox", { name: "目标单位" }).click();
   await page.getByRole("option", { name: /\(cm\)/ }).click();
-  await distInput.fill("2 × 5");
-  await expect(distance.getByLabel("转换结果")).toContainText("25.4");
-  await distInput.fill("1");
-  await expect(distance.getByLabel("转换结果")).toContainText("2.54");
+  await page.locator(".canvas").click({ position: { x: 700, y: 120 } });
+  await expect(distDialog).toHaveCount(0);
+
+  await input.fill("2 × 5");
+  await expect(distRow.getByLabel("转换结果")).toContainText("25.4 cm");
+  await expect(tempRow.getByLabel("转换结果")).toContainText("-12.2222222222 °C");
+  await input.fill("1");
+  await expect(distRow.getByLabel("转换结果")).toContainText("2.54 cm");
 
   const snapshot = await exported(page);
   expect(JSON.parse(snapshot.cards[0].text)).toMatchObject({
-    conversion: "temperature",
-    expression: "25",
-    from: "F",
-    to: "C",
-  });
-  expect(JSON.parse(snapshot.cards[1].text)).toMatchObject({
-    conversion: "distance",
+    conversions: ["distance", "temperature"],
+    conversionUnits: {
+      distance: { from: "in", to: "cm" },
+      temperature: { from: "F", to: "C" },
+    },
     expression: "1",
-    from: "in",
-    to: "cm",
   });
 
-  await distance.getByRole("combobox", { name: "转换方式" }).click();
-  await page.getByRole("option", { name: "不转换", exact: true }).click();
-  await expect(distance.getByLabel("转换结果")).toHaveCount(0);
-  await expect(
-    distance.getByRole("combobox", { name: "原始单位" }),
-  ).toHaveCount(0);
-  const afterClear = await exported(page);
-  const clearedState = JSON.parse(afterClear.cards[1].text);
-  expect(clearedState.conversion).toBe("none");
-  expect(clearedState.from).toBeUndefined();
-  expect(clearedState.to).toBeUndefined();
+  await distToggle.click();
+  await expect(distToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(calc.locator(".calculator-conversion-bar")).toHaveCount(1);
+  await distToggle.click();
+  await expect(distRow.getByLabel("转换结果")).toContainText("2.54 cm");
+  await distToggle.click();
+  await tempToggle.click();
+  await expect(calc.locator(".calculator-conversion-bar")).toHaveCount(0);
 
   await page.route("https://api.frankfurter.dev/**", (route) =>
     route.fulfill({
@@ -289,8 +327,8 @@ test("calculator conversion modes support live calculation, negatives, swapping,
     legacyDist.getByRole("textbox", { name: "计算表达式" }),
   ).toHaveValue("2");
   await expect(
-    legacyDist.getByRole("combobox", { name: "转换方式" }),
-  ).toContainText("距离单位转换");
+    legacyDist.getByRole("button", { name: "距离", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await expect(legacyDist.getByLabel("转换结果")).toContainText("5.08 cm");
   await legacyDist.getByRole("textbox", { name: "计算表达式" }).fill("2 + 3");
   await expect(legacyDist.getByLabel("转换结果")).toContainText("12.7 cm");
@@ -311,22 +349,32 @@ test("currency uses dated live rates, reuses offline cache and reports failures 
   );
   await start(page);
   const card = await tool(page, "计算器");
-  await card.getByRole("combobox", { name: "转换方式" }).click();
-  await page.getByRole("option", { name: "汇率计算", exact: true }).click();
+  await card.getByRole("button", { name: "汇率", exact: true }).click();
   await card.getByRole("textbox", { name: "计算表达式" }).fill("4 + 6");
-  await expect(card.getByLabel("转换结果")).toContainText("72.5 CNY");
-  await expect(card).toContainText("2026-10-28");
+  const currRow = card.locator(
+    '.calculator-conversion-bar[data-conversion-mode="currency"]',
+  );
+  await expect(currRow.getByLabel("转换结果")).toContainText("72.5 CNY");
+  await currRow.click();
+  const currDialog = page.getByRole("dialog", { name: "汇率计算" });
+  await expect(currDialog).toContainText("2026-10-28");
+  await currDialog.getByRole("button", { name: "关闭单位设置" }).click();
   await saved(page);
   await page.unroute("https://api.frankfurter.dev/**");
   await page.route("https://api.frankfurter.dev/**", (route) => route.abort());
   await page.reload();
   await expect(page.getByLabel("转换结果")).toContainText("72.5");
-  await page.getByRole("button", { name: "刷新汇率" }).click();
-  await expect(page.locator(".tool-data-status")).toContainText("离线缓存");
-  await page.getByRole("combobox", { name: "原始单位" }).click();
+  await page
+    .locator('.calculator-conversion-bar[data-conversion-mode="currency"]')
+    .click();
+  await currDialog.getByRole("button", { name: "刷新汇率" }).click();
+  await expect(currDialog.locator(".tool-data-status")).toContainText(
+    "离线缓存",
+  );
+  await currDialog.getByRole("combobox", { name: "原始单位" }).click();
   await page.getByRole("option", { name: "EUR", exact: true }).click();
   await expect(page.getByLabel("转换结果")).toContainText("—");
-  await expect(page.locator(".tool-data-status")).toContainText(
+  await expect(currDialog.locator(".tool-data-status")).toContainText(
     "暂时无法获取汇率",
   );
 });
@@ -591,18 +639,21 @@ test("English and dark/system preferences update live, preserve user content and
   ]);
   await newToolMenu.getByRole("menuitem", { name: "Calculator", exact: true }).click();
   const calc = page.locator(".card-calculator").last();
-  await calc.getByRole("combobox", { name: "Conversion", exact: true }).click();
-  await expect(
-    page.getByRole("listbox", { name: "Conversion", exact: true }).getByRole("option"),
-  ).toHaveText([
-    "None",
-    "Distance converter",
-    "Celsius / Fahrenheit",
-    "Currency exchange",
+  await expect(calc.locator(".calculator-conversion-dock button")).toHaveText([
+    "Distance",
+    "Temp",
+    "Currency",
   ]);
-  await page.getByRole("option", { name: "Distance converter", exact: true }).click();
+  await calc.getByRole("button", { name: "Distance", exact: true }).click();
   await calc.getByRole("textbox", { name: "Expression", exact: true }).fill("10");
   await expect(calc.getByLabel("Converted value")).toContainText("0.01 km");
+  await calc
+    .locator('.calculator-conversion-bar[data-conversion-mode="distance"]')
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "Distance converter" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Help", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "Help", exact: true }),

@@ -69,7 +69,14 @@ async function previewImage(frame: HTMLElement) {
       copy.replaceWith(text);
     });
     preview.querySelector(".calculator-keys")?.remove();
-    preview.querySelector(".calculator-conversion-panel")?.remove();
+    preview.querySelector(".calculator-conversion-dock")?.remove();
+    preview.querySelectorAll(".calculator-conversion-bar").forEach((bar) => {
+      bar.querySelector(".calculator-conversion-caret")?.remove();
+      const div = document.createElement("div");
+      div.className = bar.className;
+      div.append(...Array.from(bar.childNodes));
+      bar.replaceWith(div);
+    });
     frame.after(preview);
   }
   // The rasterizer copies both physical and logical CSS insets. Measure the

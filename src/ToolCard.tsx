@@ -1,5 +1,14 @@
 import { FullContentExportContext } from "./ExportPreviewContext";
-import { memo, useContext, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { createPortal } from "react-dom";
 import {
   Calculator,
   ArrowLeftRight,
@@ -9,6 +18,9 @@ import {
   CalendarDays,
   RotateCw,
   Delete,
+  ChevronDown,
+  CircleAlert,
+  X,
 } from "./icons";
 import { GameCard, GAME_ICONS } from "./GameCard";
 import { isGameKind, type GameKind } from "./relaxGames";
@@ -19,19 +31,20 @@ import type { Card } from "./storage";
 import { PreviewBoundary } from "./PreviewBoundary";
 import {
   TOOL_NAMES,
-  CONVERSION_MODES,
+  ACTIVE_CONVERSION_MODES,
   CONVERSION_MODE_NAMES,
-  CONVERSION_DEFAULTS,
+  CONVERSION_SHORT_NAMES,
   calculate,
   tryCalculate,
   convertValue,
   conversionUnits,
-  effectiveConversionMode,
+  activeConversionModes,
+  conversionPair,
   isCalculatorToolKind,
   numberText,
   toolState,
-  type ConversionMode,
   type ActiveConversionMode,
+  type ConversionUnitPair,
   type ToolKind,
   type ToolState,
 } from "./tools";
@@ -45,6 +58,11 @@ export const TOOL_ICONS = {
   distance: Ruler,
   weather: CloudSun,
   calendar: CalendarDays,
+};
+const CONVERSION_ICONS: Record<ActiveConversionMode, typeof Ruler> = {
+  distance: Ruler,
+  temperature: Thermometer,
+  currency: ArrowLeftRight,
 };
 type Change = (next: Partial<ToolState>) => void;
 const unitNames: Record<string, string> = {
@@ -117,21 +135,14 @@ function CalculatorTool({
   const full = useContext(FullContentExportContext);
   const [error, setError] = useState("");
   const expression = value.expression ?? value.amount ?? "";
-  const conversion = effectiveConversionMode(kind, value);
-  const rememberedUnits = useRef<
-    Partial<Record<ActiveConversionMode, { from: string; to: string }>>
-  >({});
-  const activeMode = conversion === "none" ? undefined : conversion;
-  const units = conversionUnits(conversion);
-  const defaults = activeMode ? CONVERSION_DEFAULTS[activeMode] : undefined;
-  const from =
-    activeMode && value.from && units.includes(value.from)
-      ? value.from
-      : (defaults?.from ?? "");
-  const to =
-    activeMode && value.to && units.includes(value.to)
-      ? value.to
-      : (defaults?.to ?? "");
+  const activeModes = activeConversionModes(kind, value);
+  const hasCurrency = activeModes.includes("currency");
+  const unitPairs: Record<ActiveConversionMode, ConversionUnitPair> = {
+    distance: conversionPair(kind, value, "distance"),
+    temperature: conversionPair(kind, value, "temperature"),
+    currency: conversionPair(kind, value, "currency"),
+  };
+  const currencyFrom = unitPairs.currency.from;
 
   const [rates, setRates] = useState<Rates>(),
     [rateError, setRateError] = useState(""),
@@ -139,16 +150,118 @@ function CalculatorTool({
     [stale, setStale] = useState(false),
     [revision, refresh] = useState(0);
 
+  const [openMode, setOpenMode] = useState<ActiveConversionMode | null>(null);
+  const rowRefs = useRef<
+    Partial<Record<ActiveConversionMode, HTMLButtonElement | null>>
+  >({});
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [popoverPos, setPopoverPos] = useState<
+    { style: CSSProperties; placement: "top" | "bottom" } | undefined
+  >();
+
   useEffect(() => {
-    if (conversion !== "currency") {
+    if (openMode && !activeModes.includes(openMode)) {
+      setOpenMode(null);
+    }
+  }, [openMode, activeModes]);
+
+  useLayoutEffect(() => {
+    if (!openMode) {
+      setPopoverPos(undefined);
+      return;
+    }
+    const update = () => {
+      const anchor = rowRefs.current[openMode];
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const margin = 8;
+      const gap = 8;
+      const width = Math.min(312, vw - margin * 2);
+      const desiredHeight = openMode === "currency" ? 168 : 132;
+      const spaceBelow = vh - rect.bottom - margin - gap;
+      const spaceAbove = rect.top - margin - gap;
+      const openAbove = spaceBelow < desiredHeight && spaceAbove > spaceBelow;
+      const anchorCenter = rect.left + rect.width / 2;
+      const left = Math.max(
+        margin,
+        Math.min(anchorCenter - width / 2, vw - width - margin),
+      );
+      const arrowX = Math.max(16, Math.min(anchorCenter - left, width - 16));
+      const style: CSSProperties & { "--arrow-x"?: string } = openAbove
+        ? {
+            position: "fixed",
+            left,
+            bottom: vh - rect.top + gap,
+            width,
+            maxHeight: Math.max(120, spaceAbove),
+            "--arrow-x": `${arrowX}px`,
+          }
+        : {
+            position: "fixed",
+            left,
+            top: rect.bottom + gap,
+            width,
+            maxHeight: Math.max(120, spaceBelow),
+            "--arrow-x": `${arrowX}px`,
+          };
+      setPopoverPos({
+        style,
+        placement: openAbove ? "top" : "bottom",
+      });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [openMode]);
+
+  useEffect(() => {
+    if (!openMode) return;
+    const onOutside = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      const anchor = rowRefs.current[openMode];
+      if (
+        anchor?.contains(target) ||
+        popoverRef.current?.contains(target) ||
+        (target instanceof Element && target.closest(".app-select-floating"))
+      ) {
+        return;
+      }
+      setOpenMode(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (document.querySelector(".app-select-floating")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const anchor = rowRefs.current[openMode];
+      setOpenMode(null);
+      anchor?.focus();
+    };
+    document.addEventListener("pointerdown", onOutside, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onOutside, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [openMode]);
+
+  useEffect(() => {
+    if (!hasCurrency) {
       setLoading(false);
       setRateError("");
       return;
     }
     const controller = new AbortController(),
-      key = "rates:" + from,
+      key = "rates:" + currencyFrom,
       stored = readToolCache<Rates>(key),
-      cached = validRates(stored?.data, from) ? stored : undefined;
+      cached = validRates(stored?.data, currencyFrom) ? stored : undefined;
     setRates(cached?.data);
     setRateError("");
     setStale(!!cached);
@@ -158,11 +271,11 @@ function CalculatorTool({
     }
     setLoading(true);
     toolJson(
-      `https://api.frankfurter.dev/v1/latest?base=${encodeURIComponent(from)}`,
+      `https://api.frankfurter.dev/v1/latest?base=${encodeURIComponent(currencyFrom)}`,
       controller.signal,
     )
       .then((data) => {
-        if (!validRates(data, from)) throw Error("汇率数据无效");
+        if (!validRates(data, currencyFrom)) throw Error("汇率数据无效");
         if (!controller.signal.aborted) {
           saveToolCache(key, data);
           setRates(data);
@@ -181,7 +294,7 @@ function CalculatorTool({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [conversion, from, revision]);
+  }, [hasCurrency, currencyFrom, revision]);
 
   const run = () => {
     try {
@@ -211,20 +324,47 @@ function CalculatorTool({
     });
     setError("");
   };
-  const changeConversion = (nextMode: ConversionMode) => {
-    if (conversion !== "none") {
-      rememberedUnits.current[conversion] = { from, to };
+  const toggleMode = (mode: ActiveConversionMode) => {
+    const enabled = activeModes.includes(mode);
+    const nextModes = ACTIVE_CONVERSION_MODES.filter((m) =>
+      m === mode ? !enabled : activeModes.includes(m),
+    );
+    const nextUnitMap: Partial<
+      Record<ActiveConversionMode, ConversionUnitPair>
+    > = { ...(value.conversionUnits || {}) };
+    for (const m of activeModes) {
+      if (!nextUnitMap[m]) nextUnitMap[m] = unitPairs[m];
     }
-    if (nextMode === "none") {
-      change({ conversion: "none", from: undefined, to: undefined });
-      return;
+    if (enabled && openMode === mode) {
+      setOpenMode(null);
     }
-    const nextUnits =
-      rememberedUnits.current[nextMode] ?? CONVERSION_DEFAULTS[nextMode];
     change({
-      conversion: nextMode,
-      from: nextUnits.from,
-      to: nextUnits.to,
+      conversions: nextModes,
+      conversionUnits: Object.keys(nextUnitMap).length
+        ? nextUnitMap
+        : undefined,
+      conversion: undefined,
+      from: undefined,
+      to: undefined,
+    });
+  };
+  const updateUnits = (
+    mode: ActiveConversionMode,
+    patch: Partial<ConversionUnitPair>,
+  ) => {
+    const nextUnitMap: Partial<
+      Record<ActiveConversionMode, ConversionUnitPair>
+    > = { ...(value.conversionUnits || {}) };
+    for (const m of activeModes) {
+      if (!nextUnitMap[m]) nextUnitMap[m] = unitPairs[m];
+    }
+    nextUnitMap[mode] = { ...unitPairs[mode], ...patch };
+    change({
+      conversions: activeModes,
+      conversionUnits: nextUnitMap,
+      conversion: undefined,
+      from: undefined,
+      to: undefined,
     });
   };
 
@@ -232,18 +372,13 @@ function CalculatorTool({
   const evaluatedText = Number.isFinite(evaluated) ? numberText(evaluated) : "";
   const showSourcePreview =
     !!evaluatedText && expression.trim() !== evaluatedText;
+  const currencyPair = unitPairs.currency;
   const rate =
-    conversion === "currency"
-      ? from === to
-        ? 1
-        : rates?.base === from
-          ? rates.rates[to]
-          : undefined
-      : undefined;
-  const converted =
-    conversion === "none"
-      ? NaN
-      : convertValue(conversion, evaluated, from, to, rate);
+    currencyPair.from === currencyPair.to
+      ? 1
+      : rates?.base === currencyPair.from
+        ? rates.rates[currencyPair.to]
+        : undefined;
   const unitLabel = (unit: string) =>
     unitNames[unit]
       ? `${tr(unitNames[unit])} (${unitSymbol(unit)})`
@@ -270,20 +405,60 @@ function CalculatorTool({
           }
         }}
       />
-      {conversion !== "none" && (
-        <div className="calculator-conversion-bar">
-          <span className="calculator-conversion-source">
-            {showSourcePreview
-              ? `= ${evaluatedText} ${unitSymbol(from)} →`
-              : `${unitSymbol(from)} →`}
-          </span>
-          <output
-            className="calculator-conversion-result"
-            aria-label={tr("转换结果")}
-          >
-            {numberText(converted)}{" "}
-            <small>{unitSymbol(to)}</small>
-          </output>
+      {activeModes.length > 0 && (
+        <div className="calculator-conversion-list">
+          {activeModes.map((mode) => {
+            const pair = unitPairs[mode];
+            const ModeIcon = CONVERSION_ICONS[mode];
+            const converted = convertValue(
+              mode,
+              evaluated,
+              pair.from,
+              pair.to,
+              mode === "currency" ? rate : undefined,
+            );
+            return (
+              <button
+                key={mode}
+                ref={(el) => {
+                  rowRefs.current[mode] = el;
+                }}
+                type="button"
+                className="calculator-conversion-bar"
+                data-conversion-mode={mode}
+                aria-haspopup="dialog"
+                aria-expanded={openMode === mode}
+                aria-label={`${tr(CONVERSION_SHORT_NAMES[mode])} · ${tr("调整转换单位")}`}
+                title={tr("调整转换单位")}
+                onClick={() =>
+                  setOpenMode((cur) => (cur === mode ? null : mode))
+                }
+              >
+                <ModeIcon size={12} className="calculator-conversion-icon" />
+                <span className="calculator-conversion-source">
+                  {showSourcePreview
+                    ? `= ${evaluatedText} ${unitSymbol(pair.from)} →`
+                    : `${unitSymbol(pair.from)} →`}
+                </span>
+                <output
+                  className="calculator-conversion-result"
+                  aria-label={tr("转换结果")}
+                >
+                  {numberText(converted)} <small>{unitSymbol(pair.to)}</small>
+                </output>
+                {mode === "currency" && rateError && (
+                  <span
+                    className="calculator-conversion-warn"
+                    title={tr(rateError)}
+                    aria-label={tr(rateError)}
+                  >
+                    <CircleAlert size={12} />
+                  </span>
+                )}
+                <ChevronDown size={12} className="calculator-conversion-caret" />
+              </button>
+            );
+          })}
         </div>
       )}
       {error && (
@@ -321,91 +496,151 @@ function CalculatorTool({
         )}
       </div>
       <div
-        className="calculator-conversion-panel"
-        data-active={conversion !== "none"}
+        className="calculator-conversion-dock"
+        role="group"
+        aria-label={tr("转换方式")}
       >
-        <div className="calculator-conversion-mode">
-          <span className="calculator-conversion-label" aria-hidden="true">
-            {tr("转换方式")}
-          </span>
-          <SelectField
-            ariaLabel={tr("转换方式")}
-            compact
-            placement="portal"
-            value={conversion}
-            options={CONVERSION_MODES.map((m) => ({
-              value: m,
-              label: tr(CONVERSION_MODE_NAMES[m]),
-            }))}
-            onChange={(next) => changeConversion(next as ConversionMode)}
-          />
-        </div>
-        {conversion !== "none" && (
-          <div className="conversion-units">
-            <SelectField
-              ariaLabel={tr("原始单位")}
-              compact
-              placement="portal"
-              value={from}
-              options={units.map((unit) => ({
-                value: unit,
-                label: unitLabel(unit),
-                shortLabel: unitSymbol(unit),
-              }))}
-              onChange={(nextFrom) => change({ from: nextFrom })}
-            />
+        {ACTIVE_CONVERSION_MODES.map((mode) => {
+          const ModeIcon = CONVERSION_ICONS[mode];
+          const selected = activeModes.includes(mode);
+          return (
             <button
+              key={mode}
               type="button"
-              className="conversion-swap"
-              title={tr("交换单位")}
-              aria-label={tr("交换单位")}
-              onClick={() => change({ from: to, to: from })}
+              className="calculator-conversion-toggle"
+              data-conversion-toggle={mode}
+              aria-pressed={selected}
+              title={tr(CONVERSION_MODE_NAMES[mode])}
+              onClick={() => toggleMode(mode)}
             >
-              <ArrowLeftRight size={17} />
+              <ModeIcon size={13} />
+              <span>{tr(CONVERSION_SHORT_NAMES[mode])}</span>
             </button>
-            <SelectField
-              ariaLabel={tr("目标单位")}
-              compact
-              placement="portal"
-              value={to}
-              options={units.map((unit) => ({
-                value: unit,
-                label: unitLabel(unit),
-                shortLabel: unitSymbol(unit),
-              }))}
-              onChange={(nextTo) => change({ to: nextTo })}
-            />
-          </div>
-        )}
-        {conversion === "currency" && (
-          <div className="tool-data-status">
-            <span>
-              {loading
-                ? tr("正在更新…")
-                : rateError
-                  ? tr(rateError)
-                  : rates
-                    ? tr("汇率日期：{0}", rates.date)
-                    : ""}
-              {stale && !rateError ? tr("（缓存）") : ""}
-            </span>
-            <button
-              aria-label={tr("刷新汇率")}
-              disabled={loading}
-              onClick={() => refresh((n) => n + 1)}
-            >
-              <RotateCw size={14} motionBusy={loading} />
-            </button>
-            <a
-              href="https://frankfurter.dev"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Frankfurter / ECB
-            </a>
-          </div>
-        )}
+          );
+        })}
       </div>
+      {openMode &&
+        popoverPos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            role="dialog"
+            aria-label={tr(CONVERSION_MODE_NAMES[openMode])}
+            className="calculator-unit-popover"
+            data-placement={popoverPos.placement}
+            style={popoverPos.style}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Escape") {
+                e.preventDefault();
+                const anchor = rowRefs.current[openMode];
+                setOpenMode(null);
+                anchor?.focus();
+              }
+            }}
+            onWheel={(e) => {
+              if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+            }}
+          >
+            <span className="calculator-unit-popover-arrow" aria-hidden="true" />
+            <div className="calculator-unit-popover-head">
+              {(() => {
+                const HeadIcon = CONVERSION_ICONS[openMode];
+                return <HeadIcon size={14} />;
+              })()}
+              <strong>{tr(CONVERSION_MODE_NAMES[openMode])}</strong>
+              <button
+                type="button"
+                className="calculator-unit-popover-close"
+                aria-label={tr("关闭单位设置")}
+                onClick={() => {
+                  const anchor = rowRefs.current[openMode];
+                  setOpenMode(null);
+                  anchor?.focus();
+                }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="conversion-units">
+              <SelectField
+                label={tr("从")}
+                ariaLabel={tr("原始单位")}
+                compact
+                placement="portal"
+                value={unitPairs[openMode].from}
+                options={[...conversionUnits(openMode)].map((unit) => ({
+                  value: unit,
+                  label: unitLabel(unit),
+                  shortLabel: unitSymbol(unit),
+                }))}
+                onChange={(nextFrom) =>
+                  updateUnits(openMode, { from: nextFrom })
+                }
+              />
+              <button
+                type="button"
+                className="conversion-swap"
+                title={tr("交换单位")}
+                aria-label={tr("交换单位")}
+                onClick={() =>
+                  updateUnits(openMode, {
+                    from: unitPairs[openMode].to,
+                    to: unitPairs[openMode].from,
+                  })
+                }
+              >
+                <ArrowLeftRight size={17} />
+              </button>
+              <SelectField
+                label={tr("到")}
+                ariaLabel={tr("目标单位")}
+                compact
+                placement="portal"
+                value={unitPairs[openMode].to}
+                options={[...conversionUnits(openMode)].map((unit) => ({
+                  value: unit,
+                  label: unitLabel(unit),
+                  shortLabel: unitSymbol(unit),
+                }))}
+                onChange={(nextTo) => updateUnits(openMode, { to: nextTo })}
+              />
+            </div>
+            {openMode === "currency" && (
+              <div className="tool-data-status">
+                <span>
+                  {loading
+                    ? tr("正在更新…")
+                    : rateError
+                      ? tr(rateError)
+                      : rates
+                        ? tr("汇率日期：{0}", rates.date)
+                        : ""}
+                  {stale && !rateError ? tr("（缓存）") : ""}
+                </span>
+                <button
+                  type="button"
+                  aria-label={tr("刷新汇率")}
+                  disabled={loading}
+                  onClick={() => refresh((n) => n + 1)}
+                >
+                  <RotateCw size={14} motionBusy={loading} />
+                </button>
+                <a
+                  href="https://frankfurter.dev"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Frankfurter / ECB
+                </a>
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }
@@ -441,8 +676,8 @@ const Content = memo(function ToolContent({
   };
   const kind = card.kind as Exclude<ToolKind, GameKind>;
   const isCalculator = isCalculatorToolKind(kind);
-  const conversion = isCalculator
-    ? effectiveConversionMode(kind, value)
+  const activeCount = isCalculator
+    ? activeConversionModes(kind, value).length
     : undefined;
   const Icon = isCalculator ? Calculator : TOOL_ICONS[kind];
   const large =
@@ -469,7 +704,7 @@ const Content = memo(function ToolContent({
       </header>
       <div
         className="tool-body"
-        data-conversion={conversion}
+        data-conversion-count={activeCount}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
