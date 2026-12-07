@@ -31,6 +31,7 @@ import {
 import {
   addDaysIso,
   buildMonthWeekLayouts,
+  diffDaysIso,
   effectiveItemReminder,
   formatClockTime,
   formatDateRange,
@@ -95,6 +96,14 @@ type ScheduleEditorState = {
   key: string;
   initial?: ScheduleItemDraftInput;
   defaultDate?: string;
+  defaultEndDate?: string;
+};
+
+type DragRangeState = {
+  pointerId: number;
+  anchorDate: string;
+  currentDate: string;
+  active: boolean;
 };
 
 function makeItemId(): string {
@@ -224,6 +233,11 @@ export function SchedulePage({
   const [editorDraft, setEditorDraft] = useState<ScheduleEditorState | null>(
     null,
   );
+  const [dragRange, setDragRange] = useState<DragRangeState | null>(null);
+  const dragRangeRef = useRef<DragRangeState | null>(null);
+  dragRangeRef.current = dragRange;
+  const gridRef = useRef<HTMLDivElement>(null);
+  const suppressNextClickRef = useRef(false);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState<{
     kind: "info" | "error";
@@ -259,19 +273,20 @@ export function SchedulePage({
     onChange?.(clean, options);
   };
 
-  // Escape closes standalone schedule page when no inner modal/popover or external dialog is open
+  // Escape closes standalone schedule page when no drag, inner modal/popover, or external dialog is open
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (e.key !== "Escape") return;
-      if (detailPopover || dayModalDate || editorDraft) return;
+      if (dragRange?.active || detailPopover || dayModalDate || editorDraft)
+        return;
       if (document.querySelector('[role="dialog"]')) return;
       e.preventDefault();
       onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [detailPopover, dayModalDate, editorDraft, onClose]);
+  }, [dragRange?.active, detailPopover, dayModalDate, editorDraft, onClose]);
 
   // Dismiss item detail popover on outside click or Escape
   useEffect(() => {
@@ -338,15 +353,165 @@ export function SchedulePage({
     }
   };
 
-  const openNewDraft = (date?: string) => {
+  const openNewDraft = (date?: string, endDate?: string) => {
     if (!editable) return;
     setDetailPopover(null);
     setNotice(null);
     setEditorDraft({
       key: `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       defaultDate: date,
+      defaultEndDate: endDate,
     });
   };
+
+  const formatDisplayTime = (time: string) => {
+    const trimmed = time.trim();
+    if (!trimmed) return "";
+    if (/^全天$|^all[\s-]*day$/i.test(trimmed)) return tr("全天");
+    return trimmed;
+  };
+
+  const dateAtPoint = (clientX: number, clientY: number): string | null => {
+    const grid = gridRef.current;
+    if (!grid) return null;
+    if (typeof document.elementsFromPoint === "function") {
+      const els = document.elementsFromPoint(clientX, clientY);
+      for (const el of els) {
+        const cell = el.closest<HTMLElement>(".schedule-month-cell[data-date]");
+        if (cell && grid.contains(cell) && cell.dataset.date) {
+          return cell.dataset.date;
+        }
+      }
+    }
+    const gridRect = grid.getBoundingClientRect();
+    if (
+      clientY < gridRect.top ||
+      clientY > gridRect.bottom ||
+      gridRect.width <= 0
+    ) {
+      return null;
+    }
+    const clampedX = Math.max(
+      gridRect.left + 1,
+      Math.min(gridRect.right - 1, clientX),
+    );
+    const cells = grid.querySelectorAll<HTMLElement>(
+      ".schedule-month-cell[data-date]",
+    );
+    for (const cell of cells) {
+      const r = cell.getBoundingClientRect();
+      if (
+        clampedX >= r.left &&
+        clampedX <= r.right &&
+        clientY >= r.top &&
+        clientY <= r.bottom
+      ) {
+        return cell.dataset.date || null;
+      }
+    }
+    return null;
+  };
+
+  const startCellDrag = (
+    e: {
+      button: number;
+      pointerType: string;
+      pointerId: number;
+      target: EventTarget | null;
+    },
+    cellDate: string,
+  ) => {
+    if (!editable || e.button !== 0 || e.pointerType === "touch") return;
+    if (
+      (e.target as Element | null)?.closest(
+        "button, a, input, textarea, select, .schedule-item",
+      )
+    )
+      return;
+    if (detailPopover) setDetailPopover(null);
+    const next: DragRangeState = {
+      pointerId: e.pointerId,
+      anchorDate: cellDate,
+      currentDate: cellDate,
+      active: false,
+    };
+    dragRangeRef.current = next;
+    setDragRange(next);
+  };
+
+  const isDraggingRange = dragRange !== null;
+  useEffect(() => {
+    if (!isDraggingRange) return;
+    const cancelDrag = () => {
+      dragRangeRef.current = null;
+      setDragRange(null);
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      const cur = dragRangeRef.current;
+      if (!cur || e.pointerId !== cur.pointerId) return;
+      const hovered = dateAtPoint(e.clientX, e.clientY);
+      if (!hovered || hovered === cur.currentDate) return;
+      const nextActive = cur.active || hovered !== cur.anchorDate;
+      if (nextActive) window.getSelection()?.removeAllRanges();
+      const next: DragRangeState = {
+        ...cur,
+        currentDate: hovered,
+        active: nextActive,
+      };
+      dragRangeRef.current = next;
+      setDragRange(next);
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      const cur = dragRangeRef.current;
+      if (!cur || e.pointerId !== cur.pointerId) return;
+      cancelDrag();
+      if (!cur.active) return;
+      suppressNextClickRef.current = true;
+      window.requestAnimationFrame(() => {
+        suppressNextClickRef.current = false;
+      });
+      const [start, end] =
+        cur.anchorDate <= cur.currentDate
+          ? [cur.anchorDate, cur.currentDate]
+          : [cur.currentDate, cur.anchorDate];
+      if (start < end) {
+        openNewDraft(start, end);
+      }
+    };
+    const onPointerCancel = (e: PointerEvent) => {
+      const cur = dragRangeRef.current;
+      if (!cur || e.pointerId !== cur.pointerId) return;
+      cancelDrag();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && dragRangeRef.current?.active) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelDrag();
+      }
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("blur", cancelDrag);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("blur", cancelDrag);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [isDraggingRange]);
+
+  const dragSelection =
+    dragRange &&
+    dragRange.active &&
+    dragRange.anchorDate !== dragRange.currentDate
+      ? dragRange.anchorDate <= dragRange.currentDate
+        ? { start: dragRange.anchorDate, end: dragRange.currentDate }
+        : { start: dragRange.currentDate, end: dragRange.anchorDate }
+      : null;
 
   const openEditDraft = (item: ScheduleItem) => {
     if (!editable) return;
@@ -626,7 +791,7 @@ export function SchedulePage({
                   : currentMinutes < start)));
           if (insertBefore) nowInserted = true;
           const timeLabel =
-            item.time ||
+            formatDisplayTime(item.time) ||
             (variant === "modal"
               ? item.tone === "note"
                 ? tr("备注")
@@ -1020,7 +1185,9 @@ export function SchedulePage({
                   </div>
                   <div className="schedule-popover-meta-row">
                     <Clock size={13} aria-hidden="true" />
-                    <span>{item.time || tr("未指定时间")}</span>
+                    <span>
+                      {formatDisplayTime(item.time) || tr("未指定时间")}
+                    </span>
                   </div>
                   {recurring && (
                     <div className="schedule-popover-meta-row">
@@ -1273,6 +1440,7 @@ export function SchedulePage({
             mode="schedule"
             initial={editorDraft.initial}
             defaultDate={editorDraft.defaultDate}
+            defaultEndDate={editorDraft.defaultEndDate}
             now={now}
             onSave={saveDraft}
             onDelete={
@@ -1290,6 +1458,7 @@ export function SchedulePage({
         className="schedule-page"
         aria-label={tr("日程")}
         data-save-state={saveStatus}
+        data-dragging-range={dragSelection ? "true" : undefined}
         onDoubleClick={(e) => e.stopPropagation()}
       >
         <header className="schedule-header schedule-page-header">
@@ -1412,48 +1581,105 @@ export function SchedulePage({
           </div>
 
           <div
+            ref={gridRef}
             className="schedule-month-grid"
             role="grid"
             aria-label={tr("月度日程")}
           >
-            {monthWeeks.map((week) => (
-              <div
-                key={week.weekStart}
-                className="schedule-month-week"
-                role="row"
-                data-week-start={week.weekStart}
-              >
-                <div className="schedule-month-week-cells">
-                  {week.days.map((cell, colIdx) => {
-                    const isToday = cell.date === todayIso;
-                    const isSelected = selectedDate === cell.date;
-                    const isWeekend =
-                      cell.weekdayIndex === 0 || cell.weekdayIndex === 6;
-                    const singleDayItems = (
-                      itemsByDate.get(cell.date) || []
-                    ).filter((item) => itemSpanDays(item) === 0);
-                    const cellCreatedGroups =
-                      workspaceEntries.createdGroupsByDate.get(cell.date) || [];
-                    const reservedLanes = week.colLanes[colIdx] || 0;
-                    const spacerHeight =
-                      reservedLanes > 0
-                        ? reservedLanes * SPAN_BAR_HEIGHT +
-                          (reservedLanes - 1) * SPAN_BAR_GAP
-                        : 0;
-                    return (
-                      <div
-                        key={cell.date}
-                        role="gridcell"
-                        className="schedule-month-cell"
-                        aria-label={cell.date}
-                        aria-selected={isSelected}
-                        aria-current={isToday ? "date" : undefined}
-                        data-date={cell.date}
-                        data-today={isToday ? "true" : undefined}
-                        data-selected={isSelected ? "true" : undefined}
-                        data-outside-month={!cell.inMonth ? "true" : undefined}
-                        data-weekend={isWeekend ? "true" : undefined}
-                        onClick={() => selectDay(cell.date)}
+            {monthWeeks.map((week) => {
+              const weekDragSeg =
+                dragSelection &&
+                dragSelection.end >= week.weekStart &&
+                dragSelection.start <= week.weekEnd
+                  ? (() => {
+                      const segStart =
+                        dragSelection.start < week.weekStart
+                          ? week.weekStart
+                          : dragSelection.start;
+                      const segEnd =
+                        dragSelection.end > week.weekEnd
+                          ? week.weekEnd
+                          : dragSelection.end;
+                      const startCol = diffDaysIso(week.weekStart, segStart);
+                      const colSpan = diffDaysIso(segStart, segEnd) + 1;
+                      const continuesBefore =
+                        dragSelection.start < week.weekStart;
+                      const continuesAfter = dragSelection.end > week.weekEnd;
+                      const totalDays =
+                        diffDaysIso(dragSelection.start, dragSelection.end) + 1;
+                      return {
+                        segStart,
+                        segEnd,
+                        startCol,
+                        colSpan,
+                        continuesBefore,
+                        continuesAfter,
+                        totalDays,
+                      };
+                    })()
+                  : null;
+              return (
+                <div
+                  key={week.weekStart}
+                  className="schedule-month-week"
+                  role="row"
+                  data-week-start={week.weekStart}
+                >
+                  <div className="schedule-month-week-cells">
+                    {week.days.map((cell, colIdx) => {
+                      const isToday = cell.date === todayIso;
+                      const isSelected = selectedDate === cell.date;
+                      const isWeekend =
+                        cell.weekdayIndex === 0 || cell.weekdayIndex === 6;
+                      const inDragRange = Boolean(
+                        dragSelection &&
+                          cell.date >= dragSelection.start &&
+                          cell.date <= dragSelection.end,
+                      );
+                      const singleDayItems = (
+                        itemsByDate.get(cell.date) || []
+                      ).filter((item) => itemSpanDays(item) === 0);
+                      const cellCreatedGroups =
+                        workspaceEntries.createdGroupsByDate.get(cell.date) ||
+                        [];
+                      const reservedLanes = week.colLanes[colIdx] || 0;
+                      const spacerHeight =
+                        reservedLanes > 0
+                          ? reservedLanes * SPAN_BAR_HEIGHT +
+                            (reservedLanes - 1) * SPAN_BAR_GAP
+                          : 0;
+                      return (
+                        <div
+                          key={cell.date}
+                          role="gridcell"
+                          className="schedule-month-cell"
+                          aria-label={cell.date}
+                          aria-selected={isSelected}
+                          aria-current={isToday ? "date" : undefined}
+                          data-date={cell.date}
+                          data-today={isToday ? "true" : undefined}
+                          data-selected={isSelected ? "true" : undefined}
+                          data-outside-month={!cell.inMonth ? "true" : undefined}
+                          data-weekend={isWeekend ? "true" : undefined}
+                          data-drag-selected={inDragRange ? "true" : undefined}
+                          data-drag-start={
+                            dragSelection?.start === cell.date
+                              ? "true"
+                              : undefined
+                          }
+                          data-drag-end={
+                            dragSelection?.end === cell.date
+                              ? "true"
+                              : undefined
+                          }
+                          onPointerDown={(e) => startCellDrag(e, cell.date)}
+                          onClick={() => {
+                            if (suppressNextClickRef.current) {
+                              suppressNextClickRef.current = false;
+                              return;
+                            }
+                            selectDay(cell.date);
+                          }}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           selectDay(cell.date);
@@ -1599,13 +1825,42 @@ export function SchedulePage({
                     );
                   })}
                 </div>
-                {week.bars.length > 0 && (
-                  <div className="schedule-week-spans">
-                    {week.bars.map((bar) => renderWeekSpanBar(bar))}
-                  </div>
-                )}
-              </div>
-            ))}
+                  {week.bars.length > 0 && (
+                    <div className="schedule-week-spans">
+                      {week.bars.map((bar) => renderWeekSpanBar(bar))}
+                    </div>
+                  )}
+                  {weekDragSeg && (
+                    <div
+                      className="schedule-drag-preview-layer"
+                      aria-hidden="true"
+                    >
+                      <div
+                        className="schedule-drag-preview-bar"
+                        style={{
+                          gridColumn: `${weekDragSeg.startCol + 1} / span ${weekDragSeg.colSpan}`,
+                        }}
+                        data-span-start={weekDragSeg.segStart}
+                        data-span-end={weekDragSeg.segEnd}
+                        data-col-span={weekDragSeg.colSpan}
+                        data-continues-before={
+                          weekDragSeg.continuesBefore ? "true" : undefined
+                        }
+                        data-continues-after={
+                          weekDragSeg.continuesAfter ? "true" : undefined
+                        }
+                      >
+                        {!weekDragSeg.continuesBefore && (
+                          <span className="schedule-drag-preview-label">
+                            {`${formatDateRange(dragSelection!.start, dragSelection!.end, lang)} · ${tr("{0} 天", String(weekDragSeg.totalDays))}`}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>

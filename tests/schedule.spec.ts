@@ -1060,6 +1060,31 @@ test("wheel scrolling inside standalone schedule dialogs, detail bubble, and gri
   expect(await getWorldTransform()).toBe(transformBefore);
 });
 
+async function startDragDateRange(
+  page: Page,
+  schedule: ReturnType<Page["locator"]>,
+  fromIso: string,
+  toIso: string,
+) {
+  const fromCell = schedule.locator(
+    `.schedule-month-cell[data-date="${fromIso}"]`,
+  );
+  const toCell = schedule.locator(
+    `.schedule-month-cell[data-date="${toIso}"]`,
+  );
+  await fromCell.scrollIntoViewIfNeeded();
+  await toCell.scrollIntoViewIfNeeded();
+  const fromBox = (await fromCell.boundingBox())!;
+  const toBox = (await toCell.boundingBox())!;
+  const startX = fromBox.x + fromBox.width * 0.5;
+  const startY = fromBox.y + fromBox.height * 0.78;
+  const endX = toBox.x + toBox.width * 0.5;
+  const endY = toBox.y + toBox.height * 0.78;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(endX, endY, { steps: 10 });
+}
+
 test("new schedule defaults to open date/time and auto-parses single or multiple date/time groups from input text", async ({
   page,
 }) => {
@@ -1069,6 +1094,7 @@ test("new schedule defaults to open date/time and auto-parses single or multiple
 
   await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
   const form = page.getByRole("form", { name: "新建日程" });
+  await expect(form.getByLabel("跨日期")).toHaveCount(0);
   await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-03");
   await expect(form.getByLabel("时间段", { exact: true })).toHaveValue(
     "14:25-15:25",
@@ -1091,7 +1117,6 @@ test("new schedule defaults to open date/time and auto-parses single or multiple
   await form
     .getByLabel("日程内容")
     .fill("2026-12-15 至 2026-12-18 团队年度复盘会");
-  await expect(form.getByLabel("跨日期")).toBeChecked();
   await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-15");
   await expect(form.getByLabel("日程结束日期")).toHaveValue("2026-12-18");
 
@@ -1108,7 +1133,7 @@ test("new schedule defaults to open date/time and auto-parses single or multiple
   await expect(form.getByLabel("时间段", { exact: true })).toHaveValue(
     "09:00-10:30",
   );
-  await expect(form.getByLabel("跨日期")).not.toBeChecked();
+  await expect(form.getByLabel("日程结束日期")).toHaveCount(0);
 
   await chips.nth(1).click();
   await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-12");
@@ -1122,7 +1147,7 @@ test("new schedule defaults to open date/time and auto-parses single or multiple
   ).toContainText("评审会议");
 });
 
-test("cross-date schedules render as continuous spanning bars across dates, split across weeks, stack without overlapping single-day items, and persist across reload", async ({
+test("press-and-drag across dates creates all-day cross-date tasks with live spanning preview, backward drag, Escape cancel, and reload persistence", async ({
   page,
 }) => {
   await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) }); // 2026-12-03 (Thu) 09:00
@@ -1144,12 +1169,36 @@ test("cross-date schedules render as continuous spanning bars across dates, spli
   await page.goto("/");
   const schedule = await openSchedule(page);
 
+  // Regular 添加日程 button does not expose manual 跨日期 toggle
   await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
-  const form = page.getByRole("form", { name: "新建日程" });
-  await form.getByLabel("日程日期").fill("2026-12-03");
-  await form.getByLabel("跨日期").check();
-  await expect(form.getByLabel("日程结束日期")).toHaveValue("2026-12-04");
+  const singleForm = page.getByRole("form", { name: "新建日程" });
+  await expect(singleForm.getByLabel("跨日期")).toHaveCount(0);
+  await singleForm.getByRole("button", { name: "取消" }).click();
 
+  const cell = (date: string) =>
+    schedule.locator(`.schedule-month-cell[data-date="${date}"]`);
+
+  // 1. Same-week press-and-drag 2026-12-03 -> 2026-12-05
+  await startDragDateRange(page, schedule, "2026-12-03", "2026-12-05");
+  await expect(schedule).toHaveAttribute("data-dragging-range", "true");
+  await expect(cell("2026-12-03")).toHaveAttribute("data-drag-selected", "true");
+  await expect(cell("2026-12-04")).toHaveAttribute("data-drag-selected", "true");
+  await expect(cell("2026-12-05")).toHaveAttribute("data-drag-selected", "true");
+  const sameWeekPreview = schedule.locator(".schedule-drag-preview-bar");
+  await expect(sameWeekPreview).toHaveCount(1);
+  await expect(sameWeekPreview).toHaveAttribute("data-col-span", "3");
+  await expect(sameWeekPreview).toContainText("3 天");
+
+  await page.mouse.up();
+  const form = page.getByRole("form", { name: "新建跨日期任务" });
+  await expect(form).toBeVisible();
+  await expect(form.getByLabel("跨日期")).toHaveCount(0);
+  await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-03");
+  await expect(form.getByLabel("日程结束日期")).toHaveValue("2026-12-05");
+  await expect(form.getByLabel("时间段", { exact: true })).toHaveValue("全天");
+  await expect(form.getByLabel("允许勾选完成")).toBeChecked();
+
+  // Validate end-date check still rejects an end date earlier than start date
   await form.getByLabel("日程结束日期").fill("2026-12-02");
   await form.getByLabel("日程内容").fill("华东区客户巡访");
   await form.getByRole("button", { name: "保存日程" }).click();
@@ -1158,12 +1207,8 @@ test("cross-date schedules render as continuous spanning bars across dates, spli
   );
 
   await form.getByLabel("日程结束日期").fill("2026-12-05");
-  await form.getByLabel("时间段", { exact: true }).fill("09:00-18:00");
   await form.getByRole("button", { name: "保存日程" }).click();
   await expect(form).toHaveCount(0);
-
-  const cell = (date: string) =>
-    schedule.locator(`.schedule-month-cell[data-date="${date}"]`);
 
   const visitBars = schedule.locator(".schedule-span-bar", {
     hasText: "华东区客户巡访",
@@ -1173,6 +1218,7 @@ test("cross-date schedules render as continuous spanning bars across dates, spli
   await expect(visitBars).toHaveAttribute("data-span-end", "2026-12-05");
   await expect(visitBars).toHaveAttribute("data-col-span", "3");
   await expect(visitBars).toHaveAttribute("data-lane", "0");
+  await expect(visitBars).toHaveAttribute("data-checkable", "true");
 
   await expect(cell("2026-12-03").locator(".schedule-cell-item")).toHaveCount(
     0,
@@ -1194,12 +1240,24 @@ test("cross-date schedules render as continuous spanning bars across dates, spli
   );
   expect(visitBarBox.width).toBeGreaterThan(dec3Box.width * 2.5);
 
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
-  const form2 = page.getByRole("form", { name: "新建日程" });
-  await form2.getByLabel("日程日期").fill("2026-12-05");
-  await form2.getByLabel("跨日期").check();
-  await form2.getByLabel("日程结束日期").fill("2026-12-08");
-  await form2.getByLabel("时间段", { exact: true }).fill("10:00-17:00");
+  // 2. Cross-week press-and-drag 2026-12-05 -> 2026-12-08
+  await startDragDateRange(page, schedule, "2026-12-05", "2026-12-08");
+  const crossWeekPreview = schedule.locator(".schedule-drag-preview-bar");
+  await expect(crossWeekPreview).toHaveCount(2);
+  await expect(crossWeekPreview.nth(0)).toHaveAttribute(
+    "data-continues-after",
+    "true",
+  );
+  await expect(crossWeekPreview.nth(1)).toHaveAttribute(
+    "data-continues-before",
+    "true",
+  );
+  await page.mouse.up();
+
+  const form2 = page.getByRole("form", { name: "新建跨日期任务" });
+  await expect(form2.getByLabel("日程日期")).toHaveValue("2026-12-05");
+  await expect(form2.getByLabel("日程结束日期")).toHaveValue("2026-12-08");
+  await expect(form2.getByLabel("时间段", { exact: true })).toHaveValue("全天");
   await form2.getByLabel("日程内容").fill("跨周项目驻场");
   await form2.getByRole("button", { name: "保存日程" }).click();
 
@@ -1241,6 +1299,7 @@ test("cross-date schedules render as continuous spanning bars across dates, spli
     visitBarBox.y + visitBarBox.height,
   );
 
+  // Add single-day item on Dec 5 -> stacks cleanly below both span lanes
   await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
   const form3 = page.getByRole("form", { name: "新建日程" });
   await form3.getByLabel("日程日期").fill("2026-12-05");
@@ -1261,14 +1320,65 @@ test("cross-date schedules render as continuous spanning bars across dates, spli
   const bubble = page.getByRole("dialog", { name: "日程详情" });
   await expect(bubble).toBeVisible();
   await expect(bubble).toContainText("2026年12月3日 – 12月5日");
-  await expect(bubble).toContainText("09:00-18:00");
+  await expect(bubble).toContainText("全天");
   await page.keyboard.press("Escape");
 
+  // 3. Backward drag 2026-12-16 -> 2026-12-14 normalizes dates and supports check-off
+  await startDragDateRange(page, schedule, "2026-12-16", "2026-12-14");
+  await expect(schedule.locator(".schedule-drag-preview-bar")).toHaveAttribute(
+    "data-col-span",
+    "3",
+  );
+  await page.mouse.up();
+  const backForm = page.getByRole("form", { name: "新建跨日期任务" });
+  await expect(backForm.getByLabel("日程日期")).toHaveValue("2026-12-14");
+  await expect(backForm.getByLabel("日程结束日期")).toHaveValue("2026-12-16");
+  await expect(backForm.getByLabel("时间段", { exact: true })).toHaveValue(
+    "全天",
+  );
+  await backForm.getByLabel("日程内容").fill("倒推排期任务");
+  await backForm.getByRole("button", { name: "保存日程" }).click();
+
+  const backTaskBar = schedule.locator(".schedule-span-bar", {
+    hasText: "倒推排期任务",
+  });
+  await expect(backTaskBar).toHaveAttribute("data-col-span", "3");
+  await backTaskBar.locator('input[type="checkbox"]').check();
+  await expect(backTaskBar).toHaveAttribute("data-completed", "true");
+
+  // 4. Mid-drag Escape cancels range without closing page or opening editor
+  await startDragDateRange(page, schedule, "2026-12-21", "2026-12-23");
+  await expect(schedule.locator(".schedule-drag-preview-bar")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(schedule.locator(".schedule-drag-preview-bar")).toHaveCount(0);
+  await expect(schedule).toBeVisible();
+  await page.mouse.up();
+  await expect(
+    page.getByRole("form", { name: "新建跨日期任务" }),
+  ).toHaveCount(0);
+
+  // Dragging out to next day and returning to start cell opens no editor
+  await startDragDateRange(page, schedule, "2026-12-21", "2026-12-22");
+  await expect(schedule.locator(".schedule-drag-preview-bar")).toHaveCount(1);
+  const dec21Box = (await cell("2026-12-21").boundingBox())!;
+  await page.mouse.move(
+    dec21Box.x + dec21Box.width * 0.5,
+    dec21Box.y + dec21Box.height * 0.78,
+    { steps: 6 },
+  );
+  await expect(schedule.locator(".schedule-drag-preview-bar")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(
+    page.getByRole("form", { name: "新建跨日期任务" }),
+  ).toHaveCount(0);
+
+  // 5. Day detail modal badge, deduplicated PinBar reminder pin, and reload persistence
   await cell("2026-12-04").locator(".schedule-month-cell-head").dblclick();
   const dayDialog = page.getByRole("dialog", { name: "2026-12-04 日程" });
   await expect(dayDialog.locator(".schedule-item-span-badge")).toContainText(
     "2026年12月3日 – 12月5日",
   );
+  await expect(dayDialog).toContainText("全天");
   await dayDialog.getByRole("button", { name: "关闭" }).first().click();
 
   await waitScheduleSaved(page);
@@ -1291,6 +1401,9 @@ test("cross-date schedules render as continuous spanning bars across dates, spli
   await expect(
     reloadedSchedule.locator(".schedule-span-bar", { hasText: "跨周项目驻场" }),
   ).toHaveCount(2);
+  await expect(
+    reloadedSchedule.locator(".schedule-span-bar", { hasText: "倒推排期任务" }),
+  ).toHaveAttribute("data-completed", "true");
 });
 
 test("standalone schedule auto-generates daily created content grouped by type across sub-canvases, opens deep links in a new window, and syncs live deletions", async ({

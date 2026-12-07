@@ -85,6 +85,7 @@ function createInitialDraft(
   mode: "schedule" | "matter",
   initial: ScheduleItemDraftInput | undefined,
   defaultDate: string | undefined,
+  defaultEndDate: string | undefined,
   now: Date,
 ): ItemDraftState {
   if (initial) {
@@ -116,17 +117,20 @@ function createInitialDraft(
   }
   const openedAt = new Date();
   const initialDate = defaultDate || formatIsoDate(openedAt);
+  const hasDraggedRange = Boolean(
+    defaultEndDate && defaultEndDate > initialDate,
+  );
   return {
     date: initialDate,
-    crossDay: false,
-    endDate: "",
-    time: defaultTimeRange(openedAt),
+    crossDay: hasDraggedRange,
+    endDate: hasDraggedRange ? defaultEndDate! : "",
+    time: hasDraggedRange ? tr("全天") : defaultTimeRange(openedAt),
     title: "",
     tone: "normal",
     repeat: "none",
     repeatWeekdays: [weekdayIndexIso(initialDate)],
     repeatUntil: "",
-    checkable: mode === "matter",
+    checkable: hasDraggedRange || mode === "matter",
     reminder: { ...DEFAULT_SCHEDULE_REMINDER_RULES },
   };
 }
@@ -135,6 +139,7 @@ export function ScheduleItemEditor({
   mode,
   initial,
   defaultDate,
+  defaultEndDate,
   now,
   onSave,
   onDelete,
@@ -143,6 +148,7 @@ export function ScheduleItemEditor({
   mode: "schedule" | "matter";
   initial?: ScheduleItemDraftInput;
   defaultDate?: string;
+  defaultEndDate?: string;
   now: Date;
   onSave: (payload: ScheduleItemSavePayload) => void | Promise<void>;
   onDelete?: () => void;
@@ -154,11 +160,15 @@ export function ScheduleItemEditor({
   const isMatter = mode === "matter";
 
   const [draft, setDraft] = useState<ItemDraftState>(() =>
-    createInitialDraft(mode, initial, defaultDate, now),
+    createInitialDraft(mode, initial, defaultDate, defaultEndDate, now),
   );
   const [draftError, setDraftError] = useState<string | null>(null);
 
   const isEdit = !!draft.id;
+  const isDraggedCrossDayNew =
+    !isMatter &&
+    !isEdit &&
+    Boolean(defaultEndDate && defaultEndDate > (defaultDate || ""));
   const headingLabel = tr(
     isMatter
       ? isEdit
@@ -166,7 +176,9 @@ export function ScheduleItemEditor({
         : "新建事项"
       : isEdit
         ? "编辑日程"
-        : "新建日程",
+        : isDraggedCrossDayNew
+          ? "新建跨日期任务"
+          : "新建日程",
   );
   const dateAriaLabel = tr(isMatter ? "事项日期" : "日程日期");
   const endDateAriaLabel = tr(isMatter ? "事项结束日期" : "日程结束日期");
@@ -553,26 +565,28 @@ export function ScheduleItemEditor({
           </div>
         )}
         <div className="schedule-editor-option">
-          <label>
-            <input
-              type="checkbox"
-              checked={draft.crossDay}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setDraftError(null);
-                setDraft({
-                  ...draft,
-                  crossDay: checked,
-                  endDate: checked
-                    ? draft.endDate && draft.endDate >= draft.date
-                      ? draft.endDate
-                      : addDaysIso(draft.date, 1)
-                    : "",
-                });
-              }}
-            />
-            {tr("跨日期")}
-          </label>
+          {isMatter && (
+            <label>
+              <input
+                type="checkbox"
+                checked={draft.crossDay}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setDraftError(null);
+                  setDraft({
+                    ...draft,
+                    crossDay: checked,
+                    endDate: checked
+                      ? draft.endDate && draft.endDate >= draft.date
+                        ? draft.endDate
+                        : addDaysIso(draft.date, 1)
+                      : "",
+                  });
+                }}
+              />
+              {tr("跨日期")}
+            </label>
+          )}
           <label>
             <input
               type="checkbox"
