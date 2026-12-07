@@ -267,6 +267,29 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
   expect(dateTriggerBox!.height).toBeCloseTo(dateBox!.height - 2, 1);
   expect(timeTriggerBox!.height).toBeCloseTo(timeBox!.height - 2, 1);
 
+  const ruleValueBox = await scheduleForm
+    .locator(".schedule-rule-value")
+    .boundingBox();
+  const ruleUnitBox = await scheduleForm
+    .locator(".schedule-rule-unit-select .app-select-trigger")
+    .boundingBox();
+  const ruleCheckBox = await scheduleForm
+    .locator('.schedule-editor-rules input[type="checkbox"]')
+    .boundingBox();
+  expect(ruleValueBox!.height).toBeCloseTo(28, 1);
+  expect(ruleUnitBox!.height).toBeCloseTo(ruleValueBox!.height, 1);
+  expect(ruleValueBox!.y).toBeCloseTo(ruleUnitBox!.y, 1);
+  expect(ruleValueBox!.x + ruleValueBox!.width).toBeLessThanOrEqual(
+    ruleUnitBox!.x,
+  );
+  expect(
+    Math.abs(
+      ruleCheckBox!.y +
+        ruleCheckBox!.height / 2 -
+        (ruleValueBox!.y + ruleValueBox!.height / 2),
+    ),
+  ).toBeLessThanOrEqual(2);
+
   const scheduleStyles = await scheduleForm.evaluate((el) => {
     const date = getComputedStyle(
       el.querySelector(".app-date-picker .app-picker-control")!,
