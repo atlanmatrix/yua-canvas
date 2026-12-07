@@ -33,10 +33,8 @@ const frame = () =>
 
 function ExportContent({
   card,
-  workspaceRoot,
 }: {
   card: Card;
-  workspaceRoot?: Board;
 }) {
   if (card.kind === "canvas")
     return (
@@ -66,7 +64,7 @@ function ExportContent({
           </span>
         </div>
       )}
-      <StaticContent card={card} workspaceRoot={workspaceRoot} />
+      <StaticContent card={card} />
     </>
   );
 }
@@ -347,7 +345,7 @@ export async function withExportScene(
                       <TypeIcon card={c} showName />
                     ) : (
                       <PreviewFrame card={c}>
-                        <ExportContent card={c} workspaceRoot={board} />
+                        <ExportContent card={c} />
                       </PreviewFrame>
                     )}
                     <CardStrokeLayer card={c} rect={r} />

@@ -47,13 +47,13 @@ function todoContent(card: Card, doc: Document) {
   return list;
 }
 
-// Print tool values and calendar dates as text so the static preview keeps
+// Print tool values as text so the static preview keeps
 // their contents without showing inputs, keypads or navigation buttons.
 async function previewImage(frame: HTMLElement) {
   let preview = frame;
   if (frame.querySelector(".tool-component")) {
     preview = frame.cloneNode(true) as HTMLElement;
-    const selector = "input,select,textarea,.calendar-grid button";
+    const selector = "input,select,textarea";
     const fields = frame.querySelectorAll<HTMLElement>(selector);
     preview.querySelectorAll(selector).forEach((copy, i) => {
       const field = fields[i];

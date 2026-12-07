@@ -179,7 +179,7 @@ export function useCanvasTouch(options: {
     if (
       latest.current.tapsEnabled &&
       !target.closest(
-        `${controls},.agent-messages,.agent-settings,.schedule-grid-wrap,.schedule-editor-form,.canvas-editor`,
+        `${controls},.agent-messages,.agent-settings,.canvas-editor`,
       )
     ) {
       clearTimer();

@@ -183,6 +183,7 @@ export async function createArchive(fragment: Fragment): Promise<Blob> {
       {
         format: "yua-canvas",
         version: 1,
+        ...(fragment.schedule ? { schedule: fragment.schedule } : {}),
         ...packed,
       },
       null,
@@ -278,6 +279,7 @@ export async function readArchive(
             meta.kind === "iterm2" ||
             meta.kind === "agent" ||
             meta.kind === "schedule" ||
+            meta.kind === "calendar" ||
             meta.kind === "matter" ||
             isToolKind(meta.kind))
         )
@@ -324,6 +326,7 @@ export async function readArchive(
     board = await importBoard(
       JSON.stringify({
         version: 1,
+        ...(data.schedule !== undefined ? { schedule: data.schedule } : {}),
         cards,
         groups: data.groups,
         strokes: data.strokes,
@@ -359,6 +362,7 @@ export async function readArchive(
     !board.cards.length &&
     !board.groups.length &&
     !board.strokes?.length &&
+    !board.schedule?.items.length &&
     !extra.length
   )
     throw Error("ZIP 中没有可导入的元素");

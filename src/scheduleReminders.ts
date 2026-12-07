@@ -5,16 +5,15 @@ import {
   formatIsoDate,
   formatReminderLead,
   hasActiveReminderRules,
-  isCalendarKind,
   isScheduleItemCompleted,
   itemSpanDays,
   matterToScheduleItem,
   normalizeAdvanceValue,
+  normalizeScheduleState,
   occurrenceStartOnDate,
   occursOnDate,
   parseEndMinutes,
   parseMatterState,
-  parseScheduleState,
   parseStartMinutes,
   reminderLeadMs,
   sortScheduleItems,
@@ -31,6 +30,7 @@ export type ReminderPermission =
 
 export type ScheduleReminderPin = {
   id: string;
+  source: "schedule" | "matter";
   cardId: string;
   path: string[];
   kind: "schedule-reminder" | "schedule-permission";
@@ -42,6 +42,7 @@ export type ScheduleReminderPin = {
 
 export type TimedScheduleEvent = {
   key: string;
+  source: "schedule" | "matter";
   cardId: string;
   path: string[];
   itemId: string;
@@ -108,56 +109,43 @@ function collectMatterCardsRecursive(
 }
 
 export function collectScheduleReminderPins(
-  board: Board,
-  path: string[],
+  root: Board,
   permission: ReminderPermission,
   now = new Date(),
-  root?: Board,
 ): ScheduleReminderPin[] {
-  const schedules = board.cards
-    .filter((card) => isCalendarKind(card.kind) && !card.locked)
-    .map((card) => ({ card, state: parseScheduleState(card.text, now) }));
+  const scheduleState = root.schedule
+    ? normalizeScheduleState(root.schedule, now)
+    : undefined;
+  const matters = collectMatterCardsRecursive(root).map((entry) => {
+    const matter = parseMatterState(entry.card.text, now);
+    return {
+      card: entry.card,
+      path: entry.path,
+      item: matterToScheduleItem(entry.card.id, matter),
+    };
+  });
 
-  const matterMap = new Map<
-    string,
-    { card: Card; path: string[]; item: ScheduleItem }
-  >();
-  const addMatter = (card: Card, cardPath: string[]) => {
-    if (card.kind !== "matter" || card.locked || matterMap.has(card.id)) return;
-    const matter = parseMatterState(card.text, now);
-    matterMap.set(card.id, {
-      card,
-      path: cardPath,
-      item: matterToScheduleItem(card.id, matter),
-    });
-  };
-  for (const card of board.cards) addMatter(card, path);
-  if (schedules.length > 0 && root) {
-    for (const entry of collectMatterCardsRecursive(root)) {
-      addMatter(entry.card, entry.path);
-    }
-  }
-  const matters = [...matterMap.values()];
-
-  const firstActiveSchedule = schedules.find(({ state }) =>
-    state.items.some((item) =>
-      hasActiveReminderRules(effectiveItemReminder(item, state.reminderRules)),
-    ),
-  );
+  const hasActiveSchedule =
+    scheduleState?.items.some((item) =>
+      hasActiveReminderRules(
+        effectiveItemReminder(item, scheduleState.reminderRules),
+      ),
+    ) ?? false;
   const firstActiveMatter = matters.find(({ item }) =>
     hasActiveReminderRules(effectiveItemReminder(item)),
   );
-  if (!firstActiveSchedule && !firstActiveMatter) return [];
+  if (!hasActiveSchedule && !firstActiveMatter) return [];
 
   if (permission !== "granted") {
-    const target = firstActiveSchedule
-      ? { cardId: firstActiveSchedule.card.id, path }
-      : { cardId: firstActiveMatter!.card.id, path: firstActiveMatter!.path };
+    const source: "schedule" | "matter" = hasActiveSchedule
+      ? "schedule"
+      : "matter";
     return [
       {
         id: "schedule-permission-missing",
-        cardId: target.cardId,
-        path: target.path,
+        source,
+        cardId: source === "matter" ? firstActiveMatter!.card.id : "",
+        path: source === "matter" ? firstActiveMatter!.path : [],
         kind: "schedule-permission",
         label: tr("日程提醒未开启权限，点击重新申请"),
         color: "warn",
@@ -172,12 +160,13 @@ export function collectScheduleReminderPins(
   const seenOccurrences = new Set<string>();
 
   const appendPinsForItem = (
+    source: "schedule" | "matter",
     cardId: string,
     cardPath: string[],
     item: ScheduleItem,
     legacyRules: ScheduleReminderRules | undefined,
-    isMatter: boolean,
   ) => {
+    const isMatter = source === "matter";
     const rules = effectiveItemReminder(item, legacyRules);
     if (!hasActiveReminderRules(rules)) return;
     const leadMs = reminderLeadMs(rules);
@@ -195,7 +184,7 @@ export function collectScheduleReminderPins(
       if (isScheduleItemCompleted(item, dateIso)) continue;
       const occKey = isMatter
         ? `matter:${cardId}:${startIso}`
-        : `${cardId}:${item.id}:${startIso}`;
+        : `schedule:${item.id}:${startIso}`;
       if (seenOccurrences.has(occKey)) continue;
 
       if (rules.advanceUnit !== "day") {
@@ -224,7 +213,8 @@ export function collectScheduleReminderPins(
       pins.push({
         id: isMatter
           ? `matter:${cardId}:reminder:${startIso}`
-          : `${cardId}:reminder:${startIso}:${item.id}`,
+          : `schedule:reminder:${startIso}:${item.id}`,
+        source,
         cardId,
         path: cardPath,
         kind: "schedule-reminder",
@@ -241,33 +231,23 @@ export function collectScheduleReminderPins(
     }
   };
 
-  for (const { card, state } of schedules) {
-    const sorted = sortScheduleItems(state.items);
+  if (scheduleState) {
+    const sorted = sortScheduleItems(scheduleState.items);
     for (const item of sorted) {
-      appendPinsForItem(card.id, path, item, state.reminderRules, false);
+      appendPinsForItem(
+        "schedule",
+        "",
+        [],
+        item,
+        scheduleState.reminderRules,
+      );
     }
   }
   for (const entry of matters) {
-    appendPinsForItem(entry.card.id, entry.path, entry.item, undefined, true);
+    appendPinsForItem("matter", entry.card.id, entry.path, entry.item, undefined);
   }
 
   return pins;
-}
-
-function collectCalendarCardsRecursive(
-  board: Board,
-  path: string[] = [],
-  out: { card: Card; path: string[] }[] = [],
-): { card: Card; path: string[] }[] {
-  for (const card of board.cards) {
-    if (card.locked) continue;
-    if (isCalendarKind(card.kind)) {
-      out.push({ card, path });
-    } else if (card.kind === "canvas" && card.canvas) {
-      collectCalendarCardsRecursive(card.canvas, [...path, card.id], out);
-    }
-  }
-  return out;
 }
 
 function localStartTimestampMs(dateIso: string, startMinutes: number): number {
@@ -278,7 +258,8 @@ function localStartTimestampMs(dateIso: string, startMinutes: number): number {
 }
 
 function appendTimedEventsForItems(
-  cardId: string,
+  source: "schedule" | "matter",
+  scopeKey: string,
   path: string[],
   items: ScheduleItem[],
   legacyRules: ScheduleReminderRules | undefined,
@@ -286,6 +267,7 @@ function appendTimedEventsForItems(
   lang: "zh-CN" | "en-US",
   events: TimedScheduleEvent[],
 ) {
+  const cardId = source === "matter" ? scopeKey : "";
   const todayItems = sortScheduleItems(
     items.filter(
       (item) =>
@@ -307,7 +289,8 @@ function appendTimedEventsForItems(
     const rest = lines.slice(1).join("\n");
     const body = rest ? `${item.time}\n${rest}` : item.time;
     events.push({
-      key: `${cardId}:${item.id}:${today}:${startMinutes}`,
+      key: `${scopeKey}:${item.id}:${today}:${startMinutes}`,
+      source,
       cardId,
       path,
       itemId: item.id,
@@ -351,7 +334,8 @@ function appendTimedEventsForItems(
       const rest = lines.slice(1).join("\n");
       const detail = `${leadLabel} · ${item.time}`;
       events.push({
-        key: `${cardId}:${item.id}:${today}:adv:${startIso}:${startMinutes}:${rules.advanceValue}${rules.advanceUnit}`,
+        key: `${scopeKey}:${item.id}:${today}:adv:${startIso}:${startMinutes}:${rules.advanceValue}${rules.advanceUnit}`,
+        source,
         cardId,
         path,
         itemId: item.id,
@@ -372,17 +356,19 @@ export function collectTodayTimedScheduleEvents(
 ): TimedScheduleEvent[] {
   const today = formatIsoDate(now);
   const lang = locale();
-  const cards = collectCalendarCardsRecursive(root);
+  const scheduleState = root.schedule
+    ? normalizeScheduleState(root.schedule, now)
+    : undefined;
   const matterCards = collectMatterCardsRecursive(root);
   const events: TimedScheduleEvent[] = [];
 
-  for (const { card, path } of cards) {
-    const state = parseScheduleState(card.text, now);
+  if (scheduleState) {
     appendTimedEventsForItems(
-      card.id,
-      path,
-      state.items,
-      state.reminderRules,
+      "schedule",
+      "schedule",
+      [],
+      scheduleState.items,
+      scheduleState.reminderRules,
       today,
       lang,
       events,
@@ -393,6 +379,7 @@ export function collectTodayTimedScheduleEvents(
     const matter = parseMatterState(card.text, now);
     const item = matterToScheduleItem(card.id, matter);
     appendTimedEventsForItems(
+      "matter",
       card.id,
       path,
       [item],

@@ -3,9 +3,6 @@ import { MindMap } from "./MindMap";
 import { cardPorts } from "./connectionPorts";
 import { AgentCard } from "./AgentCard";
 import { MatterCard } from "./MatterCard";
-import { ScheduleCard } from "./ScheduleCard";
-import type { Board } from "./storage";
-import type { ReminderPermission } from "./scheduleReminders";
 import { LockedContent } from "./ComponentLock";
 import React, { memo, useEffect, useState } from "react";
 import {
@@ -98,11 +95,7 @@ export type CanvasCardActions = {
   finishEditing: (id: string, cancelled?: boolean) => void;
   downloadCard: (card: Card) => void;
   toggleCardPaint: (id: string) => void;
-  requestSchedulePermission: () => Promise<ReminderPermission>;
   openMatterEditor: (cardId: string, path: string[]) => void;
-  deleteMatter: (cardId: string, path: string[]) => void;
-  toggleMatterCompleted: (cardId: string, path: string[], dateIso: string) => void;
-  flushSave: () => void;
 };
 function CopyCommandButton({ copy }: { copy: () => Promise<boolean> }) {
   const [copiedAt, setCopiedAt] = useState(0);
@@ -143,9 +136,7 @@ export const CanvasCard = memo(function CanvasCard({
   connectionSource,
   taskOffsets = emptyOffsets,
   lastPointerMoved,
-  notificationPermission,
   scheduleNow,
-  workspaceRoot,
   actions,
 }: {
   card: Card;
@@ -166,9 +157,7 @@ export const CanvasCard = memo(function CanvasCard({
   connectionSource?: boolean;
   taskOffsets?: Record<string, { y: number; visible: boolean }>;
   lastPointerMoved: React.RefObject<boolean>;
-  notificationPermission?: ReminderPermission;
   scheduleNow?: Date;
-  workspaceRoot?: Board;
   actions: CanvasCardActions;
 }) {
   previewMetrics.cardRenders++;
@@ -441,44 +430,6 @@ export const CanvasCard = memo(function CanvasCard({
                 )
               }
               onEdit={() => actions.openMatterEditor(c.id, path)}
-            />
-          ) : c.kind === "calendar" || c.kind === "schedule" ? (
-            <ScheduleCard
-              card={c}
-              workspaceRoot={workspaceRoot}
-              notificationPermission={notificationPermission}
-              onRequestReminderPermission={actions.requestSchedulePermission}
-              onEditMatter={actions.openMatterEditor}
-              onDeleteMatter={actions.deleteMatter}
-              onToggleMatterCompleted={actions.toggleMatterCompleted}
-              onBeforeOpenLink={actions.flushSave}
-              now={scheduleNow}
-              onMeasureHeight={(height) => {
-                if (c.height === height) return;
-                setBoard(
-                  (b) => ({
-                    ...b,
-                    cards: b.cards.map((card) =>
-                      card.id === c.id ? { ...card, height } : card,
-                    ),
-                  }),
-                  { recordHistory: false, preserveLayout: true },
-                );
-              }}
-              onChange={(text) =>
-                updateCards((cards) =>
-                  cards.map((card) =>
-                    card.id === c.id ? { ...card, text } : card,
-                  ),
-                )
-              }
-              onTitleChange={(title) =>
-                updateCards((cards) =>
-                  cards.map((card) =>
-                    card.id === c.id ? { ...card, title } : card,
-                  ),
-                )
-              }
             />
           ) : isToolKind(c.kind) ? (
             <ToolCard

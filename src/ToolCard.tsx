@@ -15,7 +15,6 @@ import {
   Thermometer,
   Ruler,
   CloudSun,
-  CalendarDays,
   RotateCw,
   Delete,
   ChevronDown,
@@ -24,7 +23,6 @@ import {
 } from "./icons";
 import { GameCard, GAME_ICONS } from "./GameCard";
 import { isGameKind, type GameKind } from "./relaxGames";
-import { ScheduleCard } from "./ScheduleCard";
 import { SelectField } from "./SelectField";
 import { WeatherTool } from "./WeatherTool";
 import type { Card } from "./storage";
@@ -57,7 +55,6 @@ export const TOOL_ICONS = {
   temperature: Thermometer,
   distance: Ruler,
   weather: CloudSun,
-  calendar: CalendarDays,
 };
 const CONVERSION_ICONS: Record<ActiveConversionMode, typeof Ruler> = {
   distance: Ruler,
@@ -739,8 +736,6 @@ export function ToolCard(props: {
     <PreviewBoundary allowTiny>
       {isGameKind(props.card.kind) ? (
         <GameCard kind={props.card.kind} text={props.card.text} onChange={props.onChange} />
-      ) : props.card.kind === "calendar" ? (
-        <ScheduleCard card={props.card} onChange={props.onChange} />
       ) : <Content {...props} />}
     </PreviewBoundary>
   );

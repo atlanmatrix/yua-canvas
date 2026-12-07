@@ -7,7 +7,9 @@ import { unlockIsolated } from "./encryption";
 import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
 import { AgentCard } from "./AgentCard";
 import { MatterCard } from "./MatterCard";
-import { ScheduleCard } from "./ScheduleCard";
+import { SchedulePage } from "./SchedulePage";
+import { normalizeScheduleState } from "./scheduleData";
+import { CalendarDays } from "./icons";
 import { Attachment } from "./Attachment";
 import { ToolCard } from "./ToolCard";
 import { isToolKind } from "./tools";
@@ -102,6 +104,17 @@ export function ShareViewer({ token }: { token: string }) {
     { id: number; x: number; y: number } | undefined
   >(undefined);
   const board = stack.at(-1) || root;
+  const [showSchedule, setShowSchedule] = useState(false);
+  const hasSchedule =
+    !!root &&
+    (Boolean(root.schedule?.items.length) ||
+      (function hasMatter(b: Board): boolean {
+        return b.cards.some(
+          (c) =>
+            c.kind === "matter" ||
+            (c.kind === "canvas" && !!c.canvas && hasMatter(c.canvas)),
+        );
+      })(root));
   const [unlocking, setUnlocking] = useState<Card>();
   const unlockingRef = useRef(unlocking);
   unlockingRef.current = unlocking;
@@ -254,6 +267,12 @@ export function ShareViewer({ token }: { token: string }) {
         )}
         {root && (
           <>
+            {hasSchedule && (
+              <button type="button" onClick={() => setShowSchedule(true)}>
+                <CalendarDays size={15} aria-hidden="true" />
+                <span>{tr("日程")}</span>
+              </button>
+            )}
             <button
               disabled={busy}
               onClick={() => {
@@ -487,8 +506,6 @@ export function ShareViewer({ token }: { token: string }) {
                           <AgentCard card={c} />
                         ) : c.kind === "matter" ? (
                           <MatterCard card={c} />
-                        ) : c.kind === "calendar" || c.kind === "schedule" ? (
-                          <ScheduleCard card={c} workspaceRoot={root} />
                         ) : isToolKind(c.kind) ? (
                           <ToolCard card={c} />
                         ) : isApplicationKind(c.kind) ? (
@@ -643,6 +660,13 @@ export function ShareViewer({ token }: { token: string }) {
             </button>
           </div>
         </div>
+      )}
+      {showSchedule && root && (
+        <SchedulePage
+          state={normalizeScheduleState(root.schedule)}
+          workspaceRoot={root}
+          onClose={() => setShowSchedule(false)}
+        />
       )}
     </main>
   );

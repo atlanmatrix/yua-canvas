@@ -33,20 +33,6 @@ type FixtureCard = {
 
 type FixtureFactory = (id: string, x: number, y: number) => FixtureCard;
 
-const SCHEDULE_JSON = JSON.stringify({
-  month: "2026-12",
-  selectedDate: "2026-12-03",
-  items: [
-    {
-      id: "s-1",
-      date: "2026-12-03",
-      time: "10:00-11:00",
-      title: "契约检查日程",
-      tone: "info",
-    },
-  ],
-});
-
 const MATTER_JSON = JSON.stringify({
   version: 1,
   date: "2026-12-03",
@@ -211,17 +197,6 @@ const CARD_FIXTURES: Record<string, FixtureFactory> = {
     height: 180,
     color: "#ffffff",
   }),
-  schedule: (id, x, y) => ({
-    id,
-    kind: "schedule",
-    title: "日程",
-    text: SCHEDULE_JSON,
-    x,
-    y,
-    width: 280,
-    height: 180,
-    color: "#ffffff",
-  }),
   matter: (id, x, y) => ({
     id,
     kind: "matter",
@@ -253,29 +228,6 @@ const CARD_FIXTURES: Record<string, FixtureFactory> = {
     y,
     width: 240,
     height: 180,
-    color: "#ffffff",
-  }),
-  calendar: (id, x, y) => ({
-    id,
-    kind: "calendar",
-    title: "日历",
-    text: SCHEDULE_JSON,
-    x,
-    y,
-    width: 280,
-    height: 180,
-    color: "#ffffff",
-  }),
-  "calendar-large": (id, x, y) => ({
-    id,
-    kind: "calendar",
-    displayMode: "large",
-    title: "月历日程",
-    text: SCHEDULE_JSON,
-    x,
-    y,
-    width: 720,
-    height: 440,
     color: "#ffffff",
   }),
   distance: (id, x, y) => ({
@@ -620,10 +572,9 @@ test("every card kind preserves visible overflow, isolated viewport, selection o
     ["text", "text-link", "image", "file"],
     ["todo", "canvas", "miniature", "mindmap"],
     ["mermaid", "flowchart", "vscode", "iterm2"],
-    ["agent", "schedule", "matter", "calculator"],
-    ["weather", "calendar", "distance", "temperature"],
-    ["currency", "minesweeper", "snake", "2048"],
-    ["calendar-large"],
+    ["agent", "matter", "calculator", "weather"],
+    ["distance", "temperature", "currency", "minesweeper"],
+    ["snake", "2048"],
   ];
 
   const slots = [
@@ -669,7 +620,7 @@ test("every card kind preserves visible overflow, isolated viewport, selection o
 test("hostile inner z-index: 99999 elements inside .component-viewport cannot occlude ports, toolbar, or resize handles", async ({
   page,
 }) => {
-  const variants = ["matter", "agent", "calculator", "text", "schedule"];
+  const variants = ["matter", "agent", "calculator", "text", "weather"];
   const slots = [
     { x: 0, y: 0 },
     { x: 340, y: 0 },
@@ -712,7 +663,7 @@ test("dark mode, remarks, small icon mode, and masked states keep chrome unclipp
       remark: "外置备注气泡不应被遮挡",
     },
     {
-      ...CARD_FIXTURES.calendar("state-calendar-small", 640, 120),
+      ...CARD_FIXTURES.weather("state-weather-small", 640, 120),
       displayMode: "small",
     },
     {
@@ -745,8 +696,8 @@ test("dark mode, remarks, small icon mode, and masked states keep chrome unclipp
   expect(remarkGeometry.hitOk).toBe(true);
 
   // 2. Small display mode card (ports + toolbar + selection outline, no resize handles)
-  const smallCard = page.locator('.card[data-card-id="state-calendar-small"]');
-  await selectCardSafe(smallCard, "calendar");
+  const smallCard = page.locator('.card[data-card-id="state-weather-small"]');
+  await selectCardSafe(smallCard, "weather");
   await assertHostAndViewportContract(smallCard);
   await assertChromeHitTestable(page, smallCard, ["n", "s", "e", "w"], false);
 

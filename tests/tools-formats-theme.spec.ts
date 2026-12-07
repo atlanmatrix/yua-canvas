@@ -110,7 +110,7 @@ test("general tools omit the standalone conversion submenu and retain the clicke
     page
       .getByRole("menu", { name: "新建工具组件", exact: true })
       .getByRole("menuitem"),
-  ).toHaveText([/^任务T$/, "事项", "计算器", "天气", "日历"]);
+  ).toHaveText([/^任务T$/, "事项", "计算器", "天气"]);
   await page.getByRole("menuitem", { name: "任务", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "任务内容 1" })).toBeFocused();
   await page.getByRole("textbox", { name: "任务内容 1" }).fill("Tool TODO");
@@ -485,21 +485,33 @@ test("weather searches and saves a chosen city, renders forecast and reuses it o
     longitude: 139.69,
   });
 });
-test("calendar month and selected date persist and all tools support masking and display modes", async ({
+test("standalone schedule month and selected date persist and all tools support masking and display modes", async ({
   page,
 }) => {
   await start(page);
-  const card = await tool(page, "日历");
-  await card.getByRole("button", { name: "下个月" }).click();
-  const cell = card.getByRole("gridcell").first(),
-    date = await cell.getAttribute("aria-label");
+  await page.getByTestId("schedule-entry").click();
+  const schedulePage = page.locator(".schedule-page");
+  await expect(schedulePage).toBeVisible();
+  await schedulePage.getByRole("button", { name: "下个月" }).click();
+  const cell = schedulePage
+    .locator(".schedule-month-cell:not([data-outside-month])")
+    .first();
+  const date = await cell.getAttribute("aria-label");
   await cell.click();
   await expect(cell).toHaveAttribute("aria-selected", "true");
-  await saved(page);
+  await expect(schedulePage).toHaveAttribute(
+    "data-save-state",
+    "已保存至本地",
+  );
   await page.reload();
+  await expect(page.locator(".schedule-page")).toBeVisible();
   await expect(
     page.getByRole("gridcell", { name: date!, exact: true }),
   ).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "返回画布" }).click();
+  await expect(page.locator(".schedule-page")).toHaveCount(0);
+
+  const card = await tool(page, "天气");
   await page.locator(".tool-heading").click({ button: "right" });
   await page.getByRole("menuitemradio", { name: "显示模式：小" }).click();
   await expect(card.locator(".component-type-icon")).toHaveCount(1);
@@ -612,8 +624,9 @@ test("English and dark/system preferences update live, preserve user content and
     "#efefef",
   );
   await paste(page, "使用说明");
-  const card = await tool(page, "日历");
-  await expect(card).toContainText("日历");
+  await expect(page.getByTestId("schedule-entry")).toContainText("本日无日程");
+  const card = await tool(page, "天气");
+  await expect(card).toContainText("天气");
   await expect(page.locator(".card-text")).toHaveCSS(
     "background-color",
     "rgb(255, 255, 255)",
@@ -623,8 +636,11 @@ test("English and dark/system preferences update live, preserve user content and
   await page.getByRole("slider", { name: "语言", exact: true }).press("End");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.locator(".card-text")).toHaveText("使用说明");
-  await expect(card).toContainText("Calendar");
-  await expect(card).not.toContainText("日历");
+  await expect(page.getByTestId("schedule-entry")).toContainText(
+    "No events today",
+  );
+  await expect(card).toContainText("Weather");
+  await expect(card).not.toContainText("天气");
   await page
     .getByRole("slider", { name: "Appearance", exact: true })
     .press("ArrowLeft");
@@ -649,7 +665,6 @@ test("English and dark/system preferences update live, preserve user content and
     "Matter",
     "Calculator",
     "Weather",
-    "Calendar",
   ]);
   await newToolMenu.getByRole("menuitem", { name: "Calculator", exact: true }).click();
   const calc = page.locator(".card-calculator").last();

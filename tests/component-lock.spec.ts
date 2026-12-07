@@ -940,13 +940,23 @@ test("every editable component kind encrypts and restores; malformed envelopes a
       { kind: "agent", text: JSON.stringify(defaultAgent) },
       { kind: "vscode", text: "/private/project" },
       { kind: "iterm2", text: "echo private" },
+      {
+        kind: "matter",
+        text: JSON.stringify({
+          version: 1,
+          date: "2026-12-03",
+          time: "10:00-11:00",
+          title: "秘密事项",
+          tone: "info",
+          checkable: true,
+        }),
+      },
       ...[
         "calculator",
         "currency",
         "temperature",
         "distance",
         "weather",
-        "calendar",
       ].map((kind) => ({ kind, text: "{}" })),
     ];
     const restored: string[] = [],

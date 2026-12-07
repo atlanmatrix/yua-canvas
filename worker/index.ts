@@ -1,7 +1,7 @@
 import { parseFlowchart } from "../src/flowchartData";
 import { parseMindMap } from "../src/mindMapData";
 import { validAgentText } from "../src/agent";
-import { validMatterText, validScheduleText } from "../src/scheduleData";
+import { validMatterText, validScheduleState } from "../src/scheduleData";
 import {
   validImageAnchors,
   validPresentation,
@@ -121,6 +121,8 @@ function validateSnapshot(data: any): string[] {
     if (count > 10000) fail(400, "画布元素过多");
     if (b.lockProfile !== undefined && !validLockProfile(b.lockProfile))
       fail(400, "加密主密码配置无效");
+    if (b.schedule !== undefined && !validScheduleState(b.schedule))
+      fail(400, "日程数据无效");
     for (const c of b.cards) {
       if (
         !c ||
@@ -137,7 +139,6 @@ function validateSnapshot(data: any): string[] {
           "vscode",
           "iterm2",
           "agent",
-          "schedule",
           "matter",
           ...TOOL_KINDS,
         ].includes(c.kind) ||
@@ -172,8 +173,6 @@ function validateSnapshot(data: any): string[] {
       }
       if (c.kind === "agent" && !validAgentText(c.text))
         fail(400, "Agent 配置无效");
-      if (c.kind === "schedule" && !validScheduleText(c.text))
-        fail(400, "日程数据无效");
       if (c.kind === "matter" && !validMatterText(c.text))
         fail(400, "事项数据无效");
       if (!validPresentation(c)) fail(400, "组件显示设置无效");

@@ -1,5 +1,6 @@
 import type { Stroke } from "./presentation";
 import type { Connection } from "./connections";
+import type { ScheduleState } from "./scheduleData";
 import {
   type Board,
   type Card,
@@ -10,6 +11,7 @@ import {
 } from "./storage";
 export type Fragment = {
   protection?: Board["protection"];
+  schedule?: ScheduleState;
   cards: Card[];
   groups: Group[];
   strokes?: Stroke[];

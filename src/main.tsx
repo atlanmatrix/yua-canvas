@@ -5,18 +5,20 @@ import { useCanvasTouch } from "./useCanvasTouch";
 import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
 import { defaultAgent } from "./agent";
 import {
-  defaultScheduleState,
+  effectiveItemReminder,
   formatIsoDate,
   hasActiveReminderRules,
-  isCalendarKind,
   isRecurringItem,
   matterCardTitle,
+  mergeScheduleStates,
+  normalizeScheduleState,
   occursOnDate,
   parseMatterState,
-  parseScheduleState,
   parseStartMinutes,
+  summarizeTodaySchedule,
   toggleMatterCompleted as toggleMatterItemCompleted,
   type MatterState,
+  type ScheduleState,
 } from "./scheduleData";
 import {
   ScheduleItemEditor,
@@ -32,6 +34,8 @@ import {
   type ReminderPermission,
   type ScheduleReminderPin,
 } from "./scheduleReminders";
+import { collectWorkspaceScheduleEntries } from "./scheduleWorkspace";
+import { SchedulePage } from "./SchedulePage";
 import { newMindMap } from "./mindMapData";
 import { MindMapEditor } from "./MindMapEditor";
 import { CanvasCard } from "./CanvasCard";
@@ -69,7 +73,7 @@ import { TOOL_ICONS } from "./ToolCard";
 import { ExportMenu, type ExportFormat } from "./ExportMenu";
 import { MenuButton } from "./MenuShortcut";
 import { SettingsMenu } from "./SettingsMenu";
-import { t as tr, usePreferences } from "./i18n";
+import { locale, t as tr, usePreferences } from "./i18n";
 import { detectTextFormat } from "./textFormats";
 import { GroupNameEditor } from "./GroupNameEditor";
 import {
@@ -128,6 +132,7 @@ import {
   Link2,
   Unlink,
   CalendarCheck,
+  CalendarDays,
 } from "./icons";
 import {
   type Board,
@@ -269,7 +274,13 @@ import { MiniatureDialog } from "./Miniature";
 import { miniatureViewUrl } from "./miniatureScene";
 const uid = () => crypto.randomUUID();
 const colors = ["#ffffff"];
-function App({ preview3D = false }: { preview3D?: boolean }) {
+function App({
+  preview3D = false,
+  scheduleOpen = false,
+}: {
+  preview3D?: boolean;
+  scheduleOpen?: boolean;
+}) {
   usePreferences();
   const workspace = useCanvasWorkspace();
   const {
@@ -774,6 +785,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       let added: string[] = [];
       let directoryGroup: string | undefined;
       let imported: Board | undefined;
+      const importedSchedules: ScheduleState[] = [];
       setBoard(
         (b) => {
           let updated = {
@@ -788,6 +800,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
           };
           added = next.map((c) => c.id);
           for (const fragment of fragments) {
+            if (fragment.schedule) importedSchedules.push(fragment.schedule);
             const result = duplicateFragment(
               updated,
               fragment,
@@ -804,6 +817,18 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         },
         { preserveLayout: fragments.some((fragment) => fragment.hasMetadata) },
       );
+      if (importedSchedules.length > 0) {
+        workspace.updateRoot(
+          (r) => {
+            const merged = mergeScheduleStates(
+              [...(r.schedule ? [r.schedule] : []), ...importedSchedules],
+              scheduleNow,
+            );
+            return merged ? { ...r, schedule: merged } : r;
+          },
+          { preserveLayout: true, recordHistory: false },
+        );
+      }
       if (activeCanvasKey.current !== destination) return;
       setSelection(directoryGroup ? [] : added);
       setSelectedGroup(directoryGroup);
@@ -977,6 +1002,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       if (
         !ready ||
         preview3D ||
+        scheduleOpen ||
         document.querySelector(
           '[role="dialog"]:not(.settings-popover), .settings-popover:popover-open',
         ) ||
@@ -992,7 +1018,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     };
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
-  }, [ready, addFiles, board, preview3D]);
+  }, [ready, addFiles, board, preview3D, scheduleOpen]);
   const finishEditing = (id: string, cancelled = false) => {
     const session = editSession.current;
     if (!session || session.id !== id) return;
@@ -1205,28 +1231,6 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     else if (kind === "todo") addTodo(point);
     else if (kind === "matter") {
       setMatterDraft({ path: [...path], x: point.x, y: point.y });
-    } else if (kind === "schedule") {
-      const card: Card = {
-        id: uid(),
-        kind: "calendar",
-        createdAt: Date.now(),
-        title: tr("日历"),
-        text: JSON.stringify(defaultScheduleState(scheduleNow)),
-        color: colors[0],
-        displayMode: "large",
-        width: 1020,
-        height: 680,
-        ...point,
-      };
-      setBoard((b) => ({
-        ...b,
-        cards: [
-          ...b.cards,
-          { ...card, group: containingGroup(card, b.groups) },
-        ],
-      }));
-      setSelection([card.id]);
-      setSelectedGroup(undefined);
     } else if (kind === "agent" || isToolKind(kind)) {
       const game = isGameKind(kind) ? newGame(kind) : undefined;
       if (game) saveNextChangeImmediately();
@@ -1236,11 +1240,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         createdAt: Date.now(),
         title: kind === "agent" ? "Agent" : tr(TOOL_NAMES[kind]),
         text: JSON.stringify(
-          kind === "agent"
-            ? defaultAgent
-            : kind === "calendar"
-              ? defaultScheduleState(scheduleNow)
-              : (game ?? {}),
+          kind === "agent" ? defaultAgent : (game ?? {}),
         ),
         color: colors[0],
         displayMode: kind === "agent" || game ? "large" : "medium",
@@ -1249,19 +1249,15 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
             ? 400
             : kind === "calculator"
               ? 268
-              : kind === "calendar"
-                ? 336
-                : 360,
+              : 360,
         height:
           kind === "agent"
             ? 560
             : kind === "calculator"
               ? 380
-              : kind === "calendar"
-                ? 356
-                : kind === "weather"
-                  ? 370
-                  : 290,
+              : kind === "weather"
+                ? 370
+                : 290,
         ...(game && { width: 312, height: 424 }),
         ...point,
       };
@@ -1399,12 +1395,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         }),
         { preserveLayout: true },
       );
-    if (
-      card.kind === "agent" ||
-      card.kind === "schedule" ||
-      isToolKind(card.kind)
-    )
-      return;
+    if (card.kind === "agent" || isToolKind(card.kind)) return;
     if (card.kind === "matter") {
       openMatterEditor(card.id, [...path]);
       return;
@@ -1532,9 +1523,20 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     history.replaceState(null, "", location.pathname + location.search);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
+  const openSchedulePage = () => {
+    if (location.hash === "#/schedule") return;
+    history.pushState(null, "", "#/schedule");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  };
+  const closeSchedulePage = () => {
+    if (location.hash !== "#/schedule") return;
+    history.replaceState(null, "", location.pathname + location.search);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  };
   useEffect(() => {
     if (
       preview3D ||
+      scheduleOpen ||
       !ready ||
       !pending3DOpen ||
       JSON.stringify(path) !== JSON.stringify(pending3DOpen.path)
@@ -1562,10 +1564,11 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     }
     setSelection([card.id]);
     openCard(card);
-  }, [preview3D, ready, pending3DOpen, board, JSON.stringify(path)]);
+  }, [preview3D, scheduleOpen, ready, pending3DOpen, board, JSON.stringify(path)]);
   useEffect(() => {
     if (
       preview3D ||
+      scheduleOpen ||
       !ready ||
       !pendingCardJump ||
       JSON.stringify(path) !== JSON.stringify(pendingCardJump.path)
@@ -1595,7 +1598,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     setSelection([card.id]);
     setSelectedGroup(undefined);
     setSelectedConnection(undefined);
-  }, [preview3D, ready, pendingCardJump, board, JSON.stringify(path)]);
+  }, [preview3D, scheduleOpen, ready, pendingCardJump, board, JSON.stringify(path)]);
   const flushSave = () => {
     void saveBoard(
       latestWorkspace.current.root,
@@ -2614,6 +2617,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (
         preview3D ||
+        scheduleOpen ||
         importBusy ||
         document.querySelector(".settings-popover:popover-open")
       )
@@ -2750,7 +2754,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
       }
       if (
         target?.closest(
-          ".tool-body, .agent-card, .schedule-card, .relax-body, .pdf-page-controls, .xlsx-preview, .office-scroll",
+          ".tool-body, .agent-card, .relax-body, .pdf-page-controls, .xlsx-preview, .office-scroll",
         )
       )
         return;
@@ -2935,53 +2939,86 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
     }
     return perm;
   };
+  const lang = locale();
+  const scheduleTodayIso = formatIsoDate(scheduleNow);
+  const scheduleState = useMemo(
+    () => normalizeScheduleState(root.schedule, scheduleNow),
+    [root.schedule, scheduleTodayIso],
+  );
+  const workspaceScheduleEntries = useMemo(
+    () => collectWorkspaceScheduleEntries(root, scheduleNow),
+    [root, scheduleTodayIso, lang],
+  );
+  const combinedScheduleItems = useMemo(
+    () => [
+      ...scheduleState.items,
+      ...workspaceScheduleEntries.matters.map((m) => m.item),
+    ],
+    [scheduleState.items, workspaceScheduleEntries.matters],
+  );
+  const todayScheduleSummary = useMemo(
+    () => summarizeTodaySchedule(combinedScheduleItems, scheduleNow, lang),
+    [combinedScheduleItems, scheduleNow, lang],
+  );
+  const schedulePermissionMissing = useMemo(
+    () =>
+      notificationPermission !== "granted" &&
+      combinedScheduleItems.some((item) =>
+        hasActiveReminderRules(
+          effectiveItemReminder(item, scheduleState.reminderRules),
+        ),
+      ),
+    [
+      combinedScheduleItems,
+      notificationPermission,
+      scheduleState.reminderRules,
+    ],
+  );
   const schedulePins = useMemo(
     () =>
       collectScheduleReminderPins(
-        board,
-        path,
+        root,
         notificationPermission,
         scheduleNow,
-        root,
       ),
-    [board, path, notificationPermission, scheduleNow, root],
+    [root, notificationPermission, scheduleNow],
   );
   const jumpToScheduleReminder = (pin: ScheduleReminderPin) => {
+    if (pin.source === "matter" && pin.cardId) {
+      if (scheduleOpen) closeSchedulePage();
+      jumpToPin({
+        path: pin.path,
+        id: pin.cardId,
+        kind: "card",
+        name: pin.label,
+        color: pin.color,
+      });
+      return;
+    }
     if (pin.date) {
+      const targetDate = pin.date;
+      const nextMonth = targetDate.slice(0, 7);
       workspace.updateRoot(
-        (root) =>
-          replaceBoard(root, pin.path, (current) => ({
-            ...current,
-            cards: current.cards.map((card) => {
-              if (card.id !== pin.cardId || !isCalendarKind(card.kind))
-                return card;
-              const parsed = parseScheduleState(card.text, scheduleNow);
-              const nextMonth = pin.date!.slice(0, 7);
-              if (
-                parsed.month === nextMonth &&
-                parsed.selectedDate === pin.date
-              )
-                return card;
-              return {
-                ...card,
-                text: JSON.stringify({
-                  ...parsed,
-                  month: nextMonth,
-                  selectedDate: pin.date,
-                }),
-              };
-            }),
-          })),
+        (r) => {
+          const current = normalizeScheduleState(r.schedule, scheduleNow);
+          if (
+            current.month === nextMonth &&
+            current.selectedDate === targetDate
+          )
+            return r;
+          return {
+            ...r,
+            schedule: {
+              ...current,
+              month: nextMonth,
+              selectedDate: targetDate,
+            },
+          };
+        },
         { preserveLayout: true, recordHistory: false },
       );
     }
-    jumpToPin({
-      path: pin.path,
-      id: pin.cardId,
-      kind: "card",
-      name: pin.label,
-      color: pin.color,
-    });
+    openSchedulePage();
   };
   const jumpToScheduleReminderRef = useRef(jumpToScheduleReminder);
   jumpToScheduleReminderRef.current = jumpToScheduleReminder;
@@ -2995,6 +3032,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         dispatchScheduleNotification(event, now, () => {
           jumpToScheduleReminderRef.current({
             id: event.key,
+            source: event.source,
             cardId: event.cardId,
             path: event.path,
             kind: "schedule-reminder",
@@ -3312,11 +3350,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         setSelectedConnection(undefined);
         setPaintingCardId((prev) => (prev === id ? undefined : id));
       },
-      requestSchedulePermission: () => requestSchedulePermission(false),
       openMatterEditor,
-      deleteMatter,
-      toggleMatterCompleted,
-      flushSave,
     },
     (board.id || "") + JSON.stringify(path),
   );
@@ -3355,7 +3389,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
   return [
     <div
       key="canvas"
-      inert={preview3D}
+      inert={preview3D || scheduleOpen}
       onPointerMoveCapture={(e) => {
         pointer.current = { x: e.clientX, y: e.clientY };
         setLinkModifier(e.metaKey || e.ctrlKey);
@@ -3388,6 +3422,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
         "app " +
         (touchMode ? "touch-input " : "") +
         (preview3D ? "previewing-3d " : "") +
+        (scheduleOpen ? "viewing-schedule " : "") +
         (linkModifier ? "link-modifier " : "") +
         (linkDraft ? "connecting " : "") +
         (dragCursor ? "is-grabbing" : "")
@@ -3453,6 +3488,26 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
             </nav>
           )}
           <div className="floating-actions">
+            <button
+              type="button"
+              className="schedule-entry-button"
+              data-testid="schedule-entry"
+              data-summary-kind={todayScheduleSummary.kind}
+              data-permission-missing={
+                schedulePermissionMissing ? "true" : undefined
+              }
+              aria-label={tr("日程：{0}", todayScheduleSummary.label)}
+              data-tooltip={todayScheduleSummary.tooltip}
+              onClick={openSchedulePage}
+            >
+              <CalendarDays size={16} aria-hidden="true" />
+              <span className="schedule-entry-text">
+                {todayScheduleSummary.label}
+              </span>
+              {schedulePermissionMissing && (
+                <span className="schedule-entry-badge" aria-hidden="true" />
+              )}
+            </button>
             <SettingsMenu
               board={root}
               ready={ready && !lockBusy}
@@ -3765,15 +3820,7 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
                 connectionSource={linkDraft?.from.card === c.id}
                 taskOffsets={c.kind === "todo" ? taskOffsets : undefined}
                 lastPointerMoved={lastPointerMoved}
-                notificationPermission={
-                  isCalendarKind(c.kind) ? notificationPermission : undefined
-                }
-                scheduleNow={
-                  isCalendarKind(c.kind) || c.kind === "matter"
-                    ? scheduleNow
-                    : undefined
-                }
-                workspaceRoot={isCalendarKind(c.kind) ? root : undefined}
+                scheduleNow={c.kind === "matter" ? scheduleNow : undefined}
                 actions={cardActions}
               />
             ))}
@@ -5331,25 +5378,6 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
           }}
         />
       )}
-      {matterDraft && (
-        <ScheduleItemEditor
-          key={
-            matterDraft.id
-              ? `matter-edit-${matterDraft.id}`
-              : `matter-new-${matterDraft.x}-${matterDraft.y}`
-          }
-          mode="matter"
-          initial={matterDraft.initial}
-          now={scheduleNow}
-          onSave={saveMatterDraft}
-          onDelete={
-            matterDraft.id
-              ? () => deleteMatter(matterDraft.id!, matterDraft.path)
-              : undefined
-          }
-          onClose={() => setMatterDraft(undefined)}
-        />
-      )}
       {createPreview && (
         <div
           className="creation-preview"
@@ -5376,45 +5404,6 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
           )}
         </div>
       )}
-      {toast && (
-        <div
-          className={
-            "toast" +
-            (/失败|无法|无效|不可用|缺少|错误|failed|invalid|cannot|unavailable|missing|error/i.test(
-              toast,
-            )
-              ? " toast-error"
-              : "")
-          }
-          role="status"
-        >
-          {/失败|无法|无效|不可用|缺少|错误|failed|invalid|cannot|unavailable|missing|error/i.test(
-            toast,
-          ) ? (
-            <CircleAlert size={16} />
-          ) : (
-            <Check size={16} />
-          )}
-          {tr(toast)}
-          {copyFiles.length > 0 && (
-            <button
-              className="copy-download"
-              onClick={() => {
-                copyFiles.forEach((c) => {
-                  if (c.blob) download(c.blob, c.title);
-                });
-                setCopyFiles([]);
-                setToast("");
-              }}
-            >
-              {tr("下载原文件")}
-            </button>
-          )}
-          <button aria-label={tr("关闭提示")} onClick={() => setToast("")}>
-            <X size={14} />
-          </button>
-        </div>
-      )}
     </div>,
     preview3D &&
       (ready ? (
@@ -5434,6 +5423,94 @@ function App({ preview3D = false }: { preview3D?: boolean }) {
           {tr("正在读取工作区…")}
         </section>
       )),
+    scheduleOpen &&
+      (ready ? (
+        <SchedulePage
+          key="schedule-page"
+          state={scheduleState}
+          onChange={(next, options) => {
+            workspace.updateRoot(
+              (r) => ({ ...r, schedule: next }),
+              options?.navigationOnly
+                ? { preserveLayout: true, recordHistory: false }
+                : undefined,
+            );
+          }}
+          onClose={closeSchedulePage}
+          saveStatus={saveStatus}
+          notificationPermission={notificationPermission}
+          onRequestReminderPermission={requestSchedulePermission}
+          now={scheduleNow}
+          workspaceRoot={root}
+          onEditMatter={openMatterEditor}
+          onDeleteMatter={deleteMatter}
+          onToggleMatterCompleted={toggleMatterCompleted}
+          onBeforeOpenLink={flushSave}
+        />
+      ) : (
+        <section key="loading-schedule" className="schedule-page" role="status">
+          {tr("正在读取工作区…")}
+        </section>
+      )),
+    matterDraft && (
+      <ScheduleItemEditor
+        key={
+          matterDraft.id
+            ? `matter-edit-${matterDraft.id}`
+            : `matter-new-${matterDraft.x}-${matterDraft.y}`
+        }
+        mode="matter"
+        initial={matterDraft.initial}
+        now={scheduleNow}
+        onSave={saveMatterDraft}
+        onDelete={
+          matterDraft.id
+            ? () => deleteMatter(matterDraft.id!, matterDraft.path)
+            : undefined
+        }
+        onClose={() => setMatterDraft(undefined)}
+      />
+    ),
+    toast && (
+      <div
+        key="toast"
+        className={
+          "toast" +
+          (/失败|无法|无效|不可用|缺少|错误|failed|invalid|cannot|unavailable|missing|error/i.test(
+            toast,
+          )
+            ? " toast-error"
+            : "")
+        }
+        role="status"
+      >
+        {/失败|无法|无效|不可用|缺少|错误|failed|invalid|cannot|unavailable|missing|error/i.test(
+          toast,
+        ) ? (
+          <CircleAlert size={16} />
+        ) : (
+          <Check size={16} />
+        )}
+        {tr(toast)}
+        {copyFiles.length > 0 && (
+          <button
+            className="copy-download"
+            onClick={() => {
+              copyFiles.forEach((c) => {
+                if (c.blob) download(c.blob, c.title);
+              });
+              setCopyFiles([]);
+              setToast("");
+            }}
+          >
+            {tr("下载原文件")}
+          </button>
+        )}
+        <button aria-label={tr("关闭提示")} onClick={() => setToast("")}>
+          <X size={14} />
+        </button>
+      </div>
+    ),
   ];
 }
 function Router() {
@@ -5448,7 +5525,7 @@ function Router() {
   return hash.startsWith("#/s/") ? (
     <ShareViewer key={hash} token={hash.slice(4)} />
   ) : (
-    <App preview3D={hash === "#/3d"} />
+    <App preview3D={hash === "#/3d"} scheduleOpen={hash === "#/schedule"} />
   );
 }
 createRoot(document.getElementById("root")!).render(<Router />);

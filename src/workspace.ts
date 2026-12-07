@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useBoardHistory } from "./history";
 import { inheritProtection } from "./encryption";
+import { mergeScheduleStates, type ScheduleState } from "./scheduleData";
 import type { WorkspaceSnapshot } from "./workspaceBackup";
 import {
   type Board,
@@ -115,28 +116,56 @@ export function useCanvasWorkspace() {
   ) =>
     history.setBoard((root) => {
       const target = findBoardPath(root, key);
-      return target
-        ? replaceBoard(root, target, (b) => {
-            const next =
-              typeof action === "function"
-                ? action(b)
-                : {
-                    ...importedContent(action, b.id),
-                    ...(b.parentCreated ? { parentCreated: true } : {}),
-                  };
-            return b.protection ? inheritProtection(next, b.protection) : next;
-          })
-        : root;
+      if (!target) return root;
+      let hoistedSchedule: ScheduleState | undefined;
+      const updated = replaceBoard(root, target, (b) => {
+        let next: Board;
+        if (typeof action === "function") {
+          next = action(b);
+        } else {
+          const imported = importedContent(action, b.id);
+          if (target.length === 0) {
+            next = {
+              ...imported,
+              ...(b.schedule && !imported.schedule
+                ? { schedule: b.schedule }
+                : {}),
+              ...(b.parentCreated ? { parentCreated: true } : {}),
+            };
+          } else {
+            hoistedSchedule = imported.schedule;
+            const { schedule: _ignored, ...rest } = imported;
+            next = {
+              ...rest,
+              ...(b.parentCreated ? { parentCreated: true } : {}),
+            };
+          }
+        }
+        return b.protection ? inheritProtection(next, b.protection) : next;
+      });
+      if (hoistedSchedule && target.length > 0) {
+        const merged = mergeScheduleStates([
+          ...(updated.schedule ? [updated.schedule] : []),
+          hoistedSchedule,
+        ]);
+        return merged ? { ...updated, schedule: merged } : updated;
+      }
+      return updated;
     }, options);
   const canCreateParent = !active.path.length && !history.board.parentCreated;
   const wrapParent = () => {
     if (!canCreateParent) return;
-    const parent = { ...newBoard(), parentCreated: true };
+    const parent: Board = {
+      ...newBoard(),
+      parentCreated: true,
+      ...(history.board.schedule ? { schedule: history.board.schedule } : {}),
+    };
     let updated = history.board;
     history.setBoard((root) => {
       const current = locateBoard(root, active.path);
+      const { schedule: _childSchedule, ...childBoard } = current.board;
       parent.cards = [
-        canvasCard(current.board, current.names.at(-1) || "画布"),
+        canvasCard(childBoard, current.names.at(-1) || "画布"),
       ];
       updated = replaceBoard(root, current.path, () => parent);
       if (current.path.length)

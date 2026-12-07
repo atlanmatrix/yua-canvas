@@ -849,123 +849,123 @@ export function defaultScheduleState(now = new Date()): ScheduleState {
   };
 }
 
+export function normalizeScheduleState(
+  raw: unknown,
+  now = new Date(),
+): ScheduleState {
+  const fallback = defaultScheduleState(now);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
+  const obj = raw as Record<string, unknown>;
+  const legacyGlobal =
+    obj.reminderRules !== undefined
+      ? normalizeReminderRules(obj.reminderRules)
+      : undefined;
+  const items: ScheduleItem[] = Array.isArray(obj.items)
+    ? obj.items.flatMap((entry: unknown) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry))
+          return [];
+        const item = entry as Record<string, unknown>;
+        if (
+          typeof item.id !== "string" ||
+          !item.id ||
+          !isValidIsoDate(item.date) ||
+          typeof item.title !== "string"
+        )
+          return [];
+        const endDate =
+          isValidIsoDate(item.endDate) && item.endDate > item.date
+            ? item.endDate
+            : undefined;
+        const tone = SCHEDULE_TONES.includes(item.tone as ScheduleTone)
+          ? (item.tone as ScheduleTone)
+          : "normal";
+        const repeat =
+          SCHEDULE_REPEAT_MODES.includes(item.repeat as ScheduleRepeat) &&
+          item.repeat !== "none"
+            ? (item.repeat as ScheduleRepeat)
+            : undefined;
+        const repeatWeekdays =
+          repeat === "weekly"
+            ? normalizeRepeatWeekdays(item.repeatWeekdays)
+            : undefined;
+        const repeatUntil =
+          repeat &&
+          isValidIsoDate(item.repeatUntil) &&
+          item.repeatUntil >= item.date
+            ? item.repeatUntil
+            : undefined;
+        const checkable = item.checkable === true ? true : undefined;
+        const completedDates =
+          checkable && Array.isArray(item.completedDates)
+            ? [
+                ...new Set(
+                  item.completedDates.filter((d): d is string =>
+                    isValidIsoDate(d),
+                  ),
+                ),
+              ].sort()
+            : undefined;
+        const reminder =
+          item.reminder !== undefined
+            ? normalizeReminderRules(item.reminder)
+            : legacyGlobal
+              ? { ...legacyGlobal }
+              : undefined;
+        const parsed: ScheduleItem = {
+          id: item.id,
+          date: item.date,
+          time: typeof item.time === "string" ? item.time : "",
+          title: item.title,
+          tone,
+        };
+        if (endDate) parsed.endDate = endDate;
+        if (repeat) parsed.repeat = repeat;
+        if (repeatWeekdays) parsed.repeatWeekdays = repeatWeekdays;
+        if (repeatUntil) parsed.repeatUntil = repeatUntil;
+        if (checkable) parsed.checkable = true;
+        if (completedDates && completedDates.length > 0) {
+          parsed.completedDates = completedDates;
+        }
+        if (reminder) parsed.reminder = reminder;
+        return [parsed];
+      })
+    : [];
+  const selectedDate = isValidIsoDate(obj.selectedDate)
+    ? obj.selectedDate
+    : isValidIsoDate(obj.selected)
+      ? obj.selected
+      : fallback.selectedDate;
+  const month = isValidIsoMonth(obj.month)
+    ? obj.month
+    : isValidIsoDate(obj.selectedDate)
+      ? obj.selectedDate.slice(0, 7)
+      : isValidIsoDate(obj.selected)
+        ? obj.selected.slice(0, 7)
+        : isValidIsoDate(obj.weekStart)
+          ? obj.weekStart.slice(0, 7)
+          : fallback.month;
+  return {
+    version: 1,
+    month,
+    selectedDate,
+    baseDate: isValidIsoDate(obj.baseDate) ? obj.baseDate : undefined,
+    items,
+    ...(legacyGlobal ? { reminderRules: legacyGlobal } : {}),
+  };
+}
+
 export function parseScheduleState(
   text: string,
   now = new Date(),
 ): ScheduleState {
-  const fallback = defaultScheduleState(now);
   try {
-    const raw = JSON.parse(text);
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
-    const legacyGlobal =
-      raw.reminderRules !== undefined
-        ? normalizeReminderRules(raw.reminderRules)
-        : undefined;
-    const items: ScheduleItem[] = Array.isArray(raw.items)
-      ? raw.items.flatMap((entry: unknown) => {
-          if (!entry || typeof entry !== "object" || Array.isArray(entry))
-            return [];
-          const item = entry as Record<string, unknown>;
-          if (
-            typeof item.id !== "string" ||
-            !item.id ||
-            !isValidIsoDate(item.date) ||
-            typeof item.title !== "string"
-          )
-            return [];
-          const endDate =
-            isValidIsoDate(item.endDate) && item.endDate > item.date
-              ? item.endDate
-              : undefined;
-          const tone = SCHEDULE_TONES.includes(item.tone as ScheduleTone)
-            ? (item.tone as ScheduleTone)
-            : "normal";
-          const repeat =
-            SCHEDULE_REPEAT_MODES.includes(item.repeat as ScheduleRepeat) &&
-            item.repeat !== "none"
-              ? (item.repeat as ScheduleRepeat)
-              : undefined;
-          const repeatWeekdays =
-            repeat === "weekly"
-              ? normalizeRepeatWeekdays(item.repeatWeekdays)
-              : undefined;
-          const repeatUntil =
-            repeat &&
-            isValidIsoDate(item.repeatUntil) &&
-            item.repeatUntil >= item.date
-              ? item.repeatUntil
-              : undefined;
-          const checkable = item.checkable === true ? true : undefined;
-          const completedDates =
-            checkable && Array.isArray(item.completedDates)
-              ? [
-                  ...new Set(
-                    item.completedDates.filter((d): d is string =>
-                      isValidIsoDate(d),
-                    ),
-                  ),
-                ].sort()
-              : undefined;
-          const reminder =
-            item.reminder !== undefined
-              ? normalizeReminderRules(item.reminder)
-              : legacyGlobal
-                ? { ...legacyGlobal }
-                : undefined;
-          const parsed: ScheduleItem = {
-            id: item.id,
-            date: item.date,
-            time: typeof item.time === "string" ? item.time : "",
-            title: item.title,
-            tone,
-          };
-          if (endDate) parsed.endDate = endDate;
-          if (repeat) parsed.repeat = repeat;
-          if (repeatWeekdays) parsed.repeatWeekdays = repeatWeekdays;
-          if (repeatUntil) parsed.repeatUntil = repeatUntil;
-          if (checkable) parsed.checkable = true;
-          if (completedDates && completedDates.length > 0) {
-            parsed.completedDates = completedDates;
-          }
-          if (reminder) parsed.reminder = reminder;
-          return [parsed];
-        })
-      : [];
-    const selectedDate = isValidIsoDate(raw.selectedDate)
-      ? raw.selectedDate
-      : isValidIsoDate(raw.selected)
-        ? raw.selected
-        : fallback.selectedDate;
-    const month = isValidIsoMonth(raw.month)
-      ? raw.month
-      : isValidIsoDate(raw.selectedDate)
-        ? raw.selectedDate.slice(0, 7)
-        : isValidIsoDate(raw.selected)
-          ? raw.selected.slice(0, 7)
-          : isValidIsoDate(raw.weekStart)
-            ? raw.weekStart.slice(0, 7)
-            : fallback.month;
-    return {
-      version: 1,
-      month,
-      selectedDate,
-      baseDate: isValidIsoDate(raw.baseDate) ? raw.baseDate : undefined,
-      items,
-      ...(legacyGlobal ? { reminderRules: legacyGlobal } : {}),
-    };
+    return normalizeScheduleState(JSON.parse(text), now);
   } catch {
-    return fallback;
+    return defaultScheduleState(now);
   }
 }
 
-export function validScheduleText(text: unknown): boolean {
-  if (typeof text !== "string" || text.length > 500_000) return false;
-  let data: unknown;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    return false;
-  }
+export function validScheduleState(data: unknown): boolean {
   if (!data || typeof data !== "object" || Array.isArray(data)) return false;
   const obj = data as Record<string, unknown>;
   const allowedKeys = new Set([
@@ -1085,7 +1085,22 @@ export function validScheduleText(text: unknown): boolean {
         return false;
     }
   }
-  return true;
+  try {
+    return JSON.stringify(obj).length <= 500_000;
+  } catch {
+    return false;
+  }
+}
+
+export function validScheduleText(text: unknown): boolean {
+  if (typeof text !== "string" || text.length > 500_000) return false;
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  return validScheduleState(data);
 }
 
 export function hasActiveReminderRules(rules: ScheduleReminderRules): boolean {
@@ -1350,4 +1365,197 @@ export function matterTargetDate(
   todayIso: string,
 ): string {
   return occurrenceStartOnDate(matter, todayIso) || matter.date;
+}
+
+export function mergeScheduleStates(
+  states: ScheduleState[],
+  fallbackNow = new Date(),
+): ScheduleState | undefined {
+  if (states.length === 0) return undefined;
+  const fallback = defaultScheduleState(fallbackNow);
+  const seenIds = new Set<string>();
+  const items: ScheduleItem[] = [];
+  let month: string | undefined;
+  let selectedDate: string | undefined;
+  let baseDate: string | undefined;
+
+  for (const state of states) {
+    if (!month && isValidIsoMonth(state.month)) month = state.month;
+    if (!selectedDate && isValidIsoDate(state.selectedDate))
+      selectedDate = state.selectedDate;
+    if (!baseDate && isValidIsoDate(state.baseDate)) baseDate = state.baseDate;
+    for (const item of state.items) {
+      let id = item.id;
+      if (seenIds.has(id)) {
+        let suffix = 2;
+        while (seenIds.has(`${id}-${suffix}`)) suffix++;
+        id = `${id}-${suffix}`;
+      }
+      seenIds.add(id);
+      items.push(id === item.id ? item : { ...item, id });
+    }
+  }
+
+  return {
+    version: 1,
+    month: month || fallback.month,
+    selectedDate: selectedDate || fallback.selectedDate,
+    ...(baseDate ? { baseDate } : {}),
+    items,
+  };
+}
+
+export type TodayScheduleSummaryKind =
+  | "empty"
+  | "danger"
+  | "important"
+  | "active"
+  | "upcoming"
+  | "normal"
+  | "done";
+
+export type TodayScheduleSummary = {
+  kind: TodayScheduleSummaryKind;
+  label: string;
+  tooltip: string;
+  totalToday: number;
+  importantCount: number;
+  urgentCount: number;
+  inProgressCount: number;
+  upcomingCount: number;
+  pendingCount: number;
+};
+
+export function summarizeTodaySchedule(
+  items: ScheduleItem[],
+  now = new Date(),
+  lang: "zh-CN" | "en-US" = "zh-CN",
+): TodayScheduleSummary {
+  const todayIso = formatIsoDate(now);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const todayItems = getScheduleItemsForDate(items, todayIso);
+  const prefix = lang === "en-US" ? "Schedule" : "日程";
+
+  if (todayItems.length === 0) {
+    const label = lang === "en-US" ? "No events today" : "本日无日程";
+    return {
+      kind: "empty",
+      label,
+      tooltip: `${prefix} · ${label}`,
+      totalToday: 0,
+      importantCount: 0,
+      urgentCount: 0,
+      inProgressCount: 0,
+      upcomingCount: 0,
+      pendingCount: 0,
+    };
+  }
+
+  let importantCount = 0;
+  let urgentCount = 0;
+  let inProgressCount = 0;
+  let upcomingCount = 0;
+  let pendingCount = 0;
+
+  for (const item of todayItems) {
+    const completed = isScheduleItemCompleted(item, todayIso);
+    const spanDays = itemSpanDays(item);
+    const start = parseStartMinutes(item.time);
+    const rawEnd = parseEndMinutes(item.time);
+    const effectiveEnd =
+      rawEnd !== undefined && start !== undefined && start >= 0
+        ? rawEnd > start
+          ? rawEnd
+          : 24 * 60
+        : undefined;
+    const isSingleDayTimed =
+      spanDays === 0 && start !== undefined && start >= 0;
+    const isEnded =
+      isSingleDayTimed &&
+      (effectiveEnd !== undefined
+        ? nowMinutes >= effectiveEnd
+        : nowMinutes > start);
+    const isActive = !completed && !isEnded;
+    if (!isActive) continue;
+
+    pendingCount++;
+    if (item.tone === "danger" || item.tone === "info") importantCount++;
+    if (item.tone === "danger") urgentCount++;
+    if (
+      item.tone !== "note" &&
+      isSingleDayTimed &&
+      effectiveEnd !== undefined &&
+      nowMinutes >= start &&
+      nowMinutes < effectiveEnd
+    ) {
+      inProgressCount++;
+    }
+    if (
+      item.tone !== "note" &&
+      isSingleDayTimed &&
+      (effectiveEnd !== undefined ? nowMinutes < start : nowMinutes <= start)
+    ) {
+      upcomingCount++;
+    }
+  }
+
+  let kind: TodayScheduleSummaryKind;
+  let label: string;
+  if (importantCount > 0) {
+    kind = urgentCount > 0 ? "danger" : "important";
+    label =
+      lang === "en-US"
+        ? `${importantCount} important ${importantCount === 1 ? "event" : "events"}`
+        : `${importantCount}个重要日程`;
+  } else if (inProgressCount > 0) {
+    kind = "active";
+    label =
+      lang === "en-US"
+        ? `${inProgressCount} in progress`
+        : `${inProgressCount}个日程进行中`;
+  } else if (upcomingCount > 0) {
+    kind = "upcoming";
+    label =
+      lang === "en-US"
+        ? `${upcomingCount} upcoming ${upcomingCount === 1 ? "event" : "events"}`
+        : `${upcomingCount}个即将到来的日程`;
+  } else if (pendingCount > 0) {
+    kind = "normal";
+    label =
+      lang === "en-US"
+        ? `${pendingCount} ${pendingCount === 1 ? "event" : "events"} today`
+        : `今日${pendingCount}个日程`;
+  } else {
+    kind = "done";
+    label =
+      lang === "en-US" ? "Today's schedule done" : "今日日程已完成";
+  }
+
+  const tooltipParts = [prefix, label];
+  if (importantCount > 0 && inProgressCount > 0) {
+    tooltipParts.push(
+      lang === "en-US"
+        ? `${inProgressCount} in progress`
+        : `${inProgressCount}个日程进行中`,
+    );
+  }
+  if ((importantCount > 0 || inProgressCount > 0) && upcomingCount > 0) {
+    tooltipParts.push(
+      lang === "en-US"
+        ? `${upcomingCount} upcoming ${upcomingCount === 1 ? "event" : "events"}`
+        : `${upcomingCount}个即将到来的日程`,
+    );
+  }
+
+  return {
+    kind,
+    label,
+    tooltip: tooltipParts.join(" · "),
+    totalToday: todayItems.length,
+    importantCount,
+    urgentCount,
+    inProgressCount,
+    upcomingCount,
+    pendingCount,
+  };
 }

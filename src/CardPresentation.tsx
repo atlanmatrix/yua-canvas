@@ -2,7 +2,6 @@ import { FlowchartPreview } from "./Flowchart";
 import { MindMap } from "./MindMap";
 import { AgentCard } from "./AgentCard";
 import { MatterCard } from "./MatterCard";
-import { ScheduleCard } from "./ScheduleCard";
 import { t as tr } from "./i18n";
 import {
   useState,
@@ -15,7 +14,6 @@ import {
   Type,
   Bot,
   CalendarCheck,
-  CalendarRange,
   Image,
   FileText,
   ListTodo,
@@ -27,7 +25,7 @@ import {
   Terminal,
   EyeOff,
 } from "./icons";
-import { type Card, type Group, type Board, groupTreeIds } from "./storage";
+import { type Board, type Card, type Group, groupTreeIds } from "./storage";
 import {
   cardRect,
   contentCardSize,
@@ -105,7 +103,6 @@ export function TypeIcon({
     vscode: Code2,
     iterm2: Terminal,
     agent: Bot,
-    schedule: CalendarRange,
     matter: CalendarCheck,
     ...TOOL_ICONS,
   }[card.kind];
@@ -227,7 +224,6 @@ export function groupFrame(g: Group) {
 }
 export function StaticContent({
   card,
-  workspaceRoot,
   onPdfPageChange,
   onOpenCanvas,
   onToggleTask,
@@ -237,7 +233,6 @@ export function StaticContent({
   onActiveMiniatureChange,
 }: {
   card: Card;
-  workspaceRoot?: Board;
   onPdfPageChange?: (page: number) => void;
   onOpenCanvas?: (card: Card) => void;
   onToggleTask?: (card: Card, id: string) => void;
@@ -261,14 +256,6 @@ export function StaticContent({
     return (
       <MatterCard
         card={card}
-        onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
-      />
-    );
-  if (card.kind === "calendar" || card.kind === "schedule")
-    return (
-      <ScheduleCard
-        card={card}
-        workspaceRoot={workspaceRoot}
         onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
       />
     );

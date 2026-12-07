@@ -2,6 +2,7 @@
   /* 1. Glass HUD Surfaces: floating canvas controls and overlays with translucent fill. */
   :is(
     .floating-button,
+    .schedule-entry-button,
     .help-button,
     .card-download,
     .toolbar,
@@ -36,6 +37,7 @@
     .toolbar,
     .zoom-controls,
     .floating-button,
+    .schedule-entry-button,
     .canvas3d-actions > button,
     .minimap,
     .canvas-navigation,
@@ -213,7 +215,7 @@
     color: var(--accent-strong);
   }
 
-  :is(.floating-button, .canvas3d-actions > button, .minimap-layer-view):where(:enabled:hover) {
+  :is(.floating-button, .schedule-entry-button, .canvas3d-actions > button, .minimap-layer-view):where(:enabled:hover) {
     background: var(--accent-tint);
     color: var(--accent-strong);
   }
@@ -230,6 +232,7 @@
   /* Subtle press feedback & transitions on interactive chrome buttons. */
   :is(
     .floating-button,
+    .schedule-entry-button,
     .paint-tool-toggle,
     .zoom-controls button,
     .canvas3d-actions > button
@@ -241,6 +244,7 @@
 
   :is(
     .floating-button,
+    .schedule-entry-button,
     .bottom-tools button,
     .zoom-controls button,
     .canvas3d-actions > button
@@ -266,7 +270,8 @@
     .modal {
       animation: surface-appear var(--motion-morph) var(--ease-morph);
     }
-    .canvas3d-page {
+    .canvas3d-page,
+    .schedule-page {
       animation: surface-appear var(--motion-spatial) var(--ease-morph);
     }
   }
@@ -279,6 +284,7 @@
     .card-toolbar > button,
     .card > .connection-port,
     .floating-button,
+    .schedule-entry-button,
     .paint-tool-toggle,
     .bottom-tools button,
     .zoom-controls button,

@@ -1,6 +1,5 @@
 import { GAME_KINDS, isGameKind, validGame } from "./relaxGames";
-import { validScheduleText } from "./scheduleData";
-export const GENERAL_TOOL_KINDS = ["calculator", "weather", "calendar"] as const;
+export const GENERAL_TOOL_KINDS = ["calculator", "weather"] as const;
 export const LEGACY_CONVERSION_TOOL_KINDS = ["distance", "temperature", "currency"] as const;
 export const TOOL_KINDS = [...GENERAL_TOOL_KINDS, ...LEGACY_CONVERSION_TOOL_KINDS, ...GAME_KINDS] as const;
 export type ToolKind = (typeof TOOL_KINDS)[number];
@@ -31,7 +30,6 @@ export const TOOL_NAMES: Record<ToolKind, string> = {
   temperature: "摄氏度 / 华氏度",
   distance: "距离单位转换",
   weather: "天气",
-  calendar: "日历",
   minesweeper: "扫雷",
   snake: "贪吃蛇",
   "2048": "2048",
@@ -54,8 +52,6 @@ export type ToolState = {
   city?: string;
   latitude?: number;
   longitude?: number;
-  month?: string;
-  selected?: string;
 };
 export const CURRENCIES = [
   "USD",
@@ -165,7 +161,6 @@ export function conversionPair(
   };
 }
 export function validToolText(kind: ToolKind, text: unknown): boolean {
-  if (kind === "calendar") return validScheduleText(text);
   if (typeof text !== "string" || text.length > 16000) return false;
   let state: ToolState;
   try {
@@ -190,19 +185,11 @@ export function validToolText(kind: ToolKind, text: unknown): boolean {
           "city",
           "latitude",
           "longitude",
-          "month",
-          "selected",
         ].includes(k),
     )
   )
     return false;
-  for (const key of [
-    "expression",
-    "amount",
-    "city",
-    "month",
-    "selected",
-  ] as const)
+  for (const key of ["expression", "amount", "city"] as const)
     if (
       state[key] !== undefined &&
       (typeof state[key] !== "string" || state[key]!.length > 2000)
@@ -269,14 +256,6 @@ export function validToolText(kind: ToolKind, text: unknown): boolean {
     return false;
   const units = conversionUnits(effectiveConversionMode(kind, state));
   if ([state.from, state.to].some((v) => v !== undefined && !units.includes(v)))
-    return false;
-  if (state.month !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(state.month))
-    return false;
-  if (
-    state.selected !== undefined &&
-    (!/^\d{4}-\d{2}-\d{2}$/.test(state.selected) ||
-      !Number.isFinite(Date.parse(state.selected)))
-  )
     return false;
   return true;
 }

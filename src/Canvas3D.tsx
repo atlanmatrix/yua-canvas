@@ -3,7 +3,6 @@ import { MindMap } from "./MindMap";
 import { StyledNoteText } from "./NoteText";
 import { AgentCard } from "./AgentCard";
 import { MatterCard } from "./MatterCard";
-import { ScheduleCard } from "./ScheduleCard";
 import { LockedContent } from "./ComponentLock";
 import { t as tr, useDarkTheme, usePreferences } from "./i18n";
 import { StrokeView } from "./PaintLayer";
@@ -25,7 +24,6 @@ import {
   Box,
   Bot,
   CalendarCheck,
-  CalendarRange,
   FileText,
   Network,
   Workflow,
@@ -70,17 +68,14 @@ const icons = {
   vscode: Code2,
   iterm2: Terminal,
   agent: Bot,
-  schedule: CalendarRange,
   matter: CalendarCheck,
   ...TOOL_ICONS,
 };
 
 function ComponentPreview({
   card,
-  workspaceRoot,
 }: {
   card: Card;
-  workspaceRoot: Board;
 }) {
   const [image, setImage] = useState("");
   const [text, setText] = useState("");
@@ -114,8 +109,6 @@ function ComponentPreview({
   if (card.displayMode === "small") return <TypeIcon card={card} showName />;
   if (card.kind === "agent") return <AgentCard card={card} />;
   if (card.kind === "matter") return <MatterCard card={card} />;
-  if (card.kind === "calendar" || card.kind === "schedule")
-    return <ScheduleCard card={card} workspaceRoot={workspaceRoot} />;
   if (isToolKind(card.kind)) return <ToolCard card={card} />;
   if ((card.kind === "image" || card.kind === "miniature") && image)
     return <img src={image} alt={card.title} draggable={false} />;
@@ -471,7 +464,7 @@ export function Canvas3D({
                           </div>
                         )}
                       <div className="canvas3d-component-body">
-                        <ComponentPreview card={card} workspaceRoot={root} />
+                        <ComponentPreview card={card} />
                         <CardStrokeLayer card={card} rect={r} />
                         {!card.masked && <Remark text={card.remark} />}
                       </div>
@@ -488,7 +481,7 @@ export function Canvas3D({
         ))}
       </>
     ),
-    [layers, layerByKey, pathKey, gap, activate, onOpen, root],
+    [layers, layerByKey, pathKey, gap, activate, onOpen],
   );
 
   return (

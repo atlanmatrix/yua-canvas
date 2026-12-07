@@ -235,18 +235,12 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
   ).toBeEnabled();
 
   // 1. Schedule editor: DatePickerField, SelectField, TimeRangePickerField must match exactly
-  await page
-    .locator(".canvas")
-    .click({ button: "right", position: { x: 180, y: 120 } });
-  await page.getByRole("menuitem", { name: "新建工具", exact: true }).hover();
-  await page
-    .getByRole("menu", { name: "新建工具组件", exact: true })
-    .getByRole("menuitem", { name: "日历", exact: true })
+  await page.getByTestId("schedule-entry").click();
+  const schedulePage = page.locator(".schedule-page");
+  await expect(schedulePage).toBeVisible();
+  await schedulePage
+    .getByRole("button", { name: "添加日程", exact: true })
     .click();
-  const calCard = page.locator(".card-calendar").last();
-  await calCard.locator(".calendar-grid button").first().dblclick();
-  const dayDialog = page.locator(".schedule-day-modal");
-  await dayDialog.getByRole("button", { name: "添加日程" }).click();
   const scheduleForm = page.getByRole("form", { name: "新建日程" });
   await expect(scheduleForm).toBeVisible();
 
@@ -305,7 +299,8 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
       .evaluate((el) => el.removeAttribute("data-theme"));
   }
   await scheduleForm.getByRole("button", { name: "取消" }).click();
-  await dayDialog.getByRole("button", { name: "关闭" }).first().click();
+  await schedulePage.getByRole("button", { name: "返回画布" }).click();
+  await expect(schedulePage).toHaveCount(0);
 
   // 2. Calculator conversion controls: bubble popover From/To SelectFields and Swap button share exact height & y
   await page
@@ -442,37 +437,12 @@ test.describe("touch pointer unified controls", () => {
     page,
   }) => {
     await page.goto("/");
-    await page.getByTestId("import").setInputFiles({
-      name: "calendar.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(
-        JSON.stringify({
-          version: 1,
-          groups: [],
-          cards: [
-            {
-              id: "cal-1",
-              kind: "calendar",
-              title: "日历",
-              text: JSON.stringify({ items: [] }),
-              x: 30,
-              y: 80,
-              width: 310,
-              height: 360,
-              displayMode: "medium",
-              color: "#ffffff",
-            },
-          ],
-        }),
-      ),
-    });
-    await page.getByRole("button", { name: "确认替换" }).click();
-    const closeToast = page.getByRole("button", { name: "关闭提示" });
-    if (await closeToast.isVisible()) await closeToast.click();
-    const calCard = page.locator(".card-calendar").first();
-    await calCard.locator(".calendar-grid button").first().dblclick();
-    const dayDialog = page.locator(".schedule-day-modal");
-    await dayDialog.getByRole("button", { name: "添加日程" }).click();
+    await page.getByTestId("schedule-entry").click();
+    const schedulePage = page.locator(".schedule-page");
+    await expect(schedulePage).toBeVisible();
+    await schedulePage
+      .getByRole("button", { name: "添加日程", exact: true })
+      .click();
     const form = page.getByRole("form", { name: "新建日程" });
     const dateBox = await form
       .locator(".app-date-picker .app-picker-control")

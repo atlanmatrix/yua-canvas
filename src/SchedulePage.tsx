@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,6 +8,7 @@ import {
 import { createPortal } from "react-dom";
 import { Clock, Repeat } from "lucide-react";
 import {
+  ArrowLeft,
   ArrowUpRight,
   Bell,
   BellOff,
@@ -48,12 +48,10 @@ import {
   itemSpanDays,
   MONTH_WEEKDAYS_EN,
   MONTH_WEEKDAYS_ZH,
-  monthDaysOffset,
   monthGridDays,
   occurrenceStartOnDate,
   occursOnDate,
   parseEndMinutes,
-  parseScheduleState,
   parseStartMinutes,
   SCHEDULE_TONE_LABELS,
   shiftIsoMonth,
@@ -71,10 +69,12 @@ import {
   collectWorkspaceScheduleEntries,
   CONTENT_GROUP_ICONS,
 } from "./scheduleWorkspace";
-import type { Board, Card } from "./storage";
+import type { Board } from "./storage";
 import "./styles/features/schedule.css";
 
 const CELL_CREATED_GROUP_LIMIT = 4;
+const SPAN_BAR_HEIGHT = 24;
+const SPAN_BAR_GAP = 4;
 
 type AnchorRect = {
   left: number;
@@ -135,11 +135,11 @@ function computePopoverStyle(anchor: AnchorRect): CSSProperties {
   };
 }
 
-export function ScheduleCard({
-  card,
+export function SchedulePage({
+  state,
   onChange,
-  onTitleChange,
-  onMeasureHeight,
+  onClose,
+  saveStatus,
   notificationPermission,
   onRequestReminderPermission,
   now: externalNow,
@@ -149,12 +149,17 @@ export function ScheduleCard({
   onToggleMatterCompleted,
   onBeforeOpenLink,
 }: {
-  card: Card;
-  onChange?: (text: string) => void;
-  onTitleChange?: (title: string) => void;
-  onMeasureHeight?: (height: number) => void;
+  state: ScheduleState;
+  onChange?: (
+    next: ScheduleState,
+    options?: { navigationOnly?: boolean },
+  ) => void;
+  onClose: () => void;
+  saveStatus?: string;
   notificationPermission?: ReminderPermission;
-  onRequestReminderPermission?: () => Promise<ReminderPermission>;
+  onRequestReminderPermission?: (
+    fromButton?: boolean,
+  ) => Promise<ReminderPermission>;
   now?: Date;
   workspaceRoot?: Board;
   onEditMatter?: (cardId: string, path: string[]) => void;
@@ -169,9 +174,6 @@ export function ScheduleCard({
   usePreferences();
   const lang = locale();
   const editable = !!onChange;
-  const isLarge =
-    card.displayMode === "large" ||
-    (card.displayMode === "custom" && card.customSize?.base === "large");
 
   const [localNow, setLocalNow] = useState(() => externalNow || new Date());
   useEffect(() => {
@@ -194,10 +196,6 @@ export function ScheduleCard({
   }, [externalNow]);
   const now = externalNow || localNow;
 
-  const state = useMemo(
-    () => parseScheduleState(card.text, now),
-    [card.text, now],
-  );
   const todayIso = formatIsoDate(now);
   const todayMonth = formatIsoMonth(now);
   const currentClock = formatClockTime(now);
@@ -212,7 +210,7 @@ export function ScheduleCard({
     [state.items, workspaceEntries.matters],
   );
 
-  // Local navigation overrides when viewing a read-only shared/3D board.
+  // Local navigation overrides when viewing a read-only shared board.
   const [readonlyMonth, setReadonlyMonth] = useState<string | null>(null);
   const [readonlySelected, setReadonlySelected] = useState<string | null>(null);
   const activeMonth = (!editable && readonlyMonth) || state.month || todayMonth;
@@ -232,10 +230,7 @@ export function ScheduleCard({
     text: string;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const largeRootRef = useRef<HTMLElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const measureCallbackRef = useRef(onMeasureHeight);
-  measureCallbackRef.current = onMeasureHeight;
 
   const permission = notificationPermission ?? getNotificationPermission();
   const anyItemReminderEnabled = useMemo(
@@ -250,15 +245,10 @@ export function ScheduleCard({
   const permissionMissing =
     anyItemReminderEnabled && permission !== "granted";
 
-  const isDefaultTitle =
-    !card.title ||
-    card.title === "日历" ||
-    card.title === "Calendar" ||
-    card.title === "日程" ||
-    card.title === "Schedule";
-  const displayTitle = isDefaultTitle ? tr("日历") : card.title;
-
-  const commit = (next: ScheduleState) => {
+  const commit = (
+    next: ScheduleState,
+    options?: { navigationOnly?: boolean },
+  ) => {
     const clean: ScheduleState = {
       version: 1,
       month: next.month,
@@ -266,8 +256,22 @@ export function ScheduleCard({
       ...(next.baseDate ? { baseDate: next.baseDate } : {}),
       items: next.items,
     };
-    onChange?.(JSON.stringify(clean));
+    onChange?.(clean, options);
   };
+
+  // Escape closes standalone schedule page when no inner modal/popover or external dialog is open
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (e.key !== "Escape") return;
+      if (detailPopover || dayModalDate || editorDraft) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [detailPopover, dayModalDate, editorDraft, onClose]);
 
   // Dismiss item detail popover on outside click or Escape
   useEffect(() => {
@@ -275,11 +279,7 @@ export function ScheduleCard({
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (popoverRef.current?.contains(target)) return;
-      if (
-        target instanceof Element &&
-        target.closest(".schedule-item")
-      )
-        return;
+      if (target instanceof Element && target.closest(".schedule-item")) return;
       setDetailPopover(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -301,7 +301,7 @@ export function ScheduleCard({
     setDetailPopover(null);
     const nextMonth = shiftIsoMonth(activeMonth, deltaMonths);
     if (editable) {
-      commit({ ...state, month: nextMonth });
+      commit({ ...state, month: nextMonth }, { navigationOnly: true });
     } else {
       setReadonlyMonth(nextMonth);
     }
@@ -310,11 +310,14 @@ export function ScheduleCard({
   const jumpToday = () => {
     setDetailPopover(null);
     if (editable) {
-      commit({
-        ...state,
-        month: todayMonth,
-        selectedDate: todayIso,
-      });
+      commit(
+        {
+          ...state,
+          month: todayMonth,
+          selectedDate: todayIso,
+        },
+        { navigationOnly: true },
+      );
     } else {
       setReadonlyMonth(todayMonth);
       setReadonlySelected(todayIso);
@@ -325,7 +328,10 @@ export function ScheduleCard({
     const nextMonth = dateIso.slice(0, 7);
     if (editable) {
       if (state.selectedDate === dateIso && state.month === nextMonth) return;
-      commit({ ...state, month: nextMonth, selectedDate: dateIso });
+      commit(
+        { ...state, month: nextMonth, selectedDate: dateIso },
+        { navigationOnly: true },
+      );
     } else {
       setReadonlySelected(dateIso);
       setReadonlyMonth(nextMonth);
@@ -479,7 +485,7 @@ export function ScheduleCard({
         entryStart !== undefined &&
         entryStart >= 0);
     if (shouldRequestPermission && onRequestReminderPermission) {
-      await onRequestReminderPermission();
+      await onRequestReminderPermission(false);
     }
   };
 
@@ -501,10 +507,6 @@ export function ScheduleCard({
         items: imported.items,
       };
       commit(nextState);
-      const cleanName = file.name.replace(/\.xlsx$/i, "").trim();
-      if (cleanName && onTitleChange && isDefaultTitle) {
-        onTitleChange(cleanName);
-      }
       setNotice({
         kind: "info",
         text: tr("已导入 {0} 条日程", String(imported.items.length)),
@@ -513,7 +515,7 @@ export function ScheduleCard({
         hasActiveReminderRules(effectiveItemReminder(item)),
       );
       if (importedHasReminder && onRequestReminderPermission) {
-        await onRequestReminderPermission();
+        await onRequestReminderPermission(false);
       }
     } catch (err) {
       setNotice({
@@ -529,9 +531,6 @@ export function ScheduleCard({
     }
   };
 
-  const SPAN_BAR_HEIGHT = 24;
-  const SPAN_BAR_GAP = 4;
-
   const monthHeading = useMemo(
     () => formatMonthHeading(activeMonth, lang),
     [activeMonth, lang],
@@ -540,10 +539,6 @@ export function ScheduleCard({
   const monthWeeks = useMemo(
     () => buildMonthWeekLayouts(monthCells, combinedItems),
     [monthCells, combinedItems],
-  );
-  const { offset: mediumOffset, days: mediumDays } = useMemo(
-    () => monthDaysOffset(activeMonth),
-    [activeMonth],
   );
 
   const itemsByDate = useMemo(() => {
@@ -557,80 +552,6 @@ export function ScheduleCard({
     }
     return map;
   }, [combinedItems, monthCells, selectedDate]);
-
-  useLayoutEffect(() => {
-    if (!isLarge || !measureCallbackRef.current) return;
-    const root = largeRootRef.current;
-    if (!root) return;
-    const measure = () => {
-      const header = root.querySelector<HTMLElement>(".schedule-header");
-      const noticeEl = root.querySelector<HTMLElement>(".schedule-notice");
-      const weekdays = root.querySelector<HTMLElement>(
-        ".schedule-month-weekdays",
-      );
-      const grid = root.querySelector<HTMLElement>(".schedule-month-grid");
-      if (!grid) return;
-      const weekRows = Array.from(
-        grid.querySelectorAll<HTMLElement>(":scope > .schedule-month-week"),
-      );
-      let gridHeight = 0;
-      for (const weekEl of weekRows) {
-        const cells = Array.from(
-          weekEl.querySelectorAll<HTMLElement>(
-            ":scope > .schedule-month-week-cells > .schedule-month-cell",
-          ),
-        );
-        let rowHeight = 106;
-        for (const cell of cells) {
-          const head = cell.querySelector<HTMLElement>(
-            ":scope > .schedule-month-cell-head",
-          );
-          const spacer = cell.querySelector<HTMLElement>(
-            ":scope > .schedule-cell-span-spacer",
-          );
-          const stack = cell.querySelector<HTMLElement>(
-            ":scope > .schedule-cell-stack",
-          );
-          const style = getComputedStyle(cell);
-          const padTop = parseFloat(style.paddingTop) || 0;
-          const padBottom = parseFloat(style.paddingBottom) || 0;
-          const gap = parseFloat(style.rowGap || style.gap) || 0;
-          const borderBottom = parseFloat(style.borderBottomWidth) || 0;
-          const spacerH = spacer ? spacer.offsetHeight : 0;
-          const stackH = stack ? stack.offsetHeight : 0;
-          const contentH =
-            padTop +
-            padBottom +
-            borderBottom +
-            (head?.offsetHeight || 0) +
-            (spacerH > 0 ? gap + spacerH : 0) +
-            (stackH > 0 ? gap + stackH : 0);
-          if (contentH > rowHeight) rowHeight = contentH;
-        }
-        gridHeight += rowHeight;
-      }
-      const total =
-        (header?.offsetHeight || 0) +
-        (noticeEl?.offsetHeight || 0) +
-        (weekdays?.offsetHeight || 0) +
-        gridHeight +
-        2;
-      const measured = Math.max(680, Math.ceil(total));
-      measureCallbackRef.current?.(measured);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(root);
-    return () => observer.disconnect();
-  }, [
-    isLarge,
-    activeMonth,
-    combinedItems,
-    workspaceEntries,
-    notice,
-    todayIso,
-    currentMinutes,
-  ]);
 
   const closeDraft = () => {
     setEditorDraft(null);
@@ -740,7 +661,6 @@ export function ScheduleCard({
                 linkedMatter ? "完成事项 {0}" : "完成日程 {0}",
                 item.title,
               )}
-              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
               onKeyDown={(e) => e.stopPropagation()}
               onChange={() => toggleItemCompleted(item.id, dateIso)}
@@ -784,9 +704,6 @@ export function ScheduleCard({
                 aria-haspopup={variant === "cell" ? "dialog" : undefined}
                 role={variant === "cell" || editable ? "button" : undefined}
                 tabIndex={variant === "cell" || editable ? 0 : undefined}
-                onPointerDown={(e) => {
-                  if (e.button === 0) e.stopPropagation();
-                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (variant === "cell") {
@@ -828,10 +745,7 @@ export function ScheduleCard({
                             rel="noopener noreferrer"
                             aria-label={tr("在新窗口打开事项 {0}", item.title)}
                             title={tr("在新窗口打开")}
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              onBeforeOpenLink?.();
-                            }}
+                            onPointerDown={() => onBeforeOpenLink?.()}
                             onClick={(e) => {
                               e.stopPropagation();
                               onBeforeOpenLink?.();
@@ -950,9 +864,6 @@ export function ScheduleCard({
         aria-haspopup="dialog"
         role="button"
         tabIndex={0}
-        onPointerDown={(e) => {
-          if (e.button === 0) e.stopPropagation();
-        }}
         onClick={(e) => {
           e.stopPropagation();
           openBarPopover(e.currentTarget, e.clientX);
@@ -979,7 +890,6 @@ export function ScheduleCard({
               linkedMatter ? "完成事项 {0}" : "完成日程 {0}",
               item.title,
             )}
-            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
             onChange={() => toggleItemCompleted(item.id, occStart)}
@@ -1299,10 +1209,7 @@ export function ScheduleCard({
                                       rel="noopener noreferrer"
                                       data-card-link-id={entry.cardId}
                                       data-content-group={group.key}
-                                      onPointerDown={(e) => {
-                                        e.stopPropagation();
-                                        onBeforeOpenLink?.();
-                                      }}
+                                      onPointerDown={() => onBeforeOpenLink?.()}
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         onBeforeOpenLink?.();
@@ -1377,168 +1284,33 @@ export function ScheduleCard({
       </>
     ) : null;
 
-  if (!isLarge) {
-    const selectedDayItems = itemsByDate.get(selectedDate) || [];
-    const selectedDayCreatedCount =
-      workspaceEntries.createdCountByDate.get(selectedDate) || 0;
-    return (
-      <>
-        <section
-          className="tool-component tool-calendar schedule-card schedule-card-medium"
-          aria-label={displayTitle}
-          onDoubleClick={(e) => e.stopPropagation()}
-        >
-          <header className="tool-heading">
-            <CalendarDays size={17} />
-            <strong title={displayTitle}>{displayTitle}</strong>
-            {anyItemReminderEnabled && (
-              <span
-                className="calendar-reminder-badge"
-                data-permission-missing={permissionMissing ? "true" : undefined}
-                title={
-                  permissionMissing
-                    ? tr("未开启提醒权限，已在顶部 Pin 提示")
-                    : tr("已配置日程提醒")
-                }
-              >
-                {permissionMissing ? <BellOff size={13} /> : <Bell size={13} />}
-              </span>
-            )}
-          </header>
-          <div
-            className="tool-body"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-            onWheel={(e) => {
-              if (
-                !e.ctrlKey &&
-                !e.metaKey &&
-                e.currentTarget.scrollHeight > e.currentTarget.clientHeight
-              )
-                e.stopPropagation();
-            }}
-          >
-            <div className="calendar-heading">
-              <button
-                type="button"
-                aria-label={tr("上个月")}
-                onClick={() => shiftMonth(-1)}
-              >
-                <ChevronLeft size={18} />
-              </button>
-              <strong aria-live="polite">{monthHeading}</strong>
-              <button
-                type="button"
-                aria-label={tr("下个月")}
-                onClick={() => shiftMonth(1)}
-              >
-                <ChevronRight size={18} />
-              </button>
-            </div>
-            <div className="calendar-grid" role="grid" aria-label={tr("月历")}>
-              {Array.from({ length: 7 }, (_, i) => (
-                <span
-                  key={"day" + i}
-                  className="calendar-weekday"
-                  role="columnheader"
-                >
-                  {new Intl.DateTimeFormat(lang, { weekday: "narrow" }).format(
-                    new Date(2024, 0, i + 1),
-                  )}
-                </span>
-              ))}
-              {Array.from({ length: mediumOffset }, (_, i) => (
-                <span key={"empty" + i} />
-              ))}
-              {Array.from({ length: mediumDays }, (_, i) => {
-                const key = `${activeMonth}-${String(i + 1).padStart(2, "0")}`;
-                const dayItems = itemsByDate.get(key) || [];
-                const dayCreatedCount =
-                  workspaceEntries.createdCountByDate.get(key) || 0;
-                const hasItems = dayItems.length > 0 || dayCreatedCount > 0;
-                const dotTones: string[] = dayItems
-                  .slice(0, 3)
-                  .map((item) => item.tone || "normal");
-                if (dayCreatedCount > 0 && dotTones.length < 3) {
-                  dotTones.push("created");
-                }
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="gridcell"
-                    aria-label={key}
-                    aria-selected={selectedDate === key}
-                    aria-current={key === todayIso ? "date" : undefined}
-                    data-has-items={hasItems ? "true" : undefined}
-                    title={tr("双击查看当日日程")}
-                    onClick={() => selectDay(key)}
-                    onDoubleClick={(e) => {
-                      e.stopPropagation();
-                      selectDay(key);
-                      setDayModalDate(key);
-                    }}
-                  >
-                    <span className="calendar-day-num">{i + 1}</span>
-                    {dotTones.length > 0 && (
-                      <span className="calendar-day-dots" aria-hidden="true">
-                        {dotTones.map((tone, idx) => (
-                          <i key={idx} data-tone={tone} />
-                        ))}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="calendar-footer">
-              <span className="calendar-footer-date">
-                <span>{selectedDate}</span>
-                {selectedDayItems.length > 0 && (
-                  <span className="calendar-footer-count">
-                    {tr("{0} 项日程", String(selectedDayItems.length))}
-                  </span>
-                )}
-                {selectedDayCreatedCount > 0 && (
-                  <span className="calendar-footer-created-count">
-                    {tr("{0} 项内容", String(selectedDayCreatedCount))}
-                  </span>
-                )}
-              </span>
-              <button type="button" onClick={jumpToday}>
-                {tr("今天")}
-              </button>
-            </div>
-          </div>
-        </section>
-        {portals}
-      </>
-    );
-  }
-
   return (
     <>
       <section
-        ref={largeRootRef}
-        className="tool-component tool-calendar schedule-card schedule-card-large"
-        aria-label={tr("日程表")}
+        className="schedule-page"
+        aria-label={tr("日程")}
+        data-save-state={saveStatus}
         onDoubleClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.stopPropagation()}
       >
-        <header className="schedule-header">
+        <header className="schedule-header schedule-page-header">
           <div className="schedule-header-left">
-            <div className="tool-heading schedule-title-wrap">
-              <CalendarDays size={16} aria-hidden="true" />
-              <strong title={displayTitle}>{displayTitle}</strong>
+            <button
+              type="button"
+              className="schedule-back-btn"
+              aria-label={tr("返回画布")}
+              onClick={onClose}
+            >
+              <ArrowLeft size={16} />
+              <span>{tr("返回画布")}</span>
+            </button>
+            <div className="schedule-title-wrap">
+              <CalendarDays size={17} aria-hidden="true" />
+              <h1>{tr("日程")}</h1>
             </div>
             <div
               className="schedule-week-nav"
               role="group"
               aria-label={tr("月份切换")}
-              onPointerDown={(e) => {
-                if (e.button === 0) e.stopPropagation();
-              }}
             >
               <button
                 type="button"
@@ -1565,12 +1337,17 @@ export function ScheduleCard({
             </div>
           </div>
           {editable && (
-            <div
-              className="schedule-header-right"
-              onPointerDown={(e) => {
-                if (e.button === 0) e.stopPropagation();
-              }}
-            >
+            <div className="schedule-header-right">
+              {permissionMissing && (
+                <button
+                  type="button"
+                  className="schedule-permission-btn"
+                  onClick={() => void onRequestReminderPermission?.(true)}
+                >
+                  <BellOff size={13} />
+                  <span>{tr("开启提醒权限")}</span>
+                </button>
+              )}
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1676,9 +1453,6 @@ export function ScheduleCard({
                         data-selected={isSelected ? "true" : undefined}
                         data-outside-month={!cell.inMonth ? "true" : undefined}
                         data-weekend={isWeekend ? "true" : undefined}
-                        onPointerDown={(e) => {
-                          if (e.button === 0) e.stopPropagation();
-                        }}
                         onClick={() => selectDay(cell.date)}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
@@ -1753,7 +1527,10 @@ export function ScheduleCard({
                                       data-content-group={group.key}
                                     >
                                       <div className="schedule-created-group-head">
-                                        <GroupIcon size={11} aria-hidden="true" />
+                                        <GroupIcon
+                                          size={11}
+                                          aria-hidden="true"
+                                        />
                                         <span>{group.label}</span>
                                         <span className="schedule-created-group-count">
                                           {group.items.length}
@@ -1774,10 +1551,9 @@ export function ScheduleCard({
                                                 ? `${entry.canvasBreadcrumb} / ${entry.label}`
                                                 : entry.label
                                             }
-                                            onPointerDown={(e) => {
-                                              e.stopPropagation();
-                                              onBeforeOpenLink?.();
-                                            }}
+                                            onPointerDown={() =>
+                                              onBeforeOpenLink?.()
+                                            }
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               onBeforeOpenLink?.();
@@ -1800,9 +1576,6 @@ export function ScheduleCard({
                                           <button
                                             type="button"
                                             className="schedule-created-more"
-                                            onPointerDown={(e) =>
-                                              e.stopPropagation()
-                                            }
                                             onDoubleClick={(e) =>
                                               e.stopPropagation()
                                             }

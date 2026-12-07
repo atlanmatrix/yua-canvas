@@ -40,7 +40,6 @@ async function content(
   card: Card,
   width: number,
   url: (blob: Blob) => string,
-  workspaceRoot?: Board,
 ): Promise<ReactNode> {
   if (card.masked) return tr("已遮罩");
   if (card.locked) return tr("已锁定组件");
@@ -98,7 +97,7 @@ async function content(
   if (card.kind === "iterm2" || card.kind === "vscode")
     return <pre>{card.text}</pre>;
   if (card.kind === "file" || card.kind === "canvas") return card.title;
-  return <StaticContent card={card} workspaceRoot={workspaceRoot} />;
+  return <StaticContent card={card} />;
 }
 
 // Keep rows, images and individual text lines together where they fit on a page.
@@ -219,7 +218,7 @@ export async function exportPdf(input: Board): Promise<Blob> {
         x: card.x,
         y: card.y,
         width,
-        body: await content(card, width, url, board),
+        body: await content(card, width, url),
         card,
       });
     }

@@ -23,12 +23,21 @@ import {
   type ImageAnchor,
 } from "./presentation";
 export type { ImageAnchor };
-import { validEndpoint, type Connection } from "./connections";
+import { pruneConnections, validEndpoint, type Connection } from "./connections";
 import { cardRect } from "./geometry";
 import { miniatureUrl, miniatureViewUrl } from "./miniatureScene";
 import { isApplicationKind, validApplicationText } from "./appAssociations";
 import { TOOL_KINDS, isToolKind, validToolText, type ToolKind } from "./tools";
-import { validMatterText, validScheduleText } from "./scheduleData";
+import {
+  isCalendarKind,
+  mergeScheduleStates,
+  normalizeScheduleState,
+  parseScheduleState,
+  validMatterText,
+  validScheduleState,
+  validScheduleText,
+  type ScheduleState,
+} from "./scheduleData";
 export type PinColor = "info" | "warn" | "danger" | "normal";
 export type Card = {
   inheritedLock?: Envelope;
@@ -50,7 +59,6 @@ export type Card = {
     | "vscode"
     | "iterm2"
     | "agent"
-    | "schedule"
     | "matter"
     | ToolKind;
   title: string;
@@ -196,6 +204,7 @@ export type Board = {
   version: 1;
   parentCreated?: boolean;
   id?: string;
+  schedule?: ScheduleState;
   cards: Card[];
   groups: Group[];
   strokes?: Stroke[];
@@ -203,6 +212,60 @@ export type Board = {
   connections?: Connection[];
 };
 export const emptyBoard: Board = { version: 1, cards: [], groups: [] };
+
+export function hasLegacySchedule(board: Board): boolean {
+  return board.cards.some(
+    (c) =>
+      isCalendarKind(c.kind) ||
+      (c.canvas &&
+        (c.canvas.schedule !== undefined || hasLegacySchedule(c.canvas))),
+  );
+}
+
+export function migrateLegacySchedule(
+  board: Board,
+  now = new Date(),
+): Board {
+  if (!hasLegacySchedule(board)) return board;
+  const collected: ScheduleState[] = [];
+  if (board.schedule) {
+    collected.push(normalizeScheduleState(board.schedule, now));
+  }
+  const stripBoard = (b: Board, isRoot: boolean): Board => {
+    if (!isRoot && b.schedule) {
+      collected.push(normalizeScheduleState(b.schedule, now));
+    }
+    const cards: Card[] = [];
+    for (const card of b.cards) {
+      if (isCalendarKind(card.kind)) {
+        if (!card.locked) {
+          collected.push(parseScheduleState(card.text, now));
+        }
+        continue;
+      }
+      if (card.canvas) {
+        const nextCanvas = stripBoard(card.canvas, false);
+        cards.push(
+          nextCanvas === card.canvas ? card : { ...card, canvas: nextCanvas },
+        );
+      } else {
+        cards.push(card);
+      }
+    }
+    const next: Board = {
+      ...b,
+      cards,
+    };
+    if (!isRoot) delete next.schedule;
+    return pruneConnections(next);
+  };
+  const stripped = stripBoard(board, true);
+  const merged = mergeScheduleStates(collected, now);
+  if (merged) stripped.schedule = merged;
+  else delete stripped.schedule;
+  return stripped;
+}
+
 const database = new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open("yua-canvas", 1);
   request.onupgradeneeded = () => request.result.createObjectStore("boards");
@@ -218,6 +281,7 @@ export async function readBoard(): Promise<Board | undefined> {
   });
   const needsMigration = (b: Board): boolean =>
     !!b.groups.length ||
+    hasLegacySchedule(b) ||
     b.cards.some((c) => c.canvas && needsMigration(c.canvas));
   if (result && needsMigration(result))
     result = await new Promise<Board | undefined>((resolve, reject) => {
@@ -229,7 +293,7 @@ export async function readBoard(): Promise<Board | undefined> {
       r.onsuccess = () => {
         try {
           if (!r.result) return;
-          board = migrateGroups(r.result);
+          board = migrateLegacySchedule(migrateGroups(r.result));
           if (board === r.result) return;
           store.put(board, "main");
           const nav = store.get("navigation");
@@ -384,6 +448,14 @@ export async function importBoard(
     typeof data.parentCreated !== "boolean"
   )
     throw Error("父画布状态无效");
+  if (data.schedule !== undefined && !validScheduleState(data.schedule))
+    throw Error("日程数据无效");
+  const normalizedSchedule =
+    data.schedule !== undefined
+      ? normalizeScheduleState(data.schedule)
+      : undefined;
+  const legacySchedules: ScheduleState[] = [];
+  const droppedLegacyIds = new Set<string>();
   const boardId: string | undefined =
     data.id || (depth ? crypto.randomUUID() : undefined);
   if (boardId) boardIds.add(boardId);
@@ -430,77 +502,85 @@ export async function importBoard(
     };
   });
   ids.clear();
-  const cards: Card[] = await Promise.all(
-    data.cards.map(async (c: Record<string, unknown>) => {
-      if (
-        typeof c.id !== "string" ||
-        ids.has(c.id) ||
-        ![
-          "text",
-          "image",
-          "file",
-          "todo",
-          "canvas",
-          "miniature",
-          "mermaid",
-          "flowchart",
-          "mindmap",
-          "vscode",
-          "iterm2",
-          "agent",
-          "schedule",
-          "matter",
-          ...TOOL_KINDS,
-        ].includes(c.kind as string) ||
-        typeof c.title !== "string" ||
-        typeof c.text !== "string" ||
-        !Number.isFinite(c.x) ||
-        !Number.isFinite(c.y) ||
-        Math.abs(c.x as number) > 1e7 ||
-        Math.abs(c.y as number) > 1e7
-      )
-        throw new Error("卡片数据无效");
-      if (
-        c.createdAt !== undefined &&
-        (typeof c.createdAt !== "number" ||
-          !Number.isFinite(c.createdAt) ||
-          c.createdAt <= 0)
-      )
-        throw Error("卡片创建时间无效");
-      if (c.kind === "mindmap") parseMindMap(c.text);
-      if (c.kind === "flowchart") parseFlowchart(c.text);
-      if (!validPresentation(c)) throw Error("组件显示设置无效");
-      if (c.lock !== undefined || c.locked !== undefined) {
-        if (
-          !validEnvelope(c.lock) ||
-          c.locked !== true ||
-          c.kind !== "text" ||
-          c.text !== "" ||
-          c.title !== "已锁定组件" ||
-          c.canvas !== undefined ||
-          c.tasks !== undefined ||
-          c.anchors !== undefined ||
-          c.remark !== undefined ||
-          c.pin !== undefined ||
-          c.mime !== undefined ||
-          c.textStyle !== undefined ||
-          c.linkDisabled !== undefined ||
-          c.createdAt !== undefined
-        )
-          throw Error("加密组件数据无效");
-      }
-      if (
-        isToolKind(c.kind as string) &&
-        !validToolText(c.kind as ToolKind, c.text)
-      )
-        throw Error("工具配置无效");
-      if (c.kind === "agent" && !validAgentText(c.text))
-        throw Error("Agent 配置无效");
-      if (c.kind === "schedule" && !validScheduleText(c.text))
-        throw Error("日程数据无效");
-      if (c.kind === "matter" && !validMatterText(c.text))
-        throw Error("事项数据无效");
-      ids.add(c.id);
+  const cards: Card[] = (
+    await Promise.all(
+      data.cards.map(
+        async (c: Record<string, unknown>): Promise<Card | null> => {
+          const isLegacyCal = isCalendarKind(c.kind as string);
+          if (
+            typeof c.id !== "string" ||
+            ids.has(c.id) ||
+            (!isLegacyCal &&
+              ![
+                "text",
+                "image",
+                "file",
+                "todo",
+                "canvas",
+                "miniature",
+                "mermaid",
+                "flowchart",
+                "mindmap",
+                "vscode",
+                "iterm2",
+                "agent",
+                "matter",
+                ...TOOL_KINDS,
+              ].includes(c.kind as string)) ||
+            typeof c.title !== "string" ||
+            typeof c.text !== "string" ||
+            !Number.isFinite(c.x) ||
+            !Number.isFinite(c.y) ||
+            Math.abs(c.x as number) > 1e7 ||
+            Math.abs(c.y as number) > 1e7
+          )
+            throw new Error("卡片数据无效");
+          if (
+            c.createdAt !== undefined &&
+            (typeof c.createdAt !== "number" ||
+              !Number.isFinite(c.createdAt) ||
+              c.createdAt <= 0)
+          )
+            throw Error("卡片创建时间无效");
+          if (c.kind === "mindmap") parseMindMap(c.text);
+          if (c.kind === "flowchart") parseFlowchart(c.text);
+          if (!validPresentation(c)) throw Error("组件显示设置无效");
+          if (isLegacyCal) {
+            if (!validScheduleText(c.text)) throw Error("日程数据无效");
+            ids.add(c.id);
+            droppedLegacyIds.add(c.id);
+            legacySchedules.push(parseScheduleState(c.text));
+            return null;
+          }
+          if (c.lock !== undefined || c.locked !== undefined) {
+            if (
+              !validEnvelope(c.lock) ||
+              c.locked !== true ||
+              c.kind !== "text" ||
+              c.text !== "" ||
+              c.title !== "已锁定组件" ||
+              c.canvas !== undefined ||
+              c.tasks !== undefined ||
+              c.anchors !== undefined ||
+              c.remark !== undefined ||
+              c.pin !== undefined ||
+              c.mime !== undefined ||
+              c.textStyle !== undefined ||
+              c.linkDisabled !== undefined ||
+              c.createdAt !== undefined
+            )
+              throw Error("加密组件数据无效");
+          }
+          if (
+            isToolKind(c.kind as string) &&
+            !validToolText(c.kind as ToolKind, c.text)
+          )
+            throw Error("工具配置无效");
+          if (c.kind === "agent" && !validAgentText(c.text))
+            throw Error("Agent 配置无效");
+          if (c.kind === "matter" && !validMatterText(c.text))
+            throw Error("事项数据无效");
+          ids.add(c.id);
       if (
         isApplicationKind(c.kind as string) &&
         !validApplicationText(c.kind as "vscode" | "iterm2", c.text)
@@ -696,15 +776,24 @@ export async function importBoard(
             : c.blobType === undefined
               ? blob?.type
               : undefined,
-        blob,
-      };
-    }),
-  );
+          blob,
+        };
+      }),
+    )
+  ).filter((c): c is Card => c !== null);
   if (data.connections !== undefined && !Array.isArray(data.connections))
     throw new Error("连线数据无效");
   const connectionIds = new Set<string>();
-  const connections: Connection[] = (data.connections || []).map(
-    (c: Connection) => {
+  const connections: Connection[] = (data.connections || [])
+    .filter(
+      (c: Connection) =>
+        !c ||
+        !c.from ||
+        !c.to ||
+        (!droppedLegacyIds.has(c.from.card) &&
+          !droppedLegacyIds.has(c.to.card)),
+    )
+    .map((c: Connection) => {
       if (
         !c ||
         typeof c.id !== "string" ||
@@ -758,8 +847,7 @@ export async function importBoard(
           ...(c.to.anchor !== undefined ? { anchor: c.to.anchor } : {}),
         },
       };
-    },
-  );
+    });
   if (
     data.strokesHidden !== undefined &&
     typeof data.strokesHidden !== "boolean"
@@ -767,7 +855,11 @@ export async function importBoard(
     throw Error("画笔显示设置无效");
   if (!validStrokes(data.strokes)) throw Error("画笔数据无效");
   if (data.lockProfile || hasProtected({ cards })) await protectPreviewCaches();
-  return migrateGroups({
+  const mergedSchedule = mergeScheduleStates([
+    ...(normalizedSchedule ? [normalizedSchedule] : []),
+    ...legacySchedules,
+  ]);
+  const result = migrateGroups({
     ...(data.lockProfile
       ? { lockProfile: data.lockProfile as LockProfile }
       : {}),
@@ -780,10 +872,12 @@ export async function importBoard(
     ...(data.parentCreated !== undefined
       ? { parentCreated: data.parentCreated }
       : {}),
+    ...(mergedSchedule ? { schedule: mergedSchedule } : {}),
     cards,
     groups,
     ...(data.connections !== undefined ? { connections } : {}),
   });
+  return depth === 0 ? migrateLegacySchedule(result) : result;
 }
 
 // Kept separately from the active workspace so adopting cloud content is recoverable.
@@ -804,7 +898,8 @@ export async function readRecovery(): Promise<Board | undefined> {
       .transaction("boards")
       .objectStore("boards")
       .get("cloud-recovery");
-    r.onsuccess = () => resolve(r.result && migrateGroups(r.result));
+    r.onsuccess = () =>
+      resolve(r.result && migrateLegacySchedule(migrateGroups(r.result)));
     r.onerror = () => reject(r.error);
   });
 }

@@ -35,7 +35,7 @@ test("auditCardChromeCss flags host overflow clipping, clip-path, contain, paddi
     ],
     [
       "host contain: paint",
-      "@layer features { .card-schedule { contain: paint; } }",
+      "@layer features { .card-flowchart { contain: paint; } }",
       "contain",
     ],
     [

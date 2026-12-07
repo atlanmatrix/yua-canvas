@@ -13,7 +13,12 @@ test("settings keeps canvas commands isolated while open, dismisses with Escape 
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.getByTestId("card").click();
   const trigger = page.getByRole("button", { name: "设置", exact: true });
-  await expect(page.locator(".floating-actions button:visible")).toHaveCount(1);
+  const entryButton = page.getByTestId("schedule-entry");
+  await expect(entryButton).toBeVisible();
+  await expect(page.locator(".floating-actions button:visible")).toHaveCount(2);
+  const entryBox = (await entryButton.boundingBox())!;
+  const triggerBox = (await trigger.boundingBox())!;
+  expect(entryBox.x + entryBox.width).toBeLessThanOrEqual(triggerBox.x);
   await expect(page.getByRole("slider")).toHaveCount(0);
   await openSettings(page);
   await expect(
