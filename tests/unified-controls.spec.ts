@@ -238,9 +238,11 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
   await page.getByTestId("schedule-entry").click();
   const schedulePage = page.locator(".schedule-page");
   await expect(schedulePage).toBeVisible();
-  await schedulePage
-    .getByRole("button", { name: "添加日程", exact: true })
-    .click();
+  const firstInMonthCell = schedulePage
+    .locator(".schedule-month-cell:not([data-outside-month])")
+    .first();
+  await firstInMonthCell.hover();
+  await firstInMonthCell.locator(".schedule-cell-add").click();
   const scheduleForm = page.getByRole("form", { name: "新建日程" });
   await expect(scheduleForm).toBeVisible();
 
@@ -464,7 +466,10 @@ test.describe("touch pointer unified controls", () => {
     const schedulePage = page.locator(".schedule-page");
     await expect(schedulePage).toBeVisible();
     await schedulePage
-      .getByRole("button", { name: "添加日程", exact: true })
+      .locator(
+        ".schedule-month-cell:not([data-outside-month]) .schedule-cell-add",
+      )
+      .first()
       .click();
     const form = page.getByRole("form", { name: "新建日程" });
     const dateBox = await form

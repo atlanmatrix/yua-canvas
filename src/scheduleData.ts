@@ -166,13 +166,35 @@ export function formatIsoMonth(date: Date): string {
   return `${y}-${m}`;
 }
 
-export function shiftIsoMonth(monthIso: string, deltaMonths: number): string {
+export function shiftIsoMonthChecked(
+  monthIso: string,
+  deltaMonths: number,
+): string | null {
   const [y, m] = monthIso.split("-").map(Number);
   const next = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
   const ny = next.getUTCFullYear();
-  if (ny < 1900 || ny > 9999) return monthIso;
+  if (ny < 1900 || ny > 9999) return null;
   const nm = String(next.getUTCMonth() + 1).padStart(2, "0");
   return `${ny}-${nm}`;
+}
+
+export function shiftIsoMonth(monthIso: string, deltaMonths: number): string {
+  return shiftIsoMonthChecked(monthIso, deltaMonths) ?? monthIso;
+}
+
+export function schedulePanDeltaMonths(col: number, row: number): number {
+  return col * 12 + row;
+}
+
+export function resolveSchedulePanAxis(
+  offsetPx: number,
+  viewportSize: number,
+): number {
+  if (viewportSize <= 0 || offsetPx === 0) return 0;
+  const coord = -offsetPx / viewportSize;
+  const snapped =
+    coord > 0 ? Math.ceil(coord - 0.5) : Math.floor(coord + 0.5);
+  return snapped === 0 ? 0 : snapped;
 }
 
 export function daysInIsoMonth(monthIso: string): number {

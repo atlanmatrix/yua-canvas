@@ -1,76 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { strToU8, zipSync } from "fflate";
 import { openSettings } from "./settings-helper.mjs";
-
-function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-function colRef(index: number): string {
-  let n = index + 1;
-  let out = "";
-  while (n > 0) {
-    const rem = (n - 1) % 26;
-    out = String.fromCharCode(65 + rem) + out;
-    n = Math.floor((n - 1) / 26);
-  }
-  return out;
-}
-
-function buildXlsx(rows: string[][]): Buffer {
-  const sheetRows = rows
-    .map((row, rIdx) => {
-      const cells = row
-        .map((cell, cIdx) => {
-          const ref = `${colRef(cIdx)}${rIdx + 1}`;
-          return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cell)}</t></is></c>`;
-        })
-        .join("");
-      return `<row r="${rIdx + 1}">${cells}</row>`;
-    })
-    .join("");
-
-  const files = {
-    "[Content_Types].xml": strToU8(
-      `<?xml version="1.0" encoding="UTF-8"?>` +
-        `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
-        `<Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
-        `<Default Extension="xml" ContentType="application/xml"/>` +
-        `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
-        `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
-        `</Types>`,
-    ),
-    "_rels/.rels": strToU8(
-      `<?xml version="1.0" encoding="UTF-8"?>` +
-        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
-        `</Relationships>`,
-    ),
-    "xl/workbook.xml": strToU8(
-      `<?xml version="1.0" encoding="UTF-8"?>` +
-        `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-        `<sheets><sheet name="日程" sheetId="1" r:id="rId1"/></sheets>` +
-        `</workbook>`,
-    ),
-    "xl/_rels/workbook.xml.rels": strToU8(
-      `<?xml version="1.0" encoding="UTF-8"?>` +
-        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
-        `</Relationships>`,
-    ),
-    "xl/worksheets/sheet1.xml": strToU8(
-      `<?xml version="1.0" encoding="UTF-8"?>` +
-        `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-        `<sheetData>${sheetRows}</sheetData>` +
-        `</worksheet>`,
-    ),
-  };
-  return Buffer.from(zipSync(files));
-}
 
 function localIso(offsetDays = 0): string {
   const dt = new Date();
@@ -104,6 +33,24 @@ async function waitScheduleSaved(page: Page) {
     "data-save-state",
     "已保存至本地",
   );
+}
+
+async function openNewScheduleForm(
+  schedule: ReturnType<Page["locator"]>,
+  dateIso?: string,
+) {
+  let cell = dateIso
+    ? schedule.locator(`.schedule-month-cell[data-date="${dateIso}"]`)
+    : schedule.locator('.schedule-month-cell[data-today="true"]').first();
+  if (!dateIso && (await cell.count()) === 0) {
+    cell = schedule
+      .locator(".schedule-month-cell:not([data-outside-month])")
+      .first();
+  }
+  const head = cell.locator(".schedule-month-cell-head");
+  await head.scrollIntoViewIfNeeded();
+  await head.hover();
+  await cell.locator(".schedule-cell-add").click();
 }
 
 test("standalone schedule page shows full-month time-range grid with day popup, custom pickers, detail bubble, and persists across reload", async ({
@@ -200,8 +147,8 @@ test("standalone schedule page shows full-month time-range grid with day popup, 
   await page.keyboard.press("Escape");
   await expect(detailBubble).toHaveCount(0);
 
-  // Add a second item in standalone header using custom DatePickerField + TimeRangePickerField columns
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  // Add a second item from day cell using custom DatePickerField + TimeRangePickerField columns
+  await openNewScheduleForm(schedule, today);
   const form2 = page.getByRole("form", { name: "新建日程" });
   await expect(form2.getByLabel("时间段", { exact: true })).toHaveValue(
     /^\d{2}:\d{2}-\d{2}:\d{2}$/,
@@ -291,119 +238,6 @@ test("standalone schedule page shows full-month time-range grid with day popup, 
   await expect(page.getByTestId("schedule-entry")).toBeVisible();
 });
 
-test("import weekly matrix and tabular Excel workbooks into standalone schedule", async ({
-  page,
-}) => {
-  await page.goto("/");
-  const schedule = await openSchedule(page);
-
-  // 1. Matrix schedule workbook (legacy period rows converted into time-range items on month view)
-  const matrixXlsx = buildXlsx([
-    [
-      "时段",
-      "周日 第 0 周 11月29日",
-      "周一 第 1 周 11月30日",
-      "周二 第 1 周 12月1日",
-      "周三 第 1 周 12月2日",
-      "周四 第 1 周 12月3日",
-      "周五 第 1 周 12月4日",
-      "周六 第 1 周 12月5日",
-    ],
-    [
-      "上午",
-      "全天\n抵达酒店报到",
-      "08:10-08:30\n乘车前往公众信息中心 (PIC)\n\n08:30-12:00\n团队培训",
-      "08:30-12:00\n团队培训",
-      "09:00-10:00\n同行评审启动会 (Kick-off Meeting)",
-      "08:30-08:40\n机组运行状态通报",
-      "08:40-12:00\n现场观察 / 人员访谈",
-      "全天\n休息日 / 团队交流活动（电厂组织）",
-    ],
-    [
-      "午餐",
-      "—",
-      "12:30-13:30\n午餐（酒店）",
-      "12:30-13:30\n午餐（酒店）",
-      "12:30-13:30\n午餐（电厂）",
-      "12:00-13:00\n午餐（电厂）",
-      "12:00-13:00\n午餐（电厂）",
-      "—",
-    ],
-    [
-      "下午与晚间",
-      "17:00-18:00\n首次团队会议（全员到达）",
-      "18:00-19:00\n酒店餐厅欢迎晚宴\n\n注：评审队邀请电厂主接口人 (HIR) 共同参加培训。",
-      "19:15-20:30\n启动会准备与入厂证核验（20:30 前提交初始 ARP 更新）",
-      "19:30-21:30\n酒店会议室：21:00 前提交白卡（White Cards）",
-      "14:00-15:00\n队长 (TL) 与电厂厂长每日会谈",
-      "14:00-15:00\n队长 (TL) 与电厂厂长每日会谈",
-      "—",
-    ],
-  ]);
-
-  const fileInput = schedule.locator('input[type="file"]');
-  await fileInput.setInputFiles({
-    name: "同行评审日程.xlsx",
-    mimeType:
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    buffer: matrixXlsx,
-  });
-
-  await expect(schedule).toContainText("已导入 20 条日程");
-  await expect(
-    schedule
-      .locator('.schedule-item[data-tone="info"]', { hasText: "团队培训" })
-      .first(),
-  ).toBeVisible();
-  await expect(
-    schedule.locator('.schedule-item[data-tone="danger"]', {
-      hasText: "提交白卡",
-    }),
-  ).toBeVisible();
-  await expect(
-    schedule.locator('.schedule-item[data-tone="muted"]', {
-      hasText: "休息日 / 团队交流活动",
-    }),
-  ).toBeVisible();
-  await expect(
-    schedule.locator('.schedule-item[data-tone="note"]', {
-      hasText: "注：评审队邀请电厂主接口人",
-    }),
-  ).toBeVisible();
-
-  // Navigate to previous month to verify Nov 29 item was also imported cleanly
-  await schedule.getByRole("button", { name: "上个月" }).click();
-  await expect(schedule).toContainText("抵达酒店报到");
-
-  // 2. Tabular Excel schedule workbook with 时间段 column
-  const today = localIso(0);
-  const tomorrow = localIso(1);
-  const tabularXlsx = buildXlsx([
-    ["日期", "时间段", "内容", "类型"],
-    [today, "09:30-11:00", "需求评审会", "重点"],
-    [tomorrow, "19:00-20:00", "上线前核验截止", "紧急"],
-  ]);
-  await fileInput.setInputFiles({
-    name: "项目排期.xlsx",
-    mimeType:
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    buffer: tabularXlsx,
-  });
-  const reviewItem = schedule.locator('.schedule-item[data-tone="info"]', {
-    hasText: "需求评审会",
-  });
-  await expect(reviewItem).toBeVisible();
-  await reviewItem.click();
-  const importBubble = page.getByRole("dialog", { name: "日程详情" });
-  await expect(importBubble).toContainText("09:30-11:00");
-  await page.keyboard.press("Escape");
-  await expect(
-    schedule.locator('.schedule-item[data-tone="danger"]', {
-      hasText: "上线前核验截止",
-    }),
-  ).toBeVisible();
-});
-
 test("reminder rules default to 1 day in advance, request permission on creation, pin notice & badge when denied, and navigate to schedule page on pin click", async ({
   page,
 }) => {
@@ -441,7 +275,7 @@ test("reminder rules default to 1 day in advance, request permission on creation
   await expect(schedule.locator(".schedule-rule-btn")).toHaveCount(0);
 
   // Create today's schedule item with default 提前 1 天 policy (first permission attempt -> denied)
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form = page.getByRole("form", { name: "新建日程" });
   await expect(form.getByLabel("开启提醒")).toBeChecked();
   await expect(form.getByLabel("提前提醒数值")).toHaveValue("1");
@@ -459,14 +293,14 @@ test("reminder rules default to 1 day in advance, request permission on creation
   await expect(schedule.locator(".schedule-permission-btn")).toBeVisible();
 
   // Add tomorrow and in-2-days items before granting permission
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form2 = page.getByRole("form", { name: "新建日程" });
   await form2.getByLabel("日程日期").fill(tomorrow);
   await form2.getByLabel("时间段", { exact: true }).fill("14:00-15:00");
   await form2.getByLabel("日程内容").fill("次日评审");
   await form2.getByRole("button", { name: "保存日程" }).click();
 
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form3 = page.getByRole("form", { name: "新建日程" });
   await form3.getByLabel("日程日期").fill(inTwoDays);
   await form3.getByLabel("时间段", { exact: true }).fill("16:00-17:00");
@@ -579,7 +413,7 @@ test("red now-line overlays inside in-progress event, updates HUD summary, and f
   const schedule = await openSchedule(page);
 
   // Add in-progress event 11:39-13:00 at 12:21
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form = page.getByRole("form", { name: "新建日程" });
   await form.getByLabel("日程日期").fill("2026-12-03");
   await form.getByLabel("时间段", { exact: true }).fill("11:39-13:00");
@@ -619,7 +453,7 @@ test("red now-line overlays inside in-progress event, updates HUD summary, and f
   ).toBe(0);
 
   // Add upcoming event starting at 12:22 (1 minute from now) while staying on #/schedule
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form2 = page.getByRole("form", { name: "新建日程" });
   await form2.getByLabel("日程日期").fill("2026-12-03");
   await form2.getByLabel("时间段", { exact: true }).fill("12:22-12:40");
@@ -656,7 +490,7 @@ test("schedule supports configuring recurrence frequencies, custom weekdays, end
   const schedule = await openSchedule(page);
 
   // 1. Create a daily checkable schedule with end date (2026-12-03 to 2026-12-05)
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form = page.getByRole("form", { name: "新建日程" });
   await expect(form).toBeVisible();
 
@@ -708,7 +542,7 @@ test("schedule supports configuring recurrence frequencies, custom weekdays, end
   await expect(dec4Item.locator('input[type="checkbox"]')).not.toBeChecked();
 
   // 2. Weekly custom-weekday non-checkable schedule (Mon & Wed starting 2026-12-07)
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const weeklyForm = page.getByRole("form", { name: "新建日程" });
   await weeklyForm.getByLabel("日程日期").fill("2026-12-07");
   await weeklyForm.getByRole("combobox", { name: "重复频率" }).click();
@@ -734,7 +568,7 @@ test("schedule supports configuring recurrence frequencies, custom weekdays, end
   ).toHaveCount(0);
 
   // 3. Monthly event on Dec 31 -> clamps cleanly to Feb 28
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const monthlyForm = page.getByRole("form", { name: "新建日程" });
   await monthlyForm.getByLabel("日程日期").fill("2026-12-31");
   await monthlyForm.getByRole("combobox", { name: "重复频率" }).click();
@@ -816,7 +650,7 @@ test("recurring checkable schedule clears same-day reminder pin when completed a
   await page.goto("/");
   const schedule = await openSchedule(page);
 
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form = page.getByRole("form", { name: "新建日程" });
   await form.getByLabel("日程日期").fill("2026-12-02");
   await form.getByLabel("时间段", { exact: true }).fill("10:00-10:30");
@@ -891,7 +725,7 @@ test("schedule cells hide time, open detail bubble without stretching cell, supp
 
   const longText =
     "产品评审第一行超长标题内容需要单行截断展示\n第二行详细议程说明\n第三行参会人员列表\n第四行待确认事项";
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form = page.getByRole("form", { name: "新建日程" });
   await form.getByLabel("日程日期").fill("2026-12-03");
   await form.getByLabel("时间段", { exact: true }).fill("10:00-11:00");
@@ -957,7 +791,7 @@ test("schedule cells hide time, open detail bubble without stretching cell, supp
   // Add many items on Dec 10 so standalone grid scrolls cleanly inside .schedule-grid-wrap
   await openSchedule(page);
   for (let i = 1; i <= 10; i++) {
-    await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+    await openNewScheduleForm(schedule);
     const f = page.getByRole("form", { name: "新建日程" });
     await f.getByLabel("日程日期").fill("2026-12-10");
     await f
@@ -1006,7 +840,7 @@ test("wheel scrolling inside standalone schedule dialogs, detail bubble, and gri
 
   const schedule = await openSchedule(page);
 
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const editorForm = page.getByRole("form", { name: "新建日程" });
   await expect(editorForm).toBeVisible();
 
@@ -1092,7 +926,7 @@ test("new schedule defaults to open date/time and auto-parses single or multiple
   await page.goto("/");
   const schedule = await openSchedule(page);
 
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form = page.getByRole("form", { name: "新建日程" });
   await expect(form.getByLabel("跨日期")).toHaveCount(0);
   await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-03");
@@ -1170,7 +1004,7 @@ test("press-and-drag across dates creates all-day cross-date tasks with live spa
   const schedule = await openSchedule(page);
 
   // Regular 添加日程 button does not expose manual 跨日期 toggle
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const singleForm = page.getByRole("form", { name: "新建日程" });
   await expect(singleForm.getByLabel("跨日期")).toHaveCount(0);
   await singleForm.getByRole("button", { name: "取消" }).click();
@@ -1300,7 +1134,7 @@ test("press-and-drag across dates creates all-day cross-date tasks with live spa
   );
 
   // Add single-day item on Dec 5 -> stacks cleanly below both span lanes
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form3 = page.getByRole("form", { name: "新建日程" });
   await form3.getByLabel("日程日期").fill("2026-12-05");
   await form3.getByLabel("时间段", { exact: true }).fill("19:00-20:00");
@@ -1812,7 +1646,7 @@ test("entry button sits left of Settings, summarizes live today schedule states 
 
   // Add upcoming normal checkable item (11:00-12:00) -> "1个即将到来的日程"
   const schedule = await openSchedule(page);
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form1 = page.getByRole("form", { name: "新建日程" });
   await form1.getByLabel("日程日期").fill("2026-12-03");
   await form1.getByLabel("时间段", { exact: true }).fill("11:00-12:00");
@@ -1826,7 +1660,7 @@ test("entry button sits left of Settings, summarizes live today schedule states 
 
   // Add important (info) item (14:00-15:00) -> "1个重要日程"
   await openSchedule(page);
-  await schedule.getByRole("button", { name: "添加日程", exact: true }).click();
+  await openNewScheduleForm(schedule);
   const form2 = page.getByRole("form", { name: "新建日程" });
   await form2.getByLabel("日程日期").fill("2026-12-03");
   await form2.getByLabel("时间段", { exact: true }).fill("14:00-15:00");
@@ -2014,3 +1848,250 @@ test("legacy workspace JSON with calendar/schedule cards auto-migrates items int
   await expect(reloadedSchedule).toContainText("旧版日历迁移日程");
   await expect(reloadedSchedule).toContainText("旧版组件迁移日程");
 });
+
+test("schedule header removes top-right import/add buttons, centers date navigation across widths, and shifts years cleanly", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) });
+  await page.addInitScript(() => {
+    const state = {
+      permission: "default" as NotificationPermission,
+      nextPermission: "denied" as NotificationPermission,
+    };
+    class MockNotification {
+      static get permission() {
+        return state.permission;
+      }
+      static async requestPermission() {
+        state.permission = state.nextPermission;
+        return state.permission;
+      }
+      constructor() {}
+    }
+    Object.defineProperty(window, "Notification", {
+      value: MockNotification,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  const schedule = await openSchedule(page);
+  const header = schedule.locator(".schedule-header");
+  const weekNav = header.locator(".schedule-week-nav");
+
+  // Top-right Import Excel, file input, and Add buttons are removed from header
+  await expect(header.getByRole("button", { name: "导入 Excel" })).toHaveCount(
+    0,
+  );
+  await expect(header.getByRole("button", { name: "添加日程" })).toHaveCount(0);
+  await expect(schedule.locator('input[type="file"]')).toHaveCount(0);
+
+  // Date display and controls are horizontally centered inside the header
+  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2026年12月");
+  const expectCentered = async () => {
+    const headerBox = (await header.boundingBox())!;
+    const navBox = (await weekNav.boundingBox())!;
+    const headerCenterX = headerBox.x + headerBox.width / 2;
+    const navCenterX = navBox.x + navBox.width / 2;
+    expect(Math.abs(navCenterX - headerCenterX)).toBeLessThanOrEqual(2);
+  };
+  await expectCentered();
+
+  // Trigger denied reminder permission so right-side permission button appears -> date controls stay centered
+  await openNewScheduleForm(schedule, "2026-12-03");
+  const form = page.getByRole("form", { name: "新建日程" });
+  await form.getByLabel("日程内容").fill("居中校验日程");
+  await form.getByRole("button", { name: "保存日程" }).click();
+  await expect(header.locator(".schedule-permission-btn")).toBeVisible();
+  await expectCentered();
+
+  // Year controls shift years cleanly and Today returns to 2026-12
+  await weekNav.getByRole("button", { name: "上一年" }).click();
+  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2025年12月");
+  await weekNav.getByRole("button", { name: "下一年" }).click();
+  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2026年12月");
+  await weekNav.getByRole("button", { name: "下一年" }).click();
+  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2027年12月");
+  await weekNav.getByRole("button", { name: "今天" }).click();
+  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2026年12月");
+
+  // Narrow viewport stacks cleanly while keeping date controls centered
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectCentered();
+});
+
+test("right-click 2D drag navigates smoothly across months (up/down) and years (left/right) past 50% threshold and supports Escape cancel", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  const schedule = await openSchedule(page);
+  const viewport = schedule.locator(".schedule-pan-viewport");
+  const monthLabel = schedule.locator(".schedule-week-range");
+  await expect(monthLabel).toHaveText("2026年12月");
+  await expect(schedule.locator(".schedule-pan-neighbor")).toHaveCount(0);
+
+  // Verify contextmenu is prevented inside the schedule pan viewport
+  const ctxPrevented = await viewport.evaluate((el) => {
+    const evt = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+    });
+    el.dispatchEvent(evt);
+    return evt.defaultPrevented;
+  });
+  expect(ctxPrevented).toBe(true);
+
+  const dragRight = async (
+    startXRatio: number,
+    startYRatio: number,
+    dxRatio: number,
+    dyRatio: number,
+  ) => {
+    const box = (await viewport.boundingBox())!;
+    const sx = box.x + box.width * startXRatio;
+    const sy = box.y + box.height * startYRatio;
+    const ex = box.x + box.width * (startXRatio + dxRatio);
+    const ey = box.y + box.height * (startYRatio + dyRatio);
+    await page.mouse.move(sx, sy);
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(ex, ey, { steps: 10 });
+  };
+
+  const waitSettled = async () => {
+    await expect(viewport).not.toHaveAttribute("data-pan-phase");
+    await expect(schedule.locator(".schedule-pan-neighbor")).toHaveCount(0);
+    await expect(schedule.locator(".schedule-pan-stage")).toHaveJSProperty(
+      "style.transform",
+      "",
+    );
+  };
+
+  // 1. Drag <= 50% (35% right & down) -> shows neighbors mid-drag, snaps back to 2026-12 on release
+  await dragRight(0.25, 0.25, 0.35, 0.35);
+  await expect(schedule).toHaveAttribute("data-panning", "true");
+  await expect(viewport).toHaveAttribute("data-pan-phase", "dragging");
+  await expect(
+    schedule.locator('.schedule-pan-neighbor[data-pan-col="0"][data-pan-row="-1"]'),
+  ).toHaveAttribute("data-pan-month", "2026-11");
+  await expect(
+    schedule.locator('.schedule-pan-neighbor[data-pan-col="-1"][data-pan-row="0"]'),
+  ).toHaveAttribute("data-pan-month", "2025-12");
+  await expect(
+    schedule.locator(".schedule-pan-active-overlay .schedule-pan-badge"),
+  ).toHaveAttribute("data-pan-target", "true");
+  await expect(monthLabel).toHaveText("2026年12月");
+  await page.mouse.up({ button: "right" });
+  await waitSettled();
+  await expect(monthLabel).toHaveText("2026年12月");
+
+  // 2. Drag DOWN > 50% -> above is previous month (2026-11)
+  await dragRight(0.5, 0.15, 0, 0.6);
+  const upNeighbor = schedule.locator(
+    '.schedule-pan-neighbor[data-pan-col="0"][data-pan-row="-1"]',
+  );
+  await expect(upNeighbor).toHaveAttribute("data-pan-month", "2026-11");
+  await expect(upNeighbor).toHaveAttribute("data-pan-target", "true");
+  await expect(monthLabel).toHaveText("2026年11月");
+  await page.mouse.up({ button: "right" });
+  await waitSettled();
+  await expect(monthLabel).toHaveText("2026年11月");
+  await expect(
+    schedule.locator(
+      '.schedule-month-cell[data-date="2026-11-15"]:not([data-outside-month])',
+    ),
+  ).toBeVisible();
+
+  // 3. Drag UP > 50% -> below is next month (2026-12), and again -> 2027-01
+  await dragRight(0.5, 0.85, 0, -0.6);
+  const downNeighbor = schedule.locator(
+    '.schedule-pan-neighbor[data-pan-col="0"][data-pan-row="1"]',
+  );
+  await expect(downNeighbor).toHaveAttribute("data-pan-month", "2026-12");
+  await expect(downNeighbor).toHaveAttribute("data-pan-target", "true");
+  await page.mouse.up({ button: "right" });
+  await waitSettled();
+  await expect(monthLabel).toHaveText("2026年12月");
+
+  await dragRight(0.5, 0.85, 0, -0.6);
+  await expect(
+    schedule.locator(
+      '.schedule-pan-neighbor[data-pan-col="0"][data-pan-row="1"]',
+    ),
+  ).toHaveAttribute("data-pan-month", "2027-01");
+  await page.mouse.up({ button: "right" });
+  await waitSettled();
+  await expect(monthLabel).toHaveText("2027年1月");
+
+  // Drag DOWN > 50% to return to 2026-12
+  await dragRight(0.5, 0.15, 0, 0.6);
+  await page.mouse.up({ button: "right" });
+  await waitSettled();
+  await expect(monthLabel).toHaveText("2026年12月");
+
+  // 4. Drag RIGHT > 50% -> left is previous year (2025-12)
+  await dragRight(0.15, 0.5, 0.6, 0);
+  const leftNeighbor = schedule.locator(
+    '.schedule-pan-neighbor[data-pan-col="-1"][data-pan-row="0"]',
+  );
+  await expect(leftNeighbor).toHaveAttribute("data-pan-month", "2025-12");
+  await expect(leftNeighbor).toHaveAttribute("data-pan-target", "true");
+  await expect(monthLabel).toHaveText("2025年12月");
+  await page.mouse.up({ button: "right" });
+  await waitSettled();
+  await expect(monthLabel).toHaveText("2025年12月");
+  await expect(
+    schedule.locator(
+      '.schedule-month-cell[data-date="2025-12-15"]:not([data-outside-month])',
+    ),
+  ).toBeVisible();
+
+  // 5. Drag LEFT > 50% -> right is next year (2026-12), and again -> 2027-12
+  await dragRight(0.85, 0.5, -0.6, 0);
+  const rightNeighbor = schedule.locator(
+    '.schedule-pan-neighbor[data-pan-col="1"][data-pan-row="0"]',
+  );
+  await expect(rightNeighbor).toHaveAttribute("data-pan-month", "2026-12");
+  await expect(rightNeighbor).toHaveAttribute("data-pan-target", "true");
+  await page.mouse.up({ button: "right" });
+  await waitSettled();
+  await expect(monthLabel).toHaveText("2026年12月");
+
+  await dragRight(0.85, 0.5, -0.6, 0);
+  await expect(
+    schedule.locator(
+      '.schedule-pan-neighbor[data-pan-col="1"][data-pan-row="0"]',
+    ),
+  ).toHaveAttribute("data-pan-month", "2027-12");
+  await page.mouse.up({ button: "right" });
+  await waitSettled();
+  await expect(monthLabel).toHaveText("2027年12月");
+
+  // 6. Diagonal drag (LEFT + UP > 50% from 2026-12 -> 2028-01)
+  await schedule.getByRole("button", { name: "今天" }).click();
+  await expect(monthLabel).toHaveText("2026年12月");
+  await dragRight(0.85, 0.85, -0.6, -0.6);
+  const diagNeighbor = schedule.locator(
+    '.schedule-pan-neighbor[data-pan-col="1"][data-pan-row="1"]',
+  );
+  await expect(diagNeighbor).toHaveAttribute("data-pan-month", "2028-01");
+  await expect(diagNeighbor).toHaveAttribute("data-pan-target", "true");
+  await expect(monthLabel).toHaveText("2028年1月");
+  await page.mouse.up({ button: "right" });
+  await waitSettled();
+  await expect(monthLabel).toHaveText("2028年1月");
+
+  // 7. Escape mid-drag cancels pan back to current month without closing schedule page
+  await dragRight(0.5, 0.15, 0, 0.6);
+  await expect(monthLabel).toHaveText("2027年12月");
+  await page.keyboard.press("Escape");
+  await page.mouse.up({ button: "right" });
+  await waitSettled();
+  await expect(schedule).toBeVisible();
+  await expect(monthLabel).toHaveText("2028年1月");
+});
+
