@@ -86,7 +86,8 @@ export const SCHEDULE_REPEAT_LABELS: Record<ScheduleRepeat, string> = {
   yearly: "每年",
 };
 
-// Monday-first weekday indices (0 = Sun, 1 = Mon, ..., 6 = Sat)
+// Weekday indices (0 = Sun, 1 = Mon, ..., 6 = Sat)
+export const SUNDAY_FIRST_WEEKDAY_INDICES = [0, 1, 2, 3, 4, 5, 6] as const;
 export const MONDAY_FIRST_WEEKDAY_INDICES = [1, 2, 3, 4, 5, 6, 0] as const;
 
 export const WEEKDAY_NAMES_ZH = [
@@ -109,25 +110,25 @@ export const WEEKDAY_NAMES_EN = [
   "Sat",
 ] as const;
 
-// Monday-first headers for monthly calendar & schedule views
+// Sunday-first headers for monthly calendar & schedule views
 export const MONTH_WEEKDAYS_ZH = [
+  "周日",
   "周一",
   "周二",
   "周三",
   "周四",
   "周五",
   "周六",
-  "周日",
 ] as const;
 
 export const MONTH_WEEKDAYS_EN = [
+  "Sun",
   "Mon",
   "Tue",
   "Wed",
   "Thu",
   "Fri",
   "Sat",
-  "Sun",
 ] as const;
 
 export const isCalendarKind = (kind: string): kind is "calendar" | "schedule" =>
@@ -236,11 +237,11 @@ export type MonthGridCell = {
 };
 
 /**
- * Full-month Monday-first calendar grid (complete weeks covering every day of the month).
+ * Full-month Sunday-first calendar grid (complete weeks covering every day of the month).
  */
 export function monthGridDays(monthIso: string): MonthGridCell[] {
   const firstIso = `${monthIso}-01`;
-  const leading = (weekdayIndexIso(firstIso) + 6) % 7;
+  const leading = weekdayIndexIso(firstIso);
   const totalDays = daysInIsoMonth(monthIso);
   const cellCount = Math.ceil((leading + totalDays) / 7) * 7;
   const startIso = addDaysIso(firstIso, -leading);
@@ -250,7 +251,7 @@ export function monthGridDays(monthIso: string): MonthGridCell[] {
     return {
       date,
       inMonth: date.startsWith(monthIso),
-      weekdayIndex: (i + 1) % 7,
+      weekdayIndex: i % 7,
       month: m,
       day: d,
     };
@@ -263,7 +264,7 @@ export function monthDaysOffset(monthIso: string): {
 } {
   const firstIso = `${monthIso}-01`;
   return {
-    offset: (weekdayIndexIso(firstIso) + 6) % 7,
+    offset: weekdayIndexIso(firstIso),
     days: daysInIsoMonth(monthIso),
   };
 }
@@ -415,7 +416,7 @@ export function sortScheduleItems(items: ScheduleItem[]): ScheduleItem[] {
 }
 
 const WEEKDAY_ORDER = new Map<number, number>(
-  MONDAY_FIRST_WEEKDAY_INDICES.map((d, idx) => [d, idx]),
+  SUNDAY_FIRST_WEEKDAY_INDICES.map((d, idx) => [d, idx]),
 );
 
 export function normalizeRepeatWeekdays(raw: unknown): number[] | undefined {

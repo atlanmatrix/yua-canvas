@@ -21,6 +21,8 @@
     --sch-muted-bg: #f1f5f9;
     --sch-note-bg: #f8fafc;
     --sch-note-border: #cbd5e1;
+    --sch-pan-gutter: color-mix(in srgb, var(--ink) 11%, var(--canvas-bg));
+    --sch-pan-frame: color-mix(in srgb, var(--ink) 24%, var(--border));
   }
 
   :root[data-theme="dark"] .schedule-page,
@@ -44,6 +46,8 @@
     --sch-muted-bg: color-mix(in srgb, var(--surface-muted) 88%, var(--surface));
     --sch-note-bg: color-mix(in srgb, var(--surface-muted) 56%, var(--surface));
     --sch-note-border: color-mix(in srgb, var(--border) 95%, transparent);
+    --sch-pan-gutter: #050912;
+    --sch-pan-frame: color-mix(in srgb, var(--ink) 26%, var(--border));
   }
 
   .app.viewing-schedule {
@@ -155,6 +159,7 @@
   }
 
   .schedule-header-center {
+    position: relative;
     justify-self: center;
     justify-content: center;
   }
@@ -296,6 +301,26 @@
     background: var(--danger-surface);
   }
 
+  .schedule-page button.schedule-return-today-btn {
+    position: absolute;
+    left: calc(100% + 8px);
+    top: 50%;
+    transform: translateY(-50%);
+    height: 30px;
+    padding: 0 11px;
+    border-radius: var(--radius-pill);
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    font-weight: 600;
+  }
+
+  .schedule-page button.schedule-return-today-btn:hover:enabled {
+    background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+    border-color: var(--accent);
+    color: var(--accent-strong);
+  }
+
   /* 2D Month/Year Spatial Pan Viewport */
   .schedule-pan-viewport {
     flex: 1;
@@ -305,6 +330,12 @@
     display: flex;
     flex-direction: column;
     background: var(--canvas-bg);
+  }
+
+  .schedule-pan-viewport[data-pan-phase] {
+    background-color: var(--sch-pan-gutter);
+    background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1px);
+    background-size: 16px 16px;
   }
 
   .schedule-pan-stage {
@@ -319,9 +350,28 @@
     will-change: transform;
   }
 
+  .schedule-pan-viewport[data-pan-phase] .schedule-grid-wrap {
+    overflow: hidden;
+  }
+
   .schedule-pan-viewport[data-pan-phase] .schedule-grid-wrap,
   .schedule-pan-neighbor {
-    box-shadow: inset 0 0 0 1px var(--sch-border);
+    border-radius: var(--radius-lg);
+    box-shadow:
+      0 0 0 2px var(--sch-pan-frame),
+      0 12px 32px rgb(15 23 42 / 14%);
+    opacity: 0.86;
+    transition:
+      opacity var(--motion-micro) ease,
+      box-shadow var(--motion-micro) ease;
+  }
+
+  .schedule-pan-viewport[data-pan-phase] .schedule-grid-wrap[data-pan-target="true"],
+  .schedule-pan-neighbor[data-pan-target="true"] {
+    opacity: 1;
+    box-shadow:
+      0 0 0 2.5px var(--accent),
+      0 14px 36px color-mix(in srgb, var(--accent) 18%, rgb(15 23 42 / 16%));
   }
 
   .schedule-pan-neighbor {
@@ -468,6 +518,12 @@
       grid-column: 1 / -1;
       grid-row: 2;
       justify-self: center;
+      flex-wrap: wrap;
+    }
+
+    .schedule-page button.schedule-return-today-btn {
+      position: static;
+      transform: none;
     }
   }
 

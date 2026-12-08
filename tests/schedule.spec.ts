@@ -1105,9 +1105,9 @@ test("press-and-drag across dates creates all-day cross-date tasks with live spa
   );
   await expect(crossWeekBars.nth(0)).toHaveAttribute(
     "data-span-end",
-    "2026-12-06",
+    "2026-12-05",
   );
-  await expect(crossWeekBars.nth(0)).toHaveAttribute("data-col-span", "2");
+  await expect(crossWeekBars.nth(0)).toHaveAttribute("data-col-span", "1");
   await expect(crossWeekBars.nth(0)).toHaveAttribute("data-lane", "1");
   await expect(crossWeekBars.nth(0)).toHaveAttribute(
     "data-continues-after",
@@ -1115,13 +1115,13 @@ test("press-and-drag across dates creates all-day cross-date tasks with live spa
   );
   await expect(crossWeekBars.nth(1)).toHaveAttribute(
     "data-span-start",
-    "2026-12-07",
+    "2026-12-06",
   );
   await expect(crossWeekBars.nth(1)).toHaveAttribute(
     "data-span-end",
     "2026-12-08",
   );
-  await expect(crossWeekBars.nth(1)).toHaveAttribute("data-col-span", "2");
+  await expect(crossWeekBars.nth(1)).toHaveAttribute("data-col-span", "3");
   await expect(crossWeekBars.nth(1)).toHaveAttribute("data-lane", "0");
   await expect(crossWeekBars.nth(1)).toHaveAttribute(
     "data-continues-before",
@@ -1849,7 +1849,7 @@ test("legacy workspace JSON with calendar/schedule cards auto-migrates items int
   await expect(reloadedSchedule).toContainText("旧版组件迁移日程");
 });
 
-test("schedule header removes top-right import/add buttons, centers date navigation across widths, and shifts years cleanly", async ({
+test("schedule uses Sunday-first weeks, omits top-right import/add buttons, centers date navigation, and toggles return-to-current-month button", async ({
   page,
 }) => {
   await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) });
@@ -1880,6 +1880,9 @@ test("schedule header removes top-right import/add buttons, centers date navigat
   const schedule = await openSchedule(page);
   const header = schedule.locator(".schedule-header");
   const weekNav = header.locator(".schedule-week-nav");
+  const returnCurrentBtn = header.getByRole("button", {
+    name: "回到当前月份",
+  });
 
   // Top-right Import Excel, file input, and Add buttons are removed from header
   await expect(header.getByRole("button", { name: "导入 Excel" })).toHaveCount(
@@ -1888,8 +1891,37 @@ test("schedule header removes top-right import/add buttons, centers date navigat
   await expect(header.getByRole("button", { name: "添加日程" })).toHaveCount(0);
   await expect(schedule.locator('input[type="file"]')).toHaveCount(0);
 
-  // Date display and controls are horizontally centered inside the header
+  // Sunday-first headers (周日 -> 周六) with weekend attributes only on first & last column
+  const weekdayCols = schedule.locator(".schedule-month-weekday");
+  await expect(weekdayCols).toHaveText([
+    "周日",
+    "周一",
+    "周二",
+    "周三",
+    "周四",
+    "周五",
+    "周六",
+  ]);
+  await expect(weekdayCols.nth(0)).toHaveAttribute("data-weekend", "true");
+  await expect(weekdayCols.nth(1)).not.toHaveAttribute("data-weekend");
+  await expect(weekdayCols.nth(5)).not.toHaveAttribute("data-weekend");
+  await expect(weekdayCols.nth(6)).toHaveAttribute("data-weekend", "true");
+
+  // First week of 2026-12 runs Sun 2026-11-29 through Sat 2026-12-05
+  const firstWeek = schedule.locator(".schedule-month-week").first();
+  await expect(firstWeek).toHaveAttribute("data-week-start", "2026-11-29");
+  await expect(
+    firstWeek.locator(".schedule-month-cell").first(),
+  ).toHaveAttribute("data-date", "2026-11-29");
+  await expect(firstWeek.locator(".schedule-month-cell").last()).toHaveAttribute(
+    "data-date",
+    "2026-12-05",
+  );
+
+  // Date display and controls are horizontally centered inside the header;
+  // "回到当前月份" is hidden while viewing current month (2026-12)
   await expect(weekNav.locator(".schedule-week-range")).toHaveText("2026年12月");
+  await expect(returnCurrentBtn).toHaveCount(0);
   const expectCentered = async () => {
     const headerBox = (await header.boundingBox())!;
     const navBox = (await weekNav.boundingBox())!;
@@ -1899,30 +1931,67 @@ test("schedule header removes top-right import/add buttons, centers date navigat
   };
   await expectCentered();
 
-  // Trigger denied reminder permission so right-side permission button appears -> date controls stay centered
+  // Trigger denied reminder permission + verify DatePickerField is also Sunday-first
   await openNewScheduleForm(schedule, "2026-12-03");
   const form = page.getByRole("form", { name: "新建日程" });
+  await form.getByRole("button", { name: "选择日期" }).click();
+  const datePopover = form.getByRole("dialog", { name: "选择日期" });
+  await expect(datePopover.locator(".app-date-weekday")).toHaveText([
+    "日",
+    "一",
+    "二",
+    "三",
+    "四",
+    "五",
+    "六",
+  ]);
+  await datePopover
+    .getByRole("gridcell", { name: "2026-12-03", exact: true })
+    .click();
+  await expect(datePopover).toHaveCount(0);
   await form.getByLabel("日程内容").fill("居中校验日程");
   await form.getByRole("button", { name: "保存日程" }).click();
   await expect(header.locator(".schedule-permission-btn")).toBeVisible();
   await expectCentered();
 
-  // Year controls shift years cleanly and Today returns to 2026-12
+  // Year/month controls shift off current month -> "回到当前月份" appears right of nav while nav stays centered
   await weekNav.getByRole("button", { name: "上一年" }).click();
   await expect(weekNav.locator(".schedule-week-range")).toHaveText("2025年12月");
-  await weekNav.getByRole("button", { name: "下一年" }).click();
-  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2026年12月");
-  await weekNav.getByRole("button", { name: "下一年" }).click();
-  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2027年12月");
-  await weekNav.getByRole("button", { name: "今天" }).click();
-  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2026年12月");
+  await expect(returnCurrentBtn).toBeVisible();
+  const navBoxOff = (await weekNav.boundingBox())!;
+  const returnBox = (await returnCurrentBtn.boundingBox())!;
+  expect(returnBox.x).toBeGreaterThanOrEqual(navBoxOff.x + navBoxOff.width);
+  await expectCentered();
 
-  // Narrow viewport stacks cleanly while keeping date controls centered
+  // Returning via 下一年 hides "回到当前月份" again
+  await weekNav.getByRole("button", { name: "下一年" }).click();
+  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2026年12月");
+  await expect(returnCurrentBtn).toHaveCount(0);
+
+  // Clicking "回到当前月份" from another year/month jumps directly back to 2026-12
+  await weekNav.getByRole("button", { name: "下一年" }).click();
+  await weekNav.getByRole("button", { name: "下个月" }).click();
+  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2028年1月");
+  await expect(returnCurrentBtn).toBeVisible();
+  await returnCurrentBtn.click();
+  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2026年12月");
+  await expect(returnCurrentBtn).toHaveCount(0);
+
+  // Narrow viewport stacks cleanly while keeping date controls centered and return button inside viewport
   await page.setViewportSize({ width: 390, height: 844 });
+  await expectCentered();
+  await weekNav.getByRole("button", { name: "上个月" }).click();
+  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2026年11月");
+  await expect(returnCurrentBtn).toBeVisible();
+  const mobileReturnBox = (await returnCurrentBtn.boundingBox())!;
+  expect(mobileReturnBox.x + mobileReturnBox.width).toBeLessThanOrEqual(390);
+  await returnCurrentBtn.click();
+  await expect(weekNav.locator(".schedule-week-range")).toHaveText("2026年12月");
+  await expect(returnCurrentBtn).toHaveCount(0);
   await expectCentered();
 });
 
-test("right-click 2D drag navigates smoothly across months (up/down) and years (left/right) past 50% threshold and supports Escape cancel", async ({
+test("right-click 2D drag shows distinct sheet boundaries, navigates smoothly across months and years past 50%, and supports Escape cancel", async ({
   page,
 }) => {
   await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) });
@@ -1930,8 +1999,13 @@ test("right-click 2D drag navigates smoothly across months (up/down) and years (
   await page.goto("/");
   const schedule = await openSchedule(page);
   const viewport = schedule.locator(".schedule-pan-viewport");
+  const activeSheet = schedule.locator(".schedule-grid-wrap");
   const monthLabel = schedule.locator(".schedule-week-range");
+  const returnCurrentBtn = schedule
+    .locator(".schedule-header")
+    .getByRole("button", { name: "回到当前月份" });
   await expect(monthLabel).toHaveText("2026年12月");
+  await expect(returnCurrentBtn).toHaveCount(0);
   await expect(schedule.locator(".schedule-pan-neighbor")).toHaveCount(0);
 
   // Verify contextmenu is prevented inside the schedule pan viewport
@@ -1971,42 +2045,57 @@ test("right-click 2D drag navigates smoothly across months (up/down) and years (
     );
   };
 
-  // 1. Drag <= 50% (35% right & down) -> shows neighbors mid-drag, snaps back to 2026-12 on release
+  // 1. Drag <= 50% (35% right & down) -> shows clear gutter gaps & target frame, snaps back to 2026-12
   await dragRight(0.25, 0.25, 0.35, 0.35);
   await expect(schedule).toHaveAttribute("data-panning", "true");
   await expect(viewport).toHaveAttribute("data-pan-phase", "dragging");
-  await expect(
-    schedule.locator('.schedule-pan-neighbor[data-pan-col="0"][data-pan-row="-1"]'),
-  ).toHaveAttribute("data-pan-month", "2026-11");
-  await expect(
-    schedule.locator('.schedule-pan-neighbor[data-pan-col="-1"][data-pan-row="0"]'),
-  ).toHaveAttribute("data-pan-month", "2025-12");
+  const midUpNeighbor = schedule.locator(
+    '.schedule-pan-neighbor[data-pan-col="0"][data-pan-row="-1"]',
+  );
+  const midLeftNeighbor = schedule.locator(
+    '.schedule-pan-neighbor[data-pan-col="-1"][data-pan-row="0"]',
+  );
+  await expect(midUpNeighbor).toHaveAttribute("data-pan-month", "2026-11");
+  await expect(midLeftNeighbor).toHaveAttribute("data-pan-month", "2025-12");
+  await expect(activeSheet).toHaveAttribute("data-pan-target", "true");
   await expect(
     schedule.locator(".schedule-pan-active-overlay .schedule-pan-badge"),
   ).toHaveAttribute("data-pan-target", "true");
+
+  // Verify explicit physical gutter gap (>= 16px) and distinct framing between months/years
+  const activeBox = (await activeSheet.boundingBox())!;
+  const upBox = (await midUpNeighbor.boundingBox())!;
+  const leftBox = (await midLeftNeighbor.boundingBox())!;
+  expect(activeBox.y - (upBox.y + upBox.height)).toBeGreaterThanOrEqual(16);
+  expect(activeBox.x - (leftBox.x + leftBox.width)).toBeGreaterThanOrEqual(16);
+  await expect(activeSheet).not.toHaveCSS("box-shadow", "none");
+
   await expect(monthLabel).toHaveText("2026年12月");
   await page.mouse.up({ button: "right" });
   await waitSettled();
   await expect(monthLabel).toHaveText("2026年12月");
+  await expect(returnCurrentBtn).toHaveCount(0);
 
-  // 2. Drag DOWN > 50% -> above is previous month (2026-11)
+  // 2. Drag DOWN > 50% -> above is previous month (2026-11), return button appears
   await dragRight(0.5, 0.15, 0, 0.6);
   const upNeighbor = schedule.locator(
     '.schedule-pan-neighbor[data-pan-col="0"][data-pan-row="-1"]',
   );
   await expect(upNeighbor).toHaveAttribute("data-pan-month", "2026-11");
   await expect(upNeighbor).toHaveAttribute("data-pan-target", "true");
+  await expect(activeSheet).not.toHaveAttribute("data-pan-target");
   await expect(monthLabel).toHaveText("2026年11月");
   await page.mouse.up({ button: "right" });
   await waitSettled();
   await expect(monthLabel).toHaveText("2026年11月");
+  await expect(returnCurrentBtn).toBeVisible();
   await expect(
     schedule.locator(
       '.schedule-month-cell[data-date="2026-11-15"]:not([data-outside-month])',
     ),
   ).toBeVisible();
 
-  // 3. Drag UP > 50% -> below is next month (2026-12), and again -> 2027-01
+  // 3. Drag UP > 50% -> below is next month (2026-12), return button hides; again -> 2027-01
   await dragRight(0.5, 0.85, 0, -0.6);
   const downNeighbor = schedule.locator(
     '.schedule-pan-neighbor[data-pan-col="0"][data-pan-row="1"]',
@@ -2016,6 +2105,7 @@ test("right-click 2D drag navigates smoothly across months (up/down) and years (
   await page.mouse.up({ button: "right" });
   await waitSettled();
   await expect(monthLabel).toHaveText("2026年12月");
+  await expect(returnCurrentBtn).toHaveCount(0);
 
   await dragRight(0.5, 0.85, 0, -0.6);
   await expect(
@@ -2026,12 +2116,14 @@ test("right-click 2D drag navigates smoothly across months (up/down) and years (
   await page.mouse.up({ button: "right" });
   await waitSettled();
   await expect(monthLabel).toHaveText("2027年1月");
+  await expect(returnCurrentBtn).toBeVisible();
 
   // Drag DOWN > 50% to return to 2026-12
   await dragRight(0.5, 0.15, 0, 0.6);
   await page.mouse.up({ button: "right" });
   await waitSettled();
   await expect(monthLabel).toHaveText("2026年12月");
+  await expect(returnCurrentBtn).toHaveCount(0);
 
   // 4. Drag RIGHT > 50% -> left is previous year (2025-12)
   await dragRight(0.15, 0.5, 0.6, 0);
@@ -2044,6 +2136,7 @@ test("right-click 2D drag navigates smoothly across months (up/down) and years (
   await page.mouse.up({ button: "right" });
   await waitSettled();
   await expect(monthLabel).toHaveText("2025年12月");
+  await expect(returnCurrentBtn).toBeVisible();
   await expect(
     schedule.locator(
       '.schedule-month-cell[data-date="2025-12-15"]:not([data-outside-month])',
@@ -2060,6 +2153,7 @@ test("right-click 2D drag navigates smoothly across months (up/down) and years (
   await page.mouse.up({ button: "right" });
   await waitSettled();
   await expect(monthLabel).toHaveText("2026年12月");
+  await expect(returnCurrentBtn).toHaveCount(0);
 
   await dragRight(0.85, 0.5, -0.6, 0);
   await expect(
@@ -2072,7 +2166,7 @@ test("right-click 2D drag navigates smoothly across months (up/down) and years (
   await expect(monthLabel).toHaveText("2027年12月");
 
   // 6. Diagonal drag (LEFT + UP > 50% from 2026-12 -> 2028-01)
-  await schedule.getByRole("button", { name: "今天" }).click();
+  await returnCurrentBtn.click();
   await expect(monthLabel).toHaveText("2026年12月");
   await dragRight(0.85, 0.85, -0.6, -0.6);
   const diagNeighbor = schedule.locator(

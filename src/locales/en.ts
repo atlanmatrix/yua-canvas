@@ -32,6 +32,7 @@ export const english: Record<string, string> = {
   "前一天": "Previous day",
   "后一天": "Next day",
   "今日": "Today",
+  "回到当前月份": "Back to current month",
   "第 {0} 周": "Week {0}",
   "{0} 日程": "Schedule for {0}",
   "{0} 项日程": "{0} events",

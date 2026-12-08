@@ -162,7 +162,7 @@ export function DatePickerField({
     () =>
       Array.from({ length: 7 }, (_, i) =>
         new Intl.DateTimeFormat(lang, { weekday: "narrow" }).format(
-          new Date(2024, 0, i + 1),
+          new Date(2023, 11, 31 + i),
         ),
       ),
     [lang],

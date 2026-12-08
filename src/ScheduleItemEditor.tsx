@@ -12,7 +12,7 @@ import {
   defaultTimeRange,
   formatIsoDate,
   isValidIsoDate,
-  MONDAY_FIRST_WEEKDAY_INDICES,
+  SUNDAY_FIRST_WEEKDAY_INDICES,
   normalizeAdvanceValue,
   normalizeRepeatWeekdays,
   SCHEDULE_REMINDER_UNIT_LABELS,
@@ -460,7 +460,7 @@ export function ScheduleItemEditor({
                   {tr("重复日")}
                 </span>
                 <div className="schedule-weekday-pills">
-                  {MONDAY_FIRST_WEEKDAY_INDICES.map((dow) => {
+                  {SUNDAY_FIRST_WEEKDAY_INDICES.map((dow) => {
                     const active = draft.repeatWeekdays.includes(dow);
                     return (
                       <button

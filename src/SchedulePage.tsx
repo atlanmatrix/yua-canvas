@@ -21,6 +21,7 @@ import {
   ChevronRight,
   Pencil,
   Plus,
+  RotateCcw,
   Trash2,
   X,
 } from "./icons";
@@ -84,6 +85,7 @@ import "./styles/features/schedule.css";
 const CELL_CREATED_GROUP_LIMIT = 4;
 const SPAN_BAR_HEIGHT = 24;
 const SPAN_BAR_GAP = 4;
+const PAN_PANE_GAP = 20;
 
 type AnchorRect = {
   left: number;
@@ -130,8 +132,8 @@ type PanGestureState = {
   startY: number;
   offsetX: number;
   offsetY: number;
-  width: number;
-  height: number;
+  stepX: number;
+  stepY: number;
   moved: boolean;
   baseMonth: string;
 };
@@ -718,7 +720,7 @@ function ScheduleMonthGrid({
             key={name}
             role={interactive ? "columnheader" : undefined}
             className="schedule-month-weekday"
-            data-weekend={idx >= 5 ? "true" : undefined}
+            data-weekend={idx === 0 || idx === 6 ? "true" : undefined}
           >
             {name}
           </div>
@@ -1109,7 +1111,9 @@ const ScheduleNeighborPane = memo(function ScheduleNeighborPane({
       data-pan-month={monthIso}
       data-pan-target={isTarget ? "true" : undefined}
       aria-hidden="true"
-      style={{ transform: `translate3d(${col * 100}%, ${row * 100}%, 0)` }}
+      style={{
+        transform: `translate3d(calc(${col * 100}% + ${col * PAN_PANE_GAP}px), calc(${row * 100}% + ${row * PAN_PANE_GAP}px), 0)`,
+      }}
     >
       <div className="schedule-pan-neighbor-scroll">
         <ScheduleMonthGrid
@@ -1339,12 +1343,12 @@ export function SchedulePage({
           cur.baseMonth,
           cur.offsetX,
           cur.offsetY,
-          cur.width,
-          cur.height,
+          cur.stepX,
+          cur.stepY,
         );
     const { targetCol, targetRow, targetMonth } = resolved;
-    const goalX = -targetCol * cur.width;
-    const goalY = -targetRow * cur.height;
+    const goalX = -targetCol * cur.stepX;
+    const goalY = -targetRow * cur.stepY;
     const startX = cur.offsetX;
     const startY = cur.offsetY;
     const changed = targetMonth !== cur.baseMonth;
@@ -1373,7 +1377,7 @@ export function SchedulePage({
       targetMonth,
     });
 
-    const minDim = Math.max(1, Math.min(cur.width, cur.height));
+    const minDim = Math.max(1, Math.min(cur.stepX, cur.stepY));
     const duration = Math.round(200 + Math.min(1, dist / minDim) * 120);
     let started: number | null = null;
 
@@ -1479,8 +1483,8 @@ export function SchedulePage({
       startY: e.clientY,
       offsetX: 0,
       offsetY: 0,
-      width: rect.width,
-      height: rect.height,
+      stepX: rect.width + PAN_PANE_GAP,
+      stepY: rect.height + PAN_PANE_GAP,
       moved: false,
       baseMonth: effectiveBaseMonth,
     };
@@ -1555,11 +1559,11 @@ export function SchedulePage({
         cur.baseMonth,
         dx,
         dy,
-        cur.width,
-        cur.height,
+        cur.stepX,
+        cur.stepY,
       );
-      const windowCol = Math.round(-dx / cur.width) || 0;
-      const windowRow = Math.round(-dy / cur.height) || 0;
+      const windowCol = Math.round(-dx / cur.stepX) || 0;
+      const windowRow = Math.round(-dy / cur.stepY) || 0;
       setPanSession((prev) => {
         if (
           prev &&
@@ -1690,6 +1694,10 @@ export function SchedulePage({
   const jumpToday = () => {
     cancelActivePan();
     setDetailPopover(null);
+    if (gridWrapRef.current) {
+      gridWrapRef.current.scrollTop = 0;
+      gridWrapRef.current.scrollLeft = 0;
+    }
     if (editable) {
       commit(
         {
@@ -2560,10 +2568,17 @@ export function SchedulePage({
               >
                 <ChevronsRight size={14} />
               </button>
-              <button type="button" onClick={jumpToday}>
-                {tr("今天")}
-              </button>
             </div>
+            {displayedMonth !== todayMonth && (
+              <button
+                type="button"
+                className="schedule-return-today-btn"
+                onClick={jumpToday}
+              >
+                <RotateCcw size={12} aria-hidden="true" />
+                <span>{tr("回到当前月份")}</span>
+              </button>
+            )}
           </div>
           <div className="schedule-header-right">
             {editable && permissionMissing && (
@@ -2588,7 +2603,17 @@ export function SchedulePage({
           onContextMenu={(e) => e.preventDefault()}
         >
           <div ref={stageRef} className="schedule-pan-stage">
-            <div ref={gridWrapRef} className="schedule-grid-wrap">
+            <div
+              ref={gridWrapRef}
+              className="schedule-grid-wrap"
+              data-pan-target={
+                panSession &&
+                panSession.targetCol === 0 &&
+                panSession.targetRow === 0
+                  ? "true"
+                  : undefined
+              }
+            >
               <ScheduleMonthGrid
                 interactive={true}
                 gridRef={gridRef}
