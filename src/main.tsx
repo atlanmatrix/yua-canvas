@@ -161,7 +161,14 @@ import { linkTarget, noteCardHref, openLink } from "./noteLinks";
 import { TodoEditor } from "./TodoEditor";
 import { TextFileEditor } from "./TextFileEditor";
 import { FlowchartEditor } from "./FlowchartEditor";
-import { newFlowchart } from "./flowchartData";
+import { newFlowchart, parseFlowchart } from "./flowchartData";
+import {
+  drawioDownloadName,
+  exportFlowchartDrawio,
+  isDrawioContent,
+  isDrawioFileName,
+  parseDrawioFlowchart,
+} from "./flowchartDrawio";
 import { MermaidEditor } from "./MermaidEditor";
 import { Attachment } from "./Attachment";
 import { ImagePreview, canvasImages } from "./ImagePreview";
@@ -2565,6 +2572,20 @@ function App({
         if (card) await downloadCard(card);
         return;
       }
+      if (format === "drawio") {
+        if (!Array.isArray(scope) || scope.length !== 1) return;
+        const card = board.cards.find((card) => card.id === scope[0]);
+        if (card?.kind !== "flowchart") return;
+        const xml = exportFlowchartDrawio(
+          parseFlowchart(card.text),
+          card.title || tr("流程图"),
+        );
+        download(
+          new Blob([xml], { type: "application/xml;charset=utf-8" }),
+          drawioDownloadName(card.title || tr("流程图")),
+        );
+        return;
+      }
       const snapshot: Board = Array.isArray(scope)
         ? { version: 1, ...archiveSelection(board, scope) }
         : scope === "workspace" && format === "archive"
@@ -2603,7 +2624,17 @@ function App({
     const seq = ++importSeq.current;
     try {
       const destination = board.id || "";
-      const imported = await readCanvasImport(await file.text());
+      if (isDrawioFileName(file.name) && file.size > 5_000_000) {
+        throw new Error("draw.io 文件过大");
+      }
+      const text = await file.text();
+      if (isDrawioFileName(file.name) || isDrawioContent(text)) {
+        parseDrawioFlowchart(text);
+        if (importSeq.current === seq && activeCanvasKey.current === destination)
+          await addFiles([file]);
+        return;
+      }
+      const imported = await readCanvasImport(text);
       if (importSeq.current === seq && activeCanvasKey.current === destination)
         setConfirmImport(imported);
     } catch (e) {
@@ -4238,7 +4269,7 @@ function App({
         ref={importInput}
         data-testid="import"
         type="file"
-        accept=".json,.zip,application/json,application/zip"
+        accept=".json,.zip,.drawio,application/json,application/zip,application/xml,text/xml"
         hidden
         onChange={(e) => {
           void importFile(e.target.files?.[0]);
@@ -4709,6 +4740,11 @@ function App({
                   )}
                   <ExportMenu
                     singleComponent={menuCardIds.length === 1}
+                    flowchartDrawio={
+                      menuCardIds.length === 1 &&
+                      board.cards.find((card) => card.id === menuCardIds[0])
+                        ?.kind === "flowchart"
+                    }
                     disabled={archiveBusy}
                     onExport={(format) =>
                       void exportChoice(format, menuCardIds)
@@ -5067,6 +5103,7 @@ function App({
         <DiagramEditor
           key={current.id}
           text={current.text}
+          {...(current.kind === "flowchart" ? { title: current.title } : {})}
           onClose={() => setDetail(undefined)}
           onSave={(text) => {
             if (text !== current.text)

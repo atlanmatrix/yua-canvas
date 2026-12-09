@@ -101,6 +101,9 @@
 
   .flow-title-pill h2 {
     margin: 0;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: var(--text-md);
     font-weight: 600;
     white-space: nowrap;
@@ -137,6 +140,64 @@
     font-size: var(--text-base);
     white-space: nowrap;
     box-shadow: var(--control-shadow);
+  }
+
+  .flow-editor .flow-header-actions > .flow-header-icon-btn {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-pill);
+    background: var(--glass-surface);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    border: 1px solid var(--float-edge);
+    color: var(--ink);
+  }
+
+  .flow-editor .flow-header-actions > .flow-header-icon-btn:enabled:hover {
+    background: var(--accent-tint);
+    border-color: var(--accent-border);
+    color: var(--accent-strong);
+  }
+
+  .flow-notice {
+    position: absolute;
+    top: 68px;
+    right: 16px;
+    z-index: var(--z-menu);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: min(380px, calc(100vw - 32px));
+    padding: 8px 10px 8px 14px;
+    border: 1px solid var(--danger-border);
+    border-radius: var(--radius-pill);
+    background: var(--danger-surface);
+    color: var(--danger);
+    font-size: var(--text-sm);
+    box-shadow: var(--control-shadow);
+  }
+
+  .flow-notice > button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 50%;
+    color: var(--danger);
+    background: transparent;
+    flex-shrink: 0;
+  }
+
+  .flow-notice > button:enabled:hover {
+    background: var(--danger-tint);
   }
 
   /* Multi-selection Floating Bar */

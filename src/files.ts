@@ -1,4 +1,12 @@
 import { cardRect } from "./geometry";
+import { serializeFlowchart } from "./flowchartData";
+import {
+  drawioCardTitle,
+  isDrawioContent,
+  isDrawioFileName,
+  parseDrawioFlowchart,
+} from "./flowchartDrawio";
+import { t as tr } from "./i18n";
 import { type Card } from "./storage";
 import { isTextFile } from "./clipboard";
 export const xlsxMime =
@@ -44,6 +52,7 @@ export function fileMime(name: string) {
     html: "text/html",
     css: "text/css",
     js: "text/javascript",
+    drawio: "application/xml",
     zip: "application/zip",
     mp3: "audio/mpeg",
     wav: "audio/wav",
@@ -87,6 +96,32 @@ export async function cardsFromFiles(
   const cards = await Promise.all(
     files.map(async (file): Promise<Card> => {
       const info = { title: file.name, mime: file.type };
+      if (
+        file.size <= 5_000_000 &&
+        (isDrawioFileName(file.name) || /\.(?:xml|svg)$/i.test(file.name))
+      ) {
+        try {
+          const raw = await file.text();
+          if (isDrawioContent(raw)) {
+            const parsed = parseDrawioFlowchart(raw);
+            return {
+              id: crypto.randomUUID(),
+              kind: "flowchart",
+              displayMode: "medium",
+              title: drawioCardTitle(file.name, tr("流程图")),
+              text: serializeFlowchart(parsed),
+              x: point.x,
+              y: point.y,
+              width: 460,
+              height: 420,
+              color: "#ffffff",
+              createdAt: Date.now(),
+            };
+          }
+        } catch {
+          // Invalid draw.io or plain .svg/.xml files fall through to default card creation
+        }
+      }
       const office = officeKind(info);
       const mime = office
         ? officeMimes[office]

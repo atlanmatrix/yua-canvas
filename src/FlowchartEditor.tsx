@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -45,6 +46,11 @@ import {
   type FlowchartData,
 } from "./flowchartData";
 import {
+  drawioDownloadName,
+  exportFlowchartDrawio,
+  parseDrawioFlowchart,
+} from "./flowchartDrawio";
+import {
   autoLayoutFlowchart,
   createFlowGeometryResolver,
   fitNodeSizeForLabel,
@@ -65,6 +71,7 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   Copy,
+  Download,
   Hand,
   Maximize,
   Minus,
@@ -76,7 +83,9 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  Upload,
   Workflow,
+  X,
 } from "./icons";
 import type { Card, View } from "./storage";
 import { useCanvasTouch } from "./useCanvasTouch";
@@ -163,10 +172,12 @@ function decisionAutoLabel(
 
 export function FlowchartEditor({
   text,
+  title,
   onSave,
   onClose,
 }: {
   text: string;
+  title?: string;
   onSave: (text: string) => void;
   onClose: () => void;
 }) {
@@ -214,6 +225,7 @@ export function FlowchartEditor({
   } | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [layoutPopoverOpen, setLayoutPopoverOpen] = useState(false);
+  const [notice, setNotice] = useState<string>();
   const [targetPick, setTargetPick] = useState<{
     from: Endpoint;
     reconnect?: Reconnect;
@@ -231,6 +243,17 @@ export function FlowchartEditor({
   const editorLayer = useRef<HTMLDivElement | null>(null);
   const [, setEditorLayerMounted] = useState<HTMLDivElement | null>(null);
   const layoutTriggerRef = useRef<HTMLButtonElement>(null);
+  const drawioInput = useRef<HTMLInputElement>(null);
+  const noticeTimer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (noticeTimer.current !== null) {
+        window.clearTimeout(noticeTimer.current);
+      }
+    },
+    [],
+  );
 
   const nodeMap = useMemo(
     () => new Map(data.nodes.map((node) => [node.id, node])),
@@ -1312,6 +1335,69 @@ export function FlowchartEditor({
     requestAnimationFrame(() => fit(flowLayout(next)));
   };
 
+  const showNotice = (message: string) => {
+    setNotice(message);
+    if (noticeTimer.current !== null) {
+      window.clearTimeout(noticeTimer.current);
+    }
+    noticeTimer.current = window.setTimeout(() => {
+      noticeTimer.current = null;
+      setNotice(undefined);
+    }, 4500);
+  };
+
+  const clearNotice = () => {
+    if (noticeTimer.current !== null) {
+      window.clearTimeout(noticeTimer.current);
+      noticeTimer.current = null;
+    }
+    setNotice(undefined);
+  };
+
+  const importDrawioFile = async (file?: File) => {
+    if (!file) return;
+    setLayoutPopoverOpen(false);
+    setMenu(null);
+    if (file.size > 5_000_000) {
+      showNotice(tr("draw.io 文件过大"));
+      return;
+    }
+    try {
+      const content = await file.text();
+      const imported = parseDrawioFlowchart(content);
+      setFlow(() => imported);
+      setSelection([]);
+      setSelectedEdge(undefined);
+      setEditingNode(undefined);
+      setEditingEdge(undefined);
+      clearNotice();
+      requestAnimationFrame(() => fit(flowLayout(imported)));
+    } catch (error) {
+      const msg =
+        error instanceof Error &&
+        (error.message === "draw.io 文件过大" ||
+          error.message === "无法解析 draw.io 文件")
+          ? error.message
+          : "无法解析 draw.io 文件";
+      showNotice(tr(msg));
+    }
+  };
+
+  const exportDrawio = () => {
+    setLayoutPopoverOpen(false);
+    setMenu(null);
+    const xml = exportFlowchartDrawio(data, title?.trim() || tr("流程图"));
+    const blob = new Blob([xml], { type: "application/xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = drawioDownloadName(title?.trim() || tr("流程图"));
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   const touch = useCanvasTouch({
     scope: `flow-${uid}`,
     surface,
@@ -1584,6 +1670,20 @@ export function FlowchartEditor({
             }
           }}
           onPointerDown={(e) => pointerDown(e)}
+          onDragOver={(e: ReactDragEvent) => {
+            if (e.dataTransfer?.types?.includes("Files")) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = "copy";
+            }
+          }}
+          onDrop={(e: ReactDragEvent) => {
+            const file = e.dataTransfer?.files?.[0];
+            if (!file) return;
+            e.preventDefault();
+            e.stopPropagation();
+            void importDrawioFile(file);
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
             setMenu({ kind: "canvas", id: "", x: e.clientX, y: e.clientY });
@@ -1833,7 +1933,7 @@ export function FlowchartEditor({
             <span className="flow-heading-icon" aria-hidden="true">
               <Workflow size={17} />
             </span>
-            <h2>{tr("流程图")}</h2>
+            <h2>{title?.trim() || tr("流程图")}</h2>
             <span className="flow-counts">
               {tr(
                 "{0} 个节点 · {1} 条连线",
@@ -1843,6 +1943,24 @@ export function FlowchartEditor({
             </span>
           </div>
           <div className="floating-actions flow-header-actions">
+            <button
+              type="button"
+              className="button flow-header-icon-btn"
+              aria-label={tr("导入 draw.io")}
+              data-tooltip={tr("导入 draw.io")}
+              onClick={() => drawioInput.current?.click()}
+            >
+              <Upload size={15} />
+            </button>
+            <button
+              type="button"
+              className="button flow-header-icon-btn"
+              aria-label={tr("导出 draw.io")}
+              data-tooltip={tr("导出 draw.io")}
+              onClick={exportDrawio}
+            >
+              <Download size={15} />
+            </button>
             <button type="button" className="button" onClick={onClose}>
               {tr("取消")}
             </button>
@@ -1855,6 +1973,19 @@ export function FlowchartEditor({
             </button>
           </div>
         </header>
+
+        {notice && (
+          <div className="flow-notice" role="alert">
+            <span>{notice}</span>
+            <button
+              type="button"
+              aria-label={tr("关闭提示")}
+              onClick={clearNotice}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
 
         {selection.length > 1 && !editingNode && !isConnecting && (
           <div
@@ -2063,6 +2194,26 @@ export function FlowchartEditor({
                         {tr(tpl.name)}
                       </button>
                     ))}
+                  </MenuSection>
+                  <MenuSection label="draw.io">
+                    <div className="connection-menu-heading">draw.io</div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setLayoutPopoverOpen(false);
+                        drawioInput.current?.click();
+                      }}
+                    >
+                      {tr("导入 draw.io")}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={exportDrawio}
+                    >
+                      {tr("导出 draw.io")}
+                    </button>
                   </MenuSection>
                 </div>
               )}
@@ -2420,6 +2571,22 @@ export function FlowchartEditor({
                     ))}
                   </ContextSubmenu>
                 </MenuSection>
+                <MenuSection label="draw.io">
+                  <button
+                    role="menuitem"
+                    onClick={() => {
+                      setMenu(null);
+                      drawioInput.current?.click();
+                    }}
+                  >
+                    <Upload size={14} />
+                    {tr("导入 draw.io")}
+                  </button>
+                  <button role="menuitem" onClick={exportDrawio}>
+                    <Download size={14} />
+                    {tr("导出 draw.io")}
+                  </button>
+                </MenuSection>
               </>
             )}
           </CanvasContextMenu>
@@ -2438,6 +2605,18 @@ export function FlowchartEditor({
             onClose={() => setTargetPick(undefined)}
           />
         )}
+
+        <input
+          ref={drawioInput}
+          data-testid="flow-drawio-import"
+          type="file"
+          accept=".drawio,.xml,.svg,application/xml,text/xml,image/svg+xml"
+          hidden
+          onChange={(e) => {
+            void importDrawioFile(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
       </div>
     </ModalBackdrop>
   );

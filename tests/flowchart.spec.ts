@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { deflateSync, strToU8 } from "fflate";
 import { openSettings } from "./settings-helper.mjs";
 
 async function create(page: Page) {
@@ -276,6 +277,271 @@ test("a flowchart survives a component ZIP export and import", async ({
   await expect(card.last().locator(".flow-preview")).toContainText("审核记录");
   await card.last().dblclick();
   await expect(editor.locator("[data-flow-node]")).toHaveCount(6);
+});
+
+test("draw.io export and import round-trips shapes, labels, curve/arrow styles, undo/redo, and persistence", async ({
+  page,
+}) => {
+  const editor = await create(page);
+  const canvas = editor.locator(".flow-canvas-surface");
+  const node = (name: string) =>
+    canvas.locator(".flow-node-card").filter({ hasText: name }).first();
+  const nodes = editor.locator("[data-flow-node]");
+  const stage = (await canvas.boundingBox())!;
+
+  const dbTool = editor
+    .getByRole("toolbar", { name: "流程图工具" })
+    .getByRole("button", { name: "数据库", exact: true });
+  const dbBox = (await dbTool.boundingBox())!;
+  await page.mouse.move(dbBox.x + dbBox.width / 2, dbBox.y + dbBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + stage.width - 130, stage.y + 150, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await expect(nodes).toHaveCount(6);
+
+  await node("数据库").dblclick();
+  const nodeEditor = editor.getByRole("textbox", { name: "节点文字" });
+  await nodeEditor.fill("订单库");
+  await nodeEditor.press("Enter");
+  await expect(node("订单库")).toBeVisible();
+
+  await node("返回修改").hover();
+  const portE = node("返回修改").locator('[data-flow-port="e"]');
+  const portBox = (await portE.boundingBox())!;
+  const orderBox = (await node("订单库").boundingBox())!;
+  await page.mouse.move(
+    portBox.x + portBox.width / 2,
+    portBox.y + portBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(orderBox.x + 6, orderBox.y + orderBox.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.up();
+
+  await page.keyboard.press("F2");
+  const labelInput = editor.getByRole("textbox", { name: "连线文字" });
+  await labelInput.fill("同步");
+  await labelInput.press("Enter");
+  const syncLabel = editor.locator(".connection-label", { hasText: "同步" });
+  await expect(syncLabel).toBeVisible();
+
+  await syncLabel.click({ button: "right" });
+  await editor.getByRole("menuitemradio", { name: "曲线" }).click();
+  await syncLabel.click({ button: "right" });
+  await editor.getByRole("menuitemradio", { name: "双向箭头" }).click();
+
+  const dlPromise = page.waitForEvent("download");
+  await editor.getByRole("button", { name: "导出 draw.io", exact: true }).click();
+  const download = await dlPromise;
+  expect(download.suggestedFilename()).toMatch(/\.drawio$/);
+  const xml = (await readDownload(download)).toString("utf8");
+  expect(xml).toContain("<mxfile");
+  expect(xml).toContain("<mxGraphModel");
+  expect(xml).toContain("订单库");
+  expect(xml).toContain("同步");
+  expect(xml).toContain("shape=cylinder3");
+  expect(xml).toContain("curved=1");
+  expect(xml).toContain("startArrow=classic");
+
+  await editor.getByRole("button", { name: "整理与模板", exact: true }).click();
+  await editor.getByRole("menuitem", { name: "空白画布", exact: true }).click();
+  await expect(nodes).toHaveCount(0);
+
+  await editor.getByTestId("flow-drawio-import").setInputFiles({
+    name: "roundtrip.drawio",
+    mimeType: "application/xml",
+    buffer: Buffer.from(xml, "utf8"),
+  });
+  await expect(nodes).toHaveCount(6);
+  await expect(node("订单库")).toBeVisible();
+  await expect(editor.locator(".connection-label", { hasText: "同步" })).toBeVisible();
+  await expect(
+    editor.locator(".connection-layer .connection-path[d^='M '][d*=' C ']"),
+  ).toHaveCount(1);
+
+  await editor.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(nodes).toHaveCount(0);
+  await editor.getByRole("button", { name: "重做", exact: true }).click();
+  await expect(nodes).toHaveCount(6);
+
+  await editor.getByRole("button", { name: "保存图表", exact: true }).click();
+  const card = page.locator(".card-flowchart");
+  await expect(card.locator(".flow-preview")).toContainText("订单库");
+  await expect(card.locator(".flow-preview")).toContainText("同步");
+  await expect(page.locator(".save-indicator")).toHaveAttribute(
+    "data-state",
+    "已保存至本地",
+  );
+
+  await page.reload();
+  await expect(card.locator(".flow-preview")).toContainText("订单库");
+  await expect(card.locator(".flow-preview")).toContainText("同步");
+});
+
+test("imports compressed draw.io XML, multi-KB .drawio.svg, and rejects invalid draw.io safely", async ({
+  page,
+}) => {
+  const editor = await create(page);
+  const canvas = editor.locator(".flow-canvas-surface");
+  const nodes = editor.locator("[data-flow-node]");
+  const node = (name: string) =>
+    canvas.locator(".flow-node-card").filter({ hasText: name }).first();
+
+  const innerModel = [
+    '<mxGraphModel dx="1000" dy="600" grid="1" gridSize="8"><root>',
+    '<mxCell id="0" />',
+    '<mxCell id="1" parent="0" />',
+    '<mxCell id="grp1" value="" style="group" vertex="1" connectable="0" parent="1"><mxGeometry x="100" y="80" width="260" height="140" as="geometry" /></mxCell>',
+    '<object id="step1" label="&lt;b&gt;提交&lt;/b&gt;&lt;br&gt;申请"><mxCell style="rounded=1;arcSize=50;html=1;fillColor=#d5e8d4;" vertex="1" parent="grp1"><mxGeometry x="20" y="30" width="140" height="52" as="geometry" /></mxCell></object>',
+    '<mxCell id="step2" value="审批通过?" style="rhombus;whiteSpace=wrap;html=0;" vertex="1" parent="1"><mxGeometry x="360" y="100" width="140" height="72" as="geometry" /></mxCell>',
+    '<mxCell id="e1" value="" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=classic;" edge="1" parent="1" source="step1" target="step2"><mxGeometry relative="1" as="geometry" /></mxCell>',
+    '<mxCell id="e1lbl" value="提交审核" style="edgeLabel;html=1;align=center;verticalAlign=middle;" vertex="1" connectable="0" parent="e1"><mxGeometry x="0.2" relative="1" as="geometry" /></mxCell>',
+    "</root></mxGraphModel>",
+  ].join("");
+  const payload = Buffer.from(
+    deflateSync(strToU8(encodeURIComponent(innerModel))),
+  ).toString("base64");
+  const compressedDrawio = `<mxfile host="test"><diagram id="d1" name="Compressed">${payload}</diagram></mxfile>`;
+
+  await editor.getByTestId("flow-drawio-import").setInputFiles({
+    name: "compressed.drawio",
+    mimeType: "application/xml",
+    buffer: Buffer.from(compressedDrawio, "utf8"),
+  });
+  await expect(nodes).toHaveCount(2);
+  await expect(node("提交")).toContainText("申请");
+  await expect(node("审批通过?")).toBeVisible();
+  const step1Box = (await node("提交").boundingBox())!;
+  const step2Box = (await node("审批通过?").boundingBox())!;
+  expect(step1Box.x).toBeLessThan(step2Box.x);
+  await expect(editor.locator(".connection-label", { hasText: "提交审核" })).toBeVisible();
+
+  const paddingComment = `<!-- ${"p".repeat(5200)} -->`;
+  const embeddedMxfile = [
+    `<mxfile host="svg-test">${paddingComment}`,
+    '<diagram id="s1" name="SvgFlow"><mxGraphModel><root>',
+    '<mxCell id="0" /><mxCell id="1" parent="0" />',
+    '<mxCell id="s-a" value="SVG起点" style="rounded=1;arcSize=50;" vertex="1" parent="1"><mxGeometry x="80" y="100" width="120" height="48" as="geometry" /></mxCell>',
+    '<mxCell id="s-b" value="SVG终点" style="rounded=1;arcSize=14;" vertex="1" parent="1"><mxGeometry x="320" y="100" width="120" height="48" as="geometry" /></mxCell>',
+    '<mxCell id="s-e" value="SVG连线" style="edgeStyle=orthogonalEdgeStyle;endArrow=classic;" edge="1" parent="1" source="s-a" target="s-b"><mxGeometry relative="1" as="geometry" /></mxCell>',
+    "</root></mxGraphModel></diagram></mxfile>",
+  ].join("");
+  const escapedContent = embeddedMxfile
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+  expect(escapedContent.length).toBeGreaterThan(5000);
+  const drawioSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" content="${escapedContent}"><rect width="400" height="200" fill="#fff"/></svg>`;
+
+  await editor.getByTestId("flow-drawio-import").setInputFiles({
+    name: "diagram.drawio.svg",
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(drawioSvg, "utf8"),
+  });
+  await expect(nodes).toHaveCount(2);
+  await expect(node("SVG起点")).toBeVisible();
+  await expect(node("SVG终点")).toBeVisible();
+  await expect(editor.locator(".connection-label", { hasText: "SVG连线" })).toBeVisible();
+
+  await editor.getByTestId("flow-drawio-import").setInputFiles({
+    name: "broken.drawio",
+    mimeType: "application/xml",
+    buffer: Buffer.from("<not-drawio/>", "utf8"),
+  });
+  const alert = editor.getByRole("alert");
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText("无法解析 draw.io 文件");
+  await expect(nodes).toHaveCount(2);
+  await expect(node("SVG起点")).toBeVisible();
+  await alert.getByRole("button", { name: "关闭提示", exact: true }).click();
+  await expect(alert).toHaveCount(0);
+});
+
+test("uploads .drawio and .xml onto the main canvas as flowchart cards and exports single flowchart as .drawio", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.locator('.save-indicator[data-state="已保存至本地"]'),
+  ).toBeVisible();
+
+  const makeDrawio = (a: string, b: string, edgeLabel: string) =>
+    [
+      '<mxfile host="yua-test"><diagram id="d1" name="Flow"><mxGraphModel><root>',
+      '<mxCell id="0" /><mxCell id="1" parent="0" />',
+      `<mxCell id="n1" value="${a}" style="rounded=1;arcSize=14;" vertex="1" parent="1"><mxGeometry x="80" y="100" width="120" height="48" as="geometry" /></mxCell>`,
+      `<mxCell id="n2" value="${b}" style="rounded=1;arcSize=14;" vertex="1" parent="1"><mxGeometry x="300" y="100" width="120" height="48" as="geometry" /></mxCell>`,
+      `<mxCell id="e1" value="${edgeLabel}" style="edgeStyle=orthogonalEdgeStyle;endArrow=classic;" edge="1" parent="1" source="n1" target="n2"><mxGeometry relative="1" as="geometry" /></mxCell>`,
+      "</root></mxGraphModel></diagram></mxfile>",
+    ].join("");
+
+  await page.getByTestId("files").setInputFiles({
+    name: "order-flow.drawio",
+    mimeType: "application/xml",
+    buffer: Buffer.from(makeDrawio("下单节点", "发货节点", "已付款"), "utf8"),
+  });
+  const flowCards = page.locator(".card-flowchart");
+  await expect(flowCards).toHaveCount(1);
+  await expect(flowCards.first().locator(".flow-preview")).toContainText("下单节点");
+  await expect(flowCards.first().locator(".flow-preview")).toContainText("已付款");
+
+  await flowCards.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "导出", exact: true }).click();
+  const exportMenu = page.getByRole("menu", { name: "导出格式", exact: true });
+  const drawioOption = exportMenu.getByRole("menuitem", {
+    name: "draw.io (.drawio)",
+    exact: true,
+  });
+  await expect(drawioOption).toBeVisible();
+  const dlPromise = page.waitForEvent("download");
+  await drawioOption.click();
+  const downloaded = await dlPromise;
+  expect(downloaded.suggestedFilename()).toBe("order-flow.drawio");
+  const downloadedXml = (await readDownload(downloaded)).toString("utf8");
+  expect(downloadedXml).toContain("<mxfile");
+  expect(downloadedXml).toContain("下单节点");
+
+  const plainSvg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#2563eb"/></svg>';
+  await page.getByTestId("files").setInputFiles({
+    name: "plain.svg",
+    mimeType: "image/svg+xml",
+    buffer: Buffer.from(plainSvg, "utf8"),
+  });
+  const imageCards = page.locator(".card-image");
+  await expect(imageCards).toHaveCount(1);
+  await expect(flowCards).toHaveCount(1);
+
+  await imageCards.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "导出", exact: true }).click();
+  await expect(
+    page
+      .getByRole("menu", { name: "导出格式", exact: true })
+      .getByRole("menuitem", { name: "draw.io (.drawio)", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.getByTestId("import").setInputFiles({
+    name: "pipeline.xml",
+    mimeType: "application/xml",
+    buffer: Buffer.from(makeDrawio("构建", "发布", "通过"), "utf8"),
+  });
+  await expect(flowCards).toHaveCount(2);
+  await expect(flowCards.nth(1).locator(".flow-preview")).toContainText("构建");
+
+  await page.getByTestId("import").setInputFiles({
+    name: "broken.drawio",
+    mimeType: "application/xml",
+    buffer: Buffer.from("<not-drawio/>", "utf8"),
+  });
+  const toast = page.locator(".toast.toast-error");
+  await expect(toast).toBeVisible();
+  await expect(toast).toContainText("无法解析 draw.io 文件");
+  await expect(flowCards).toHaveCount(2);
 });
 
 async function readDownload(download: import("@playwright/test").Download) {

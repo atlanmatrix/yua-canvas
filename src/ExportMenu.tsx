@@ -5,22 +5,31 @@ import {
   Image,
   Code2,
   FileText,
+  Workflow,
 } from "./icons";
 import { ContextSubmenu } from "./CanvasContextMenu";
 import { MenuButton } from "./MenuShortcut";
 import { t as tr } from "./i18n";
 export type ExportFormat =
-  "canvas" | "archive" | "png" | "pdf" | "html" | "file";
+  | "canvas"
+  | "archive"
+  | "png"
+  | "pdf"
+  | "html"
+  | "file"
+  | "drawio";
 export function ExportMenu({
   onExport,
   disabled,
   settings = false,
   singleComponent = false,
+  flowchartDrawio = false,
 }: {
   onExport: (format: ExportFormat) => void;
   disabled?: boolean;
   settings?: boolean;
   singleComponent?: boolean;
+  flowchartDrawio?: boolean;
 }) {
   return (
     <ContextSubmenu
@@ -39,6 +48,16 @@ export function ExportMenu({
         {singleComponent ? <FileText size={14} /> : <Package size={14} />}
         <span>{tr(singleComponent ? "文件" : "组件压缩包")}</span>
       </MenuButton>
+      {flowchartDrawio && (
+        <MenuButton
+          role="menuitem"
+          disabled={disabled}
+          onClick={() => onExport("drawio")}
+        >
+          <Workflow size={14} />
+          <span>draw.io (.drawio)</span>
+        </MenuButton>
+      )}
       <MenuButton
         role="menuitem"
         disabled={disabled}
