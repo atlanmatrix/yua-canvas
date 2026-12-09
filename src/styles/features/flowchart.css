@@ -15,8 +15,10 @@
     font-size: var(--text-base);
   }
 
-  .flow-editor.modal {
-    position: relative;
+  .flow-space.flow-editor {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
     display: block;
     width: 100%;
     height: 100dvh;
@@ -29,14 +31,160 @@
     scrollbar-gutter: auto;
     background: var(--canvas-bg);
     color: var(--ink);
+    transform-origin: center center;
     --glass-surface: color-mix(in srgb, var(--float-surface) 92%, transparent);
     --glass-field: color-mix(in srgb, var(--surface-muted) 88%, transparent);
     --glass-filter: blur(12px);
     --glass-field-filter: blur(8px);
   }
 
+  .flow-space[data-space-phase="preparing"] {
+    transform: var(--flow-from-transform, translate3d(0, 0, 0) scale(0.92));
+    clip-path: var(--flow-from-clip, inset(0px round 16px));
+    opacity: 0.25;
+    box-shadow: inset 0 0 0 1px var(--accent-border);
+    transition: none;
+    will-change: transform, clip-path, opacity;
+  }
+
+  .flow-space[data-space-phase="entering"] {
+    transform: translate3d(0, 0, 0) scale(1);
+    clip-path: inset(0px 0px 0px 0px round 0px);
+    opacity: 1;
+    box-shadow: inset 0 0 0 0px transparent;
+    transition:
+      transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
+      clip-path 420ms cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 360ms cubic-bezier(0.16, 1, 0.3, 1);
+    will-change: transform, clip-path, opacity;
+  }
+
+  .flow-space[data-space-phase="active"] {
+    transform: none;
+    clip-path: none;
+    opacity: 1;
+    box-shadow: none;
+    will-change: auto;
+  }
+
+  .flow-space[data-space-phase="exiting-start"] {
+    transform: translate3d(0, 0, 0) scale(1);
+    clip-path: inset(0px 0px 0px 0px round 0px);
+    opacity: 1;
+    box-shadow: inset 0 0 0 0px transparent;
+    pointer-events: none;
+    transition: none;
+    will-change: transform, clip-path, opacity;
+  }
+
+  .flow-space[data-space-phase="exiting"] {
+    transform: var(--flow-from-transform, translate3d(0, 0, 0) scale(0.92));
+    clip-path: var(--flow-from-clip, inset(0px round 16px));
+    opacity: 0;
+    box-shadow: inset 0 0 0 1px var(--accent-border);
+    pointer-events: none;
+    transition:
+      transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+      clip-path 340ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 180ms cubic-bezier(0.4, 0, 1, 1) 160ms,
+      box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform, clip-path, opacity;
+  }
+
+  /* Staggered HUD entrance & exit inside .flow-space */
+  .flow-space[data-space-phase="preparing"] .flow-floating-top {
+    opacity: 0;
+    transform: translateY(-10px);
+    pointer-events: none;
+  }
+
+  .flow-space[data-space-phase="preparing"] .flow-bottom-toolbar,
+  .flow-space[data-space-phase="preparing"] .flow-zoom-controls {
+    opacity: 0;
+    transform: translateY(12px);
+    pointer-events: none;
+  }
+
+  .flow-space[data-space-phase="entering"] .flow-floating-top,
+  .flow-space[data-space-phase="entering"] .flow-bottom-toolbar,
+  .flow-space[data-space-phase="entering"] .flow-zoom-controls {
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity 240ms cubic-bezier(0.22, 1, 0.36, 1) 120ms,
+      transform 320ms cubic-bezier(0.16, 1, 0.3, 1) 100ms;
+  }
+
+  .flow-space[data-space-phase="exiting-start"] .flow-floating-top,
+  .flow-space[data-space-phase="exiting-start"] .flow-bottom-toolbar,
+  .flow-space[data-space-phase="exiting-start"] .flow-zoom-controls,
+  .flow-space[data-space-phase="exiting"] .flow-floating-top,
+  .flow-space[data-space-phase="exiting"] .flow-bottom-toolbar,
+  .flow-space[data-space-phase="exiting"] .flow-zoom-controls {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms cubic-bezier(0.4, 0, 1, 1);
+  }
+
+  /* Coordinated parent canvas spatial zoom */
+  main[data-space-transition] {
+    transform-origin: var(--space-origin-x, 50%) var(--space-origin-y, 50%);
+    will-change: transform, opacity, filter;
+  }
+
+  main[data-space-transition="preparing"] {
+    transform: scale(1);
+    opacity: 1;
+    filter: blur(0px);
+    transition: none;
+  }
+
+  main[data-space-transition="entering"] {
+    transform: scale(1.18);
+    opacity: 0;
+    filter: blur(5px);
+    transition:
+      transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      filter 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  main[data-space-transition="active"] {
+    transform: scale(1.18);
+    opacity: 0;
+    filter: none;
+    visibility: hidden;
+    will-change: auto;
+  }
+
+  main[data-space-transition="exiting-start"] {
+    transform: scale(1.18);
+    opacity: 0;
+    filter: blur(5px);
+    visibility: visible;
+    transition: none;
+  }
+
+  main[data-space-transition="exiting"] {
+    transform: scale(1);
+    opacity: 1;
+    filter: blur(0px);
+    visibility: visible;
+    transition:
+      transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      filter 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  main[data-space-transition="entering"] .card[data-space-source="true"],
+  main[data-space-transition="active"] .card[data-space-source="true"] {
+    opacity: 0;
+    pointer-events: none;
+  }
+
   @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-    .flow-editor.modal {
+    .flow-space.flow-editor {
       --glass-surface: var(--float-surface);
       --glass-field: var(--surface-muted);
       --glass-filter: none;
@@ -198,6 +346,56 @@
 
   .flow-notice > button:enabled:hover {
     background: var(--danger-tint);
+  }
+
+  .flow-editor .flow-header-actions > .flow-exit-button {
+    border-radius: var(--radius-pill);
+    background: var(--glass-surface);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    border: 1px solid var(--float-edge);
+    color: var(--ink);
+  }
+
+  .flow-editor .flow-header-actions > .flow-exit-button:enabled:hover,
+  .flow-editor
+    .flow-header-actions
+    > .flow-exit-button[data-exit-armed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-strong);
+  }
+
+  .flow-exit-hint {
+    position: absolute;
+    top: 68px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: var(--z-menu);
+    padding: 7px 14px;
+    border: 1px solid var(--float-edge);
+    border-radius: var(--radius-pill);
+    background: var(--glass-surface);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    box-shadow: var(--control-shadow);
+    pointer-events: none;
+    white-space: nowrap;
+    animation: flow-hint-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @keyframes flow-hint-in {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -6px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
   }
 
   /* Multi-selection Floating Bar */
@@ -744,6 +942,18 @@
     }
     .flow-selection-bar {
       top: 56px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .flow-space,
+    .flow-space .flow-floating-top,
+    .flow-space .flow-bottom-toolbar,
+    .flow-space .flow-zoom-controls,
+    .flow-exit-hint,
+    main[data-space-transition] {
+      transition: none !important;
+      animation: none !important;
     }
   }
 }

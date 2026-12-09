@@ -11,8 +11,9 @@ async function create(page: Page) {
   await page.getByRole("menuitem", { name: "新建图表", exact: true }).hover();
   await page.getByRole("menuitem", { name: "流程图", exact: true }).click();
   await page.locator(".card-flowchart").dblclick();
-  const editor = page.getByRole("dialog", { name: "编辑流程图" });
+  const editor = page.getByRole("region", { name: "编辑流程图" });
   await expect(editor).toBeVisible();
+  await expect(editor).toHaveAttribute("data-space-phase", "active");
   return editor;
 }
 
@@ -158,8 +159,9 @@ test("canvas-unified flowchart: inline edit, drag/resize, magnetic ports, connec
   expect(finishX).toBeGreaterThan(startX + 100);
   await editor.getByRole("button", { name: "撤销", exact: true }).click();
 
-  // Save, verify preview & reload persistence
-  await editor.getByRole("button", { name: "保存图表", exact: true }).click();
+  // Exit, verify live-synced preview & reload persistence
+  await editor.getByRole("button", { name: "退出", exact: true }).click();
+  await expect(editor).toHaveCount(0);
   const card = page.locator(".card-flowchart");
   await expect(card.locator(".flow-preview")).toContainText("待复查");
   await expect(page.locator(".save-indicator")).toHaveAttribute(
@@ -170,6 +172,8 @@ test("canvas-unified flowchart: inline edit, drag/resize, magnetic ports, connec
   await page.reload();
   await expect(card.locator(".flow-preview")).toContainText("待复查");
   await card.dblclick();
+  await expect(editor).toBeVisible();
+  await expect(editor).toHaveAttribute("data-space-phase", "active");
   await expect(node("归档")).toBeVisible();
   await expect(
     editor
@@ -178,12 +182,17 @@ test("canvas-unified flowchart: inline edit, drag/resize, magnetic ports, connec
       .locator(".connection-path"),
   ).toHaveAttribute("d", /^M .* C /);
 
-  // Cancel discards unsaved changes
+  // Deleting inside flowchart space can be undone before double-ESC exit
   await node("归档").click();
   await page.keyboard.press("Delete");
   await expect(nodes).toHaveCount(5);
-  await editor.getByRole("button", { name: "取消", exact: true }).click();
+  await editor.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(nodes).toHaveCount(6);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
   await card.dblclick();
+  await expect(editor).toHaveAttribute("data-space-phase", "active");
   await expect(nodes).toHaveCount(6);
 });
 
@@ -260,7 +269,8 @@ test("a flowchart survives a component ZIP export and import", async ({
   const nodeEditor = editor.getByRole("textbox", { name: "节点文字" });
   await nodeEditor.fill("审核记录");
   await nodeEditor.press("Enter");
-  await editor.getByRole("button", { name: "保存图表", exact: true }).click();
+  await editor.getByRole("button", { name: "退出", exact: true }).click();
+  await expect(editor).toHaveCount(0);
   const card = page.locator(".card-flowchart");
   await expect(card.locator(".flow-preview")).toContainText("审核记录");
   await openSettings(page);
@@ -276,6 +286,8 @@ test("a flowchart survives a component ZIP export and import", async ({
   await expect(card).toHaveCount(2);
   await expect(card.last().locator(".flow-preview")).toContainText("审核记录");
   await card.last().dblclick();
+  await expect(editor).toBeVisible();
+  await expect(editor).toHaveAttribute("data-space-phase", "active");
   await expect(editor.locator("[data-flow-node]")).toHaveCount(6);
 });
 
@@ -367,7 +379,8 @@ test("draw.io export and import round-trips shapes, labels, curve/arrow styles, 
   await editor.getByRole("button", { name: "重做", exact: true }).click();
   await expect(nodes).toHaveCount(6);
 
-  await editor.getByRole("button", { name: "保存图表", exact: true }).click();
+  await editor.getByRole("button", { name: "退出", exact: true }).click();
+  await expect(editor).toHaveCount(0);
   const card = page.locator(".card-flowchart");
   await expect(card.locator(".flow-preview")).toContainText("订单库");
   await expect(card.locator(".flow-preview")).toContainText("同步");
@@ -542,6 +555,82 @@ test("uploads .drawio and .xml onto the main canvas as flowchart cards and expor
   await expect(toast).toBeVisible();
   await expect(toast).toContainText("无法解析 draw.io 文件");
   await expect(flowCards).toHaveCount(2);
+});
+
+test("double-clicking a flowchart performs an in-page spatial transition with nonlinear animation, live persistence, and double-ESC exit", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator(".canvas").click({
+    button: "right",
+    position: { x: 180, y: 180 },
+  });
+  await page.getByRole("menuitem", { name: "新建图表", exact: true }).hover();
+  await page.getByRole("menuitem", { name: "流程图", exact: true }).click();
+  const card = page.locator(".card-flowchart");
+  await expect(card).toBeVisible();
+
+  await card.dblclick();
+  const enteringSpace = page.locator('.flow-space[data-space-phase="entering"]');
+  await enteringSpace.waitFor();
+  const timings = await page.evaluate(() => {
+    const space = document.querySelector(".flow-space");
+    const main = document.querySelector("main[data-space-transition]");
+    return {
+      spaceTiming: space ? getComputedStyle(space).transitionTimingFunction : "",
+      mainTiming: main ? getComputedStyle(main).transitionTimingFunction : "",
+    };
+  });
+  expect(timings.spaceTiming).toMatch(/cubic-bezier/);
+  expect(timings.mainTiming).toMatch(/cubic-bezier/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  const editor = page.getByRole("region", { name: "编辑流程图" });
+  await expect(editor).toHaveAttribute("data-space-phase", "active");
+  expect(await editor.boundingBox()).toEqual({
+    x: 0,
+    y: 0,
+    ...page.viewportSize(),
+  });
+
+  const nodes = editor.locator("[data-flow-node]");
+  await editor
+    .getByRole("toolbar", { name: "流程图工具" })
+    .getByRole("button", { name: "数据库", exact: true })
+    .click();
+  await expect(nodes).toHaveCount(6);
+
+  // First Escape clears the newly created node selection without arming exit
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeVisible();
+  await expect(editor.locator(".flow-exit-hint")).toHaveCount(0);
+
+  // Idle first Escape arms exit and shows hint without leaving the space
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeVisible();
+  await expect(editor.getByRole("status")).toContainText("再按一次 Esc 退出");
+
+  // Pointer interaction on the canvas disarms the exit state
+  await editor.locator(".flow-canvas-surface").click({ position: { x: 24, y: 80 } });
+  await expect(editor.locator(".flow-exit-hint")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeVisible();
+  await expect(editor.getByRole("status")).toContainText("再按一次 Esc 退出");
+
+  // Waiting past the arm window also disarms exit
+  await page.waitForTimeout(1300);
+  await expect(editor.locator(".flow-exit-hint")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeVisible();
+  await expect(editor.getByRole("status")).toContainText("再按一次 Esc 退出");
+
+  // Second consecutive Escape exits smoothly and keeps live-synced edits undoable as one step
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+  await expect(card.locator(".flow-preview")).toContainText("数据库");
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(card.locator(".flow-preview")).not.toContainText("数据库");
 });
 
 async function readDownload(download: import("@playwright/test").Download) {

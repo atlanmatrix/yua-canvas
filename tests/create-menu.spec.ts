@@ -114,7 +114,25 @@ test("tools and diagrams are placed at the menu anchor and diagrams open full-sc
       await page.getByRole("textbox", { name: "任务内容 1" }).fill("任务");
       await page.keyboard.press("ControlOrMeta+Enter");
     }
-    if (kind !== "todo") {
+    if (kind === "flowchart") {
+      const card = page.locator(".card-" + kind);
+      const space = page.getByRole("region", { name: "编辑流程图" });
+      await expect(space).toHaveCount(0);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(card).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(card).toHaveCSS("box-shadow", "none");
+      await card.dblclick();
+      await expect(space).toBeVisible();
+      await expect(space).toHaveAttribute("data-space-phase", "active");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(await space.boundingBox()).toEqual({
+        x: 0,
+        y: 0,
+        ...page.viewportSize(),
+      });
+      await space.getByRole("button", { name: "退出", exact: true }).click();
+      await expect(space).toHaveCount(0);
+    } else if (kind !== "todo") {
       const card = page.locator(".card-" + kind);
       const dialog = page.getByRole("dialog");
       await expect(dialog).toHaveCount(0);

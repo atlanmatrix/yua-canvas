@@ -7,7 +7,6 @@ import {
   useState,
   type CSSProperties,
   type DragEvent as ReactDragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { CanvasContextMenu, ColorSwatches, ContextSubmenu, MenuSection } from "./CanvasContextMenu";
@@ -19,7 +18,6 @@ import { FlowShapeView, flowLayout, flowPalette } from "./Flowchart";
 import { FlowNodeCard } from "./FlowNodeCard";
 import { MagneticConnectionDraft } from "./MagneticConnectionDraft";
 import { MenuButton } from "./MenuShortcut";
-import { ModalBackdrop } from "./ModalBackdrop";
 import {
   sameEndpoint,
   type Connection,
@@ -73,6 +71,7 @@ import {
   Copy,
   Download,
   Hand,
+  LogOut,
   Maximize,
   Minus,
   MousePointer2,
@@ -170,16 +169,27 @@ function decisionAutoLabel(
   return "";
 }
 
+export type FlowSpacePhase =
+  | "preparing"
+  | "entering"
+  | "active"
+  | "exiting-start"
+  | "exiting";
+
 export function FlowchartEditor({
   text,
   title,
-  onSave,
-  onClose,
+  spacePhase = "active",
+  originFrame,
+  onChange,
+  onExit,
 }: {
   text: string;
   title?: string;
-  onSave: (text: string) => void;
-  onClose: () => void;
+  spacePhase?: FlowSpacePhase;
+  originFrame?: { transform: string; clipPath: string };
+  onChange: (text: string) => void;
+  onExit: (latestText: string) => void;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const arrowPrefix = `flow-connection-arrow-${uid}`;
@@ -194,6 +204,9 @@ export function FlowchartEditor({
   const liveSnapshot = useRef<FlowchartData | null>(null);
   const latestData = useRef(data);
   latestData.current = data;
+  const lastSynced = useRef(serializeFlowchart(history.current));
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   const [selection, setSelection] = useState<string[]>([]);
   const [selectedEdge, setSelectedEdge] = useState<string>();
@@ -226,6 +239,7 @@ export function FlowchartEditor({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [layoutPopoverOpen, setLayoutPopoverOpen] = useState(false);
   const [notice, setNotice] = useState<string>();
+  const [exitArmed, setExitArmed] = useState(false);
   const [targetPick, setTargetPick] = useState<{
     from: Endpoint;
     reconnect?: Reconnect;
@@ -245,15 +259,65 @@ export function FlowchartEditor({
   const layoutTriggerRef = useRef<HTMLButtonElement>(null);
   const drawioInput = useRef<HTMLInputElement>(null);
   const noticeTimer = useRef<number | null>(null);
+  const exitArmedRef = useRef(false);
+  const exitArmTimer = useRef<number | null>(null);
+  const exitingRef = useRef(false);
+  const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
 
   useEffect(
     () => () => {
       if (noticeTimer.current !== null) {
         window.clearTimeout(noticeTimer.current);
       }
+      if (exitArmTimer.current !== null) {
+        window.clearTimeout(exitArmTimer.current);
+      }
     },
     [],
   );
+
+  useEffect(() => {
+    if (liveSnapshot.current) return;
+    const serialized = serializeFlowchart(history.current);
+    if (serialized !== lastSynced.current) {
+      lastSynced.current = serialized;
+      onChangeRef.current(serialized);
+    }
+  }, [history]);
+
+  const clearExitArm = () => {
+    if (exitArmTimer.current !== null) {
+      window.clearTimeout(exitArmTimer.current);
+      exitArmTimer.current = null;
+    }
+    exitArmedRef.current = false;
+    setExitArmed(false);
+  };
+
+  const armExit = () => {
+    if (exitArmTimer.current !== null) {
+      window.clearTimeout(exitArmTimer.current);
+    }
+    exitArmedRef.current = true;
+    setExitArmed(true);
+    exitArmTimer.current = window.setTimeout(() => {
+      exitArmTimer.current = null;
+      exitArmedRef.current = false;
+      setExitArmed(false);
+    }, 1200);
+  };
+
+  const requestExit = () => {
+    if (
+      exitingRef.current ||
+      spacePhase === "exiting-start" ||
+      spacePhase === "exiting"
+    )
+      return;
+    exitingRef.current = true;
+    clearExitArm();
+    onExit(serializeFlowchart(latestData.current));
+  };
 
   const nodeMap = useMemo(
     () => new Map(data.nodes.map((node) => [node.id, node])),
@@ -361,7 +425,8 @@ export function FlowchartEditor({
   const fit = (targetLayout = layout) => {
     const el = surface.current;
     if (!el) return;
-    const { width, height } = el.getBoundingClientRect();
+    const width = el.clientWidth;
+    const height = el.clientHeight;
     if (!width || !height) return;
     const bounds = targetLayout.bounds;
     const margin = Math.min(64, width * 0.12, height * 0.12);
@@ -1440,25 +1505,29 @@ export function FlowchartEditor({
     },
   });
 
-  const onBackdropKeyDown = (e: ReactKeyboardEvent) => {
-    e.stopPropagation();
+  keyHandlerRef.current = (e: KeyboardEvent) => {
     if (
-      e.nativeEvent.isComposing ||
-      e.keyCode === 229 ||
-      e.defaultPrevented
+      spacePhase === "exiting-start" ||
+      spacePhase === "exiting" ||
+      document.querySelector("dialog:modal")
     )
       return;
+    if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
 
     const key = e.key.toLowerCase();
     if (key === "escape") {
       e.preventDefault();
+      e.stopPropagation();
       if (targetPick) {
         setTargetPick(undefined);
+        clearExitArm();
       } else if (menu) {
         setMenu(null);
+        clearExitArm();
         surface.current?.focus({ preventScroll: true });
       } else if (layoutPopoverOpen) {
         setLayoutPopoverOpen(false);
+        clearExitArm();
         layoutTriggerRef.current?.focus({ preventScroll: true });
       } else if (gesture.current) {
         try {
@@ -1471,30 +1540,40 @@ export function FlowchartEditor({
         setLinkDraft(null);
         setCreatePreview(null);
         cancelLiveEdit();
+        clearExitArm();
       } else if (editingNode || editingEdge) {
         setEditingNode(undefined);
         setEditingEdge(undefined);
+        clearExitArm();
         surface.current?.focus({ preventScroll: true });
       } else if (selection.length || selectedEdge || tool !== "select") {
         setSelection([]);
         setSelectedEdge(undefined);
         setTool("select");
+        clearExitArm();
         surface.current?.focus({ preventScroll: true });
       } else {
-        onClose();
+        if (e.repeat) return;
+        if (exitArmedRef.current) {
+          requestExit();
+        } else {
+          armExit();
+        }
       }
       return;
     }
 
+    clearExitArm();
+
     const modified = e.metaKey || e.ctrlKey;
     if (modified && key === "enter") {
       e.preventDefault();
-      onSave(serializeFlowchart(data));
+      requestExit();
       return;
     }
 
-    const target = e.target as Element;
-    if (target.closest("input, textarea, select, [role=menu]")) return;
+    const target = e.target as Element | null;
+    if (target?.closest("input, textarea, select, [role=menu]")) return;
 
     if (modified && (key === "z" || key === "y")) {
       e.preventDefault();
@@ -1530,7 +1609,7 @@ export function FlowchartEditor({
       e.preventDefault();
       if (!gesture.current) deleteSelection();
     } else if (key === "f2" || key === "enter") {
-      if (selection.length === 1 && !target.closest("button")) {
+      if (selection.length === 1 && !target?.closest("button")) {
         e.preventDefault();
         setEditingNode(selection[0]);
       } else if (key === "f2" && selectedEdge) {
@@ -1540,7 +1619,7 @@ export function FlowchartEditor({
     } else if (
       ["arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key) &&
       selection.length &&
-      !target.closest(".connection-port, .connection-hit")
+      !target?.closest(".connection-port, .connection-hit")
     ) {
       e.preventDefault();
       const step = e.shiftKey ? 24 : 8;
@@ -1571,6 +1650,12 @@ export function FlowchartEditor({
     }
   };
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => keyHandlerRef.current(e);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const menuNode =
     menu?.kind === "node"
       ? data.nodes.find((n) => n.id === menu.id)
@@ -1583,34 +1668,41 @@ export function FlowchartEditor({
   const isConnecting = !!linkDraft;
 
   return (
-    <ModalBackdrop
-      className="modal-backdrop diagram-backdrop"
-      onKeyDown={onBackdropKeyDown}
+    <section
+      className={`flow-space flow-editor${dragCursor ? " is-grabbing" : ""}${isConnecting ? " connecting" : ""}${touchMode ? " touch-input" : ""}`}
+      role="region"
+      aria-label={tr("编辑流程图")}
+      data-space-phase={spacePhase}
+      tabIndex={-1}
+      style={
+        originFrame
+          ? ({
+              "--flow-from-transform": originFrame.transform,
+              "--flow-from-clip": originFrame.clipPath,
+            } as CSSProperties)
+          : undefined
+      }
+      onWheel={(e) => e.stopPropagation()}
+      onPointerMove={pointerMove}
+      onPointerUp={pointerUp}
+      onPointerCancel={pointerUp}
+      onLostPointerCapture={pointerUp}
+      onPointerDownCapture={(e) => {
+        clearExitArm();
+        if (
+          menu &&
+          !(e.target as Element).closest('[role="menu"], .submenu-layer')
+        ) {
+          setMenu(null);
+        }
+        if (
+          layoutPopoverOpen &&
+          !(e.target as Element).closest(".flow-layout-anchor")
+        ) {
+          setLayoutPopoverOpen(false);
+        }
+      }}
     >
-      <div
-        className={`modal flow-editor${dragCursor ? " is-grabbing" : ""}${isConnecting ? " connecting" : ""}${touchMode ? " touch-input" : ""}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label={tr("编辑流程图")}
-        onPointerMove={pointerMove}
-        onPointerUp={pointerUp}
-        onPointerCancel={pointerUp}
-        onLostPointerCapture={pointerUp}
-        onPointerDownCapture={(e) => {
-          if (
-            menu &&
-            !(e.target as Element).closest('[role="menu"], .submenu-layer')
-          ) {
-            setMenu(null);
-          }
-          if (
-            layoutPopoverOpen &&
-            !(e.target as Element).closest(".flow-layout-anchor")
-          ) {
-            setLayoutPopoverOpen(false);
-          }
-        }}
-      >
         <div
           ref={surface}
           className={`canvas flow-canvas-surface${tool === "hand" || spacePressed ? " hand-tool" : ""}`}
@@ -1961,18 +2053,24 @@ export function FlowchartEditor({
             >
               <Download size={15} />
             </button>
-            <button type="button" className="button" onClick={onClose}>
-              {tr("取消")}
-            </button>
             <button
               type="button"
-              className="primary"
-              onClick={() => onSave(serializeFlowchart(data))}
+              className="button flow-exit-button"
+              data-exit-armed={exitArmed ? "true" : undefined}
+              data-tooltip={tr("退出 (连续两次 Esc)")}
+              onClick={requestExit}
             >
-              {tr("保存图表")}
+              <LogOut size={15} />
+              <span>{tr("退出")}</span>
             </button>
           </div>
         </header>
+
+        {exitArmed && !notice && (
+          <div className="flow-exit-hint" role="status" aria-live="polite">
+            {tr("再按一次 Esc 退出")}
+          </div>
+        )}
 
         {notice && (
           <div className="flow-notice" role="alert">
@@ -2617,7 +2715,6 @@ export function FlowchartEditor({
             e.target.value = "";
           }}
         />
-      </div>
-    </ModalBackdrop>
+    </section>
   );
 }

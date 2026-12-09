@@ -160,7 +160,7 @@ import {
 import { linkTarget, noteCardHref, openLink } from "./noteLinks";
 import { TodoEditor } from "./TodoEditor";
 import { TextFileEditor } from "./TextFileEditor";
-import { FlowchartEditor } from "./FlowchartEditor";
+import { FlowchartEditor, type FlowSpacePhase } from "./FlowchartEditor";
 import { newFlowchart, parseFlowchart } from "./flowchartData";
 import {
   drawioDownloadName,
@@ -281,6 +281,27 @@ import { MiniatureDialog } from "./Miniature";
 import { miniatureViewUrl } from "./miniatureScene";
 const uid = () => crypto.randomUUID();
 const colors = ["#ffffff"];
+function computeFlowSpaceFrame(
+  rect: { left: number; top: number; width: number; height: number },
+  viewport: { width: number; height: number },
+) {
+  const vw = Math.max(1, viewport.width);
+  const vh = Math.max(1, viewport.height);
+  const w = Math.max(40, rect.width);
+  const h = Math.max(40, rect.height);
+  const s = Math.max(0.15, Math.min(1, Math.max(w / vw, h / vh)));
+  const cx = rect.left + w / 2;
+  const cy = rect.top + h / 2;
+  const tx = cx - vw / 2;
+  const ty = cy - vh / 2;
+  const insetX = Math.max(0, (vw - w / s) / 2);
+  const insetY = Math.max(0, (vh - h / s) / 2);
+  const radius = Math.round((16 / s) * 10) / 10;
+  return {
+    transform: `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(4)})`,
+    clipPath: `inset(${insetY.toFixed(1)}px ${insetX.toFixed(1)}px ${insetY.toFixed(1)}px ${insetX.toFixed(1)}px round ${radius}px)`,
+  };
+}
 function App({
   preview3D = false,
   scheduleOpen = false,
@@ -388,6 +409,12 @@ function App({
     [selection, setSelection] = useState<string[]>([]),
     [tool, setTool] = useState<"select" | "hand" | "draw">("select"),
     [detail, setDetail] = useState<string>(),
+    [flowchartSpace, setFlowchartSpace] = useState<{
+      cardId: string;
+      phase: FlowSpacePhase;
+      originRect: { left: number; top: number; width: number; height: number };
+      viewport: { width: number; height: number };
+    } | null>(null),
     [miniatureDraft, setMiniatureDraft] = useState<Card>(),
     [activeMiniature, setActiveMiniature] = useState<string>(),
     [renamingCard, setRenamingCard] = useState<string>(),
@@ -415,6 +442,17 @@ function App({
   const [notificationPermission, setNotificationPermission] =
     useState<ReminderPermission>(() => getNotificationPermission());
   const [scheduleNow, setScheduleNow] = useState(() => new Date());
+  const latestFlowchartSpace = useRef(flowchartSpace);
+  latestFlowchartSpace.current = flowchartSpace;
+  const flowchartSpaceTimers = useRef<number[]>([]);
+  const flowchartSpaceRafs = useRef<number[]>([]);
+  const cancelFlowchartSpaceTimers = () => {
+    flowchartSpaceTimers.current.forEach((id) => window.clearTimeout(id));
+    flowchartSpaceTimers.current = [];
+    flowchartSpaceRafs.current.forEach((id) => window.cancelAnimationFrame(id));
+    flowchartSpaceRafs.current = [];
+  };
+  useEffect(() => cancelFlowchartSpaceTimers, []);
   useEffect(() => {
     const syncPermission = () =>
       setNotificationPermission(getNotificationPermission());
@@ -1010,6 +1048,7 @@ function App({
         !ready ||
         preview3D ||
         scheduleOpen ||
+        Boolean(flowchartSpace) ||
         document.querySelector(
           '[role="dialog"]:not(.settings-popover), .settings-popover:popover-open',
         ) ||
@@ -1025,7 +1064,7 @@ function App({
     };
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
-  }, [ready, addFiles, board, preview3D, scheduleOpen]);
+  }, [ready, addFiles, board, preview3D, scheduleOpen, flowchartSpace]);
   const finishEditing = (id: string, cancelled = false) => {
     const session = editSession.current;
     if (!session || session.id !== id) return;
@@ -1154,10 +1193,15 @@ function App({
     );
   };
   const clearCanvasUI = () => {
+    cancelFlowchartSpaceTimers();
     setConnectionPicker(undefined);
     cancelViewAnimation();
     if (editSession.current) finishEditing(editSession.current.id);
     cancelGesture();
+    if (latestFlowchartSpace.current) {
+      end();
+      setFlowchartSpace(null);
+    }
     setSelection([]);
     setSelectedGroup(undefined);
     setSelectedConnection(undefined);
@@ -1373,6 +1417,191 @@ function App({
     });
     setMenu(null);
   };
+  const measureFlowCardRect = (
+    card: Card,
+    fromDom: boolean,
+    fallback?: { left: number; top: number; width: number; height: number },
+  ) => {
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    if (fromDom) {
+      const el = surface.current?.querySelector<HTMLElement>(
+        `[data-card-id="${CSS.escape(card.id)}"]`,
+      );
+      if (el) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          return { left: r.left, top: r.top, width: r.width, height: r.height };
+        }
+      }
+    }
+    const surfaceEl = surface.current;
+    const rect = cardRect(card);
+    if (surfaceEl && surfaceEl.clientWidth > 0) {
+      const left = surfaceEl.offsetLeft + view.x + rect.x * view.z;
+      const top = surfaceEl.offsetTop + view.y + rect.y * view.z;
+      const width = Math.max(40, rect.width * view.z);
+      const height = Math.max(40, rect.height * view.z);
+      const visible =
+        left + width > 0 && left < vw && top + height > 0 && top < vh;
+      if (fromDom || visible) {
+        return { left, top, width, height };
+      }
+    }
+    return (
+      fallback ?? {
+        left: vw / 2 - 230,
+        top: vh / 2 - 210,
+        width: 460,
+        height: 420,
+      }
+    );
+  };
+  const syncFlowchartCard = (cardId: string, text: string) => {
+    setBoard(
+      (b) => {
+        const target = b.cards.find((c) => c.id === cardId);
+        if (!target || target.text === text) return b;
+        return {
+          ...b,
+          cards: b.cards.map((c) => (c.id === cardId ? { ...c, text } : c)),
+        };
+      },
+      { preserveLayout: true },
+    );
+  };
+  const enterFlowchartSpace = (card: Card) => {
+    if (latestFlowchartSpace.current?.cardId === card.id) return;
+    cancelFlowchartSpaceTimers();
+    if (latestFlowchartSpace.current) {
+      end();
+    }
+    setDetail(undefined);
+    setMenu(null);
+    setSelection([card.id]);
+    setSelectedGroup(undefined);
+    setSelectedConnection(undefined);
+    const originRect = measureFlowCardRect(card, true);
+    const viewport = {
+      width: window.innerWidth || 1280,
+      height: window.innerHeight || 720,
+    };
+    const reduce = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    begin();
+    if (reduce) {
+      setFlowchartSpace({
+        cardId: card.id,
+        phase: "active",
+        originRect,
+        viewport,
+      });
+      return;
+    }
+    setFlowchartSpace({
+      cardId: card.id,
+      phase: "preparing",
+      originRect,
+      viewport,
+    });
+    const raf1 = window.requestAnimationFrame(() => {
+      const raf2 = window.requestAnimationFrame(() => {
+        setFlowchartSpace((cur) =>
+          cur && cur.cardId === card.id && cur.phase === "preparing"
+            ? { ...cur, phase: "entering" }
+            : cur,
+        );
+        const timer = window.setTimeout(() => {
+          setFlowchartSpace((cur) =>
+            cur && cur.cardId === card.id && cur.phase === "entering"
+              ? { ...cur, phase: "active" }
+              : cur,
+          );
+        }, 440);
+        flowchartSpaceTimers.current.push(timer);
+      });
+      flowchartSpaceRafs.current.push(raf2);
+    });
+    flowchartSpaceRafs.current.push(raf1);
+  };
+  const exitFlowchartSpace = (latestText?: string) => {
+    const currentSpace = latestFlowchartSpace.current;
+    if (!currentSpace) return;
+    cancelFlowchartSpaceTimers();
+    const latestCard = latestBoard.current.cards.find(
+      (c) => c.id === currentSpace.cardId,
+    );
+    if (latestText !== undefined) {
+      syncFlowchartCard(currentSpace.cardId, latestText);
+    }
+    end();
+    const reduce = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    const restoreCardFocus = () => {
+      window.requestAnimationFrame(() => {
+        surface.current
+          ?.querySelector<HTMLElement>(
+            `[data-card-id="${CSS.escape(currentSpace.cardId)}"]`,
+          )
+          ?.focus({ preventScroll: true });
+      });
+    };
+    if (reduce) {
+      setFlowchartSpace(null);
+      restoreCardFocus();
+      return;
+    }
+    const exitRect = latestCard
+      ? measureFlowCardRect(latestCard, false, currentSpace.originRect)
+      : currentSpace.originRect;
+    const viewport = {
+      width: window.innerWidth || 1280,
+      height: window.innerHeight || 720,
+    };
+    setFlowchartSpace({
+      cardId: currentSpace.cardId,
+      phase: "exiting-start",
+      originRect: exitRect,
+      viewport,
+    });
+    const raf1 = window.requestAnimationFrame(() => {
+      const raf2 = window.requestAnimationFrame(() => {
+        setFlowchartSpace((cur) =>
+          cur &&
+          cur.cardId === currentSpace.cardId &&
+          cur.phase === "exiting-start"
+            ? { ...cur, phase: "exiting" }
+            : cur,
+        );
+        const timer = window.setTimeout(() => {
+          setFlowchartSpace((cur) =>
+            cur && cur.cardId === currentSpace.cardId ? null : cur,
+          );
+          restoreCardFocus();
+        }, 360);
+        flowchartSpaceTimers.current.push(timer);
+      });
+      flowchartSpaceRafs.current.push(raf2);
+    });
+    flowchartSpaceRafs.current.push(raf1);
+  };
+  useEffect(() => {
+    if (!flowchartSpace) return;
+    const exists = board.cards.some(
+      (c) =>
+        c.id === flowchartSpace.cardId &&
+        c.kind === "flowchart" &&
+        !c.locked &&
+        !c.masked,
+    );
+    if (!exists) {
+      cancelFlowchartSpaceTimers();
+      end();
+      setFlowchartSpace(null);
+    }
+  }, [board.cards, flowchartSpace?.cardId]);
   const openCard = (
     card: Card,
     task?: string,
@@ -1417,6 +1646,7 @@ function App({
       });
     else if (card.kind === "canvas") navigateCanvas([...path, card.id]);
     else if (card.kind === "miniature") setActiveMiniature(card.id);
+    else if (card.kind === "flowchart") enterFlowchartSpace(card);
     else if (card.kind === "text" || card.kind === "todo")
       editCard(card, false, task, offset, appendTask);
     else setDetail(card.id);
@@ -2650,6 +2880,7 @@ function App({
         preview3D ||
         scheduleOpen ||
         importBusy ||
+        Boolean(flowchartSpace) ||
         document.querySelector(".settings-popover:popover-open")
       )
         return;
@@ -2889,13 +3120,21 @@ function App({
     );
   };
   const DiagramEditor =
-    current && isDiagramKind(current.kind)
+    current && (current.kind === "mermaid" || current.kind === "mindmap")
       ? {
-          flowchart: FlowchartEditor,
           mermaid: MermaidEditor,
           mindmap: MindMapEditor,
         }[current.kind]
       : undefined;
+  const activeFlowchartCard = flowchartSpace
+    ? board.cards.find(
+        (c) =>
+          c.id === flowchartSpace.cardId &&
+          c.kind === "flowchart" &&
+          !c.locked &&
+          !c.masked,
+      )
+    : undefined;
   const updatePinProperties = (
     pin: PinnedItem,
     properties: Pick<Partial<Card>, "pin" | "pinColor">,
@@ -3465,7 +3704,18 @@ function App({
         if (gesture.current) cancelGesture();
       }}
     >
-      <main inert={lockBusy}>
+      <main
+        inert={lockBusy || Boolean(flowchartSpace)}
+        data-space-transition={flowchartSpace?.phase}
+        style={
+          flowchartSpace
+            ? ({
+                "--space-origin-x": `${flowchartSpace.originRect.left + flowchartSpace.originRect.width / 2}px`,
+                "--space-origin-y": `${flowchartSpace.originRect.top + flowchartSpace.originRect.height / 2}px`,
+              } as React.CSSProperties)
+            : undefined
+        }
+      >
         <div className="floating-top">
           {path.length > 0 && (
             <nav className="canvas-navigation" aria-label={tr("画布路径")}>
@@ -3841,6 +4091,7 @@ function App({
                 renaming={renamingCard === c.id}
                 miniatureActive={activeMiniature === c.id}
                 preview3D={preview3D}
+                spaceSource={flowchartSpace?.cardId === c.id}
                 groupName={
                   board.groups.find((g) => g.id === c.group)?.name || ""
                 }
@@ -5103,7 +5354,6 @@ function App({
         <DiagramEditor
           key={current.id}
           text={current.text}
-          {...(current.kind === "flowchart" ? { title: current.title } : {})}
           onClose={() => setDetail(undefined)}
           onSave={(text) => {
             if (text !== current.text)
@@ -5122,6 +5372,20 @@ function App({
               );
             setDetail(undefined);
           }}
+        />
+      )}
+      {flowchartSpace && activeFlowchartCard && (
+        <FlowchartEditor
+          key={flowchartSpace.cardId}
+          text={activeFlowchartCard.text}
+          title={activeFlowchartCard.title}
+          spacePhase={flowchartSpace.phase}
+          originFrame={computeFlowSpaceFrame(
+            flowchartSpace.originRect,
+            flowchartSpace.viewport,
+          )}
+          onChange={(text) => syncFlowchartCard(flowchartSpace.cardId, text)}
+          onExit={(text) => exitFlowchartSpace(text)}
         />
       )}
       {current && current.kind !== "image" && !DiagramEditor && (

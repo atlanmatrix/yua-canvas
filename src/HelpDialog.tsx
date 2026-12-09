@@ -52,7 +52,7 @@ export function HelpDialog() {
         !e.altKey &&
         !target?.closest("input,textarea,[contenteditable]") &&
         !document.querySelector('[role="dialog"]') &&
-        !document.querySelector(".canvas3d-page, .schedule-page")
+        !document.querySelector(".canvas3d-page, .schedule-page, .flow-space")
       ) {
         e.preventDefault();
         setOpen(true);

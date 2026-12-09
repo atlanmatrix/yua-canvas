@@ -130,6 +130,7 @@ export const CanvasCard = memo(function CanvasCard({
   renaming,
   miniatureActive,
   preview3D,
+  spaceSource = false,
   groupName,
   path,
   connectionTarget,
@@ -151,6 +152,7 @@ export const CanvasCard = memo(function CanvasCard({
   renaming: boolean;
   miniatureActive: boolean;
   preview3D: boolean;
+  spaceSource?: boolean;
   groupName: string;
   path: string[];
   connectionTarget?: Endpoint & { pullX: number; pullY: number };
@@ -293,6 +295,7 @@ export const CanvasCard = memo(function CanvasCard({
                   (c.kind === "matter" ? tr("事项") : tr("任务"))
       }
       data-group-name={groupName || ""}
+      data-space-source={spaceSource ? "true" : undefined}
       style={{
         left: c.x,
         top: c.y,
