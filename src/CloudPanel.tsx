@@ -4,7 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { LogOut, RefreshCw, X } from "./icons";
 import { SelectField } from "./SelectField";
-import { cloudClient, CloudError, packCloud } from "./cloud";
+import { cloudClient, CloudError, OFFICIAL_API, packCloud } from "./cloud";
+import {
+  beginOfficialLogin,
+  completeOfficialLogin,
+  hasOfficialCallback,
+  OFFICIAL_SERVER_ID,
+} from "./officialAuth";
 import { type Board, exportBoard, saveBoard, saveRecovery } from "./storage";
 
 function linkedTimeoutSignal(parent: AbortSignal, ms: number) {
@@ -68,9 +74,15 @@ export function CloudPanel({
   const loginCleanup = useRef<(() => void) | undefined>(undefined);
   const selection = useRef(selected);
   selection.current = selected;
+  const official = server.id === OFFICIAL_SERVER_ID;
   const { api, uploadCloud, unpackCloud, authKey } = useMemo(
-    () => cloudClient(server.origin, () => controller.current.signal),
-    [server.origin],
+    () =>
+      cloudClient(
+        server.origin,
+        () => controller.current.signal,
+        official ? { apiBase: OFFICIAL_API, envelope: true } : {},
+      ),
+    [server.origin, official],
   );
   useEffect(() => {
     controller.current.abort();
@@ -105,6 +117,25 @@ export function CloudPanel({
     onAttention?.(selected && (conflict || syncError));
   }, [selected, conflict, syncError, onAttention]);
   useEffect(() => () => loginCleanup.current?.(), []);
+  useEffect(() => {
+    if (!official || !hasOfficialCallback()) return;
+    let active = true;
+    setLoggingIn(true);
+    completeOfficialLogin()
+      .then((account) => {
+        if (!active || !account) return;
+        setUser(account);
+        setAvailable(true);
+        setConnection("connected");
+        setSyncError(false);
+        setStatus("登录成功，可开启自动同步或手动上传");
+      })
+      .catch((e) => active && error(e))
+      .finally(() => active && setLoggingIn(false));
+    return () => {
+      active = false;
+    };
+  }, [official]);
   useEffect(() => {
     if (!open || confirmLogout) return;
     const onKey = (e: KeyboardEvent) => {
@@ -306,6 +337,8 @@ export function CloudPanel({
     setAvailable(false);
     setConnection("checking");
     async function connect() {
+      // Let a returning redirect store its token before the session probe.
+      if (official) await completeOfficialLogin().catch(() => null);
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           if (!online) throw Error("网络不可用，请联网后刷新连接状态");
@@ -365,8 +398,8 @@ export function CloudPanel({
     setShares(d.shares);
   }
   useEffect(() => {
-    if (open && user) void loadShares().catch(error);
-  }, [open, user]);
+    if (open && user && !official) void loadShares().catch(error);
+  }, [open, user, official]);
   const download = async (b: Board, name: string) => {
     const url = URL.createObjectURL(
       new Blob([await exportBoard(b)], { type: "application/json" }),
@@ -379,6 +412,15 @@ export function CloudPanel({
   };
   function login() {
     if (loggingIn) return;
+    if (official) {
+      setLoggingIn(true);
+      // Persist the latest canvas before leaving the page for yua.im.
+      void beginOfficialLogin(() => saveBoard(current.current)).catch((e) => {
+        setLoggingIn(false);
+        error(e);
+      });
+      return;
+    }
     if (!server.origin) {
       location.href = "/api/auth/login";
       return;
@@ -433,7 +475,10 @@ export function CloudPanel({
   async function logout() {
     setConfirmLogout(false);
     await lock(async () => {
-      await api("/auth/logout", { method: "POST", body: "{}" });
+      await api(official ? "/logout" : "/auth/logout", {
+        method: "POST",
+        body: "{}",
+      });
       onSelected(false);
       setUser(null);
       localStorage.removeItem(authKey);
@@ -500,18 +545,24 @@ export function CloudPanel({
                     className="cloud-login"
                     disabled={!available || checking || !online || loggingIn}
                     onClick={login}
-                    aria-label="Github"
+                    aria-label={official ? tr("使用 Yua 账号登录") : "Github"}
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      width="21"
-                      height="21"
-                      aria-hidden="true"
-                      fill="currentColor"
-                    >
-                      <path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3Z" />
-                    </svg>
-                    <span>Github</span>
+                    {official ? (
+                      <span>{tr("使用 Yua 账号登录")}</span>
+                    ) : (
+                      <>
+                        <svg
+                          viewBox="0 0 24 24"
+                          width="21"
+                          height="21"
+                          aria-hidden="true"
+                          fill="currentColor"
+                        >
+                          <path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3Z" />
+                        </svg>
+                        <span>Github</span>
+                      </>
+                    )}
                   </button>
                   <button
                     className="cloud-icon-button"
@@ -628,101 +679,108 @@ export function CloudPanel({
                       </div>
                     </div>
                   )}
-                  <hr />
-                  <SelectField
-                    label={tr("分享有效期")}
-                    value={days}
-                    onChange={setDays}
-                    options={[
-                      { value: "1", label: tr("1 天") },
-                      { value: "7", label: tr("7 天") },
-                      { value: "30", label: tr("30 天") },
-                      { value: "", label: tr("永久") },
-                    ]}
-                  />
-                  <button
-                    disabled={busy || conflict || !ready || !selected}
-                    onClick={() =>
-                      void lock(async () => {
-                        await reconcile(user.owner_id);
-                        if (!selection.current || state.current.conflict)
-                          return;
-                        const packed = await packCloud(current.current);
-                        if (
-                          packed.fingerprint !== state.current.base?.fingerprint
-                        )
-                          throw Error("画布仍在编辑，请稍后重新生成分享");
-                        const d = await api("/shares", {
-                          method: "POST",
-                          body: JSON.stringify({
-                            expiresInDays: days ? Number(days) : null,
-                            expectedRevision: state.current.base?.revision,
-                          }),
-                        });
-                        setLink(
-                          location.origin +
-                            location.pathname +
-                            "#/s/" +
-                            d.token +
-                            (server.origin
-                              ? "?server=" + encodeURIComponent(server.origin)
-                              : ""),
-                        );
-                        await loadShares();
-                      })
-                    }
-                  >
-                    {tr("生成分享链接")}
-                  </button>
-                  {link && (
-                    <label>
-                      {tr("分享地址")}
-                      <input
-                        aria-label={tr("分享地址")}
-                        readOnly
-                        value={link}
-                        onFocus={(e) => e.target.select()}
+                  {!official && (
+                    <>
+                      <hr />
+                      <SelectField
+                        label={tr("分享有效期")}
+                        value={days}
+                        onChange={setDays}
+                        options={[
+                          { value: "1", label: tr("1 天") },
+                          { value: "7", label: tr("7 天") },
+                          { value: "30", label: tr("30 天") },
+                          { value: "", label: tr("永久") },
+                        ]}
                       />
                       <button
+                        disabled={busy || conflict || !ready || !selected}
                         onClick={() =>
-                          void navigator.clipboard
-                            .writeText(link)
-                            .then(() => setStatus("分享链接已复制"))
-                            .catch(() => setStatus("请选中地址后手动复制"))
+                          void lock(async () => {
+                            await reconcile(user.owner_id);
+                            if (!selection.current || state.current.conflict)
+                              return;
+                            const packed = await packCloud(current.current);
+                            if (
+                              packed.fingerprint !==
+                              state.current.base?.fingerprint
+                            )
+                              throw Error("画布仍在编辑，请稍后重新生成分享");
+                            const d = await api("/shares", {
+                              method: "POST",
+                              body: JSON.stringify({
+                                expiresInDays: days ? Number(days) : null,
+                                expectedRevision: state.current.base?.revision,
+                              }),
+                            });
+                            setLink(
+                              location.origin +
+                                location.pathname +
+                                "#/s/" +
+                                d.token +
+                                (server.origin
+                                  ? "?server=" +
+                                    encodeURIComponent(server.origin)
+                                  : ""),
+                            );
+                            await loadShares();
+                          })
                         }
                       >
-                        {tr("复制链接")}
+                        {tr("生成分享链接")}
                       </button>
-                    </label>
-                  )}
-                  <div className="cloud-share-list">
-                    {shares.map((s) => (
-                      <div key={s.id}>
-                        <span>
-                          {new Date(s.created_at).toLocaleString(locale())} ·{" "}
-                          {s.revoked_at
-                            ? tr("已撤销")
-                            : s.expires_at && s.expires_at < Date.now()
-                              ? tr("已过期")
-                              : tr("可访问")}
-                        </span>
-                        <button
-                          disabled={busy || !!s.revoked_at}
-                          onClick={() =>
-                            void lock(async () => {
-                              await api("/shares/" + s.id, {
-                                method: "DELETE",
-                              });
-                              await loadShares();
-                              setStatus("分享已撤销");
-                            })
-                          }
-                        >
-                          {tr("撤销")}
-                        </button>
+                      {link && (
+                        <label>
+                          {tr("分享地址")}
+                          <input
+                            aria-label={tr("分享地址")}
+                            readOnly
+                            value={link}
+                            onFocus={(e) => e.target.select()}
+                          />
+                          <button
+                            onClick={() =>
+                              void navigator.clipboard
+                                .writeText(link)
+                                .then(() => setStatus("分享链接已复制"))
+                                .catch(() => setStatus("请选中地址后手动复制"))
+                            }
+                          >
+                            {tr("复制链接")}
+                          </button>
+                        </label>
+                      )}
+                      <div className="cloud-share-list">
+                        {shares.map((s) => (
+                          <div key={s.id}>
+                            <span>
+                              {new Date(s.created_at).toLocaleString(locale())}{" "}
+                              ·{" "}
+                              {s.revoked_at
+                                ? tr("已撤销")
+                                : s.expires_at && s.expires_at < Date.now()
+                                  ? tr("已过期")
+                                  : tr("可访问")}
+                            </span>
+                            <button
+                              disabled={busy || !!s.revoked_at}
+                              onClick={() =>
+                                void lock(async () => {
+                                  await api("/shares/" + s.id, {
+                                    method: "DELETE",
+                                  });
+                                  await loadShares();
+                                  setStatus("分享已撤销");
+                                })
+                              }
+                            >
+                              {tr("撤销")}
+                            </button>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
+                    </>
+                  )}
                 </>
               )}
             </section>

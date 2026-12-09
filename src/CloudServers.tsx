@@ -4,7 +4,8 @@ import { createPortal } from "react-dom";
 import { ContextSubmenu } from "./CanvasContextMenu";
 import { Cloud, Plus, X } from "./icons";
 import { CloudPanel } from "./CloudPanel";
-import { serverOrigin } from "./cloud";
+import { OFFICIAL_ORIGIN, serverOrigin } from "./cloud";
+import { hasOfficialCallback, OFFICIAL_SERVER_ID } from "./officialAuth";
 import { t as tr } from "./i18n";
 import type { Board } from "./storage";
 type Server = { id: string; name: string; origin: string; selected: boolean };
@@ -13,6 +14,12 @@ const DEFAULT_SERVER: Server = {
   id: "default",
   name: "Yua Cloud",
   origin: "https://yua-worker.atlanmatrix.workers.dev",
+  selected: false,
+};
+const OFFICIAL_SERVER: Server = {
+  id: OFFICIAL_SERVER_ID,
+  name: "Official",
+  origin: OFFICIAL_ORIGIN,
   selected: false,
 };
 function read(): Server[] {
@@ -31,9 +38,18 @@ function read(): Server[] {
           (s.origin === "" || serverOrigin(s.origin) === s.origin),
       );
   } catch {}
-  return servers.some((s) => s.origin === DEFAULT_SERVER.origin)
-    ? servers
-    : [{ ...DEFAULT_SERVER }, ...servers];
+  if (!servers.some((s) => s.origin === DEFAULT_SERVER.origin))
+    servers = [{ ...DEFAULT_SERVER }, ...servers];
+  // The Official server is built in and always listed first.
+  const official = servers.find(
+    (s) => s.id === OFFICIAL_SERVER_ID || s.origin === OFFICIAL_ORIGIN,
+  );
+  return [
+    { ...OFFICIAL_SERVER, selected: official?.selected ?? false },
+    ...servers.filter(
+      (s) => s.id !== OFFICIAL_SERVER_ID && s.origin !== OFFICIAL_ORIGIN,
+    ),
+  ];
 }
 export function CloudServers(props: {
   board: Board;
@@ -45,7 +61,11 @@ export function CloudServers(props: {
   const [servers, setServers] = useState(read);
   const [alerts, setAlerts] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<string | null>(
-    location.hash === "#cloud" ? "local" : null,
+    hasOfficialCallback()
+      ? OFFICIAL_SERVER_ID
+      : location.hash === "#cloud"
+        ? "local"
+        : null,
   );
   const [adding, setAdding] = useState(false),
     [name, setName] = useState(""),

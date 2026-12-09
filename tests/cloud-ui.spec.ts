@@ -50,7 +50,7 @@ test("default server is added once, stays opt-in, and the add action follows the
     await list.evaluate((el) =>
       Array.from(el.children).map((child) => child.getAttribute("role")),
     ),
-  ).toEqual([null, null, "separator", "menuitem"]);
+  ).toEqual([null, null, null, "separator", "menuitem"]);
   await expect(
     list.getByRole("button", { name: "管理", exact: true }),
   ).toHaveCount(0);

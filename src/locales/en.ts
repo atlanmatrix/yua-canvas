@@ -1157,6 +1157,11 @@ export const english: Record<string, string> = {
   "保存失败，请检查存储空间或导出备份":
     "Save failed. Check storage quota or export a backup.",
   云同步需要关注: "Cloud sync needs attention",
+  "使用 Yua 账号登录": "Sign in with Yua",
+  "登录成功，可开启自动同步或手动上传":
+    "Signed in. Turn on auto sync or upload manually.",
+  "登录状态已失效，请重新登录": "Sign-in expired. Please sign in again.",
+  "登录失败，请重试": "Sign-in failed. Please try again.",
   当前处于离线状态: "Offline",
   无法读取文本内容: "Unable to read text content",
   "空格 / 右键拖动 / ⌘/Ctrl + 拖动": "Space / Right-drag / ⌘/Ctrl + drag",

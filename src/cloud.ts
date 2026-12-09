@@ -24,7 +24,15 @@ export function serverOrigin(value: string) {
     throw Error("请输入服务器 HTTPS 来源地址（本地可使用 HTTP）");
   return u.origin;
 }
-export function cloudClient(origin = "", signal?: () => AbortSignal) {
+/** Built-in Yua website server; it speaks the `/api/canvas-sync` envelope protocol. */
+export const OFFICIAL_ORIGIN = "https://yua.im";
+export const OFFICIAL_API = OFFICIAL_ORIGIN + "/api/canvas-sync";
+export function cloudClient(
+  origin = "",
+  signal?: () => AbortSignal,
+  options: { apiBase?: string; envelope?: boolean } = {},
+) {
+  const apiBase = options.apiBase ?? origin + "/api";
   const authKey = "yua-cloud-token:" + origin;
   const requestSignal = () => {
     const current = signal?.();
@@ -37,7 +45,7 @@ export function cloudClient(origin = "", signal?: () => AbortSignal) {
       ? { Authorization: "Bearer " + localStorage.getItem(authKey) }
       : {};
   async function api(path: string, init: RequestInit = {}) {
-    const response = await fetch(origin + "/api" + path, {
+    const response = await fetch(apiBase + path, {
       signal: requestSignal(),
       ...init,
       headers: (() => {
@@ -53,8 +61,12 @@ export function cloudClient(origin = "", signal?: () => AbortSignal) {
       throw new CloudError(503, "当前站点未启用云服务，本地功能仍可使用");
     const data = await response.json();
     if (!response.ok)
-      throw new CloudError(response.status, data.message || "云端请求失败");
-    return data;
+      throw new CloudError(
+        response.status,
+        data?.error?.message || data?.message || "云端请求失败",
+      );
+    // The official server wraps successful payloads as `{ data: ... }`.
+    return options.envelope ? data?.data : data;
   }
   async function uploadCloud(board: Board, revision: number) {
     const packed = await packCloud(board);
@@ -93,7 +105,7 @@ export function cloudClient(origin = "", signal?: () => AbortSignal) {
     scan(snapshot);
     const assets = new Map<string, Blob>();
     for (const [id, mime] of refs) {
-      const response = await fetch(origin + "/api/assets/" + id, {
+      const response = await fetch(apiBase + "/assets/" + id, {
         signal: requestSignal(),
         headers: token ? { "X-Share-Token": token } : headers(),
       });
