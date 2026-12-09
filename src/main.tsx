@@ -160,7 +160,14 @@ import {
 import { linkTarget, noteCardHref, openLink } from "./noteLinks";
 import { TodoEditor } from "./TodoEditor";
 import { TextFileEditor } from "./TextFileEditor";
-import { FlowchartEditor, type FlowSpacePhase } from "./FlowchartEditor";
+import {
+  FlowchartBottomDock,
+  FlowchartModeOverlays,
+  FlowchartTopActions,
+  FlowchartTopNav,
+  FlowchartWorldStage,
+} from "./FlowchartEditor";
+import { useFlowchartMode, type FlowModeController } from "./useFlowchartMode";
 import { newFlowchart, parseFlowchart } from "./flowchartData";
 import {
   drawioDownloadName,
@@ -281,27 +288,6 @@ import { MiniatureDialog } from "./Miniature";
 import { miniatureViewUrl } from "./miniatureScene";
 const uid = () => crypto.randomUUID();
 const colors = ["#ffffff"];
-function computeFlowSpaceFrame(
-  rect: { left: number; top: number; width: number; height: number },
-  viewport: { width: number; height: number },
-) {
-  const vw = Math.max(1, viewport.width);
-  const vh = Math.max(1, viewport.height);
-  const w = Math.max(40, rect.width);
-  const h = Math.max(40, rect.height);
-  const s = Math.max(0.15, Math.min(1, Math.max(w / vw, h / vh)));
-  const cx = rect.left + w / 2;
-  const cy = rect.top + h / 2;
-  const tx = cx - vw / 2;
-  const ty = cy - vh / 2;
-  const insetX = Math.max(0, (vw - w / s) / 2);
-  const insetY = Math.max(0, (vh - h / s) / 2);
-  const radius = Math.round((16 / s) * 10) / 10;
-  return {
-    transform: `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(4)})`,
-    clipPath: `inset(${insetY.toFixed(1)}px ${insetX.toFixed(1)}px ${insetY.toFixed(1)}px ${insetX.toFixed(1)}px round ${radius}px)`,
-  };
-}
 function App({
   preview3D = false,
   scheduleOpen = false,
@@ -326,11 +312,12 @@ function App({
     redo,
     cancel,
   } = workspace;
-  const { setView, animateView, cancelViewAnimation } = useAnimatedView(
-    view,
-    workspace.setView,
-    preview3D ? "3d" : board.id || "",
-  );
+  const { setView, animateView, animateToView, cancelViewAnimation } =
+    useAnimatedView(
+      view,
+      workspace.setView,
+      preview3D ? "3d" : board.id || "",
+    );
   const latestWorkspace = useRef({ root, view, navigation });
   latestWorkspace.current = { root, view, navigation };
   const [lockRequest, setLockRequest] = useState<{
@@ -409,12 +396,6 @@ function App({
     [selection, setSelection] = useState<string[]>([]),
     [tool, setTool] = useState<"select" | "hand" | "draw">("select"),
     [detail, setDetail] = useState<string>(),
-    [flowchartSpace, setFlowchartSpace] = useState<{
-      cardId: string;
-      phase: FlowSpacePhase;
-      originRect: { left: number; top: number; width: number; height: number };
-      viewport: { width: number; height: number };
-    } | null>(null),
     [miniatureDraft, setMiniatureDraft] = useState<Card>(),
     [activeMiniature, setActiveMiniature] = useState<string>(),
     [renamingCard, setRenamingCard] = useState<string>(),
@@ -442,17 +423,7 @@ function App({
   const [notificationPermission, setNotificationPermission] =
     useState<ReminderPermission>(() => getNotificationPermission());
   const [scheduleNow, setScheduleNow] = useState(() => new Date());
-  const latestFlowchartSpace = useRef(flowchartSpace);
-  latestFlowchartSpace.current = flowchartSpace;
-  const flowchartSpaceTimers = useRef<number[]>([]);
-  const flowchartSpaceRafs = useRef<number[]>([]);
-  const cancelFlowchartSpaceTimers = () => {
-    flowchartSpaceTimers.current.forEach((id) => window.clearTimeout(id));
-    flowchartSpaceTimers.current = [];
-    flowchartSpaceRafs.current.forEach((id) => window.cancelAnimationFrame(id));
-    flowchartSpaceRafs.current = [];
-  };
-  useEffect(() => cancelFlowchartSpaceTimers, []);
+  const latestFlowMode = useRef<FlowModeController | null>(null);
   useEffect(() => {
     const syncPermission = () =>
       setNotificationPermission(getNotificationPermission());
@@ -1048,7 +1019,7 @@ function App({
         !ready ||
         preview3D ||
         scheduleOpen ||
-        Boolean(flowchartSpace) ||
+        Boolean(latestFlowMode.current?.isActive) ||
         document.querySelector(
           '[role="dialog"]:not(.settings-popover), .settings-popover:popover-open',
         ) ||
@@ -1064,7 +1035,7 @@ function App({
     };
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
-  }, [ready, addFiles, board, preview3D, scheduleOpen, flowchartSpace]);
+  }, [ready, addFiles, board, preview3D, scheduleOpen]);
   const finishEditing = (id: string, cancelled = false) => {
     const session = editSession.current;
     if (!session || session.id !== id) return;
@@ -1193,15 +1164,11 @@ function App({
     );
   };
   const clearCanvasUI = () => {
-    cancelFlowchartSpaceTimers();
+    latestFlowMode.current?.forceClose();
     setConnectionPicker(undefined);
     cancelViewAnimation();
     if (editSession.current) finishEditing(editSession.current.id);
     cancelGesture();
-    if (latestFlowchartSpace.current) {
-      end();
-      setFlowchartSpace(null);
-    }
     setSelection([]);
     setSelectedGroup(undefined);
     setSelectedConnection(undefined);
@@ -1417,46 +1384,6 @@ function App({
     });
     setMenu(null);
   };
-  const measureFlowCardRect = (
-    card: Card,
-    fromDom: boolean,
-    fallback?: { left: number; top: number; width: number; height: number },
-  ) => {
-    const vw = window.innerWidth || 1280;
-    const vh = window.innerHeight || 720;
-    if (fromDom) {
-      const el = surface.current?.querySelector<HTMLElement>(
-        `[data-card-id="${CSS.escape(card.id)}"]`,
-      );
-      if (el) {
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) {
-          return { left: r.left, top: r.top, width: r.width, height: r.height };
-        }
-      }
-    }
-    const surfaceEl = surface.current;
-    const rect = cardRect(card);
-    if (surfaceEl && surfaceEl.clientWidth > 0) {
-      const left = surfaceEl.offsetLeft + view.x + rect.x * view.z;
-      const top = surfaceEl.offsetTop + view.y + rect.y * view.z;
-      const width = Math.max(40, rect.width * view.z);
-      const height = Math.max(40, rect.height * view.z);
-      const visible =
-        left + width > 0 && left < vw && top + height > 0 && top < vh;
-      if (fromDom || visible) {
-        return { left, top, width, height };
-      }
-    }
-    return (
-      fallback ?? {
-        left: vw / 2 - 230,
-        top: vh / 2 - 210,
-        width: 460,
-        height: 420,
-      }
-    );
-  };
   const syncFlowchartCard = (cardId: string, text: string) => {
     setBoard(
       (b) => {
@@ -1470,138 +1397,6 @@ function App({
       { preserveLayout: true },
     );
   };
-  const enterFlowchartSpace = (card: Card) => {
-    if (latestFlowchartSpace.current?.cardId === card.id) return;
-    cancelFlowchartSpaceTimers();
-    if (latestFlowchartSpace.current) {
-      end();
-    }
-    setDetail(undefined);
-    setMenu(null);
-    setSelection([card.id]);
-    setSelectedGroup(undefined);
-    setSelectedConnection(undefined);
-    const originRect = measureFlowCardRect(card, true);
-    const viewport = {
-      width: window.innerWidth || 1280,
-      height: window.innerHeight || 720,
-    };
-    const reduce = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    begin();
-    if (reduce) {
-      setFlowchartSpace({
-        cardId: card.id,
-        phase: "active",
-        originRect,
-        viewport,
-      });
-      return;
-    }
-    setFlowchartSpace({
-      cardId: card.id,
-      phase: "preparing",
-      originRect,
-      viewport,
-    });
-    const raf1 = window.requestAnimationFrame(() => {
-      const raf2 = window.requestAnimationFrame(() => {
-        setFlowchartSpace((cur) =>
-          cur && cur.cardId === card.id && cur.phase === "preparing"
-            ? { ...cur, phase: "entering" }
-            : cur,
-        );
-        const timer = window.setTimeout(() => {
-          setFlowchartSpace((cur) =>
-            cur && cur.cardId === card.id && cur.phase === "entering"
-              ? { ...cur, phase: "active" }
-              : cur,
-          );
-        }, 440);
-        flowchartSpaceTimers.current.push(timer);
-      });
-      flowchartSpaceRafs.current.push(raf2);
-    });
-    flowchartSpaceRafs.current.push(raf1);
-  };
-  const exitFlowchartSpace = (latestText?: string) => {
-    const currentSpace = latestFlowchartSpace.current;
-    if (!currentSpace) return;
-    cancelFlowchartSpaceTimers();
-    const latestCard = latestBoard.current.cards.find(
-      (c) => c.id === currentSpace.cardId,
-    );
-    if (latestText !== undefined) {
-      syncFlowchartCard(currentSpace.cardId, latestText);
-    }
-    end();
-    const reduce = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    const restoreCardFocus = () => {
-      window.requestAnimationFrame(() => {
-        surface.current
-          ?.querySelector<HTMLElement>(
-            `[data-card-id="${CSS.escape(currentSpace.cardId)}"]`,
-          )
-          ?.focus({ preventScroll: true });
-      });
-    };
-    if (reduce) {
-      setFlowchartSpace(null);
-      restoreCardFocus();
-      return;
-    }
-    const exitRect = latestCard
-      ? measureFlowCardRect(latestCard, false, currentSpace.originRect)
-      : currentSpace.originRect;
-    const viewport = {
-      width: window.innerWidth || 1280,
-      height: window.innerHeight || 720,
-    };
-    setFlowchartSpace({
-      cardId: currentSpace.cardId,
-      phase: "exiting-start",
-      originRect: exitRect,
-      viewport,
-    });
-    const raf1 = window.requestAnimationFrame(() => {
-      const raf2 = window.requestAnimationFrame(() => {
-        setFlowchartSpace((cur) =>
-          cur &&
-          cur.cardId === currentSpace.cardId &&
-          cur.phase === "exiting-start"
-            ? { ...cur, phase: "exiting" }
-            : cur,
-        );
-        const timer = window.setTimeout(() => {
-          setFlowchartSpace((cur) =>
-            cur && cur.cardId === currentSpace.cardId ? null : cur,
-          );
-          restoreCardFocus();
-        }, 360);
-        flowchartSpaceTimers.current.push(timer);
-      });
-      flowchartSpaceRafs.current.push(raf2);
-    });
-    flowchartSpaceRafs.current.push(raf1);
-  };
-  useEffect(() => {
-    if (!flowchartSpace) return;
-    const exists = board.cards.some(
-      (c) =>
-        c.id === flowchartSpace.cardId &&
-        c.kind === "flowchart" &&
-        !c.locked &&
-        !c.masked,
-    );
-    if (!exists) {
-      cancelFlowchartSpaceTimers();
-      end();
-      setFlowchartSpace(null);
-    }
-  }, [board.cards, flowchartSpace?.cardId]);
   const openCard = (
     card: Card,
     task?: string,
@@ -1646,8 +1441,17 @@ function App({
       });
     else if (card.kind === "canvas") navigateCanvas([...path, card.id]);
     else if (card.kind === "miniature") setActiveMiniature(card.id);
-    else if (card.kind === "flowchart") enterFlowchartSpace(card);
-    else if (card.kind === "text" || card.kind === "todo")
+    else if (card.kind === "flowchart") {
+      if (tool === "draw") setTool("select");
+      if (paintingCardId) setPaintingCardId(undefined);
+      setDetail(undefined);
+      setMenu(null);
+      setSelection([]);
+      setSelectedGroup(undefined);
+      setSelectedConnection(undefined);
+      latestFlowMode.current?.enter(card);
+      return;
+    } else if (card.kind === "text" || card.kind === "todo")
       editCard(card, false, task, offset, appendTask);
     else setDetail(card.id);
   };
@@ -2025,6 +1829,19 @@ function App({
       };
     });
   };
+  const flowMode = useFlowchartMode({
+    board,
+    surface,
+    view,
+    setView,
+    animateToView,
+    cancelViewAnimation,
+    begin,
+    end,
+    zoom,
+    onSyncCard: syncFlowchartCard,
+  });
+  latestFlowMode.current = flowMode;
   const fit = (
     cards = board.cards,
     groups = board.groups,
@@ -2880,7 +2697,7 @@ function App({
         preview3D ||
         scheduleOpen ||
         importBusy ||
-        Boolean(flowchartSpace) ||
+        flowMode.isActive ||
         document.querySelector(".settings-popover:popover-open")
       )
         return;
@@ -3126,15 +2943,6 @@ function App({
           mindmap: MindMapEditor,
         }[current.kind]
       : undefined;
-  const activeFlowchartCard = flowchartSpace
-    ? board.cards.find(
-        (c) =>
-          c.id === flowchartSpace.cardId &&
-          c.kind === "flowchart" &&
-          !c.locked &&
-          !c.masked,
-      )
-    : undefined;
   const updatePinProperties = (
     pin: PinnedItem,
     properties: Pick<Partial<Card>, "pin" | "pinColor">,
@@ -3628,19 +3436,34 @@ function App({
     scope: (board.id || "") + JSON.stringify(path),
     surface,
     view,
-    tapsEnabled: tool !== "draw" && !paintingCard,
+    tapsEnabled: flowMode.isActive
+      ? flowMode.touchTapsEnabled
+      : tool !== "draw" && !paintingCard,
     onViewChange: setView,
-    onCancel: cancelGesture,
+    onCancel: () =>
+      flowMode.isActive ? flowMode.cancelGesture() : cancelGesture(),
     onActivity: (moved) => {
       lastPointerMoved.current = moved;
+      if (flowMode.isActive) flowMode.handleTouchActivity();
     },
     onSelectCard: (id) => {
+      if (flowMode.isActive) {
+        flowMode.handleTouchSelect(id);
+        return;
+      }
       setMenu(null);
       setSelectedGroup(undefined);
       setSelectedConnection(undefined);
       setSelection([id]);
     },
     onMenu: (context) => {
+      if (flowMode.isActive) {
+        flowMode.handleTouchMenu(
+          { x: context.x, y: context.y },
+          context.kind === "card" ? context.id : undefined,
+        );
+        return;
+      }
       if (context.kind === "connection") selectConnection(context.id);
       else setSelectedConnection(undefined);
       if (context.kind === "card") {
@@ -3670,6 +3493,7 @@ function App({
       onPointerDownCapture={(e) => {
         pointer.current = { x: e.clientX, y: e.clientY };
         setTouchMode(e.pointerType === "touch");
+        if (flowMode.isActive) flowMode.clearExitArm();
         // Commit inline text before a selection change can unmount its input.
         const focused = document.activeElement;
         if (
@@ -3694,125 +3518,143 @@ function App({
         (preview3D ? "previewing-3d " : "") +
         (scheduleOpen ? "viewing-schedule " : "") +
         (linkModifier ? "link-modifier " : "") +
-        (linkDraft ? "connecting " : "") +
-        (dragCursor ? "is-grabbing" : "")
+        (linkDraft || flowMode.isConnecting ? "connecting " : "") +
+        (dragCursor || flowMode.dragCursor ? "is-grabbing" : "")
       }
-      onPointerMove={pointerMove}
-      onPointerUp={pointerUp}
-      onPointerCancel={cancelGesture}
+      onPointerMove={(e) =>
+        flowMode.isActive ? flowMode.pointerMove(e) : pointerMove(e)
+      }
+      onPointerUp={(e) =>
+        flowMode.isActive ? flowMode.pointerUp(e) : pointerUp(e)
+      }
+      onPointerCancel={() =>
+        flowMode.isActive ? flowMode.cancelGesture() : cancelGesture()
+      }
       onLostPointerCapture={() => {
+        if (flowMode.isActive) {
+          flowMode.cancelGesture();
+          return;
+        }
         if (gesture.current) cancelGesture();
       }}
     >
       <main
-        inert={lockBusy || Boolean(flowchartSpace)}
-        data-space-transition={flowchartSpace?.phase}
-        style={
-          flowchartSpace
-            ? ({
-                "--space-origin-x": `${flowchartSpace.originRect.left + flowchartSpace.originRect.width / 2}px`,
-                "--space-origin-y": `${flowchartSpace.originRect.top + flowchartSpace.originRect.height / 2}px`,
-              } as React.CSSProperties)
+        inert={lockBusy}
+        data-flowchart-mode={flowMode.phase}
+        className={
+          flowMode.isActive
+            ? `flow-editor${flowMode.isConnecting ? " connecting" : ""}${flowMode.dragCursor ? " is-grabbing" : ""}`
             : undefined
         }
       >
         <div className="floating-top">
-          {path.length > 0 && (
-            <nav className="canvas-navigation" aria-label={tr("画布路径")}>
-              <button
-                className="canvas-back"
-                aria-label={tr("返回父画布")}
-                aria-describedby={
-                  renamingCurrentCanvas ? undefined : "current-canvas-name"
-                }
-                data-tooltip={tr("返回父画布")}
-                onClick={() => navigateCanvas(path.slice(0, -1))}
-              >
-                <ArrowLeft size={18} />
-                {!renamingCurrentCanvas && (
-                  <span
-                    id="current-canvas-name"
-                    className="canvas-name"
-                    title={names.join(" / ")}
-                  >
-                    {names.at(-1)}
-                  </span>
-                )}
-              </button>
-              {!renamingCurrentCanvas ? (
+          {flowMode.isActive ? (
+            <FlowchartTopNav flow={flowMode} />
+          ) : (
+            path.length > 0 && (
+              <nav className="canvas-navigation" aria-label={tr("画布路径")}>
                 <button
-                  className="canvas-rename"
-                  aria-label={tr("重命名画布")}
-                  data-tooltip={tr("重命名画布")}
-                  onClick={() => setRenamingCurrentCanvas(true)}
+                  className="canvas-back"
+                  aria-label={tr("返回父画布")}
+                  aria-describedby={
+                    renamingCurrentCanvas ? undefined : "current-canvas-name"
+                  }
+                  data-tooltip={tr("返回父画布")}
+                  onClick={() => navigateCanvas(path.slice(0, -1))}
                 >
-                  <Pencil size={16} />
+                  <ArrowLeft size={18} />
+                  {!renamingCurrentCanvas && (
+                    <span
+                      id="current-canvas-name"
+                      className="canvas-name"
+                      title={names.join(" / ")}
+                    >
+                      {names.at(-1)}
+                    </span>
+                  )}
                 </button>
-              ) : (
-                <GroupNameEditor
-                  name={names.at(-1) || ""}
-                  label={tr("画布名称")}
-                  onCancel={() => setRenamingCurrentCanvas(false)}
-                  onSave={(title) => {
-                    workspace.updateRoot((root) =>
-                      replaceBoard(root, path.slice(0, -1), (parent) => ({
-                        ...parent,
-                        cards: parent.cards.map((card) =>
-                          card.id === path.at(-1) ? { ...card, title } : card,
-                        ),
-                      })),
-                    );
-                    setRenamingCurrentCanvas(false);
-                  }}
-                />
-              )}
-            </nav>
+                {!renamingCurrentCanvas ? (
+                  <button
+                    className="canvas-rename"
+                    aria-label={tr("重命名画布")}
+                    data-tooltip={tr("重命名画布")}
+                    onClick={() => setRenamingCurrentCanvas(true)}
+                  >
+                    <Pencil size={16} />
+                  </button>
+                ) : (
+                  <GroupNameEditor
+                    name={names.at(-1) || ""}
+                    label={tr("画布名称")}
+                    onCancel={() => setRenamingCurrentCanvas(false)}
+                    onSave={(title) => {
+                      workspace.updateRoot((root) =>
+                        replaceBoard(root, path.slice(0, -1), (parent) => ({
+                          ...parent,
+                          cards: parent.cards.map((card) =>
+                            card.id === path.at(-1) ? { ...card, title } : card,
+                          ),
+                        })),
+                      );
+                      setRenamingCurrentCanvas(false);
+                    }}
+                  />
+                )}
+              </nav>
+            )
           )}
           <div className="floating-actions">
-            <button
-              type="button"
-              className="schedule-entry-button"
-              data-testid="schedule-entry"
-              data-summary-kind={todayScheduleSummary.kind}
-              data-permission-missing={
-                schedulePermissionMissing ? "true" : undefined
-              }
-              aria-label={tr("日程：{0}", todayScheduleSummary.label)}
-              data-tooltip={todayScheduleSummary.tooltip}
-              onClick={openSchedulePage}
+            <div
+              className="canvas-top-actions"
+              inert={flowMode.isActive}
+              aria-hidden={flowMode.isActive}
             >
-              <CalendarDays size={16} aria-hidden="true" />
-              <span className="schedule-entry-text">
-                {todayScheduleSummary.label}
-              </span>
-              {schedulePermissionMissing && (
-                <span className="schedule-entry-badge" aria-hidden="true" />
-              )}
-            </button>
-            <SettingsMenu
-              board={root}
-              ready={ready && !lockBusy}
-              onPassword={() => setPasswordAction("manage")}
-              restore={restore}
-              saveStatus={saveStatus}
-              onImport={() => importInput.current?.click()}
-              onExport={(format) => void exportChoice(format)}
-              exporting={archiveBusy}
-              beforeUpdate={async () => {
-                if (!ready) throw Error("画布尚未读取完成，请稍后更新");
-                const snapshot = latestWorkspace.current;
-                await saveBoard(
-                  snapshot.root,
-                  snapshot.view,
-                  snapshot.navigation,
-                );
-                if (
-                  latestWorkspace.current.root !== snapshot.root ||
-                  latestWorkspace.current.view !== snapshot.view
-                )
-                  throw Error("保存期间画布发生变化，请再次点击更新");
-              }}
-            />
+              <button
+                type="button"
+                className="schedule-entry-button"
+                data-testid="schedule-entry"
+                data-summary-kind={todayScheduleSummary.kind}
+                data-permission-missing={
+                  schedulePermissionMissing ? "true" : undefined
+                }
+                aria-label={tr("日程：{0}", todayScheduleSummary.label)}
+                data-tooltip={todayScheduleSummary.tooltip}
+                onClick={openSchedulePage}
+              >
+                <CalendarDays size={16} aria-hidden="true" />
+                <span className="schedule-entry-text">
+                  {todayScheduleSummary.label}
+                </span>
+                {schedulePermissionMissing && (
+                  <span className="schedule-entry-badge" aria-hidden="true" />
+                )}
+              </button>
+              <SettingsMenu
+                board={root}
+                ready={ready && !lockBusy}
+                onPassword={() => setPasswordAction("manage")}
+                restore={restore}
+                saveStatus={saveStatus}
+                onImport={() => importInput.current?.click()}
+                onExport={(format) => void exportChoice(format)}
+                exporting={archiveBusy}
+                beforeUpdate={async () => {
+                  if (!ready) throw Error("画布尚未读取完成，请稍后更新");
+                  const snapshot = latestWorkspace.current;
+                  await saveBoard(
+                    snapshot.root,
+                    snapshot.view,
+                    snapshot.navigation,
+                  );
+                  if (
+                    latestWorkspace.current.root !== snapshot.root ||
+                    latestWorkspace.current.view !== snapshot.view
+                  )
+                    throw Error("保存期间画布发生变化，请再次点击更新");
+                }}
+              />
+            </div>
+            {flowMode.isActive && <FlowchartTopActions flow={flowMode} />}
           </div>
         </div>
         <PinBar
@@ -3831,7 +3673,12 @@ function App({
           onRequestSchedulePermission={() => void requestSchedulePermission(true)}
         />
         <div
-          className={"canvas " + (tool === "hand" ? "hand-tool" : "")}
+          className={
+            "canvas " +
+            ((flowMode.isActive ? flowMode.isHandTool : tool === "hand")
+              ? "hand-tool"
+              : "")
+          }
           ref={surface}
           tabIndex={-1}
           style={
@@ -3849,6 +3696,10 @@ function App({
           onClickCapture={touch.click}
           onDoubleClickCapture={touch.doubleClick}
           onPointerDownCapture={(e) => {
+            if (flowMode.isActive) {
+              touch.down(e);
+              return;
+            }
             if ((e.target as Element).closest(".relax-body")) return;
             if (touch.down(e)) return;
             if ((e.target as Element).closest(".canvas-editor,.note-link-icon"))
@@ -3865,6 +3716,13 @@ function App({
           }}
           onContextMenuCapture={(e) => {
             if (touch.context(e)) return;
+            if (flowMode.isActive) {
+              if (e.ctrlKey && e.button === 0) {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+              return;
+            }
             if (e.ctrlKey && e.button === 0) {
               e.preventDefault();
               e.stopPropagation();
@@ -3878,18 +3736,27 @@ function App({
               e.stopPropagation();
             }
           }}
-          onPointerDown={(e) => pointerDown(e)}
+          onPointerDown={(e) =>
+            flowMode.isActive ? flowMode.pointerDown(e) : pointerDown(e)
+          }
           onContextMenu={(e) => {
+            if (flowMode.isActive) {
+              flowMode.contextMenu(e);
+              return;
+            }
             e.preventDefault();
             setMenu({ kind: "canvas", id: "", x: e.clientX, y: e.clientY });
           }}
           onWheel={(e) => {
             if (!surface.current?.contains(e.target as Node)) return;
+            const flowRightPan = flowMode.isActive
+              ? flowMode.getRightPanGesture()
+              : null;
             const rightPan =
               gesture.current?.kind === "pan" && gesture.current.button === 2
                 ? gesture.current
                 : undefined;
-            if (e.ctrlKey || e.metaKey || rightPan) {
+            if (e.ctrlKey || e.metaKey || rightPan || flowRightPan) {
               const r = surface.current!.getBoundingClientRect(),
                 px = e.clientX - r.left,
                 py = e.clientY - r.top;
@@ -3909,6 +3776,9 @@ function App({
                   rightPan.y = e.clientY;
                   rightPan.moved = true;
                 }
+                if (flowRightPan) {
+                  flowMode.syncRightPanView(next, e.clientX, e.clientY);
+                }
                 return next;
               });
             } else
@@ -3919,6 +3789,10 @@ function App({
               }));
           }}
           onDoubleClick={(e) => {
+            if (flowMode.isActive) {
+              flowMode.canvasDoubleClick(e);
+              return;
+            }
             if (e.target === surface.current && !e.ctrlKey && !e.metaKey) {
               const r = surface.current!.getBoundingClientRect();
               addText({
@@ -3927,8 +3801,18 @@ function App({
               });
             }
           }}
-          onDragOver={(e) => e.preventDefault()}
+          onDragOver={(e) => {
+            if (flowMode.isActive) {
+              flowMode.dragOver(e);
+              return;
+            }
+            e.preventDefault();
+          }}
           onDrop={(e) => {
+            if (flowMode.isActive) {
+              flowMode.dropFile(e);
+              return;
+            }
             e.preventDefault();
             const r = surface.current!.getBoundingClientRect();
             const transfer = captureTransfer(e.dataTransfer);
@@ -4091,7 +3975,7 @@ function App({
                 renaming={renamingCard === c.id}
                 miniatureActive={activeMiniature === c.id}
                 preview3D={preview3D}
-                spaceSource={flowchartSpace?.cardId === c.id}
+                flowchartSource={flowMode.cardId === c.id}
                 groupName={
                   board.groups.find((g) => g.id === c.group)?.name || ""
                 }
@@ -4153,11 +4037,12 @@ function App({
                 }}
               />
             )}
+            <FlowchartWorldStage flow={flowMode} />
           </div>
           <PaintLayer
             key={path.join("/")}
             strokes={board.strokes}
-            active={tool === "draw"}
+            active={tool === "draw" && !flowMode.isActive}
             view={view}
             color={brushColor}
             width={brushWidth}
@@ -4271,8 +4156,16 @@ function App({
             }));
           }}
         />
-        <div className="bottom-tools" data-drawing={tool === "draw"}>
-          <div className="paint-dock">
+        <div
+          className="bottom-tools"
+          data-drawing={tool === "draw" && !flowMode.isActive}
+          data-flowchart={flowMode.isActive}
+        >
+          <div
+            className="paint-dock"
+            inert={flowMode.isActive}
+            aria-hidden={flowMode.isActive}
+          >
             <button
               className="paint-tool-toggle"
               aria-label={tr("画笔")}
@@ -4311,7 +4204,11 @@ function App({
               />
             </div>
           </div>
-          <div className="toolbar-slot">
+          <div
+            className="toolbar-slot"
+            inert={flowMode.isActive}
+            aria-hidden={flowMode.isActive}
+          >
             <div
               className="toolbar"
               role="toolbar"
@@ -4432,6 +4329,7 @@ function App({
               </svg>
             </button>
           </div>
+          <FlowchartBottomDock flow={flowMode} />
         </div>
         <div className="zoom-controls">
           <button
@@ -4461,11 +4359,12 @@ function App({
           <button
             data-tooltip={tr("适应内容 (0)")}
             aria-label={tr("适应所有内容")}
-            onClick={() => fit()}
+            onClick={() => (flowMode.isActive ? flowMode.fitFlowchart() : fit())}
           >
             <Maximize size={16} />
           </button>
         </div>
+        <FlowchartModeOverlays flow={flowMode} />
         <HelpDialog />
       </main>
       <input
@@ -5372,20 +5271,6 @@ function App({
               );
             setDetail(undefined);
           }}
-        />
-      )}
-      {flowchartSpace && activeFlowchartCard && (
-        <FlowchartEditor
-          key={flowchartSpace.cardId}
-          text={activeFlowchartCard.text}
-          title={activeFlowchartCard.title}
-          spacePhase={flowchartSpace.phase}
-          originFrame={computeFlowSpaceFrame(
-            flowchartSpace.originRect,
-            flowchartSpace.viewport,
-          )}
-          onChange={(text) => syncFlowchartCard(flowchartSpace.cardId, text)}
-          onExit={(text) => exitFlowchartSpace(text)}
         />
       )}
       {current && current.kind !== "image" && !DiagramEditor && (

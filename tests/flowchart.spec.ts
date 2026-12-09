@@ -11,9 +11,9 @@ async function create(page: Page) {
   await page.getByRole("menuitem", { name: "新建图表", exact: true }).hover();
   await page.getByRole("menuitem", { name: "流程图", exact: true }).click();
   await page.locator(".card-flowchart").dblclick();
-  const editor = page.getByRole("region", { name: "编辑流程图" });
+  const editor = page.locator("main[data-flowchart-mode]");
   await expect(editor).toBeVisible();
-  await expect(editor).toHaveAttribute("data-space-phase", "active");
+  await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
   return editor;
 }
 
@@ -21,11 +21,13 @@ test("canvas-unified flowchart: inline edit, drag/resize, magnetic ports, connec
   page,
 }) => {
   const editor = await create(page);
-  const canvas = editor.locator(".flow-canvas-surface");
+  const canvas = page.locator(".canvas");
   const node = (name: string) =>
-    canvas.locator(".flow-node-card").filter({ hasText: name }).first();
+    editor.locator(".flow-node-card").filter({ hasText: name }).first();
   const nodes = editor.locator("[data-flow-node]");
-  const edges = editor.locator(".connection-layer g[data-connection-id]");
+  const edges = editor.locator(
+    ".flow-inline-stage .connection-layer g[data-connection-id]",
+  );
   await expect(nodes).toHaveCount(5);
   await expect(edges).toHaveCount(5);
 
@@ -173,16 +175,16 @@ test("canvas-unified flowchart: inline edit, drag/resize, magnetic ports, connec
   await expect(card.locator(".flow-preview")).toContainText("待复查");
   await card.dblclick();
   await expect(editor).toBeVisible();
-  await expect(editor).toHaveAttribute("data-space-phase", "active");
+  await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
   await expect(node("归档")).toBeVisible();
   await expect(
     editor
-      .locator(".connection-layer g[data-connection-id]")
+      .locator(".flow-inline-stage .connection-layer g[data-connection-id]")
       .last()
       .locator(".connection-path"),
   ).toHaveAttribute("d", /^M .* C /);
 
-  // Deleting inside flowchart space can be undone before double-ESC exit
+  // Deleting inside flowchart mode can be undone before double-ESC exit
   await node("归档").click();
   await page.keyboard.press("Delete");
   await expect(nodes).toHaveCount(5);
@@ -192,7 +194,7 @@ test("canvas-unified flowchart: inline edit, drag/resize, magnetic ports, connec
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
   await card.dblclick();
-  await expect(editor).toHaveAttribute("data-space-phase", "active");
+  await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
   await expect(nodes).toHaveCount(6);
 });
 
@@ -200,7 +202,7 @@ test("marquee multi-select moves nodes together and aligns them", async ({
   page,
 }) => {
   const editor = await create(page);
-  const canvas = editor.locator(".flow-canvas-surface");
+  const canvas = page.locator(".canvas");
   const startBox = (await canvas
     .locator(".flow-node-card")
     .filter({ hasText: "开始" })
@@ -287,7 +289,7 @@ test("a flowchart survives a component ZIP export and import", async ({
   await expect(card.last().locator(".flow-preview")).toContainText("审核记录");
   await card.last().dblclick();
   await expect(editor).toBeVisible();
-  await expect(editor).toHaveAttribute("data-space-phase", "active");
+  await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
   await expect(editor.locator("[data-flow-node]")).toHaveCount(6);
 });
 
@@ -295,9 +297,9 @@ test("draw.io export and import round-trips shapes, labels, curve/arrow styles, 
   page,
 }) => {
   const editor = await create(page);
-  const canvas = editor.locator(".flow-canvas-surface");
+  const canvas = page.locator(".canvas");
   const node = (name: string) =>
-    canvas.locator(".flow-node-card").filter({ hasText: name }).first();
+    editor.locator(".flow-node-card").filter({ hasText: name }).first();
   const nodes = editor.locator("[data-flow-node]");
   const stage = (await canvas.boundingBox())!;
 
@@ -371,7 +373,9 @@ test("draw.io export and import round-trips shapes, labels, curve/arrow styles, 
   await expect(node("订单库")).toBeVisible();
   await expect(editor.locator(".connection-label", { hasText: "同步" })).toBeVisible();
   await expect(
-    editor.locator(".connection-layer .connection-path[d^='M '][d*=' C ']"),
+    editor.locator(
+      ".flow-inline-stage .connection-layer .connection-path[d^='M '][d*=' C ']",
+    ),
   ).toHaveCount(1);
 
   await editor.getByRole("button", { name: "撤销", exact: true }).click();
@@ -398,10 +402,9 @@ test("imports compressed draw.io XML, multi-KB .drawio.svg, and rejects invalid 
   page,
 }) => {
   const editor = await create(page);
-  const canvas = editor.locator(".flow-canvas-surface");
   const nodes = editor.locator("[data-flow-node]");
   const node = (name: string) =>
-    canvas.locator(".flow-node-card").filter({ hasText: name }).first();
+    editor.locator(".flow-node-card").filter({ hasText: name }).first();
 
   const innerModel = [
     '<mxGraphModel dx="1000" dy="600" grid="1" gridSize="8"><root>',
@@ -557,7 +560,7 @@ test("uploads .drawio and .xml onto the main canvas as flowchart cards and expor
   await expect(flowCards).toHaveCount(2);
 });
 
-test("double-clicking a flowchart performs an in-page spatial transition with nonlinear animation, live persistence, and double-ESC exit", async ({
+test("double-clicking a flowchart switches the main canvas in place into flowchart mode with nonlinear camera animation, live persistence, and double-ESC exit", async ({
   page,
 }) => {
   await page.goto("/");
@@ -570,28 +573,60 @@ test("double-clicking a flowchart performs an in-page spatial transition with no
   const card = page.locator(".card-flowchart");
   await expect(card).toBeVisible();
 
-  await card.dblclick();
-  const enteringSpace = page.locator('.flow-space[data-space-phase="entering"]');
-  await enteringSpace.waitFor();
-  const timings = await page.evaluate(() => {
-    const space = document.querySelector(".flow-space");
-    const main = document.querySelector("main[data-space-transition]");
+  const beforeState = await page.evaluate(() => {
+    const canvas = document.querySelector(".canvas") as HTMLElement | null;
+    const world = document.querySelector(".world") as HTMLElement | null;
+    (window as unknown as Record<string, unknown>).__flowCanvasBefore = canvas;
+    (window as unknown as Record<string, unknown>).__flowWorldBefore = world;
     return {
-      spaceTiming: space ? getComputedStyle(space).transitionTimingFunction : "",
-      mainTiming: main ? getComputedStyle(main).transitionTimingFunction : "",
+      worldTransform: world?.style.transform ?? "",
     };
   });
-  expect(timings.spaceTiming).toMatch(/cubic-bezier/);
-  expect(timings.mainTiming).toMatch(/cubic-bezier/);
+
+  await card.dblclick();
+  const enteringStage = page.locator(
+    'main[data-flowchart-mode="entering"] .flow-inline-stage',
+  );
+  await enteringStage.waitFor({ state: "attached" });
+  const enteringCheck = await page.evaluate(() => {
+    const main = document.querySelector("main") as HTMLElement | null;
+    const stage = document.querySelector(".flow-inline-stage") as HTMLElement | null;
+    return {
+      stageTiming: stage ? getComputedStyle(stage).transitionTimingFunction : "",
+      mainOpacity: main ? getComputedStyle(main).opacity : "",
+      mainVisibility: main ? getComputedStyle(main).visibility : "",
+      mainFilter: main ? getComputedStyle(main).filter : "",
+      flowSpaceCount: document.querySelectorAll(".flow-space").length,
+    };
+  });
+  expect(enteringCheck.stageTiming).toMatch(/cubic-bezier/);
+  expect(enteringCheck.mainOpacity).toBe("1");
+  expect(enteringCheck.mainVisibility).toBe("visible");
+  expect(enteringCheck.mainFilter).toBe("none");
+  expect(enteringCheck.flowSpaceCount).toBe(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  const editor = page.getByRole("region", { name: "编辑流程图" });
-  await expect(editor).toHaveAttribute("data-space-phase", "active");
-  expect(await editor.boundingBox()).toEqual({
-    x: 0,
-    y: 0,
-    ...page.viewportSize(),
+  const editor = page.locator("main[data-flowchart-mode]");
+  await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
+  await expect(page.locator(".bottom-tools")).toHaveAttribute(
+    "data-flowchart",
+    "true",
+  );
+  await expect(page.locator(".zoom-controls")).toBeVisible();
+
+  const activeState = await page.evaluate(() => {
+    const canvas = document.querySelector(".canvas") as HTMLElement | null;
+    const world = document.querySelector(".world") as HTMLElement | null;
+    const w = window as unknown as Record<string, unknown>;
+    return {
+      sameCanvas: canvas === w.__flowCanvasBefore,
+      sameWorld: world === w.__flowWorldBefore,
+      worldTransform: world?.style.transform ?? "",
+    };
   });
+  expect(activeState.sameCanvas).toBe(true);
+  expect(activeState.sameWorld).toBe(true);
+  expect(activeState.worldTransform).not.toBe(beforeState.worldTransform);
 
   const nodes = editor.locator("[data-flow-node]");
   await editor
@@ -605,13 +640,13 @@ test("double-clicking a flowchart performs an in-page spatial transition with no
   await expect(editor).toBeVisible();
   await expect(editor.locator(".flow-exit-hint")).toHaveCount(0);
 
-  // Idle first Escape arms exit and shows hint without leaving the space
+  // Idle first Escape arms exit and shows hint without leaving the mode
   await page.keyboard.press("Escape");
   await expect(editor).toBeVisible();
   await expect(editor.getByRole("status")).toContainText("再按一次 Esc 退出");
 
   // Pointer interaction on the canvas disarms the exit state
-  await editor.locator(".flow-canvas-surface").click({ position: { x: 24, y: 80 } });
+  await page.locator(".canvas").click({ position: { x: 24, y: 80 } });
   await expect(editor.locator(".flow-exit-hint")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(editor).toBeVisible();
@@ -624,10 +659,15 @@ test("double-clicking a flowchart performs an in-page spatial transition with no
   await expect(editor).toBeVisible();
   await expect(editor.getByRole("status")).toContainText("再按一次 Esc 退出");
 
-  // Second consecutive Escape exits smoothly and keeps live-synced edits undoable as one step
+  // Second consecutive Escape exits smoothly, restores camera transform, and keeps edits undoable as one step
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
   await expect(card.locator(".flow-preview")).toContainText("数据库");
+  const restoredTransform = await page.evaluate(() => {
+    const world = document.querySelector(".world") as HTMLElement | null;
+    return world?.style.transform ?? "";
+  });
+  expect(restoredTransform).toBe(beforeState.worldTransform);
 
   await page.keyboard.press("ControlOrMeta+z");
   await expect(card.locator(".flow-preview")).not.toContainText("数据库");

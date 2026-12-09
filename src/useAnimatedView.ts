@@ -11,6 +11,8 @@ import type { Rect, View } from "./storage";
 const easeInOut = (t: number) =>
   t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
 
+export const easeOutNonlinear = (t: number) => 1 - Math.pow(1 - t, 3.6);
+
 export function useAnimatedView(
   view: View,
   applyView: Dispatch<SetStateAction<View>>,
@@ -111,5 +113,68 @@ export function useAnimatedView(
     },
     [applyView, cancelViewAnimation],
   );
-  return { setView, animateView, cancelViewAnimation };
+  const animateToView = useCallback(
+    (
+      target: View,
+      options: {
+        viewport: { width: number; height: number };
+        duration?: number;
+        easing?: (t: number) => number;
+        onComplete?: () => void;
+      },
+    ) => {
+      cancelViewAnimation();
+      const from = current.current;
+      if (
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+        (from.x === target.x && from.y === target.y && from.z === target.z)
+      ) {
+        markPreviewMoving();
+        applyView(target);
+        options.onComplete?.();
+        return;
+      }
+      const { width, height } = options.viewport;
+      const duration = options.duration ?? 420;
+      const easing = options.easing ?? easeOutNonlinear;
+      const screenCenter = { x: width / 2, y: height / 2 };
+      const fromCenter = {
+        x: (screenCenter.x - from.x) / from.z,
+        y: (screenCenter.y - from.y) / from.z,
+      };
+      const toCenter = {
+        x: (screenCenter.x - target.x) / target.z,
+        y: (screenCenter.y - target.y) / target.z,
+      };
+      const started = performance.now();
+      const step = (now: number) => {
+        markPreviewMoving();
+        const t = Math.min(1, Math.max(0, (now - started) / duration));
+        const eased = easing(t);
+        const z = from.z * Math.pow(target.z / from.z, eased);
+        applyView(
+          t === 1
+            ? target
+            : {
+                x:
+                  screenCenter.x -
+                  (fromCenter.x + (toCenter.x - fromCenter.x) * eased) * z,
+                y:
+                  screenCenter.y -
+                  (fromCenter.y + (toCenter.y - fromCenter.y) * eased) * z,
+                z,
+              },
+        );
+        if (t < 1) {
+          frame.current = requestAnimationFrame(step);
+        } else {
+          frame.current = null;
+          options.onComplete?.();
+        }
+      };
+      frame.current = requestAnimationFrame(step);
+    },
+    [applyView, cancelViewAnimation],
+  );
+  return { setView, animateView, animateToView, cancelViewAnimation };
 }

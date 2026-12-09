@@ -247,6 +247,8 @@ export const english: Record<string, string> = {
   "导出 draw.io": "Export draw.io",
   "draw.io 文件过大": "draw.io file is too large",
   "无法解析 draw.io 文件": "Unable to parse draw.io file",
+  流程图模式: "Flowchart mode",
+  退出流程图: "Exit flowchart",
   退出: "Exit",
   "退出 (连续两次 Esc)": "Exit (press Esc twice)",
   "再按一次 Esc 退出": "Press Esc again to exit",
