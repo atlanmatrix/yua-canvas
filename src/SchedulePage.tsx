@@ -61,9 +61,9 @@ import {
   resolveSchedulePanAxis,
   SCHEDULE_TONE_LABELS,
   schedulePanDeltaMonths,
-  shiftIsoMonth,
   shiftIsoMonthChecked,
   toggleScheduleItemCompleted,
+  visiblePanAxisRange,
   type ScheduleItem,
   type ScheduleState,
   type WeekRowLayout,
@@ -80,6 +80,7 @@ import {
   type LinkedMatterItem,
 } from "./scheduleWorkspace";
 import type { Board } from "./storage";
+import { easeOutNonlinear } from "./useAnimatedView";
 import "./styles/features/schedule.css";
 
 const CELL_CREATED_GROUP_LIMIT = 4;
@@ -119,11 +120,26 @@ type DragRangeState = {
 type PanSessionState = {
   phase: "dragging" | "settling";
   baseMonth: string;
-  windowCol: number;
-  windowRow: number;
+  colMin: number;
+  colMax: number;
+  rowMin: number;
+  rowMax: number;
   targetCol: number;
   targetRow: number;
   targetMonth: string;
+};
+
+type PendingSettleState = {
+  mode: "drag" | "nav";
+  baseMonth: string;
+  targetCol: number;
+  targetRow: number;
+  targetMonth: string;
+  changed: boolean;
+  stepX: number;
+  stepY: number;
+  currentX: number;
+  currentY: number;
 };
 
 type PanGestureState = {
@@ -1244,10 +1260,8 @@ export function SchedulePage({
   const [panSession, setPanSession] = useState<PanSessionState | null>(null);
   const panGestureRef = useRef<PanGestureState | null>(null);
   const settleRafRef = useRef<number | null>(null);
-  const pendingSettleRef = useRef<{
-    targetMonth: string;
-    changed: boolean;
-  } | null>(null);
+  const pendingSettleRef = useRef<PendingSettleState | null>(null);
+  const stageOffsetRef = useRef<{ x: number; y: number } | null>(null);
   const resetScrollAfterCommitRef = useRef(false);
   const panCleanupRef = useRef<(() => void) | null>(null);
   const contextSuppressCleanupRef = useRef<(() => void) | null>(null);
@@ -1289,6 +1303,11 @@ export function SchedulePage({
 
   const commitNavMonth = (nextMonth: string) => {
     const nav = latestNavRef.current;
+    latestNavRef.current = {
+      ...nav,
+      activeMonth: nextMonth,
+      state: { ...nav.state, month: nextMonth },
+    };
     if (nav.editable) {
       nav.commit(
         { ...nav.state, month: nextMonth },
@@ -1306,6 +1325,7 @@ export function SchedulePage({
     }
     pendingSettleRef.current = null;
     panGestureRef.current = null;
+    stageOffsetRef.current = null;
     resetScrollAfterCommitRef.current = changed;
     if (!changed && stageRef.current) {
       stageRef.current.style.transform = "";
@@ -1325,6 +1345,7 @@ export function SchedulePage({
     }
     panGestureRef.current = null;
     pendingSettleRef.current = null;
+    stageOffsetRef.current = null;
     resetScrollAfterCommitRef.current = false;
     if (stageRef.current) {
       stageRef.current.style.transform = "";
@@ -1366,12 +1387,27 @@ export function SchedulePage({
       return;
     }
 
-    pendingSettleRef.current = { targetMonth, changed };
+    const settleState: PendingSettleState = {
+      mode: "drag",
+      baseMonth: cur.baseMonth,
+      targetCol,
+      targetRow,
+      targetMonth,
+      changed,
+      stepX: cur.stepX,
+      stepY: cur.stepY,
+      currentX: startX,
+      currentY: startY,
+    };
+    pendingSettleRef.current = settleState;
+    stageOffsetRef.current = { x: startX, y: startY };
     setPanSession({
       phase: "settling",
       baseMonth: cur.baseMonth,
-      windowCol: targetCol,
-      windowRow: targetRow,
+      colMin: targetCol - 1,
+      colMax: targetCol + 1,
+      rowMin: targetRow - 1,
+      rowMax: targetRow + 1,
       targetCol,
       targetRow,
       targetMonth,
@@ -1382,12 +1418,16 @@ export function SchedulePage({
     let started: number | null = null;
 
     const step = (ts: number) => {
+      if (pendingSettleRef.current !== settleState) return;
       if (started === null) started = ts;
       const elapsed = Math.max(0, ts - started);
       const t = Math.min(1, elapsed / duration);
       const eased = 1 - (1 - t) ** 3;
       const x = startX + (goalX - startX) * eased;
       const y = startY + (goalY - startY) * eased;
+      settleState.currentX = x;
+      settleState.currentY = y;
+      stageOffsetRef.current = { x, y };
       if (stageRef.current) {
         stageRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
       }
@@ -1401,16 +1441,22 @@ export function SchedulePage({
   };
 
   useLayoutEffect(() => {
-    if (panSession !== null) return;
-    if (stageRef.current) {
-      stageRef.current.style.transform = "";
-    }
     if (resetScrollAfterCommitRef.current) {
       resetScrollAfterCommitRef.current = false;
       if (gridWrapRef.current) {
         gridWrapRef.current.scrollTop = 0;
         gridWrapRef.current.scrollLeft = 0;
       }
+    }
+    if (panSession === null) {
+      stageOffsetRef.current = null;
+      if (stageRef.current) {
+        stageRef.current.style.transform = "";
+      }
+      return;
+    }
+    if (stageRef.current && stageOffsetRef.current) {
+      stageRef.current.style.transform = `translate3d(${stageOffsetRef.current.x}px, ${stageOffsetRef.current.y}px, 0)`;
     }
   }, [panSession, activeMonth]);
 
@@ -1457,13 +1503,16 @@ export function SchedulePage({
         settleRafRef.current = null;
       }
       pendingSettleRef.current = null;
-      if (pending.changed) {
+      stageOffsetRef.current = null;
+      if (pending.changed || pending.mode === "nav") {
         effectiveBaseMonth = pending.targetMonth;
         if (gridWrapRef.current) {
           gridWrapRef.current.scrollTop = 0;
           gridWrapRef.current.scrollLeft = 0;
         }
-        commitNavMonth(pending.targetMonth);
+        if (pending.changed) {
+          commitNavMonth(pending.targetMonth);
+        }
       }
       if (stageRef.current) {
         stageRef.current.style.transform = "";
@@ -1552,6 +1601,7 @@ export function SchedulePage({
       }
       cur.offsetX = dx;
       cur.offsetY = dy;
+      stageOffsetRef.current = { x: dx, y: dy };
       if (stageRef.current) {
         stageRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
       }
@@ -1564,13 +1614,19 @@ export function SchedulePage({
       );
       const windowCol = Math.round(-dx / cur.stepX) || 0;
       const windowRow = Math.round(-dy / cur.stepY) || 0;
+      const colMin = windowCol - 1;
+      const colMax = windowCol + 1;
+      const rowMin = windowRow - 1;
+      const rowMax = windowRow + 1;
       setPanSession((prev) => {
         if (
           prev &&
           prev.phase === "dragging" &&
           prev.baseMonth === cur.baseMonth &&
-          prev.windowCol === windowCol &&
-          prev.windowRow === windowRow &&
+          prev.colMin === colMin &&
+          prev.colMax === colMax &&
+          prev.rowMin === rowMin &&
+          prev.rowMax === rowMax &&
           prev.targetCol === targetCol &&
           prev.targetRow === targetRow &&
           prev.targetMonth === targetMonth
@@ -1580,8 +1636,10 @@ export function SchedulePage({
         return {
           phase: "dragging",
           baseMonth: cur.baseMonth,
-          windowCol,
-          windowRow,
+          colMin,
+          colMax,
+          rowMin,
+          rowMax,
           targetCol,
           targetRow,
           targetMonth,
@@ -1680,15 +1738,146 @@ export function SchedulePage({
     };
   }, [detailPopover]);
 
-  const shiftMonth = (deltaMonths: number) => {
-    cancelActivePan();
-    setDetailPopover(null);
-    const nextMonth = shiftIsoMonth(activeMonth, deltaMonths);
-    if (editable) {
-      commit({ ...state, month: nextMonth }, { navigationOnly: true });
-    } else {
-      setReadonlyMonth(nextMonth);
+  const shiftMonth = (deltaCol: number, deltaRow: number) => {
+    const deltaMonths = schedulePanDeltaMonths(deltaCol, deltaRow);
+    if (deltaMonths === 0) return;
+    const pending = pendingSettleRef.current;
+    const fromMonth = pending
+      ? pending.targetMonth
+      : latestNavRef.current.activeMonth;
+    const nextMonth = shiftIsoMonthChecked(fromMonth, deltaMonths);
+    if (!nextMonth || nextMonth === fromMonth) return;
+
+    if (panGestureRef.current) {
+      panCleanupRef.current?.();
+      panCleanupRef.current = null;
+      panGestureRef.current = null;
     }
+    setDetailPopover(null);
+    if (settleRafRef.current !== null) {
+      cancelAnimationFrame(settleRafRef.current);
+      settleRafRef.current = null;
+    }
+
+    const rect = viewportRef.current?.getBoundingClientRect();
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (!rect || rect.width <= 0 || rect.height <= 0 || reduceMotion) {
+      pendingSettleRef.current = null;
+      stageOffsetRef.current = null;
+      resetScrollAfterCommitRef.current = true;
+      if (stageRef.current) {
+        stageRef.current.style.transform = "";
+      }
+      setPanSession(null);
+      commitNavMonth(nextMonth);
+      return;
+    }
+
+    const stepX = rect.width + PAN_PANE_GAP;
+    const stepY = rect.height + PAN_PANE_GAP;
+    const prevNormX =
+      pending && pending.stepX > 0 ? pending.currentX / pending.stepX : 0;
+    const prevNormY =
+      pending && pending.stepY > 0 ? pending.currentY / pending.stepY : 0;
+    const startX =
+      (prevNormX + (pending ? pending.targetCol : 0) + deltaCol) * stepX;
+    const startY =
+      (prevNormY + (pending ? pending.targetRow : 0) + deltaRow) * stepY;
+
+    if (Math.hypot(startX, startY) < 0.5) {
+      pendingSettleRef.current = null;
+      stageOffsetRef.current = null;
+      resetScrollAfterCommitRef.current = true;
+      if (stageRef.current) {
+        stageRef.current.style.transform = "";
+      }
+      setPanSession(null);
+      commitNavMonth(nextMonth);
+      return;
+    }
+
+    const [colMin, colMax] = visiblePanAxisRange(startX, stepX);
+    const [rowMin, rowMax] = visiblePanAxisRange(startY, stepY);
+
+    const settleState: PendingSettleState = {
+      mode: "nav",
+      baseMonth: nextMonth,
+      targetCol: 0,
+      targetRow: 0,
+      targetMonth: nextMonth,
+      changed: false,
+      stepX,
+      stepY,
+      currentX: startX,
+      currentY: startY,
+    };
+    pendingSettleRef.current = settleState;
+    stageOffsetRef.current = { x: startX, y: startY };
+    resetScrollAfterCommitRef.current = true;
+    commitNavMonth(nextMonth);
+    setPanSession({
+      phase: "settling",
+      baseMonth: nextMonth,
+      colMin,
+      colMax,
+      rowMin,
+      rowMax,
+      targetCol: 0,
+      targetRow: 0,
+      targetMonth: nextMonth,
+    });
+
+    const steps = Math.hypot(startX / stepX, startY / stepY);
+    const duration = Math.round(280 + Math.min(1.5, steps) * 100);
+    let started: number | null = null;
+
+    const step = (ts: number) => {
+      if (pendingSettleRef.current !== settleState) return;
+      if (started === null) started = ts;
+      const elapsed = Math.max(0, ts - started);
+      const t = Math.min(1, elapsed / duration);
+      const eased = easeOutNonlinear(t);
+      const remain = 1 - eased;
+      const x = startX * remain;
+      const y = startY * remain;
+      settleState.currentX = x;
+      settleState.currentY = y;
+      stageOffsetRef.current = { x, y };
+      if (stageRef.current) {
+        stageRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      }
+      if (t < 1) {
+        const [nextColMin, nextColMax] = visiblePanAxisRange(x, stepX);
+        const [nextRowMin, nextRowMax] = visiblePanAxisRange(y, stepY);
+        setPanSession((prev) => {
+          if (
+            !prev ||
+            prev.baseMonth !== nextMonth ||
+            (prev.colMin === nextColMin &&
+              prev.colMax === nextColMax &&
+              prev.rowMin === nextRowMin &&
+              prev.rowMax === nextRowMax)
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            colMin: nextColMin,
+            colMax: nextColMax,
+            rowMin: nextRowMin,
+            rowMax: nextRowMax,
+          };
+        });
+        settleRafRef.current = requestAnimationFrame(step);
+      } else {
+        finishSettle(nextMonth, false);
+      }
+    };
+    settleRafRef.current = requestAnimationFrame(step);
   };
 
   const jumpToday = () => {
@@ -1715,6 +1904,9 @@ export function SchedulePage({
 
   const selectDay = (dateIso: string) => {
     const nextMonth = dateIso.slice(0, 7);
+    if (nextMonth !== activeMonth) {
+      cancelActivePan();
+    }
     if (editable) {
       if (state.selectedDate === dateIso && state.month === nextMonth) return;
       commit(
@@ -1788,7 +1980,7 @@ export function SchedulePage({
     cellDate: string,
   ) => {
     if (!editable || e.button !== 0 || e.pointerType === "touch") return;
-    if (panGestureRef.current?.moved) return;
+    if (panGestureRef.current?.moved || settleRafRef.current !== null) return;
     if (
       (e.target as Element | null)?.closest(
         "button, a, input, textarea, select, .schedule-item",
@@ -2059,10 +2251,8 @@ export function SchedulePage({
       monthIso: string;
       isTarget: boolean;
     }[] = [];
-    for (let dc = -1; dc <= 1; dc++) {
-      for (let dr = -1; dr <= 1; dr++) {
-        const col = panSession.windowCol + dc;
-        const row = panSession.windowRow + dr;
+    for (let col = panSession.colMin; col <= panSession.colMax; col++) {
+      for (let row = panSession.rowMin; row <= panSession.rowMax; row++) {
         if (col === 0 && row === 0) continue;
         const monthIso = shiftIsoMonthChecked(
           panSession.baseMonth,
@@ -2537,7 +2727,7 @@ export function SchedulePage({
                 type="button"
                 aria-label={tr("上一年")}
                 title={tr("上一年")}
-                onClick={() => shiftMonth(-12)}
+                onClick={() => shiftMonth(-1, 0)}
               >
                 <ChevronsLeft size={14} />
               </button>
@@ -2545,7 +2735,7 @@ export function SchedulePage({
                 type="button"
                 aria-label={tr("上个月")}
                 title={tr("上个月")}
-                onClick={() => shiftMonth(-1)}
+                onClick={() => shiftMonth(0, -1)}
               >
                 <ChevronLeft size={14} />
               </button>
@@ -2556,7 +2746,7 @@ export function SchedulePage({
                 type="button"
                 aria-label={tr("下个月")}
                 title={tr("下个月")}
-                onClick={() => shiftMonth(1)}
+                onClick={() => shiftMonth(0, 1)}
               >
                 <ChevronRight size={14} />
               </button>
@@ -2564,7 +2754,7 @@ export function SchedulePage({
                 type="button"
                 aria-label={tr("下一年")}
                 title={tr("下一年")}
-                onClick={() => shiftMonth(12)}
+                onClick={() => shiftMonth(1, 0)}
               >
                 <ChevronsRight size={14} />
               </button>
@@ -2658,7 +2848,7 @@ export function SchedulePage({
                 </div>
                 {neighborPanes.map((pane) => (
                   <ScheduleNeighborPane
-                    key={`${pane.col}:${pane.row}:${pane.monthIso}`}
+                    key={pane.monthIso}
                     monthIso={pane.monthIso}
                     col={pane.col}
                     row={pane.row}

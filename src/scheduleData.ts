@@ -198,6 +198,20 @@ export function resolveSchedulePanAxis(
   return snapped === 0 ? 0 : snapped;
 }
 
+export function visiblePanAxisRange(
+  offsetPx: number,
+  stepPx: number,
+): [number, number] {
+  if (stepPx <= 0 || offsetPx === 0) return [0, 0];
+  const coord = -offsetPx / stepPx;
+  if (coord < 0) {
+    const min = Math.floor(coord);
+    return [min, Math.min(0, min + 1)];
+  }
+  const max = Math.ceil(coord);
+  return [Math.max(0, max - 1), max];
+}
+
 export function daysInIsoMonth(monthIso: string): number {
   const [y, m] = monthIso.split("-").map(Number);
   return new Date(Date.UTC(y, m, 0)).getUTCDate();

@@ -2189,3 +2189,328 @@ test("right-click 2D drag shows distinct sheet boundaries, navigates smoothly ac
   await expect(monthLabel).toHaveText("2028年1月");
 });
 
+test("top year/month nav buttons transition with nonlinear 2D spatial pan animation matching right-click drag", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  const schedule = await openSchedule(page);
+  const viewport = schedule.locator(".schedule-pan-viewport");
+  const weekNav = schedule.locator(".schedule-week-nav");
+  const monthLabel = schedule.locator(".schedule-week-range");
+  await expect(monthLabel).toHaveText("2026年12月");
+
+  type FrameSample = {
+    ts: number;
+    x: number;
+    y: number;
+    activeTarget: string | null;
+    neighbors: {
+      col: string | null;
+      row: string | null;
+      month: string | null;
+      target: string | null;
+    }[];
+    activeBox: { x: number; y: number; width: number; height: number } | null;
+    neighborBox: { x: number; y: number; width: number; height: number } | null;
+    activeBadge: string | null;
+    neighborBadge: string | null;
+  };
+
+  const startTransitionSampler = () =>
+    page.evaluate(() => {
+      const samples: FrameSample[] = [];
+      let initialFrame: FrameSample | null = null;
+      let active = true;
+      let rafId = 0;
+
+      const parseTranslate = (transform: string) => {
+        const m = transform.match(
+          /translate3d\(\s*([-\d.eE]+)px,\s*([-\d.eE]+)px/,
+        );
+        return m ? { x: Number(m[1]), y: Number(m[2]) } : { x: 0, y: 0 };
+      };
+
+      const capture = (ts: number): FrameSample => {
+        const stage = document.querySelector<HTMLElement>(".schedule-pan-stage");
+        const { x, y } = parseTranslate(stage?.style.transform || "");
+        const activeSheet = document.querySelector(".schedule-grid-wrap");
+        const neighborEls = Array.from(
+          document.querySelectorAll(".schedule-pan-neighbor"),
+        );
+        const firstNeighbor = neighborEls[0] ?? null;
+        const ab = activeSheet?.getBoundingClientRect();
+        const nb = firstNeighbor?.getBoundingClientRect();
+        return {
+          ts,
+          x,
+          y,
+          activeTarget: activeSheet?.getAttribute("data-pan-target") ?? null,
+          neighbors: neighborEls.map((el) => ({
+            col: el.getAttribute("data-pan-col"),
+            row: el.getAttribute("data-pan-row"),
+            month: el.getAttribute("data-pan-month"),
+            target: el.getAttribute("data-pan-target"),
+          })),
+          activeBox: ab
+            ? { x: ab.x, y: ab.y, width: ab.width, height: ab.height }
+            : null,
+          neighborBox: nb
+            ? { x: nb.x, y: nb.y, width: nb.width, height: nb.height }
+            : null,
+          activeBadge:
+            document.querySelector(
+              ".schedule-pan-active-overlay .schedule-pan-badge",
+            )?.textContent ?? null,
+          neighborBadge:
+            firstNeighbor?.querySelector(".schedule-pan-badge")?.textContent ??
+            null,
+        };
+      };
+
+      const tick = (ts: number) => {
+        const vp = document.querySelector(".schedule-pan-viewport");
+        if (vp?.getAttribute("data-pan-phase") === "settling") {
+          samples.push(capture(ts));
+        }
+        if (active) {
+          rafId = requestAnimationFrame(tick);
+        }
+      };
+
+      const vp = document.querySelector(".schedule-pan-viewport");
+      const observer = new MutationObserver(() => {
+        if (
+          !initialFrame &&
+          vp?.getAttribute("data-pan-phase") === "settling"
+        ) {
+          initialFrame = capture(0);
+          rafId = requestAnimationFrame(tick);
+          observer.disconnect();
+        }
+      });
+      if (vp) {
+        observer.observe(vp, {
+          attributes: true,
+          attributeFilter: ["data-pan-phase"],
+        });
+      }
+
+      (window as unknown as Record<string, unknown>).__collectPanSamples =
+        () => {
+          active = false;
+          observer.disconnect();
+          if (rafId) cancelAnimationFrame(rafId);
+          return { initialFrame, samples };
+        };
+    });
+
+  const verifyNavTransition = async (opts: {
+    buttonName: string;
+    expectedHeading: string;
+    expectedMonthIso: string;
+    outgoingCol: number;
+    outgoingRow: number;
+    outgoingMonthIso: string;
+    outgoingHeading: string;
+    axis: "x" | "y";
+    expectedSign: 1 | -1;
+  }) => {
+    await startTransitionSampler();
+    await weekNav.getByRole("button", { name: opts.buttonName }).click();
+    await expect(monthLabel).toHaveText(opts.expectedHeading);
+
+    // Wait for settle to complete cleanly
+    await expect(viewport).not.toHaveAttribute("data-pan-phase");
+    await expect(schedule.locator(".schedule-pan-neighbor")).toHaveCount(0);
+    await expect(schedule.locator(".schedule-pan-stage")).toHaveJSProperty(
+      "style.transform",
+      "",
+    );
+    await expect(
+      schedule.locator(
+        `.schedule-month-cell[data-date="${opts.expectedMonthIso}-15"]:not([data-outside-month])`,
+      ),
+    ).toBeVisible();
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as Record<
+        string,
+        () => { initialFrame: FrameSample | null; samples: FrameSample[] }
+      >;
+      return w.__collectPanSamples();
+    });
+
+    const initial = result.initialFrame;
+    expect(initial).not.toBeNull();
+    expect(initial!.activeTarget).toBe("true");
+    expect(initial!.activeBadge).toBe(opts.expectedHeading);
+    expect(initial!.neighborBadge).toBe(opts.outgoingHeading);
+    expect(initial!.neighbors).toEqual([
+      {
+        col: String(opts.outgoingCol),
+        row: String(opts.outgoingRow),
+        month: opts.outgoingMonthIso,
+        target: null,
+      },
+    ]);
+
+    const ab = initial!.activeBox!;
+    const nb = initial!.neighborBox!;
+    if (opts.axis === "y") {
+      expect(initial!.x).toBe(0);
+      expect(Math.sign(initial!.y)).toBe(opts.expectedSign);
+      const gap =
+        opts.expectedSign > 0
+          ? ab.y - (nb.y + nb.height)
+          : nb.y - (ab.y + ab.height);
+      expect(gap).toBeGreaterThanOrEqual(16);
+    } else {
+      expect(initial!.y).toBe(0);
+      expect(Math.sign(initial!.x)).toBe(opts.expectedSign);
+      const gap =
+        opts.expectedSign > 0
+          ? ab.x - (nb.x + nb.width)
+          : nb.x - (ab.x + ab.width);
+      expect(gap).toBeGreaterThanOrEqual(16);
+    }
+
+    const samples = result.samples;
+    expect(samples.length).toBeGreaterThanOrEqual(3);
+    const startVal = opts.axis === "x" ? samples[0].x : samples[0].y;
+    const otherStart = opts.axis === "x" ? samples[0].y : samples[0].x;
+    expect(otherStart).toBe(0);
+    expect(Math.sign(startVal)).toBe(opts.expectedSign);
+    expect(Math.abs(startVal)).toBeGreaterThan(200);
+
+    const t0 = samples[0].ts;
+    let sawNonlinearMid = false;
+    let prevAbs = Math.abs(startVal);
+    for (const sample of samples) {
+      const val = opts.axis === "x" ? sample.x : sample.y;
+      const other = opts.axis === "x" ? sample.y : sample.x;
+      expect(other).toBe(0);
+      expect(Math.abs(val)).toBeLessThanOrEqual(prevAbs + 0.01);
+      prevAbs = Math.abs(val);
+
+      const frac = (sample.ts - t0) / 380;
+      if (frac >= 0.15 && frac <= 0.75) {
+        const progress = 1 - Math.abs(val) / Math.abs(startVal);
+        expect(progress).toBeGreaterThan(frac + 0.1);
+        sawNonlinearMid = true;
+      }
+    }
+    expect(sawNonlinearMid).toBe(true);
+    const lastVal =
+      opts.axis === "x"
+        ? samples[samples.length - 1].x
+        : samples[samples.length - 1].y;
+    expect(Math.abs(lastVal)).toBeLessThan(Math.abs(startVal) * 0.5);
+  };
+
+  // 1. 下个月: 2026-12 -> 2027-01 (outgoing 2026-12 above at row -1, stage slides UP y > 0 -> 0)
+  await verifyNavTransition({
+    buttonName: "下个月",
+    expectedHeading: "2027年1月",
+    expectedMonthIso: "2027-01",
+    outgoingCol: 0,
+    outgoingRow: -1,
+    outgoingMonthIso: "2026-12",
+    outgoingHeading: "2026年12月",
+    axis: "y",
+    expectedSign: 1,
+  });
+
+  // 2. 上个月: 2027-01 -> 2026-12 (outgoing 2027-01 below at row +1, stage slides DOWN y < 0 -> 0)
+  await verifyNavTransition({
+    buttonName: "上个月",
+    expectedHeading: "2026年12月",
+    expectedMonthIso: "2026-12",
+    outgoingCol: 0,
+    outgoingRow: 1,
+    outgoingMonthIso: "2027-01",
+    outgoingHeading: "2027年1月",
+    axis: "y",
+    expectedSign: -1,
+  });
+
+  // 3. 下一年: 2026-12 -> 2027-12 (outgoing 2026-12 left at col -1, stage slides LEFT x > 0 -> 0)
+  await verifyNavTransition({
+    buttonName: "下一年",
+    expectedHeading: "2027年12月",
+    expectedMonthIso: "2027-12",
+    outgoingCol: -1,
+    outgoingRow: 0,
+    outgoingMonthIso: "2026-12",
+    outgoingHeading: "2026年12月",
+    axis: "x",
+    expectedSign: 1,
+  });
+
+  // 4. 上一年: 2027-12 -> 2026-12 (outgoing 2027-12 right at col +1, stage slides RIGHT x < 0 -> 0)
+  await verifyNavTransition({
+    buttonName: "上一年",
+    expectedHeading: "2026年12月",
+    expectedMonthIso: "2026-12",
+    outgoingCol: 1,
+    outgoingRow: 0,
+    outgoingMonthIso: "2027-12",
+    outgoingHeading: "2027年12月",
+    axis: "x",
+    expectedSign: -1,
+  });
+
+  // 5. Rapid consecutive clicks (下一年 then 下个月 mid-flight) retarget diagonally and settle on 2028-01
+  await weekNav.getByRole("button", { name: "下一年" }).click();
+  await expect(viewport).toHaveAttribute("data-pan-phase", "settling");
+  await page.waitForTimeout(60);
+  await weekNav.getByRole("button", { name: "下个月" }).click();
+  await expect(monthLabel).toHaveText("2028年1月");
+  await expect(viewport).not.toHaveAttribute("data-pan-phase");
+  await expect(schedule.locator(".schedule-pan-neighbor")).toHaveCount(0);
+  await expect(
+    schedule.locator(
+      '.schedule-month-cell[data-date="2028-01-15"]:not([data-outside-month])',
+    ),
+  ).toBeVisible();
+
+  await schedule
+    .locator(".schedule-header")
+    .getByRole("button", { name: "回到当前月份" })
+    .click();
+  await expect(monthLabel).toHaveText("2026年12月");
+
+  // 6. Reduced motion switches immediately without entering pan transition
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => {
+    let sawPanPhase = false;
+    const vp = document.querySelector(".schedule-pan-viewport");
+    const observer = new MutationObserver(() => {
+      if (vp?.getAttribute("data-pan-phase")) sawPanPhase = true;
+    });
+    if (vp) {
+      observer.observe(vp, {
+        attributes: true,
+        attributeFilter: ["data-pan-phase"],
+      });
+    }
+    (window as unknown as Record<string, unknown>).__checkReducedMotion = () => {
+      observer.disconnect();
+      return sawPanPhase;
+    };
+  });
+  await weekNav.getByRole("button", { name: "上个月" }).click();
+  await expect(monthLabel).toHaveText("2026年11月");
+  await weekNav.getByRole("button", { name: "上一年" }).click();
+  await expect(monthLabel).toHaveText("2025年11月");
+  await expect(schedule.locator(".schedule-pan-neighbor")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => {
+      const w = window as unknown as Record<string, () => boolean>;
+      return w.__checkReducedMotion();
+    }),
+  ).toBe(false);
+});
+
+
