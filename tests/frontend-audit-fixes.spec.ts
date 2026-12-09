@@ -41,7 +41,7 @@ test("Escape inside FlowchartEditor, MindMapEditor and TextFileEditor never dest
   await page.locator(".card-flowchart").dblclick();
   const flow = page.getByRole("dialog", { name: "编辑流程图" });
   await expect(flow).toBeVisible();
-  await flow.getByRole("button", { name: "连线", exact: true }).click();
+  await flow.getByRole("button", { name: "平移", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(flow).toBeVisible();
   await page.keyboard.press("Escape");

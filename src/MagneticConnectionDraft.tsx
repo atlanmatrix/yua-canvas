@@ -56,6 +56,7 @@ export function MagneticConnectionDraft(props: {
   strength?: number;
   reverse?: boolean;
   style?: ConnectionStyle;
+  arrowIdPrefix?: string;
 }) {
   const path = useRef<SVGPathElement>(null);
   const tip = useRef<SVGGElement>(null);
@@ -172,7 +173,7 @@ export function MagneticConnectionDraft(props: {
         d={draftPath(props, initialPos)}
         {...connectionMarkers(
           props.style?.arrowheads,
-          "canvas-connection-arrow",
+          props.arrowIdPrefix || "canvas-connection-arrow",
         )}
       />
       <g

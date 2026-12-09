@@ -1,6 +1,12 @@
 // Keep explicit imports so unused Lucide icons remain tree-shakeable.
 import {
   LockKeyhole as BaseLockKeyhole,
+  AlignCenterHorizontal as BaseAlignCenterHorizontal,
+  AlignCenterVertical as BaseAlignCenterVertical,
+  AlignEndHorizontal as BaseAlignEndHorizontal,
+  AlignEndVertical as BaseAlignEndVertical,
+  AlignStartHorizontal as BaseAlignStartHorizontal,
+  AlignStartVertical as BaseAlignStartVertical,
   ArrowLeft as BaseArrowLeft,
   ArrowLeftRight as BaseArrowLeftRight,
   ArrowUpRight as BaseArrowUpRight,
@@ -34,6 +40,8 @@ import {
   FileWarning as BaseFileWarning,
   Folder as BaseFolder,
   FolderUp as BaseFolderUp,
+  GitBranch as BaseGitBranch,
+  Hand as BaseHand,
   Highlighter as BaseHighlighter,
   Image as BaseImage,
   ImagePlus as BaseImagePlus,
@@ -52,6 +60,7 @@ import {
   Monitor as BaseMonitor,
   Moon as BaseMoon,
   MoreHorizontal as BaseMoreHorizontal,
+  MousePointer2 as BaseMousePointer2,
   Network as BaseNetwork,
   Workflow as BaseWorkflow,
   Package as BasePackage,
@@ -63,6 +72,7 @@ import {
   Pin as BasePin,
   Play as BasePlay,
   Plus as BasePlus,
+  Redo2 as BaseRedo2,
   RefreshCw as BaseRefreshCw,
   RotateCcw as BaseRotateCcw,
   RotateCw as BaseRotateCw,
@@ -73,6 +83,8 @@ import {
   Send as BaseSend,
   Settings as BaseSettings,
   Settings2 as BaseSettings2,
+  Shapes as BaseShapes,
+  Sparkles as BaseSparkles,
   Square as BaseSquare,
   Strikethrough as BaseStrikethrough,
   Sun as BaseSun,
@@ -89,6 +101,30 @@ import {
   X as BaseX,
 } from "lucide-react";
 import { animatedIcon } from "./AnimatedIcon";
+export const AlignCenterHorizontal = animatedIcon(
+  "AlignCenterHorizontal",
+  BaseAlignCenterHorizontal,
+);
+export const AlignCenterVertical = animatedIcon(
+  "AlignCenterVertical",
+  BaseAlignCenterVertical,
+);
+export const AlignEndHorizontal = animatedIcon(
+  "AlignEndHorizontal",
+  BaseAlignEndHorizontal,
+);
+export const AlignEndVertical = animatedIcon(
+  "AlignEndVertical",
+  BaseAlignEndVertical,
+);
+export const AlignStartHorizontal = animatedIcon(
+  "AlignStartHorizontal",
+  BaseAlignStartHorizontal,
+);
+export const AlignStartVertical = animatedIcon(
+  "AlignStartVertical",
+  BaseAlignStartVertical,
+);
 export const ArrowLeft = animatedIcon("ArrowLeft", BaseArrowLeft);
 export const ArrowLeftRight = animatedIcon(
   "ArrowLeftRight",
@@ -128,6 +164,8 @@ export const FileUp = animatedIcon("FileUp", BaseFileUp);
 export const FileWarning = animatedIcon("FileWarning", BaseFileWarning);
 export const Folder = animatedIcon("Folder", BaseFolder);
 export const FolderUp = animatedIcon("FolderUp", BaseFolderUp);
+export const GitBranch = animatedIcon("GitBranch", BaseGitBranch);
+export const Hand = animatedIcon("Hand", BaseHand);
 export const Highlighter = animatedIcon("Highlighter", BaseHighlighter);
 export const Image = animatedIcon("Image", BaseImage);
 export const ImagePlus = animatedIcon("ImagePlus", BaseImagePlus);
@@ -149,6 +187,7 @@ export const MoreHorizontal = animatedIcon(
   "MoreHorizontal",
   BaseMoreHorizontal,
 );
+export const MousePointer2 = animatedIcon("MousePointer2", BaseMousePointer2);
 export const Network = animatedIcon("Network", BaseNetwork);
 export const Workflow = animatedIcon("Workflow", BaseWorkflow);
 export const Package = animatedIcon("Package", BasePackage);
@@ -163,6 +202,7 @@ export const Pencil = animatedIcon("Pencil", BasePencil);
 export const Pin = animatedIcon("Pin", BasePin);
 export const Play = animatedIcon("Play", BasePlay);
 export const Plus = animatedIcon("Plus", BasePlus);
+export const Redo2 = animatedIcon("Redo2", BaseRedo2);
 export const RefreshCw = animatedIcon("RefreshCw", BaseRefreshCw);
 export const RotateCcw = animatedIcon("RotateCcw", BaseRotateCcw);
 export const RotateCw = animatedIcon("RotateCw", BaseRotateCw);
@@ -173,6 +213,8 @@ export const Search = animatedIcon("Search", BaseSearch);
 export const Send = animatedIcon("Send", BaseSend);
 export const Settings = animatedIcon("Settings", BaseSettings);
 export const Settings2 = animatedIcon("Settings2", BaseSettings2);
+export const Shapes = animatedIcon("Shapes", BaseShapes);
+export const Sparkles = animatedIcon("Sparkles", BaseSparkles);
 export const Square = animatedIcon("Square", BaseSquare);
 export const Strikethrough = animatedIcon("Strikethrough", BaseStrikethrough);
 export const Sun = animatedIcon("Sun", BaseSun);

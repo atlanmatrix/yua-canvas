@@ -15,6 +15,9 @@ export const FLOW_TONES = {
   rose: "红色",
 } as const;
 export const FLOW_SIDES = ["n", "e", "s", "w"] as const;
+export const FLOW_ROUTINGS = ["curve", "elbow"] as const;
+export const FLOW_ARROWHEADS = ["none", "end", "both"] as const;
+export const FLOW_SELECTION_EFFECTS = ["highlight", "flow"] as const;
 export const FLOW_LIMITS = {
   nodes: 300,
   edges: 600,
@@ -25,6 +28,9 @@ export const FLOW_LIMITS = {
 export type FlowSide = (typeof FLOW_SIDES)[number];
 export type FlowShape = keyof typeof FLOW_SHAPES;
 export type FlowTone = keyof typeof FLOW_TONES;
+export type FlowRouting = (typeof FLOW_ROUTINGS)[number];
+export type FlowArrowheads = (typeof FLOW_ARROWHEADS)[number];
+export type FlowSelectionEffect = (typeof FLOW_SELECTION_EFFECTS)[number];
 export type FlowPoint = { x: number; y: number };
 export type FlowNode = FlowPoint & {
   id: string;
@@ -40,12 +46,24 @@ export type FlowEdge = {
   from: FlowPort;
   to: FlowPort;
   label: string;
+  labelPosition?: number;
+  routing?: FlowRouting;
+  arrowheads?: FlowArrowheads;
+  selectionEffect?: FlowSelectionEffect;
+  alwaysFlow?: boolean;
 };
 export type FlowchartData = {
   version: 1;
   nodes: FlowNode[];
   edges: FlowEdge[];
 };
+export const FLOW_TEMPLATES = [
+  { kind: "approval", name: "标准审批流" },
+  { kind: "branch", name: "条件分支" },
+  { kind: "pipeline", name: "横向阶段流" },
+  { kind: "blank", name: "空白画布" },
+] as const;
+export type FlowTemplateKind = (typeof FLOW_TEMPLATES)[number]["kind"];
 
 export function newFlowNode(
   shape: FlowShape,
@@ -64,37 +82,163 @@ export function newFlowNode(
   };
 }
 
+function makeEdge(
+  from: FlowNode,
+  to: FlowNode,
+  fromSide?: FlowSide,
+  toSide?: FlowSide,
+  label = "",
+): FlowEdge {
+  return {
+    id: crypto.randomUUID(),
+    from: fromSide ? { node: from.id, side: fromSide } : { node: from.id },
+    to: toSide ? { node: to.id, side: toSide } : { node: to.id },
+    label,
+  };
+}
+
 export function newFlowchart(
   translate: (key: string) => string,
 ): FlowchartData {
   const start = newFlowNode("terminal", { x: 109, y: 8 }, translate("开始"));
-  const task = newFlowNode("process", { x: 95, y: 92 }, translate("处理步骤"));
+  const task = newFlowNode("process", { x: 95, y: 96 }, translate("处理步骤"));
   const decision = newFlowNode(
     "decision",
-    { x: 91, y: 188 },
+    { x: 91, y: 196 },
     translate("通过判断？"),
   );
-  const finish = newFlowNode("terminal", { x: 109, y: 330 }, translate("结束"));
+  const finish = newFlowNode("terminal", { x: 109, y: 342 }, translate("结束"));
   const retry = {
-    ...newFlowNode("process", { x: 319, y: 204 }, translate("返回修改")),
+    ...newFlowNode("process", { x: 319, y: 212 }, translate("返回修改")),
     tone: "rose" as const,
   };
-  const edge = (from: FlowNode, to: FlowNode, label = ""): FlowEdge => ({
-    id: crypto.randomUUID(),
-    from: { node: from.id },
-    to: { node: to.id },
-    label: label && translate(label),
-  });
   return {
     version: 1,
     nodes: [start, task, decision, finish, retry],
     edges: [
-      edge(start, task),
-      edge(task, decision),
-      edge(decision, finish, "是"),
-      edge(decision, retry, "否"),
+      makeEdge(start, task, "s", "n"),
+      makeEdge(task, decision, "s", "n"),
+      makeEdge(decision, finish, "s", "n", translate("是")),
+      makeEdge(decision, retry, "e", "w", translate("否")),
+      makeEdge(retry, task, "n", "e"),
     ],
   };
+}
+
+export function createFlowTemplate(
+  kind: FlowTemplateKind,
+  translate: (key: string) => string,
+): FlowchartData {
+  switch (kind) {
+    case "blank":
+      return { version: 1, nodes: [], edges: [] };
+    case "approval":
+      return newFlowchart(translate);
+    case "branch": {
+      const start = newFlowNode(
+        "terminal",
+        { x: 194, y: 8 },
+        translate("开始"),
+      );
+      const decision = newFlowNode(
+        "decision",
+        { x: 176, y: 104 },
+        translate("通过判断？"),
+      );
+      const left = newFlowNode(
+        "process",
+        { x: 36, y: 248 },
+        translate("方案 A"),
+      );
+      const right = {
+        ...newFlowNode("process", { x: 324, y: 248 }, translate("方案 B")),
+        tone: "violet" as const,
+      };
+      const finish = newFlowNode(
+        "terminal",
+        { x: 194, y: 368 },
+        translate("结束"),
+      );
+      return {
+        version: 1,
+        nodes: [start, decision, left, right, finish],
+        edges: [
+          makeEdge(start, decision, "s", "n"),
+          makeEdge(decision, left, "w", "n", translate("是")),
+          makeEdge(decision, right, "e", "n", translate("否")),
+          makeEdge(left, finish, "s", "w"),
+          makeEdge(right, finish, "s", "e"),
+        ],
+      };
+    }
+    case "pipeline": {
+      const confirm = newFlowNode(
+        "terminal",
+        { x: 8, y: 125 },
+        translate("需求确认"),
+      );
+      const design = newFlowNode(
+        "process",
+        { x: 184, y: 120 },
+        translate("方案设计"),
+      );
+      const build = {
+        ...newFlowNode("process", { x: 388, y: 120 }, translate("开发实现")),
+        tone: "violet" as const,
+      };
+      const launch = newFlowNode(
+        "terminal",
+        { x: 592, y: 125 },
+        translate("验收上线"),
+      );
+      return {
+        version: 1,
+        nodes: [confirm, design, build, launch],
+        edges: [
+          makeEdge(confirm, design, "e", "w"),
+          makeEdge(design, build, "e", "w"),
+          makeEdge(build, launch, "e", "w"),
+        ],
+      };
+    }
+  }
+}
+
+export function serializeFlowchart(data: FlowchartData): string {
+  const serializePort = (port: FlowPort): FlowPort =>
+    port.side ? { node: port.node, side: port.side } : { node: port.node };
+  const clean: FlowchartData = {
+    version: 1,
+    nodes: data.nodes.map(({ id, shape, tone, label, width, height, x, y }) => ({
+      id,
+      shape,
+      tone,
+      label,
+      width,
+      height,
+      x,
+      y,
+    })),
+    edges: data.edges.map((edge) => {
+      const next: FlowEdge = {
+        id: edge.id,
+        from: serializePort(edge.from),
+        to: serializePort(edge.to),
+        label: edge.label,
+      };
+      if (edge.label && edge.labelPosition !== undefined)
+        next.labelPosition = edge.labelPosition;
+      if (edge.routing && edge.routing !== "elbow")
+        next.routing = edge.routing;
+      if (edge.arrowheads && edge.arrowheads !== "end")
+        next.arrowheads = edge.arrowheads;
+      if (edge.selectionEffect && edge.selectionEffect !== "highlight")
+        next.selectionEffect = edge.selectionEffect;
+      if (edge.alwaysFlow) next.alwaysFlow = true;
+      return next;
+    }),
+  };
+  return JSON.stringify(clean);
 }
 
 export function parseFlowchart(text: string): FlowchartData {
@@ -153,17 +297,41 @@ export function parseFlowchart(text: string): FlowchartData {
       !portValid(edge.to) ||
       edge.from.node === edge.to.node ||
       typeof edge.label !== "string" ||
-      edge.label.length > FLOW_LIMITS.edgeLabel
+      edge.label.length > FLOW_LIMITS.edgeLabel ||
+      (edge.labelPosition !== undefined &&
+        (typeof edge.labelPosition !== "number" ||
+          !Number.isFinite(edge.labelPosition) ||
+          edge.labelPosition < 0 ||
+          edge.labelPosition > 1)) ||
+      (edge.routing !== undefined && !FLOW_ROUTINGS.includes(edge.routing)) ||
+      (edge.arrowheads !== undefined &&
+        !FLOW_ARROWHEADS.includes(edge.arrowheads)) ||
+      (edge.selectionEffect !== undefined &&
+        !FLOW_SELECTION_EFFECTS.includes(edge.selectionEffect)) ||
+      (edge.alwaysFlow !== undefined && typeof edge.alwaysFlow !== "boolean")
     )
       throw invalid();
     edgeIds.add(edge.id);
-    const { id, from, to, label } = edge;
-    return {
-      id,
-      from: { node: from.node, side: from.side },
-      to: { node: to.node, side: to.side },
-      label,
+    const parsed: FlowEdge = {
+      id: edge.id,
+      from:
+        edge.from.side !== undefined
+          ? { node: edge.from.node, side: edge.from.side }
+          : { node: edge.from.node },
+      to:
+        edge.to.side !== undefined
+          ? { node: edge.to.node, side: edge.to.side }
+          : { node: edge.to.node },
+      label: edge.label,
     };
+    if (edge.labelPosition !== undefined)
+      parsed.labelPosition = edge.labelPosition;
+    if (edge.routing !== undefined) parsed.routing = edge.routing;
+    if (edge.arrowheads !== undefined) parsed.arrowheads = edge.arrowheads;
+    if (edge.selectionEffect !== undefined)
+      parsed.selectionEffect = edge.selectionEffect;
+    if (edge.alwaysFlow !== undefined) parsed.alwaysFlow = edge.alwaysFlow;
+    return parsed;
   });
   return { version: 1, nodes, edges };
 }

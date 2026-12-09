@@ -31,6 +31,12 @@ export type Connection = ConnectionStyle & {
   labelPosition?: number;
 };
 export type Reconnect = { id: string; end: "from" | "to" };
+export type ConnectionGeometryResolver = {
+  point: (endpoint: Endpoint) => Point;
+  bounds: (
+    cardId: string,
+  ) => { x: number; y: number; width: number; height: number } | undefined;
+};
 export function anchorSide(anchor: Pick<ImageAnchor, "x" | "y">): Side {
   const distances: [Side, number][] = [
     ["w", anchor.x],
@@ -533,11 +539,16 @@ function connectionRoute(
   connection: Connection,
   cards: Card[],
   offsets?: Parameters<typeof endpointPoint>[2],
+  resolver?: ConnectionGeometryResolver,
 ) {
-  const from = endpointPoint(connection.from, cards, offsets);
-  const to = endpointPoint(connection.to, cards, offsets);
-  const fromAnchor = hasVisibleAnchor(connection.from, cards);
-  const toAnchor = hasVisibleAnchor(connection.to, cards);
+  const from = resolver
+    ? resolver.point(connection.from)
+    : endpointPoint(connection.from, cards, offsets);
+  const to = resolver
+    ? resolver.point(connection.to)
+    : endpointPoint(connection.to, cards, offsets);
+  const fromAnchor = resolver ? false : hasVisibleAnchor(connection.from, cards);
+  const toAnchor = resolver ? false : hasVisibleAnchor(connection.to, cards);
   const fromSide = fromAnchor
     ? dynamicSide(from, to, connection.from.side)
     : connection.from.side;
@@ -549,11 +560,25 @@ function connectionRoute(
   const points = elbow
     ? elbowPoints(...args, (vertical) => {
         const axis = vertical ? "x" : "y";
-        const source = cards.find((card) => card.id === connection.from.card);
-        const target = cards.find((card) => card.id === connection.to.card);
+        const sourceBounds = resolver
+          ? resolver.bounds(connection.from.card)
+          : (() => {
+              const source = cards.find(
+                (card) => card.id === connection.from.card,
+              );
+              return source ? cardRect(source) : undefined;
+            })();
+        const targetBounds = resolver
+          ? resolver.bounds(connection.to.card)
+          : (() => {
+              const target = cards.find(
+                (card) => card.id === connection.to.card,
+              );
+              return target ? cardRect(target) : undefined;
+            })();
         return Math.min(
-          source ? cardRect(source)[axis] : from[axis],
-          target ? cardRect(target)[axis] : to[axis],
+          sourceBounds ? sourceBounds[axis] : from[axis],
+          targetBounds ? targetBounds[axis] : to[axis],
         );
       })
     : curvePoints(...args);
@@ -565,8 +590,14 @@ export function projectConnectionLabelPosition(
   cards: Card[],
   target: Point,
   offsets?: Parameters<typeof endpointPoint>[2],
+  resolver?: ConnectionGeometryResolver,
 ): number {
-  const { elbow, points } = connectionRoute(connection, cards, offsets);
+  const { elbow, points } = connectionRoute(
+    connection,
+    cards,
+    offsets,
+    resolver,
+  );
   const raw = projectOnPolyline(
     elbow ? points : sampleCubic(points),
     target,
@@ -582,11 +613,13 @@ export function connectionGeometry(
   connection: Connection,
   cards: Card[],
   offsets?: Parameters<typeof endpointPoint>[2],
+  resolver?: ConnectionGeometryResolver,
 ) {
   const { from, to, fromAnchor, toAnchor, elbow, points } = connectionRoute(
     connection,
     cards,
     offsets,
+    resolver,
   );
   const d = elbow ? polylinePath(points) : curvePath(points);
   let hitD = d;

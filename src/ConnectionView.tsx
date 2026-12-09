@@ -7,17 +7,20 @@ import {
   hasVisibleAnchor,
   projectConnectionLabelPosition,
   type Connection,
+  type ConnectionGeometryResolver,
 } from "./connections";
 import { connectionMarkers } from "./ConnectionArrow";
 
 function ConnectionLabelEditor({
   initialValue,
   midpoint,
+  maxLength = 1000,
   onSave,
   onCancel,
 }: {
   initialValue: string;
   midpoint: { x: number; y: number };
+  maxLength?: number;
   onSave: (value: string, restoreFocus: boolean) => void;
   onCancel: () => void;
 }) {
@@ -34,7 +37,7 @@ function ConnectionLabelEditor({
       style={{ left: midpoint.x - 120, top: midpoint.y - 16 }}
       aria-label={tr("连线文字")}
       autoFocus
-      maxLength={1000}
+      maxLength={maxLength}
       value={value}
       onFocus={(e) => e.target.select()}
       onChange={(e) => setValue(e.target.value)}
@@ -67,6 +70,10 @@ export function ConnectionView({
   editorLayer,
   labelLayer,
   anchorLayer,
+  resolver,
+  arrowIdPrefix = "canvas-connection-arrow",
+  maxLabelLength = 1000,
+  hitAriaLabel,
   onSelect,
   onOpenMenu,
   onReconnect,
@@ -86,6 +93,10 @@ export function ConnectionView({
   editorLayer: RefObject<HTMLDivElement | null>;
   labelLayer: RefObject<SVGSVGElement | null>;
   anchorLayer?: SVGSVGElement | null;
+  resolver?: ConnectionGeometryResolver;
+  arrowIdPrefix?: string;
+  maxLabelLength?: number;
+  hitAriaLabel?: string;
   onSelect: () => void;
   onOpenMenu: (point: { x: number; y: number }) => void;
   onReconnect?: (e: React.PointerEvent, end: "from" | "to") => void;
@@ -117,10 +128,11 @@ export function ConnectionView({
     connection,
     cards,
     offsets,
+    resolver,
   );
-  const fromAnchor = hasVisibleAnchor(connection.from, cards);
-  const toAnchor = hasVisibleAnchor(connection.to, cards);
-  const aboveCards = !!anchorLayer && (fromAnchor || toAnchor);
+  const fromAnchor = resolver ? false : hasVisibleAnchor(connection.from, cards);
+  const toAnchor = resolver ? false : hasVisibleAnchor(connection.to, cards);
+  const aboveCards = !resolver && !!anchorLayer && (fromAnchor || toAnchor);
   const edit = () => {
     onSelect();
     setEditing(true);
@@ -160,9 +172,7 @@ export function ConnectionView({
         d={d}
         {...connectionMarkers(
           connection.arrowheads,
-          selected || hovered
-            ? "canvas-connection-arrow-selected"
-            : "canvas-connection-arrow",
+          selected || hovered ? `${arrowIdPrefix}-selected` : arrowIdPrefix,
         )}
       />
       <path
@@ -170,7 +180,7 @@ export function ConnectionView({
         className="connection-hit"
         d={hitD}
         role="button"
-        aria-label={tr("选择连线")}
+        aria-label={hitAriaLabel ?? tr("选择连线")}
         aria-pressed={selected}
         aria-haspopup="menu"
         tabIndex={0}
@@ -273,6 +283,7 @@ export function ConnectionView({
             key={connection.id}
             initialValue={connection.label || ""}
             midpoint={midpoint}
+            maxLength={maxLabelLength}
             onSave={(trimmed, restoreFocus) => {
               setEditing(false);
               if (trimmed !== (connection.label || "")) onLabelChange(trimmed);
@@ -359,6 +370,7 @@ export function ConnectionView({
                     cards,
                     world,
                     offsets,
+                    resolver,
                   ),
                 );
               }}

@@ -1,93 +1,164 @@
-import { ModalBackdrop } from "./ModalBackdrop";
-import { SelectField } from "./SelectField";
 import {
+  useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
-  type MouseEvent,
-  type PointerEvent,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
-import { Hand, MousePointer2, Redo2 } from "lucide-react";
+import { CanvasContextMenu, ColorSwatches, ContextSubmenu, MenuSection } from "./CanvasContextMenu";
+import { ConnectionArrow } from "./ConnectionArrow";
+import { ConnectionStyleMenu } from "./ConnectionStyleMenu";
+import { ConnectionTargetDialog } from "./ConnectionTargetDialog";
+import { ConnectionView } from "./ConnectionView";
+import { FlowShapeView, flowLayout, flowPalette } from "./Flowchart";
+import { FlowNodeCard } from "./FlowNodeCard";
+import { MagneticConnectionDraft } from "./MagneticConnectionDraft";
+import { MenuButton } from "./MenuShortcut";
+import { ModalBackdrop } from "./ModalBackdrop";
 import {
-  Link2,
-  Maximize,
-  Minus,
-  Plus,
-  Trash2,
-  Undo2,
-  Workflow,
-  X,
-} from "./icons";
-import {
-  FlowArtwork,
-  FlowEdgeView,
-  FlowShapeView,
-  flowLayout,
-  flowPalette,
-} from "./Flowchart";
+  sameEndpoint,
+  type Connection,
+  type Endpoint,
+  type MagneticTarget,
+  type Reconnect,
+  type Side,
+} from "./connections";
 import {
   FLOW_LIMITS,
   FLOW_SHAPES,
-  FLOW_SIDES,
+  FLOW_TEMPLATES,
   FLOW_TONES,
+  createFlowTemplate,
   newFlowNode,
   parseFlowchart,
+  serializeFlowchart,
+  type FlowEdge,
   type FlowNode,
   type FlowPoint,
-  type FlowPort,
   type FlowShape,
+  type FlowTemplateKind,
   type FlowTone,
   type FlowchartData,
 } from "./flowchartData";
-import { flowPort } from "./flowchartGeometry";
+import {
+  autoLayoutFlowchart,
+  createFlowGeometryResolver,
+  fitNodeSizeForLabel,
+  flowPort,
+  flowToConnection,
+  nextNodePlacement,
+  oppositeSide,
+  snapFlowMove,
+  type AlignmentGuide,
+} from "./flowchartGeometry";
+import { resizeRect } from "./geometry";
 import { t as tr, useDarkTheme } from "./i18n";
+import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  Copy,
+  Hand,
+  Maximize,
+  Minus,
+  MousePointer2,
+  Pencil,
+  Plus,
+  Redo2,
+  Scissors,
+  Sparkles,
+  Trash2,
+  Undo2,
+  Workflow,
+} from "./icons";
+import type { Card, View } from "./storage";
+import { useCanvasTouch } from "./useCanvasTouch";
 
-type Mode = "select" | "connect" | "pan";
-type Selection = { kind: "node" | "edge"; id: string };
-type View = FlowPoint & { scale: number };
+type ToolMode = "select" | "hand";
 type History = {
   past: FlowchartData[];
   current: FlowchartData;
   future: FlowchartData[];
 };
+type MenuState = {
+  kind: "canvas" | "node" | "connection";
+  id: string;
+  x: number;
+  y: number;
+};
 type Gesture = {
-  pointer: number;
-  origin: FlowPoint;
-} & (
-  | { kind: "move" | "resize"; node: FlowNode; scale: number }
-  | { kind: "pan"; view: View }
-  | { kind: "link"; from: FlowPort; start: FlowPoint }
-);
+  kind: "pan" | "move" | "resize" | "select" | "link" | "create";
+  pointerId: number;
+  button?: number;
+  x: number;
+  y: number;
+  view: View;
+  moved: boolean;
+  startX?: number;
+  startY?: number;
+  ids?: string[];
+  baseIds?: string[];
+  movingNodes?: FlowNode[];
+  movingBounds?: { x: number; y: number; width: number; height: number };
+  nodeId?: string;
+  bounds?: { x: number; y: number; width: number; height: number };
+  edge?: string;
+  from?: Endpoint;
+  reconnect?: Reconnect;
+  createShape?: FlowShape;
+  context?: { kind: "canvas" | "node" | "connection"; id: string };
+};
+
+const MIN_FLOW_ZOOM = 0.1;
+const MAX_FLOW_ZOOM = 4;
 const shapes = Object.keys(FLOW_SHAPES) as FlowShape[];
 const tones = Object.keys(FLOW_TONES) as FlowTone[];
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
-const snap = (value: number) => Math.round(value / 8) * 8;
-const position = (value: number) =>
-  clamp(value, -FLOW_LIMITS.position, FLOW_LIMITS.position);
+const clampPos = (value: number) =>
+  clamp(Math.round(value), -FLOW_LIMITS.position, FLOW_LIMITS.position);
 
-function dragNode(
-  gesture: Extract<Gesture, { node: FlowNode }>,
-  point: FlowPoint,
-  free: boolean,
+function nodesBounds(nodes: FlowNode[]) {
+  const x = Math.min(...nodes.map((n) => n.x));
+  const y = Math.min(...nodes.map((n) => n.y));
+  const maxX = Math.max(...nodes.map((n) => n.x + n.width));
+  const maxY = Math.max(...nodes.map((n) => n.y + n.height));
+  return { x, y, width: maxX - x, height: maxY - y };
+}
+
+function flowNodesToCards(nodes: FlowNode[]): Card[] {
+  return nodes.map((node) => ({
+    id: node.id,
+    kind: "text",
+    title: node.label || tr(FLOW_SHAPES[node.shape].name),
+    text: node.label,
+    x: node.x,
+    y: node.y,
+    width: node.width,
+    height: node.height,
+    color: "#ffffff",
+  }));
+}
+
+function decisionAutoLabel(
+  sourceNode: FlowNode,
+  edges: FlowEdge[],
+  translate: (key: string) => string,
 ) {
-  const { node, origin, scale } = gesture;
-  const dx = (point.x - origin.x) / scale;
-  const dy = (point.y - origin.y) / scale;
-  const round = free ? Math.round : snap;
-  return gesture.kind === "move"
-    ? {
-        ...node,
-        x: position(round(node.x + dx)),
-        y: position(round(node.y + dy)),
-      }
-    : {
-        ...node,
-        width: clamp(round(node.width + dx), 36, 2000),
-        height: clamp(round(node.height + dy), 36, 2000),
-      };
+  if (sourceNode.shape !== "decision") return "";
+  const outgoing = edges.filter((e) => e.from.node === sourceNode.id);
+  const yes = translate("是");
+  const no = translate("否");
+  if (!outgoing.some((e) => e.label === yes)) return yes;
+  if (outgoing.length === 1 && !outgoing.some((e) => e.label === no)) return no;
+  return "";
 }
 
 export function FlowchartEditor({
@@ -99,174 +170,267 @@ export function FlowchartEditor({
   onSave: (text: string) => void;
   onClose: () => void;
 }) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const arrowPrefix = `flow-connection-arrow-${uid}`;
+  const dark = useDarkTheme();
+
   const [history, setHistory] = useState<History>(() => ({
     past: [],
     current: parseFlowchart(text),
     future: [],
   }));
   const { current: data } = history;
-  const [selected, setSelected] = useState<Selection>();
-  const [mode, setMode] = useState<Mode>("select");
-  const [source, setSource] = useState<FlowPort>();
-  const [moving, setMoving] = useState<FlowNode>();
-  const [draftLink, setDraftLink] = useState<{
-    start: FlowPoint;
-    end: FlowPoint;
+  const liveSnapshot = useRef<FlowchartData | null>(null);
+  const latestData = useRef(data);
+  latestData.current = data;
+
+  const [selection, setSelection] = useState<string[]>([]);
+  const [selectedEdge, setSelectedEdge] = useState<string>();
+  const [editingNode, setEditingNode] = useState<string>();
+  const [editingEdge, setEditingEdge] = useState<string>();
+  const [tool, setTool] = useState<ToolMode>("select");
+  const [spacePressed, setSpacePressed] = useState(false);
+  const spaceRef = useRef(false);
+  const [dragCursor, setDragCursor] = useState(false);
+  const [touchMode, setTouchMode] = useState(false);
+  const [view, setView] = useState<View>({ x: 0, y: 0, z: 1 });
+  const [marquee, setMarquee] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const [guides, setGuides] = useState<AlignmentGuide[]>([]);
+  const [linkDraft, setLinkDraft] = useState<{
+    from: Endpoint;
+    point: FlowPoint;
+    to?: MagneticTarget;
+    reconnect?: Reconnect;
+  } | null>(null);
+  const [createPreview, setCreatePreview] = useState<{
+    shape: FlowShape;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [layoutPopoverOpen, setLayoutPopoverOpen] = useState(false);
+  const [targetPick, setTargetPick] = useState<{
+    from: Endpoint;
+    reconnect?: Reconnect;
   }>();
-  const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
-  const [panning, setPanning] = useState(false);
-  const gesture = useRef<Gesture>(null);
-  const svg = useRef<SVGSVGElement>(null);
-  const labelInput = useRef<HTMLTextAreaElement>(null);
-  const editLabelId = useRef<string>(null);
-  const dark = useDarkTheme();
-  const working = useMemo(
-    () =>
-      moving
-        ? {
-            ...data,
-            nodes: data.nodes.map((node) =>
-              node.id === moving.id ? moving : node,
-            ),
-          }
-        : data,
-    [data, moving],
+
+  const clipboard = useRef<{ nodes: FlowNode[]; edges: FlowEdge[] } | null>(
+    null,
   );
-  const layout = useMemo(() => flowLayout(working), [working]);
-  const node =
-    selected?.kind === "node"
-      ? data.nodes.find((node) => node.id === selected.id)
-      : undefined;
-  const edge =
-    selected?.kind === "edge"
-      ? data.edges.find((edge) => edge.id === selected.id)
-      : undefined;
+  const gesture = useRef<Gesture | null>(null);
+  const suppressToolbarClick = useRef(false);
+  const pointer = useRef<FlowPoint | null>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  const labelLayer = useRef<SVGSVGElement | null>(null);
+  const [, setLabelLayerMounted] = useState<SVGSVGElement | null>(null);
+  const editorLayer = useRef<HTMLDivElement | null>(null);
+  const [, setEditorLayerMounted] = useState<HTMLDivElement | null>(null);
+  const layoutTriggerRef = useRef<HTMLButtonElement>(null);
 
-  const fit = () => {
-    if (!svg.current) return;
-    const { width, height } = svg.current.getBoundingClientRect();
-    const bounds = layout.bounds;
-    const margin = Math.min(44, width * 0.12, height * 0.12);
-    const scale = clamp(
-      Math.min(
-        (width - margin * 2) / bounds.width,
-        (height - margin * 2) / bounds.height,
-      ),
-      0.01,
-      1.25,
-    );
-    setView({
-      scale,
-      x: (width - bounds.width * scale) / 2 - bounds.x * scale,
-      y: (height - bounds.height * scale) / 2 - bounds.y * scale,
-    });
-  };
-  useLayoutEffect(() => {
-    fit();
-    svg.current?.focus({ preventScroll: true });
-  }, []);
-  useLayoutEffect(() => {
-    if (editLabelId.current && editLabelId.current === selected?.id) {
-      editLabelId.current = null;
-      labelInput.current?.focus();
-      labelInput.current?.select();
-    }
-  }, [selected]);
+  const nodeMap = useMemo(
+    () => new Map(data.nodes.map((node) => [node.id, node])),
+    [data.nodes],
+  );
+  const resolver = useMemo(
+    () => createFlowGeometryResolver(nodeMap),
+    [nodeMap],
+  );
+  const syntheticCards = useMemo(
+    () => flowNodesToCards(data.nodes),
+    [data.nodes],
+  );
+  const connections = useMemo(
+    () =>
+      data.edges.flatMap((edge) => {
+        const c = flowToConnection(edge, nodeMap);
+        return c ? [c] : [];
+      }),
+    [data.edges, nodeMap],
+  );
+  const layout = useMemo(() => flowLayout(data), [data]);
 
-  const commit = (update: (before: FlowchartData) => FlowchartData) => {
-    setHistory(({ current, past, future }) => {
+  const setFlow = (
+    update: (before: FlowchartData) => FlowchartData,
+    recordHistory = true,
+  ) => {
+    setHistory(({ past, current, future }) => {
       const next = update(current);
-      return next === current
-        ? { current, past, future }
-        : {
-            current: next,
-            past: [...past.slice(-59), current],
-            future: [],
-          };
+      if (next === current) return { past, current, future };
+      if (!recordHistory) return { past, current: next, future };
+      return {
+        past: [...past.slice(-59), current],
+        current: next,
+        future: [],
+      };
     });
   };
+
+  const beginLiveEdit = () => {
+    if (!liveSnapshot.current) {
+      liveSnapshot.current = latestData.current;
+    }
+  };
+
+  const endLiveEdit = () => {
+    const base = liveSnapshot.current;
+    liveSnapshot.current = null;
+    if (!base) return;
+    setHistory(({ past, current, future }) => {
+      if (current === base) return { past, current, future };
+      return {
+        past: [...past.slice(-59), base],
+        current,
+        future: [],
+      };
+    });
+  };
+
+  const cancelLiveEdit = () => {
+    const base = liveSnapshot.current;
+    liveSnapshot.current = null;
+    if (!base) return;
+    setHistory(({ past, future }) => ({
+      past,
+      current: base,
+      future,
+    }));
+  };
+
   const stepHistory = (redo: boolean) => {
-    setSource(undefined);
-    setHistory(({ current, past, future }) => {
-      if (redo && future.length)
+    liveSnapshot.current = null;
+    setEditingNode(undefined);
+    setEditingEdge(undefined);
+    setMenu(null);
+    setHistory(({ past, current, future }) => {
+      if (redo && future.length) {
+        const next = future[0];
+        const ids = new Set(next.nodes.map((n) => n.id));
+        const edgeIds = new Set(next.edges.map((e) => e.id));
+        setSelection((sel) => sel.filter((id) => ids.has(id)));
+        setSelectedEdge((e) => (e && edgeIds.has(e) ? e : undefined));
         return {
-          current: future[0],
           past: [...past, current],
+          current: next,
           future: future.slice(1),
         };
-      if (!redo && past.length)
+      }
+      if (!redo && past.length) {
+        const next = past[past.length - 1];
+        const ids = new Set(next.nodes.map((n) => n.id));
+        const edgeIds = new Set(next.edges.map((e) => e.id));
+        setSelection((sel) => sel.filter((id) => ids.has(id)));
+        setSelectedEdge((e) => (e && edgeIds.has(e) ? e : undefined));
         return {
-          current: past[past.length - 1],
           past: past.slice(0, -1),
+          current: next,
           future: [current, ...future],
         };
-      return { current, past, future };
+      }
+      return { past, current, future };
     });
   };
-  const updateNode = (id: string, patch: Partial<FlowNode>) =>
-    commit((before) => ({
-      ...before,
-      nodes: before.nodes.map((item) =>
-        item.id === id ? { ...item, ...patch } : item,
+
+  const fit = (targetLayout = layout) => {
+    const el = surface.current;
+    if (!el) return;
+    const { width, height } = el.getBoundingClientRect();
+    if (!width || !height) return;
+    const bounds = targetLayout.bounds;
+    const margin = Math.min(64, width * 0.12, height * 0.12);
+    const z = clamp(
+      Math.min(
+        (width - margin * 2) / Math.max(1, bounds.width),
+        (height - margin * 2) / Math.max(1, bounds.height),
       ),
-    }));
-  const remove = () => {
-    if (!node && !edge) return;
-    commit((before) => ({
-      ...before,
-      nodes: before.nodes.filter((item) => item.id !== node?.id),
-      edges: before.edges.filter(
-        (item) =>
-          item.id !== edge?.id &&
-          item.from.node !== node?.id &&
-          item.to.node !== node?.id,
-      ),
-    }));
-    setSelected(undefined);
-    setSource(undefined);
-    svg.current?.focus();
+      MIN_FLOW_ZOOM,
+      1.2,
+    );
+    setView({
+      z,
+      x: (width - bounds.width * z) / 2 - bounds.x * z,
+      y: (height - bounds.height * z) / 2 - bounds.y * z,
+    });
   };
-  const localPoint = ({ x, y }: FlowPoint) => {
-    const bounds = svg.current!.getBoundingClientRect();
-    return { x: x - bounds.left, y: y - bounds.top };
-  };
-  const worldPoint = (point: FlowPoint) => ({
-    x: (point.x - view.x) / view.scale,
-    y: (point.y - view.y) / view.scale,
-  });
+
+  useLayoutEffect(() => {
+    fit();
+    surface.current?.focus({ preventScroll: true });
+  }, []);
+
   const zoomAt = (factor: number, point?: FlowPoint) => {
-    if (!svg.current) return;
-    const p = point || {
-      x: svg.current.clientWidth / 2,
-      y: svg.current.clientHeight / 2,
-    };
+    const el = surface.current;
+    if (!el) return;
+    const p = point || { x: el.clientWidth / 2, y: el.clientHeight / 2 };
     setView((v) => {
-      const scale = clamp(v.scale * factor, 0.01, 4);
-      const ratio = scale / v.scale;
+      const z = clamp(v.z * factor, MIN_FLOW_ZOOM, MAX_FLOW_ZOOM);
+      const ratio = z / v.z;
       return {
-        scale,
+        z,
         x: p.x + (v.x - p.x) * ratio,
         y: p.y + (v.y - p.y) * ratio,
       };
     });
   };
+
+  const resetZoom = () => {
+    const el = surface.current;
+    if (!el) return;
+    const p = { x: el.clientWidth / 2, y: el.clientHeight / 2 };
+    setView((v) => {
+      const z = 1;
+      const ratio = z / v.z;
+      return {
+        z,
+        x: p.x + (v.x - p.x) * ratio,
+        y: p.y + (v.y - p.y) * ratio,
+      };
+    });
+  };
+
   useLayoutEffect(() => {
-    const surface = svg.current;
-    if (!surface) return;
-    function wheel(event: WheelEvent) {
+    const el = surface.current;
+    if (!el) return;
+    function onWheel(event: WheelEvent) {
       event.preventDefault();
       event.stopPropagation();
       const units =
         event.deltaMode === 1
           ? 16
           : event.deltaMode === 2
-            ? surface!.clientHeight
+            ? el!.clientHeight
             : 1;
-      if (event.ctrlKey || event.metaKey) {
-        zoomAt(
-          Math.exp((-event.deltaY * units) / 360),
-          localPoint({ x: event.clientX, y: event.clientY }),
-        );
+      const rightPan =
+        gesture.current?.kind === "pan" && gesture.current.button === 2
+          ? gesture.current
+          : undefined;
+      if (event.ctrlKey || event.metaKey || rightPan) {
+        const r = el!.getBoundingClientRect();
+        const px = event.clientX - r.left;
+        const py = event.clientY - r.top;
+        setView((v) => {
+          const z = clamp(
+            v.z * Math.exp((-event.deltaY * units) / 360),
+            MIN_FLOW_ZOOM,
+            MAX_FLOW_ZOOM,
+          );
+          const next = {
+            z,
+            x: px - ((px - v.x) * z) / v.z,
+            y: py - ((py - v.y) * z) / v.z,
+          };
+          if (rightPan) {
+            rightPan.view = next;
+            rightPan.x = event.clientX;
+            rightPan.y = event.clientY;
+            rightPan.moved = true;
+          }
+          return next;
+        });
       } else {
         setView((v) => ({
           ...v,
@@ -275,26 +439,78 @@ export function FlowchartEditor({
         }));
       }
     }
-    surface.addEventListener("wheel", wheel, { passive: false });
-    return () => surface.removeEventListener("wheel", wheel);
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
-  const chooseMode = (next: Mode) => {
-    setMode(next);
-    setSource(undefined);
+  useEffect(() => {
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !e.repeat) {
+        if (
+          e.target instanceof Element &&
+          e.target.closest("input, textarea, select, [contenteditable=true]")
+        )
+          return;
+        spaceRef.current = true;
+        setSpacePressed(true);
+      }
+    };
+    const onWindowKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") {
+        spaceRef.current = false;
+        setSpacePressed(false);
+      }
+    };
+    const onBlur = () => {
+      spaceRef.current = false;
+      setSpacePressed(false);
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+    window.addEventListener("keyup", onWindowKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onWindowKeyDown);
+      window.removeEventListener("keyup", onWindowKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  const toWorld = (clientX: number, clientY: number): FlowPoint => {
+    const r = surface.current!.getBoundingClientRect();
+    return {
+      x: (clientX - r.left - view.x) / view.z,
+      y: (clientY - r.top - view.y) / view.z,
+    };
   };
-  const add = (shape: FlowShape, point?: FlowPoint) => {
-    if (data.nodes.length >= FLOW_LIMITS.nodes || !svg.current) return;
+
+  const focusNodeEl = (id: string) => {
+    surface.current
+      ?.querySelector<HTMLElement>(`[data-flow-node="${CSS.escape(id)}"]`)
+      ?.focus({ preventScroll: true });
+  };
+
+  const focusEdgeHit = (id: string) => {
+    surface.current
+      ?.querySelector<HTMLElement>(
+        `[data-connection-id="${CSS.escape(id)}"] > .connection-hit`,
+      )
+      ?.focus({ preventScroll: true });
+  };
+
+  const addNodeAt = (
+    shape: FlowShape,
+    centerPoint?: FlowPoint,
+    startEditing = false,
+  ) => {
+    if (data.nodes.length >= FLOW_LIMITS.nodes || !surface.current) return;
     const { width, height, name } = FLOW_SHAPES[shape];
-    const center = worldPoint(
-      point || {
-        x: svg.current.clientWidth / 2,
-        y: svg.current.clientHeight / 2,
-      },
-    );
-    let x = position(snap(center.x - width / 2)),
-      y = position(snap(center.y - height / 2));
-    if (!point) {
+    const center = centerPoint ?? {
+      x: (surface.current.clientWidth / 2 - view.x) / view.z,
+      y: (surface.current.clientHeight / 2 - view.y) / view.z,
+    };
+    let x = clampPos(center.x - width / 2);
+    let y = clampPos(center.y - height / 2);
+    if (!centerPoint) {
       for (let i = 0; i < data.nodes.length; i++) {
         if (
           !data.nodes.some(
@@ -306,641 +522,1923 @@ export function FlowchartEditor({
           )
         )
           break;
-        x = position(x + 24);
-        y = position(y + 24);
+        x = clampPos(x + 28);
+        y = clampPos(y + 28);
       }
     }
     const item = newFlowNode(shape, { x, y }, tr(name));
-    commit((before) => ({ ...before, nodes: [...before.nodes, item] }));
-    setSelected({ kind: "node", id: item.id });
-    chooseMode("select");
-    svg.current.focus();
-  };
-  const connect = (from: FlowPort, to: FlowPort) => {
-    if (from.node === to.node || data.edges.length >= FLOW_LIMITS.edges) return;
-    const existing = data.edges.find(
-      (item) =>
-        item.from.node === from.node &&
-        item.to.node === to.node &&
-        item.from.side === from.side &&
-        item.to.side === to.side,
-    );
-    const item = existing || { id: crypto.randomUUID(), from, to, label: "" };
-    if (!existing)
-      commit((before) => ({ ...before, edges: [...before.edges, item] }));
-    setSelected({ kind: "edge", id: item.id });
-    setSource(undefined);
-  };
-  const pickNode = (id: string) => {
-    if (mode === "connect") {
-      if (source) {
-        connect(source, { node: id });
-        return;
-      }
-      setSource({ node: id });
-    }
-    setSelected({ kind: "node", id });
-  };
-  const editLabel = (selection: Selection) => {
-    if (selected?.kind === selection.kind && selected.id === selection.id) {
-      labelInput.current?.focus();
-      labelInput.current?.select();
+    setFlow((before) => ({ ...before, nodes: [...before.nodes, item] }));
+    setSelection([item.id]);
+    setSelectedEdge(undefined);
+    setTool("select");
+    if (startEditing) {
+      setEditingNode(item.id);
     } else {
-      editLabelId.current = selection.id;
-      setSelected(selection);
+      requestAnimationFrame(() => focusNodeEl(item.id));
     }
   };
-  const editLabelAt = (event: MouseEvent<SVGSVGElement>) => {
-    if (mode !== "select") return;
-    // Pointer capture keeps drags on the canvas, so a double click can target
-    // the canvas even when both clicks landed on the same shape.
-    const target = document.elementFromPoint(event.clientX, event.clientY);
-    if (!event.currentTarget.contains(target)) return;
-    const nodeId = target
-      ?.closest("[data-flow-node]")
-      ?.getAttribute("data-flow-node");
-    const edgeId = target
-      ?.closest("[data-flow-edge]")
-      ?.getAttribute("data-flow-edge");
-    if (nodeId) editLabel({ kind: "node", id: nodeId });
-    else if (edgeId) editLabel({ kind: "edge", id: edgeId });
-  };
-  const start = (event: PointerEvent<SVGSVGElement>) => {
-    if (gesture.current || (event.button !== 0 && event.button !== 1)) return;
-    const target = event.target instanceof Element ? event.target : null;
-    const nodeId = target
-      ?.closest("[data-flow-node]")
-      ?.getAttribute("data-flow-node");
-    const edgeId = target
-      ?.closest("[data-flow-edge]")
-      ?.getAttribute("data-flow-edge");
-    const hitNode = data.nodes.find((item) => item.id === nodeId);
-    const side = FLOW_SIDES.find(
-      (side) =>
-        side ===
-        target?.closest("[data-flow-port]")?.getAttribute("data-flow-port"),
-    );
-    const origin = { x: event.clientX, y: event.clientY };
-    const base = { origin, pointer: event.pointerId };
-    event.currentTarget.focus();
-    if (mode === "pan" || event.button === 1) {
-      gesture.current = { ...base, kind: "pan", view };
-      setPanning(true);
-    } else if (hitNode && side) {
-      const start = flowPort(hitNode, side);
-      gesture.current = {
-        ...base,
-        kind: "link",
-        from: { node: hitNode.id, side },
-        start,
-      };
-      setDraftLink({ start, end: start });
-      setSource(undefined);
-    } else if (hitNode) {
-      pickNode(hitNode.id);
-      if (mode === "select")
-        gesture.current = {
-          ...base,
-          kind: target?.hasAttribute("data-flow-resize") ? "resize" : "move",
-          node: hitNode,
-          scale: view.scale,
-        };
-    } else {
-      setSelected(edgeId ? { kind: "edge", id: edgeId } : undefined);
-      setSource(undefined);
-    }
-    if (gesture.current) event.currentTarget.setPointerCapture(event.pointerId);
-    event.preventDefault();
-  };
-  const move = (event: PointerEvent<SVGSVGElement>) => {
-    const drag = gesture.current;
-    if (!drag || event.pointerId !== drag.pointer) return;
-    const point = { x: event.clientX, y: event.clientY };
-    if (drag.kind === "pan")
-      setView({
-        ...drag.view,
-        x: drag.view.x + point.x - drag.origin.x,
-        y: drag.view.y + point.y - drag.origin.y,
+
+  const updateNode = (id: string, patch: Partial<FlowNode>) =>
+    setFlow((before) => ({
+      ...before,
+      nodes: before.nodes.map((item) =>
+        item.id === id ? { ...item, ...patch } : item,
+      ),
+    }));
+
+  const commitNodeLabel = (
+    id: string,
+    label: string,
+    restoreFocus: boolean,
+  ) => {
+    setEditingNode(undefined);
+    const target = data.nodes.find((n) => n.id === id);
+    if (target && label !== target.label) {
+      const nextSize = fitNodeSizeForLabel(target, label);
+      updateNode(id, {
+        label,
+        width: nextSize.width,
+        height: nextSize.height,
       });
-    else if (drag.kind === "link")
-      setDraftLink({ start: drag.start, end: worldPoint(localPoint(point)) });
-    else if (
-      Math.hypot(point.x - drag.origin.x, point.y - drag.origin.y) > 3 ||
-      moving
-    )
-      setMoving(dragNode(drag, point, event.altKey));
-  };
-  const end = (event: PointerEvent<SVGSVGElement>) => {
-    const drag = gesture.current;
-    if (!drag || event.pointerId !== drag.pointer) return;
-    gesture.current = null;
-    setMoving(undefined);
-    setDraftLink(undefined);
-    setPanning(false);
-    if (event.type !== "pointerup") return;
-    const point = { x: event.clientX, y: event.clientY };
-    if (drag.kind === "link") {
-      const target = document.elementFromPoint(point.x, point.y);
-      const id = target
-        ?.closest("[data-flow-node]")
-        ?.getAttribute("data-flow-node");
-      const side = FLOW_SIDES.find(
-        (side) =>
-          side ===
-          target?.closest("[data-flow-port]")?.getAttribute("data-flow-port"),
-      );
-      if (id && svg.current?.contains(target))
-        connect(drag.from, { node: id, side });
-    } else if (
-      "node" in drag &&
-      Math.hypot(point.x - drag.origin.x, point.y - drag.origin.y) > 3
-    ) {
-      updateNode(drag.node.id, dragNode(drag, point, event.altKey));
+    }
+    if (restoreFocus) {
+      requestAnimationFrame(() => focusNodeEl(id));
     }
   };
-  const onKeyDown = (event: KeyboardEvent) => {
-    event.stopPropagation();
+
+  const duplicateNodes = (ids: string[]) => {
+    if (!ids.length) return;
+    const idSet = new Set(ids);
+    const copied = data.nodes.filter((n) => idSet.has(n.id));
+    if (!copied.length || data.nodes.length + copied.length > FLOW_LIMITS.nodes)
+      return;
+    const idMap = new Map<string, string>();
+    const newNodes = copied.map((n) => {
+      const nextId = crypto.randomUUID();
+      idMap.set(n.id, nextId);
+      return {
+        ...n,
+        id: nextId,
+        x: clampPos(n.x + 28),
+        y: clampPos(n.y + 28),
+      };
+    });
+    const newEdges = data.edges
+      .filter((e) => idSet.has(e.from.node) && idSet.has(e.to.node))
+      .slice(0, Math.max(0, FLOW_LIMITS.edges - data.edges.length))
+      .map((e) => ({
+        ...e,
+        id: crypto.randomUUID(),
+        from: { ...e.from, node: idMap.get(e.from.node)! },
+        to: { ...e.to, node: idMap.get(e.to.node)! },
+      }));
+    setFlow((before) => ({
+      ...before,
+      nodes: [...before.nodes, ...newNodes],
+      edges: [...before.edges, ...newEdges],
+    }));
+    setSelection(newNodes.map((n) => n.id));
+    setSelectedEdge(undefined);
+  };
+
+  const copySelection = () => {
+    if (!selection.length) return;
+    const idSet = new Set(selection);
+    clipboard.current = {
+      nodes: data.nodes.filter((n) => idSet.has(n.id)),
+      edges: data.edges.filter(
+        (e) => idSet.has(e.from.node) && idSet.has(e.to.node),
+      ),
+    };
+  };
+
+  const pasteClipboard = (atWorld?: FlowPoint) => {
+    const clip = clipboard.current;
+    if (!clip?.nodes.length) return;
+    if (data.nodes.length + clip.nodes.length > FLOW_LIMITS.nodes) return;
+    const box = nodesBounds(clip.nodes);
+    const target = atWorld ?? {
+      x: box.x + box.width / 2 + 32,
+      y: box.y + box.height / 2 + 32,
+    };
+    const dx = Math.round(target.x - (box.x + box.width / 2));
+    const dy = Math.round(target.y - (box.y + box.height / 2));
+    const idMap = new Map<string, string>();
+    const newNodes = clip.nodes.map((n) => {
+      const nextId = crypto.randomUUID();
+      idMap.set(n.id, nextId);
+      return {
+        ...n,
+        id: nextId,
+        x: clampPos(n.x + dx),
+        y: clampPos(n.y + dy),
+      };
+    });
+    const newEdges = clip.edges
+      .slice(0, Math.max(0, FLOW_LIMITS.edges - data.edges.length))
+      .map((e) => ({
+        ...e,
+        id: crypto.randomUUID(),
+        from: { ...e.from, node: idMap.get(e.from.node)! },
+        to: { ...e.to, node: idMap.get(e.to.node)! },
+      }));
+    setFlow((before) => ({
+      ...before,
+      nodes: [...before.nodes, ...newNodes],
+      edges: [...before.edges, ...newEdges],
+    }));
+    setSelection(newNodes.map((n) => n.id));
+    setSelectedEdge(undefined);
+  };
+
+  const deleteSelection = (explicitNodeIds?: string[], explicitEdgeId?: string) => {
+    const nodeIds = new Set(explicitNodeIds ?? selection);
+    const edgeId = explicitEdgeId ?? selectedEdge;
+    if (!nodeIds.size && !edgeId) return;
+    setFlow((before) => ({
+      ...before,
+      nodes: before.nodes.filter((item) => !nodeIds.has(item.id)),
+      edges: before.edges.filter(
+        (item) =>
+          item.id !== edgeId &&
+          !nodeIds.has(item.from.node) &&
+          !nodeIds.has(item.to.node),
+      ),
+    }));
+    setSelection([]);
+    setSelectedEdge(undefined);
+    setEditingNode(undefined);
+    setEditingEdge(undefined);
+    surface.current?.focus({ preventScroll: true });
+  };
+
+  const connectFlowEndpoints = (
+    from: Endpoint,
+    to: Endpoint,
+    reconnect?: Reconnect,
+  ) => {
+    const start = reconnect?.end === "from" ? to : from;
+    const end = reconnect?.end === "from" ? from : to;
+    if (start.card === end.card) return;
+    const duplicate = data.edges.some(
+      (edge) =>
+        edge.id !== reconnect?.id &&
+        edge.from.node === start.card &&
+        edge.to.node === end.card &&
+        edge.from.side === start.side &&
+        edge.to.side === end.side,
+    );
+    if (duplicate) return;
+
+    if (reconnect) {
+      setFlow((before) => ({
+        ...before,
+        edges: before.edges.map((edge) =>
+          edge.id === reconnect.id
+            ? {
+                ...edge,
+                from: { node: start.card, side: start.side },
+                to: { node: end.card, side: end.side },
+              }
+            : edge,
+        ),
+      }));
+      setSelectedEdge(reconnect.id);
+      setSelection([]);
+      surface.current?.focus({ preventScroll: true });
+      return;
+    }
+
+    if (data.edges.length >= FLOW_LIMITS.edges) return;
+    const sourceNode = nodeMap.get(start.card);
+    const autoLabel = sourceNode
+      ? decisionAutoLabel(sourceNode, data.edges, tr)
+      : "";
+    const edge: FlowEdge = {
+      id: crypto.randomUUID(),
+      from: { node: start.card, side: start.side },
+      to: { node: end.card, side: end.side },
+      label: autoLabel,
+    };
+    setFlow((before) => ({
+      ...before,
+      edges: [...before.edges, edge],
+    }));
+    setSelectedEdge(edge.id);
+    setSelection([]);
+    surface.current?.focus({ preventScroll: true });
+  };
+
+  const quickExtendFromPort = (from: Endpoint, dropWorld?: FlowPoint) => {
     if (
-      event.nativeEvent.isComposing ||
-      event.keyCode === 229 ||
-      event.defaultPrevented
+      data.nodes.length >= FLOW_LIMITS.nodes ||
+      data.edges.length >= FLOW_LIMITS.edges
     )
       return;
-    const key = event.key.toLowerCase();
+    const sourceNode = nodeMap.get(from.card);
+    if (!sourceNode) return;
+    const shape: FlowShape = "process";
+    const { width, height, name } = FLOW_SHAPES[shape];
+    const pos = dropWorld
+      ? {
+          x: clampPos(dropWorld.x - width / 2),
+          y: clampPos(dropWorld.y - height / 2),
+        }
+      : nextNodePlacement(sourceNode, from.side, shape, data.nodes);
+    const created = newFlowNode(shape, pos, tr(name));
+    const autoLabel = decisionAutoLabel(sourceNode, data.edges, tr);
+    const edge: FlowEdge = {
+      id: crypto.randomUUID(),
+      from: { node: sourceNode.id, side: from.side },
+      to: { node: created.id, side: oppositeSide(from.side) },
+      label: autoLabel,
+    };
+    setFlow((before) => ({
+      ...before,
+      nodes: [...before.nodes, created],
+      edges: [...before.edges, edge],
+    }));
+    setSelection([created.id]);
+    setSelectedEdge(undefined);
+    setEditingNode(created.id);
+  };
+
+  const nearbyPort = (
+    x: number,
+    y: number,
+    from: Endpoint,
+  ): MagneticTarget | undefined => {
+    let nearest: MagneticTarget | undefined;
+    let distance = Infinity;
+    const bounds = surface.current!.getBoundingClientRect();
+    surface.current
+      ?.querySelectorAll<HTMLElement>("[data-port-card]")
+      .forEach((port) => {
+        if (port.dataset.portCard === from.card) return;
+        const endpoint: Endpoint = {
+          card: port.dataset.portCard!,
+          side: port.dataset.portSide as Side,
+        };
+        const targetNode = nodeMap.get(endpoint.card);
+        if (!targetNode) return;
+        const anchor = flowPort(targetNode, endpoint.side);
+        const px = bounds.left + view.x + anchor.x * view.z;
+        const py = bounds.top + view.y + anchor.y * view.z;
+        const dx = x - px;
+        const dy = y - py;
+        const d = Math.hypot(dx, dy);
+        const previous = linkDraft?.to;
+        const retained = !!previous && sameEndpoint(previous, endpoint);
+        const radius = retained ? 72 : 56;
+        const hit = document.elementFromPoint(px, py);
+        if (
+          d < radius &&
+          d < distance &&
+          hit?.closest<HTMLElement>("[data-card-id]")?.dataset.cardId ===
+            endpoint.card
+        ) {
+          distance = d;
+          const strength = Math.max(0, 1 - d / 72);
+          const pull =
+            (Math.min(12, d * 0.3) * strength) / Math.max(1, d) / view.z;
+          nearest = {
+            ...endpoint,
+            pullX: dx * pull,
+            pullY: dy * pull,
+            strength,
+          };
+        }
+      });
+    return nearest;
+  };
+
+  const startConnection = (
+    e: ReactPointerEvent,
+    from: Endpoint,
+    reconnect?: Reconnect,
+  ) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    setMenu(null);
+    setLayoutPopoverOpen(false);
+    setEditingNode(undefined);
+    setEditingEdge(undefined);
+    setSelectedEdge(reconnect?.id);
+    setSelection([]);
+    surface.current?.focus({ preventScroll: true });
+    if (reconnect) {
+      setLinkDraft({
+        reconnect,
+        from,
+        point: toWorld(e.clientX, e.clientY),
+      });
+    }
+    gesture.current = {
+      kind: "link",
+      pointerId: e.pointerId,
+      from,
+      reconnect,
+      x: e.clientX,
+      y: e.clientY,
+      view,
+      moved: false,
+    };
+    try {
+      surface.current?.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  const startResize = (
+    e: ReactPointerEvent,
+    node: FlowNode,
+    edge: string,
+  ) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    setMenu(null);
+    setLayoutPopoverOpen(false);
+    setEditingNode(undefined);
+    setEditingEdge(undefined);
+    setSelection([node.id]);
+    setSelectedEdge(undefined);
+    beginLiveEdit();
+    gesture.current = {
+      kind: "resize",
+      pointerId: e.pointerId,
+      nodeId: node.id,
+      bounds: {
+        x: node.x,
+        y: node.y,
+        width: node.width,
+        height: node.height,
+      },
+      edge,
+      x: e.clientX,
+      y: e.clientY,
+      view,
+      moved: false,
+    };
+    try {
+      surface.current?.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  const startToolbarDrag = (e: ReactPointerEvent, shape: FlowShape) => {
+    if (e.button !== 0 || data.nodes.length >= FLOW_LIMITS.nodes) return;
+    suppressToolbarClick.current = false;
+    setMenu(null);
+    setLayoutPopoverOpen(false);
+    setDragCursor(true);
+    gesture.current = {
+      kind: "create",
+      pointerId: e.pointerId,
+      createShape: shape,
+      x: e.clientX,
+      y: e.clientY,
+      view,
+      moved: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  const toolbarClick = (action: () => void) => {
+    if (!suppressToolbarClick.current) action();
+    suppressToolbarClick.current = false;
+  };
+
+  const pointerDown = (e: ReactPointerEvent<HTMLElement>, nodeId?: string) => {
+    const target = e.target as Element;
+    if (
+      target.closest(
+        ".flow-node-editor, .connection-label-editor, .flow-node-toolbar, .resize-handle, .connection-port, .connection-reconnect",
+      )
+    )
+      return;
+    if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+    if (!target.closest('[role="menu"]')) setMenu(null);
+    setLayoutPopoverOpen(false);
+    setEditingNode(undefined);
+    setEditingEdge(undefined);
+    surface.current?.focus({ preventScroll: true });
+
+    const pan =
+      e.button === 1 ||
+      e.button === 2 ||
+      tool === "hand" ||
+      spaceRef.current ||
+      (e.button === 0 && (e.ctrlKey || e.metaKey));
+
+    let nextIds = selection;
+    if (!pan) setSelectedEdge(undefined);
+    if (nodeId && !pan) {
+      if (e.shiftKey) {
+        nextIds = selection.includes(nodeId)
+          ? selection.filter((v) => v !== nodeId)
+          : [...selection, nodeId];
+      } else if (!selection.includes(nodeId)) {
+        nextIds = [nodeId];
+      }
+      setSelection(nextIds);
+    } else if (!pan && !e.shiftKey) {
+      nextIds = [];
+      setSelection([]);
+    }
+
+    const world = toWorld(e.clientX, e.clientY);
+    const nodeTarget = target.closest<HTMLElement>("[data-card-id]");
+    const connectionTarget = target.closest<HTMLElement>("[data-connection-id]");
+    const movingNodes =
+      !pan && nodeId
+        ? data.nodes.filter((n) => nextIds.includes(n.id))
+        : undefined;
+
+    gesture.current = {
+      kind: pan ? "pan" : nodeId ? "move" : "select",
+      pointerId: e.pointerId,
+      button: e.button,
+      x: e.clientX,
+      y: e.clientY,
+      startX: world.x,
+      startY: world.y,
+      view,
+      moved: false,
+      ids: pan ? [] : nodeId ? nextIds : e.shiftKey ? selection : [],
+      baseIds: e.shiftKey ? selection : [],
+      movingNodes,
+      movingBounds: movingNodes?.length ? nodesBounds(movingNodes) : undefined,
+      context: nodeTarget
+        ? { kind: "node", id: nodeTarget.dataset.cardId! }
+        : connectionTarget
+          ? {
+              kind: "connection",
+              id: connectionTarget.getAttribute("data-connection-id")!,
+            }
+          : e.button === 2
+            ? { kind: "canvas", id: "" }
+            : undefined,
+    };
+
+    setDragCursor(pan || !!nodeId);
+    if (!pan && nodeId) beginLiveEdit();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  const updateMarquee = (clientX: number, clientY: number) => {
+    const g = gesture.current;
+    if (g?.kind !== "select" || !surface.current) return;
+    const world = toWorld(clientX, clientY);
+    const sx = g.startX ?? world.x;
+    const sy = g.startY ?? world.y;
+    const x = Math.min(sx, world.x);
+    const y = Math.min(sy, world.y);
+    const w = Math.abs(world.x - sx);
+    const h = Math.abs(world.y - sy);
+    setMarquee({ x, y, w, h });
+    setSelection([
+      ...new Set([
+        ...(g.baseIds ?? []),
+        ...data.nodes
+          .filter(
+            (n) =>
+              n.x < x + w &&
+              n.x + n.width > x &&
+              n.y < y + h &&
+              n.y + n.height > y,
+          )
+          .map((n) => n.id),
+      ]),
+    ]);
+  };
+
+  useLayoutEffect(() => {
+    const g = gesture.current;
+    if (g?.kind === "select" && pointer.current) {
+      updateMarquee(pointer.current.x, pointer.current.y);
+    }
+  }, [view]);
+
+  const pointerMove = (e: ReactPointerEvent) => {
+    pointer.current = { x: e.clientX, y: e.clientY };
+    const g = gesture.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    const dx = e.clientX - g.x;
+    const dy = e.clientY - g.y;
+    if (
+      e.pointerType === "touch" &&
+      !g.moved &&
+      (g.kind === "move" || g.kind === "pan") &&
+      Math.hypot(dx, dy) <= 8
+    )
+      return;
+    if (Math.hypot(dx, dy) > 4) g.moved = true;
+
+    if (g.kind === "link" && g.from) {
+      if (!g.moved && !g.reconnect) return;
+      const to = nearbyPort(e.clientX, e.clientY, g.from);
+      const targetNode = to ? nodeMap.get(to.card) : undefined;
+      setLinkDraft({
+        from: g.from,
+        reconnect: g.reconnect,
+        to,
+        point:
+          to && targetNode
+            ? (() => {
+                const p = flowPort(targetNode, to.side);
+                return { x: p.x + to.pullX, y: p.y + to.pullY };
+              })()
+            : toWorld(e.clientX, e.clientY),
+      });
+      return;
+    }
+
+    if (g.kind === "create" && g.moved && g.createShape) {
+      suppressToolbarClick.current = true;
+      setCreatePreview({
+        shape: g.createShape,
+        x: e.clientX,
+        y: e.clientY,
+      });
+      return;
+    }
+
+    if (g.kind === "pan" && (g.button !== 2 || g.moved)) {
+      setView({
+        ...g.view,
+        x: g.view.x + dx,
+        y: g.view.y + dy,
+      });
+      return;
+    }
+
+    if (
+      g.kind === "resize" &&
+      g.moved &&
+      g.nodeId &&
+      g.bounds &&
+      g.edge
+    ) {
+      const rect = resizeRect(
+        g.bounds,
+        g.edge,
+        dx / g.view.z,
+        dy / g.view.z,
+        e.shiftKey,
+        64,
+        36,
+        2000,
+      );
+      const clampedHeight = Math.min(2000, Math.round(rect.height));
+      setFlow(
+        (before) => ({
+          ...before,
+          nodes: before.nodes.map((node) =>
+            node.id === g.nodeId
+              ? {
+                  ...node,
+                  x: clampPos(rect.x),
+                  y: clampPos(rect.y),
+                  width: Math.max(64, Math.min(2000, Math.round(rect.width))),
+                  height: Math.max(36, clampedHeight),
+                }
+              : node,
+          ),
+        }),
+        false,
+      );
+      return;
+    }
+
+    if (g.kind === "move" && g.moved && g.movingNodes && g.movingBounds) {
+      const rawDx = dx / g.view.z;
+      const rawDy = dy / g.view.z;
+      const movingIds = new Set(g.movingNodes.map((n) => n.id));
+      const others = data.nodes.filter((n) => !movingIds.has(n.id));
+      const snapped =
+        !e.altKey && others.length
+          ? snapFlowMove(g.movingBounds, others, rawDx, rawDy, 6)
+          : { dx: Math.round(rawDx), dy: Math.round(rawDy), guides: [] };
+      setGuides(snapped.guides);
+      const originals = new Map(g.movingNodes.map((n) => [n.id, n]));
+      setFlow(
+        (before) => ({
+          ...before,
+          nodes: before.nodes.map((node) => {
+            const orig = originals.get(node.id);
+            return orig
+              ? {
+                  ...node,
+                  x: clampPos(orig.x + snapped.dx),
+                  y: clampPos(orig.y + snapped.dy),
+                }
+              : node;
+          }),
+        }),
+        false,
+      );
+      return;
+    }
+
+    if (g.kind === "select") {
+      updateMarquee(e.clientX, e.clientY);
+    }
+  };
+
+  const pointerUp = (e: ReactPointerEvent) => {
+    const g = gesture.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    gesture.current = null;
+    setDragCursor(false);
+    setMarquee(null);
+    setGuides([]);
+    setCreatePreview(null);
+
+    if (g.kind === "link" && g.from) {
+      const currentDraft = linkDraft;
+      setLinkDraft(null);
+      if (e.type !== "pointercancel") {
+        if (!g.moved && !g.reconnect) {
+          quickExtendFromPort(g.from);
+        } else if (!g.reconnect || g.moved) {
+          const hit = document.elementFromPoint(e.clientX, e.clientY);
+          const port = hit?.closest<HTMLElement>("[data-port-card]");
+          const cardNode = hit?.closest<HTMLElement>("[data-card-id]");
+          let to: Endpoint | undefined =
+            currentDraft?.to ?? nearbyPort(e.clientX, e.clientY, g.from);
+          if (!to && port) {
+            to = {
+              card: port.dataset.portCard!,
+              side: port.dataset.portSide as Side,
+            };
+          } else if (!to && cardNode && cardNode.dataset.cardId !== g.from.card) {
+            const target = nodeMap.get(cardNode.dataset.cardId!);
+            if (target) {
+              const r = cardNode.getBoundingClientRect();
+              const distances: [Side, number][] = [
+                ["w", Math.abs(e.clientX - r.left)],
+                ["e", Math.abs(e.clientX - r.right)],
+                ["n", Math.abs(e.clientY - r.top)],
+                ["s", Math.abs(e.clientY - r.bottom)],
+              ];
+              to = {
+                card: target.id,
+                side: distances.sort((a, b) => a[1] - b[1])[0][0],
+              };
+            }
+          }
+          if (to && to.card !== g.from.card) {
+            connectFlowEndpoints(g.from, to, g.reconnect);
+          } else if (
+            !to &&
+            !g.reconnect &&
+            Math.hypot(e.clientX - g.x, e.clientY - g.y) >= 36
+          ) {
+            quickExtendFromPort(g.from, toWorld(e.clientX, e.clientY));
+          }
+        }
+      }
+      return;
+    }
+
+    if (
+      g.kind === "pan" &&
+      g.button === 2 &&
+      !g.moved &&
+      e.type !== "pointercancel" &&
+      g.context
+    ) {
+      if (g.context.kind === "connection") {
+        setSelectedEdge(g.context.id);
+        setSelection([]);
+      } else {
+        setSelectedEdge(undefined);
+      }
+      if (g.context.kind === "node") {
+        if (!selection.includes(g.context.id)) setSelection([g.context.id]);
+      }
+      setMenu({ ...g.context, x: e.clientX, y: e.clientY });
+      return;
+    }
+
+    if (
+      g.kind === "create" &&
+      g.moved &&
+      g.createShape &&
+      e.type !== "pointercancel"
+    ) {
+      const el = surface.current;
+      if (el) {
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(e.clientX, e.clientY);
+        if (
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom &&
+          !hit?.closest(
+            ".toolbar, .floating-top, .zoom-controls, .flow-selection-bar, [role=menu]",
+          )
+        ) {
+          addNodeAt(g.createShape, toWorld(e.clientX, e.clientY));
+        }
+      }
+      return;
+    }
+
+    if (e.type === "pointercancel") {
+      cancelLiveEdit();
+    } else {
+      endLiveEdit();
+    }
+  };
+
+  const alignSelected = (
+    mode: "left" | "centerX" | "right" | "top" | "centerY" | "bottom",
+  ) => {
+    if (selection.length < 2) return;
+    const selected = data.nodes.filter((n) => selection.includes(n.id));
+    const box = nodesBounds(selected);
+    const idSet = new Set(selection);
+    setFlow((before) => ({
+      ...before,
+      nodes: before.nodes.map((node) => {
+        if (!idSet.has(node.id)) return node;
+        switch (mode) {
+          case "left":
+            return { ...node, x: clampPos(box.x) };
+          case "centerX":
+            return {
+              ...node,
+              x: clampPos(box.x + (box.width - node.width) / 2),
+            };
+          case "right":
+            return { ...node, x: clampPos(box.x + box.width - node.width) };
+          case "top":
+            return { ...node, y: clampPos(box.y) };
+          case "centerY":
+            return {
+              ...node,
+              y: clampPos(box.y + (box.height - node.height) / 2),
+            };
+          case "bottom":
+            return { ...node, y: clampPos(box.y + box.height - node.height) };
+        }
+      }),
+    }));
+  };
+
+  const applyAutoLayout = (direction: "TB" | "LR") => {
+    const next = autoLayoutFlowchart(data, direction);
+    setFlow(() => next);
+    setLayoutPopoverOpen(false);
+    setMenu(null);
+    requestAnimationFrame(() => fit(flowLayout(next)));
+  };
+
+  const applyTemplate = (kind: FlowTemplateKind) => {
+    const next = createFlowTemplate(kind, tr);
+    setFlow(() => next);
+    setSelection([]);
+    setSelectedEdge(undefined);
+    setEditingNode(undefined);
+    setEditingEdge(undefined);
+    setLayoutPopoverOpen(false);
+    setMenu(null);
+    requestAnimationFrame(() => fit(flowLayout(next)));
+  };
+
+  const touch = useCanvasTouch({
+    scope: `flow-${uid}`,
+    surface,
+    view,
+    tapsEnabled: !menu && !editingNode && !editingEdge,
+    minZoom: MIN_FLOW_ZOOM,
+    maxZoom: MAX_FLOW_ZOOM,
+    onViewChange: setView,
+    onCancel: () => {
+      gesture.current = null;
+      setDragCursor(false);
+      setMarquee(null);
+      setGuides([]);
+      setLinkDraft(null);
+      cancelLiveEdit();
+    },
+    onActivity: (moved) => {
+      setTouchMode(true);
+      if (moved) {
+        setMenu(null);
+        setLayoutPopoverOpen(false);
+      }
+    },
+    onSelectCard: (id) => {
+      setSelection([id]);
+      setSelectedEdge(undefined);
+    },
+    onMenu: ({ kind, id, x, y }) => {
+      if (kind === "connection") {
+        setSelectedEdge(id);
+        setSelection([]);
+        setMenu({ kind: "connection", id, x, y });
+      } else if (kind === "card") {
+        if (!selection.includes(id)) setSelection([id]);
+        setSelectedEdge(undefined);
+        setMenu({ kind: "node", id, x, y });
+      } else {
+        setMenu({ kind: "canvas", id: "", x, y });
+      }
+    },
+  });
+
+  const onBackdropKeyDown = (e: ReactKeyboardEvent) => {
+    e.stopPropagation();
+    if (
+      e.nativeEvent.isComposing ||
+      e.keyCode === 229 ||
+      e.defaultPrevented
+    )
+      return;
+
+    const key = e.key.toLowerCase();
     if (key === "escape") {
-      event.preventDefault();
-      if (gesture.current) {
+      e.preventDefault();
+      if (targetPick) {
+        setTargetPick(undefined);
+      } else if (menu) {
+        setMenu(null);
+        surface.current?.focus({ preventScroll: true });
+      } else if (layoutPopoverOpen) {
+        setLayoutPopoverOpen(false);
+        layoutTriggerRef.current?.focus({ preventScroll: true });
+      } else if (gesture.current) {
         try {
-          svg.current?.releasePointerCapture(gesture.current.pointer);
+          surface.current?.releasePointerCapture(gesture.current.pointerId);
         } catch {}
         gesture.current = null;
-        setMoving(undefined);
-        setDraftLink(undefined);
-        setPanning(false);
-      } else if (source || mode !== "select" || selected) {
-        setSelected(undefined);
-        chooseMode("select");
-        svg.current?.focus();
-      } else onClose();
+        setDragCursor(false);
+        setMarquee(null);
+        setGuides([]);
+        setLinkDraft(null);
+        setCreatePreview(null);
+        cancelLiveEdit();
+      } else if (editingNode || editingEdge) {
+        setEditingNode(undefined);
+        setEditingEdge(undefined);
+        surface.current?.focus({ preventScroll: true });
+      } else if (selection.length || selectedEdge || tool !== "select") {
+        setSelection([]);
+        setSelectedEdge(undefined);
+        setTool("select");
+        surface.current?.focus({ preventScroll: true });
+      } else {
+        onClose();
+      }
       return;
     }
-    const modified = event.metaKey || event.ctrlKey;
+
+    const modified = e.metaKey || e.ctrlKey;
     if (modified && key === "enter") {
-      event.preventDefault();
-      onSave(JSON.stringify(data));
+      e.preventDefault();
+      onSave(serializeFlowchart(data));
       return;
     }
-    if (
-      event.target instanceof Element &&
-      event.target.closest("input, textarea, select")
-    )
-      return;
+
+    const target = e.target as Element;
+    if (target.closest("input, textarea, select, [role=menu]")) return;
+
     if (modified && (key === "z" || key === "y")) {
-      event.preventDefault();
-      if (!gesture.current) stepHistory(event.shiftKey || key === "y");
-    } else if (!modified && !event.altKey) {
-      if (key === "delete" || key === "backspace") {
-        event.preventDefault();
-        if (!gesture.current) remove();
-      } else if (key === "f2" && selected) {
-        event.preventDefault();
-        editLabel(selected);
-      } else if (key === "v") chooseMode("select");
-      else if (key === "c") chooseMode("connect");
-      else if (key === "h") chooseMode("pan");
-      else if (key === "0") fit();
+      e.preventDefault();
+      if (!gesture.current) stepHistory(e.shiftKey || key === "y");
+      return;
+    }
+
+    if (modified) {
+      if (key === "a") {
+        e.preventDefault();
+        setSelection(data.nodes.map((n) => n.id));
+        setSelectedEdge(undefined);
+      } else if (key === "c") {
+        e.preventDefault();
+        copySelection();
+      } else if (key === "x") {
+        e.preventDefault();
+        copySelection();
+        deleteSelection();
+      } else if (key === "v") {
+        e.preventDefault();
+        pasteClipboard();
+      } else if (key === "d") {
+        e.preventDefault();
+        duplicateNodes(selection);
+      }
+      return;
+    }
+
+    if (e.altKey) return;
+
+    if (key === "delete" || key === "backspace") {
+      e.preventDefault();
+      if (!gesture.current) deleteSelection();
+    } else if (key === "f2" || key === "enter") {
+      if (selection.length === 1 && !target.closest("button")) {
+        e.preventDefault();
+        setEditingNode(selection[0]);
+      } else if (key === "f2" && selectedEdge) {
+        e.preventDefault();
+        setEditingEdge(selectedEdge);
+      }
+    } else if (
+      ["arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key) &&
+      selection.length &&
+      !target.closest(".connection-port, .connection-hit")
+    ) {
+      e.preventDefault();
+      const step = e.shiftKey ? 24 : 8;
+      const dx =
+        key === "arrowleft" ? -step : key === "arrowright" ? step : 0;
+      const dy = key === "arrowup" ? -step : key === "arrowdown" ? step : 0;
+      const idSet = new Set(selection);
+      setFlow((before) => ({
+        ...before,
+        nodes: before.nodes.map((node) =>
+          idSet.has(node.id)
+            ? { ...node, x: clampPos(node.x + dx), y: clampPos(node.y + dy) }
+            : node,
+        ),
+      }));
+    } else if (key === "v") {
+      setTool("select");
+    } else if (key === "h") {
+      setTool((t) => (t === "hand" ? "select" : "hand"));
+    } else if (key === "0") {
+      fit();
+    } else if (key === "1") {
+      resetZoom();
+    } else if (key === "=" || key === "+") {
+      zoomAt(1.2);
+    } else if (key === "-") {
+      zoomAt(1 / 1.2);
     }
   };
-  const detail = node || edge;
+
+  const menuNode =
+    menu?.kind === "node"
+      ? data.nodes.find((n) => n.id === menu.id)
+      : undefined;
+  const menuEdge =
+    menu?.kind === "connection"
+      ? data.edges.find((e) => e.id === menu.id)
+      : undefined;
+  const menuConn = menuEdge ? flowToConnection(menuEdge, nodeMap) : undefined;
+  const isConnecting = !!linkDraft;
 
   return (
-    <ModalBackdrop className="modal-backdrop diagram-backdrop" onKeyDown={onKeyDown}>
+    <ModalBackdrop
+      className="modal-backdrop diagram-backdrop"
+      onKeyDown={onBackdropKeyDown}
+    >
       <div
-        className="modal flow-editor"
+        className={`modal flow-editor${dragCursor ? " is-grabbing" : ""}${isConnecting ? " connecting" : ""}${touchMode ? " touch-input" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label={tr("编辑流程图")}
+        onPointerMove={pointerMove}
+        onPointerUp={pointerUp}
+        onPointerCancel={pointerUp}
+        onLostPointerCapture={pointerUp}
+        onPointerDownCapture={(e) => {
+          if (
+            menu &&
+            !(e.target as Element).closest('[role="menu"], .submenu-layer')
+          ) {
+            setMenu(null);
+          }
+          if (
+            layoutPopoverOpen &&
+            !(e.target as Element).closest(".flow-layout-anchor")
+          ) {
+            setLayoutPopoverOpen(false);
+          }
+        }}
       >
-        <header className="flow-header">
-          <h2>
-            <span className="flow-heading-icon">
-              <Workflow size={19} />
+        <div
+          ref={surface}
+          className={`canvas flow-canvas-surface${tool === "hand" || spacePressed ? " hand-tool" : ""}`}
+          tabIndex={-1}
+          aria-label={tr("流程图画布")}
+          style={
+            {
+              "--canvas-zoom": view.z,
+              backgroundPosition: `${view.x}px ${view.y}px`,
+              backgroundSize: "var(--grid-step) var(--grid-step)",
+              "--grid-step": `${(view.z < 0.4 ? 48 : 24) * view.z}px`,
+            } as CSSProperties
+          }
+          onPointerMoveCapture={touch.move}
+          onPointerUpCapture={touch.up}
+          onPointerCancelCapture={touch.up}
+          onLostPointerCapture={touch.lostCapture}
+          onClickCapture={touch.click}
+          onDoubleClickCapture={touch.doubleClick}
+          onPointerDownCapture={(e) => {
+            if (touch.down(e)) return;
+            if (
+              (e.target as Element).closest(
+                ".flow-node-editor, .connection-label-editor",
+              )
+            )
+              return;
+            if (
+              e.button === 2 ||
+              (e.button === 0 && (e.ctrlKey || e.metaKey))
+            ) {
+              if (e.button === 2) setMenu(null);
+              e.stopPropagation();
+              e.preventDefault();
+              pointerDown(
+                e,
+                (e.target as Element).closest<HTMLElement>("[data-card-id]")
+                  ?.dataset.cardId,
+              );
+            }
+          }}
+          onContextMenuCapture={(e) => {
+            if (touch.context(e)) return;
+            if (e.ctrlKey && e.button === 0) {
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
+            if (
+              e.button === 2 &&
+              !(e.target as Element).closest(
+                ".flow-node-editor, .connection-label-editor",
+              )
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
+          onPointerDown={(e) => pointerDown(e)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setMenu({ kind: "canvas", id: "", x: e.clientX, y: e.clientY });
+          }}
+          onDoubleClick={(e) => {
+            if (
+              e.target === surface.current &&
+              !e.ctrlKey &&
+              !e.metaKey &&
+              !document
+                .elementFromPoint(e.clientX, e.clientY)
+                ?.closest("[data-flow-node], [data-connection-id]")
+            ) {
+              addNodeAt("process", toWorld(e.clientX, e.clientY), true);
+            }
+          }}
+        >
+          <div
+            className="world"
+            style={{
+              transform: `translate(${view.x}px,${view.y}px) scale(${view.z})`,
+            }}
+          >
+            <svg className="connection-layer" aria-label={tr("流程图连线")}>
+              <defs>
+                <ConnectionArrow
+                  id={arrowPrefix}
+                  size={10}
+                  color="var(--connection-color)"
+                />
+                <ConnectionArrow
+                  id={`${arrowPrefix}-selected`}
+                  size={10}
+                  color="var(--accent)"
+                />
+              </defs>
+              {connections
+                .filter((c) => c.id !== linkDraft?.reconnect?.id)
+                .map((c: Connection) => (
+                  <ConnectionView
+                    key={c.id}
+                    connection={c}
+                    cards={syntheticCards}
+                    offsets={{}}
+                    resolver={resolver}
+                    arrowIdPrefix={arrowPrefix}
+                    maxLabelLength={FLOW_LIMITS.edgeLabel}
+                    hitAriaLabel={
+                      c.label
+                        ? tr("连线 {0}", c.label)
+                        : tr("未命名连线")
+                    }
+                    selected={selectedEdge === c.id}
+                    editing={editingEdge === c.id}
+                    onEditingChange={(next) =>
+                      setEditingEdge((current) =>
+                        next ? c.id : current === c.id ? undefined : current,
+                      )
+                    }
+                    onReconnect={
+                      selectedEdge === c.id && !linkDraft
+                        ? (e, end) =>
+                            startConnection(
+                              e,
+                              c[end === "from" ? "to" : "from"],
+                              { id: c.id, end },
+                            )
+                        : undefined
+                    }
+                    onKeyboardReconnect={(end) =>
+                      setTargetPick({
+                        from: c[end === "from" ? "to" : "from"],
+                        reconnect: { id: c.id, end },
+                      })
+                    }
+                    editorLayer={editorLayer}
+                    labelLayer={labelLayer}
+                    onSelect={() => {
+                      setSelectedEdge(c.id);
+                      setSelection([]);
+                      setEditingNode(undefined);
+                    }}
+                    onOpenMenu={({ x, y }) => {
+                      setSelectedEdge(c.id);
+                      setSelection([]);
+                      setMenu({ kind: "connection", id: c.id, x, y });
+                    }}
+                    onLabelChange={(label) =>
+                      setFlow((before) => ({
+                        ...before,
+                        edges: before.edges.map((edge) =>
+                          edge.id === c.id
+                            ? {
+                                ...edge,
+                                label,
+                                ...(label ? {} : { labelPosition: undefined }),
+                              }
+                            : edge,
+                        ),
+                      }))
+                    }
+                    onLabelPositionChange={(labelPosition) =>
+                      setFlow(
+                        (before) => ({
+                          ...before,
+                          edges: before.edges.map((edge) =>
+                            edge.id === c.id ? { ...edge, labelPosition } : edge,
+                          ),
+                        }),
+                        false,
+                      )
+                    }
+                    onLabelDragStart={beginLiveEdit}
+                    onLabelDragEnd={endLiveEdit}
+                    onLabelDragCancel={cancelLiveEdit}
+                  />
+                ))}
+              {linkDraft &&
+                (() => {
+                  const sourceNode = nodeMap.get(linkDraft.from.card);
+                  if (!sourceNode) return null;
+                  const edgeStyle = linkDraft.reconnect
+                    ? connections.find((c) => c.id === linkDraft.reconnect?.id)
+                    : { routing: "elbow" as const, arrowheads: "end" as const };
+                  return (
+                    <MagneticConnectionDraft
+                      from={flowPort(sourceNode, linkDraft.from.side)}
+                      point={linkDraft.point}
+                      fromSide={linkDraft.from.side}
+                      toSide={linkDraft.to?.side}
+                      zoom={view.z}
+                      reverse={linkDraft.reconnect?.end === "from"}
+                      style={edgeStyle}
+                      arrowIdPrefix={arrowPrefix}
+                      strength={linkDraft.to?.strength}
+                    />
+                  );
+                })()}
+            </svg>
+            <svg
+              className="connection-label-layer"
+              ref={(el) => {
+                labelLayer.current = el;
+                setLabelLayerMounted(el);
+              }}
+              aria-label={tr("连线标签")}
+            />
+            {guides.length > 0 && (
+              <svg className="flow-guides-layer" aria-hidden="true">
+                {guides.map((guide, idx) =>
+                  guide.axis === "x" ? (
+                    <line
+                      key={idx}
+                      x1={guide.value}
+                      y1={guide.from}
+                      x2={guide.value}
+                      y2={guide.to}
+                    />
+                  ) : (
+                    <line
+                      key={idx}
+                      x1={guide.from}
+                      y1={guide.value}
+                      x2={guide.to}
+                      y2={guide.value}
+                    />
+                  ),
+                )}
+              </svg>
+            )}
+            {data.nodes.map((node) => (
+              <FlowNodeCard
+                key={node.id}
+                node={node}
+                dark={dark}
+                selected={selection.includes(node.id)}
+                multiSelected={selection.length > 1}
+                editing={editingNode === node.id}
+                menuOpen={menu?.kind === "node" && menu.id === node.id}
+                connecting={isConnecting}
+                connectionSource={linkDraft?.from.card === node.id}
+                connectionTarget={
+                  linkDraft?.to?.card === node.id ? linkDraft.to : undefined
+                }
+                onPointerDown={pointerDown}
+                onSelect={(id) => {
+                  setSelection([id]);
+                  setSelectedEdge(undefined);
+                }}
+                onStartEditing={(id) => {
+                  setSelection([id]);
+                  setSelectedEdge(undefined);
+                  setEditingEdge(undefined);
+                  setEditingNode(id);
+                }}
+                onCommitLabel={commitNodeLabel}
+                onCancelEditing={(id) => {
+                  setEditingNode(undefined);
+                  requestAnimationFrame(() => focusNodeEl(id));
+                }}
+                onOpenMenu={(id, pt) => {
+                  setSelection([id]);
+                  setSelectedEdge(undefined);
+                  setMenu({ kind: "node", id, x: pt.x, y: pt.y });
+                }}
+                onUpdateNode={updateNode}
+                onDuplicateNode={(id) => duplicateNodes([id])}
+                onDeleteNode={(id) => deleteSelection([id])}
+                onResizeStart={startResize}
+                onPortPointerDown={(e, endpoint) =>
+                  startConnection(e, endpoint)
+                }
+                onKeyboardConnect={(endpoint) =>
+                  setTargetPick({ from: endpoint })
+                }
+              />
+            ))}
+            <div
+              className="connection-edit-layer"
+              ref={(el) => {
+                editorLayer.current = el;
+                setEditorLayerMounted(el);
+              }}
+            />
+            {marquee && (
+              <div
+                className="marquee"
+                style={{
+                  left: marquee.x,
+                  top: marquee.y,
+                  width: marquee.w,
+                  height: marquee.h,
+                }}
+              />
+            )}
+          </div>
+
+          {!data.nodes.length && (
+            <p className="flow-empty-stage">
+              {tr("双击空白处或点击下方图形开始绘制")}
+            </p>
+          )}
+        </div>
+
+        <header className="floating-top flow-floating-top">
+          <div className="flow-title-pill">
+            <span className="flow-heading-icon" aria-hidden="true">
+              <Workflow size={17} />
             </span>
-            {tr("流程图")}
-          </h2>
-          <div className="flow-header-actions">
-            <button className="button" onClick={onClose}>
+            <h2>{tr("流程图")}</h2>
+            <span className="flow-counts">
+              {tr(
+                "{0} 个节点 · {1} 条连线",
+                data.nodes.length,
+                data.edges.length,
+              )}
+            </span>
+          </div>
+          <div className="floating-actions flow-header-actions">
+            <button type="button" className="button" onClick={onClose}>
               {tr("取消")}
             </button>
             <button
+              type="button"
               className="primary"
-              onClick={() => onSave(JSON.stringify(data))}
+              onClick={() => onSave(serializeFlowchart(data))}
             >
               {tr("保存图表")}
             </button>
-            <FlowButton label="关闭详情" onClick={onClose}>
-              <X size={18} />
-            </FlowButton>
           </div>
         </header>
 
-        <div
-          className="flow-toolbar"
-          role="group"
-          aria-label={tr("流程图工具")}
-        >
-          <div className="flow-tool-group">
-            <FlowButton
-              label="撤销"
-              disabled={!history.past.length}
-              onClick={() => stepHistory(false)}
-            >
-              <Undo2 size={17} />
-            </FlowButton>
-            <FlowButton
-              label="重做"
-              disabled={!history.future.length}
-              onClick={() => stepHistory(true)}
-            >
-              <Redo2 size={17} />
-            </FlowButton>
-          </div>
-          <div className="flow-tool-group">
-            <FlowButton
-              label="选择"
-              shortcut="V"
-              pressed={mode === "select"}
-              onClick={() => chooseMode("select")}
-            >
-              <MousePointer2 size={16} />
-            </FlowButton>
-            <FlowButton
-              label="连线"
-              shortcut="C"
-              pressed={mode === "connect"}
-              onClick={() => chooseMode("connect")}
-            >
-              <Link2 size={17} />
-            </FlowButton>
-            <FlowButton
-              label="平移"
-              shortcut="H"
-              pressed={mode === "pan"}
-              onClick={() => chooseMode("pan")}
-            >
-              <Hand size={17} />
-            </FlowButton>
-          </div>
-          <FlowButton label="删除" disabled={!detail} onClick={remove}>
-            <Trash2 size={17} />
-          </FlowButton>
-        </div>
-
-        <div className="flow-workspace">
-          <aside className="flow-palette" aria-label={tr("图形库")}>
-            <h3>{tr("图形库")}</h3>
-            <div className="flow-shapes">
-              {shapes.map((shape) => {
-                const entry = FLOW_SHAPES[shape];
+        {selection.length > 1 && !editingNode && !isConnecting && (
+          <div
+            className="flow-selection-bar"
+            role="toolbar"
+            aria-label={tr("批量操作")}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <span className="flow-selection-count">
+              {tr("已选 {0} 项", selection.length)}
+            </span>
+            <i />
+            <div className="flow-toolbar-colors" role="group" aria-label={tr("颜色")}>
+              {tones.map((tone) => {
+                const sw = flowPalette(tone, dark);
                 return (
                   <button
-                    key={shape}
-                    disabled={data.nodes.length >= FLOW_LIMITS.nodes}
-                    draggable={data.nodes.length < FLOW_LIMITS.nodes}
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData(
-                        "application/x-yua-flow-shape",
-                        shape,
-                      );
-                      event.dataTransfer.effectAllowed = "copy";
+                    key={tone}
+                    type="button"
+                    className="flow-toolbar-swatch"
+                    aria-label={tr("颜色：{0}", tr(FLOW_TONES[tone]))}
+                    title={tr(FLOW_TONES[tone])}
+                    style={{ background: sw.fill, borderColor: sw.stroke }}
+                    onClick={() => {
+                      const idSet = new Set(selection);
+                      setFlow((before) => ({
+                        ...before,
+                        nodes: before.nodes.map((n) =>
+                          idSet.has(n.id) ? { ...n, tone } : n,
+                        ),
+                      }));
                     }}
-                    onClick={() => add(shape)}
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="-2 -3 42 32"
-                      width="40"
-                      height="30"
-                    >
-                      <FlowShapeView
-                        shape={shape}
-                        width={38}
-                        height={26}
-                        strokeWidth="1.5"
-                        {...flowPalette(entry.tone, dark)}
-                      />
-                    </svg>
-                    <span>{tr(entry.name)}</span>
-                  </button>
+                  />
                 );
               })}
             </div>
-            <p>{tr("点击或拖入图形")}</p>
-          </aside>
-
-          <div
-            className="flow-stage"
-            data-mode={mode}
-            data-panning={panning || undefined}
-            onDragOver={(event) => {
-              if (
-                event.dataTransfer.types.includes(
-                  "application/x-yua-flow-shape",
-                )
-              ) {
-                event.preventDefault();
-                event.dataTransfer.dropEffect = "copy";
-              }
-            }}
-            onDrop={(event) => {
-              const shape = event.dataTransfer.getData(
-                "application/x-yua-flow-shape",
-              );
-              if (shapes.includes(shape as FlowShape)) {
-                event.preventDefault();
-                event.stopPropagation();
-                add(
-                  shape as FlowShape,
-                  localPoint({ x: event.clientX, y: event.clientY }),
-                );
-              }
-            }}
-          >
-            <svg
-              ref={svg}
-              className="flow-canvas"
-              tabIndex={0}
-              aria-label={tr("流程图画布")}
-              onDoubleClick={editLabelAt}
-              onPointerDown={start}
-              onPointerMove={move}
-              onPointerUp={end}
-              onPointerCancel={end}
-              onLostPointerCapture={end}
-              aria-keyshortcuts="V C H 0"
-            >
-              <g
-                transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}
+            <i />
+            {(
+              [
+                ["left", "左对齐", AlignStartVertical],
+                ["centerX", "水平居中", AlignCenterVertical],
+                ["right", "右对齐", AlignEndVertical],
+                ["top", "顶对齐", AlignStartHorizontal],
+                ["centerY", "垂直居中", AlignCenterHorizontal],
+                ["bottom", "底对齐", AlignEndHorizontal],
+              ] as const
+            ).map(([mode, label, Icon]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-label={tr(label)}
+                data-tooltip={tr(label)}
+                onClick={() => alignSelected(mode)}
               >
-                <FlowArtwork
-                  data={working}
-                  layout={layout}
-                  dark={dark}
-                  renderEdge={(entry) => (
-                    <g
-                      key={entry.edge.id}
-                      data-flow-edge={entry.edge.id}
-                      className="flow-edge"
-                      tabIndex={0}
-                      role="button"
-                      aria-label={
-                        entry.edge.label
-                          ? tr("连线 {0}", entry.edge.label)
-                          : tr("未命名连线")
-                      }
-                      aria-pressed={edge?.id === entry.edge.id}
-                      onKeyDown={(event) => {
-                        if (event.key !== "Enter" && event.key !== " ") return;
-                        event.preventDefault();
-                        setSelected({ kind: "edge", id: entry.edge.id });
-                      }}
+                <Icon size={15} />
+              </button>
+            ))}
+            <i />
+            <button
+              type="button"
+              aria-label={tr("创建副本")}
+              data-tooltip={tr("创建副本")}
+              onClick={() => duplicateNodes(selection)}
+            >
+              <Copy size={15} />
+            </button>
+            <button
+              type="button"
+              className="flow-toolbar-danger"
+              aria-label={tr("删除")}
+              data-tooltip={tr("删除")}
+              onClick={() => deleteSelection()}
+            >
+              <Trash2 size={15} />
+            </button>
+          </div>
+        )}
+
+        <div className="bottom-tools flow-bottom-tools">
+          <div
+            className="toolbar flow-bottom-toolbar"
+            role="toolbar"
+            aria-label={tr("流程图工具")}
+          >
+            <button
+              type="button"
+              aria-label={tr("撤销")}
+              data-tooltip={`${tr("撤销")} (⌘Z)`}
+              disabled={!history.past.length}
+              onClick={() => stepHistory(false)}
+            >
+              <Undo2 size={16} />
+            </button>
+            <button
+              type="button"
+              aria-label={tr("重做")}
+              data-tooltip={`${tr("重做")} (⌘⇧Z)`}
+              disabled={!history.future.length}
+              onClick={() => stepHistory(true)}
+            >
+              <Redo2 size={16} />
+            </button>
+            <i />
+            <button
+              type="button"
+              aria-label={tr("选择")}
+              data-tooltip={`${tr("选择")} (V)`}
+              aria-pressed={tool === "select"}
+              onClick={() => setTool("select")}
+            >
+              <MousePointer2 size={16} />
+            </button>
+            <button
+              type="button"
+              aria-label={tr("平移")}
+              data-tooltip={`${tr("平移")} (H)`}
+              aria-pressed={tool === "hand"}
+              onClick={() => setTool("hand")}
+            >
+              <Hand size={16} />
+            </button>
+            <i />
+            {shapes.map((shape) => {
+              const entry = FLOW_SHAPES[shape];
+              const sw = flowPalette(entry.tone, dark);
+              return (
+                <button
+                  key={shape}
+                  type="button"
+                  className="flow-shape-tool"
+                  aria-label={tr(entry.name)}
+                  data-tooltip={tr(entry.name)}
+                  disabled={data.nodes.length >= FLOW_LIMITS.nodes}
+                  onPointerDown={(e) => startToolbarDrag(e, shape)}
+                  onClick={() => toolbarClick(() => addNodeAt(shape))}
+                >
+                  <svg
+                    viewBox="-2 -2 28 20"
+                    width="22"
+                    height="16"
+                    aria-hidden="true"
+                  >
+                    <FlowShapeView
+                      shape={shape}
+                      width={24}
+                      height={16}
+                      fill={sw.fill}
+                      stroke={sw.stroke}
+                      strokeWidth={1.5}
+                    />
+                  </svg>
+                </button>
+              );
+            })}
+            <i />
+            <div className="flow-layout-anchor">
+              <button
+                ref={layoutTriggerRef}
+                type="button"
+                aria-label={tr("整理与模板")}
+                data-tooltip={tr("整理与模板")}
+                aria-expanded={layoutPopoverOpen}
+                onClick={() => setLayoutPopoverOpen((open) => !open)}
+              >
+                <Sparkles size={16} />
+              </button>
+              {layoutPopoverOpen && (
+                <div
+                  className="flow-layout-popover"
+                  role="menu"
+                  aria-label={tr("整理与模板")}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <MenuSection label={tr("整理布局")}>
+                    <div className="connection-menu-heading">
+                      {tr("整理布局")}
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!data.nodes.length}
+                      onClick={() => applyAutoLayout("TB")}
                     >
-                      <FlowEdgeView
-                        layout={entry}
-                        dark={dark}
-                        selected={edge?.id === entry.edge.id}
-                        hit
-                      />
-                    </g>
-                  )}
-                  renderNode={(item, contents) => {
-                    const active =
-                      node?.id === item.id || source?.node === item.id;
-                    return (
-                      <g
-                        data-flow-node={item.id}
-                        className="flow-node"
-                        data-connecting={!!draftLink || undefined}
-                        tabIndex={0}
-                        role="button"
-                        aria-label={
-                          item.label || tr(FLOW_SHAPES[item.shape].name)
-                        }
-                        aria-pressed={active}
-                        onKeyDown={(event) => {
-                          if (event.key !== "Enter" && event.key !== " ")
-                            return;
-                          event.preventDefault();
-                          pickNode(item.id);
-                        }}
+                      {tr("纵向整理")}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!data.nodes.length}
+                      onClick={() => applyAutoLayout("LR")}
+                    >
+                      {tr("横向整理")}
+                    </button>
+                  </MenuSection>
+                  <MenuSection label={tr("应用模板")}>
+                    <div className="connection-menu-heading">
+                      {tr("应用模板")}
+                    </div>
+                    {FLOW_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.kind}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => applyTemplate(tpl.kind)}
                       >
-                        {contents}
-                        {active && (
-                          <rect
-                            className="flow-selection"
-                            x={-4}
-                            y={-4}
-                            width={item.width + 8}
-                            height={item.height + 8}
-                            rx={4}
-                          />
-                        )}
-                        {FLOW_SIDES.map((side) => {
-                          const point = flowPort(item, side);
-                          return (
-                            <circle
-                              className="flow-port"
-                              key={side}
-                              data-flow-port={side}
-                              cx={point.x - item.x}
-                              cy={point.y - item.y}
-                              r={5}
-                            />
-                          );
-                        })}
-                        {active && mode === "select" && (
-                          <rect
-                            className="flow-resize"
-                            data-flow-resize=""
-                            x={item.width}
-                            y={item.height}
-                            width={9}
-                            height={9}
-                            rx={2}
-                          />
-                        )}
-                      </g>
-                    );
-                  }}
-                />
-                {draftLink && (
-                  <line
-                    className="flow-link-draft"
-                    x1={draftLink.start.x}
-                    y1={draftLink.start.y}
-                    x2={draftLink.end.x}
-                    y2={draftLink.end.y}
-                  />
-                )}
-              </g>
-            </svg>
-            {!data.nodes.length && (
-              <p className="flow-empty-stage">{tr("添加图形以开始绘制")}</p>
-            )}
-            <div className="flow-zoom" role="group" aria-label={tr("缩放")}>
-              <FlowButton label="缩小" onClick={() => zoomAt(1 / 1.2)}>
-                <Minus size={16} />
-              </FlowButton>
-              <output>{Math.round(view.scale * 100)}%</output>
-              <FlowButton label="放大" onClick={() => zoomAt(1.2)}>
-                <Plus size={16} />
-              </FlowButton>
-              <FlowButton label="适应画布" shortcut="0" onClick={fit}>
-                <Maximize size={15} />
-              </FlowButton>
+                        {tr(tpl.name)}
+                      </button>
+                    ))}
+                  </MenuSection>
+                </div>
+              )}
             </div>
           </div>
+        </div>
 
-          <aside className="flow-inspector" aria-label={tr("属性")}>
-            <h3>{tr("属性")}</h3>
-            {detail ? (
+        <div className="zoom-controls flow-zoom-controls" role="group" aria-label={tr("缩放")}>
+          <button
+            type="button"
+            aria-label={tr("缩小")}
+            data-tooltip={`${tr("缩小")} (-)`}
+            onClick={() => zoomAt(1 / 1.2)}
+          >
+            <Minus size={14} />
+          </button>
+          <button
+            type="button"
+            className="zoom-percentage"
+            aria-label={tr("重置缩放为 100%")}
+            data-tooltip={`${tr("重置缩放为 100%")} (1)`}
+            onClick={resetZoom}
+          >
+            {Math.round(view.z * 100)}%
+          </button>
+          <button
+            type="button"
+            aria-label={tr("放大")}
+            data-tooltip={`${tr("放大")} (+)`}
+            onClick={() => zoomAt(1.2)}
+          >
+            <Plus size={14} />
+          </button>
+          <i />
+          <button
+            type="button"
+            aria-label={tr("适应画布")}
+            data-tooltip={`${tr("适应画布")} (0)`}
+            onClick={() => fit()}
+          >
+            <Maximize size={14} />
+          </button>
+        </div>
+
+        {createPreview &&
+          (() => {
+            const { width, height } = FLOW_SHAPES[createPreview.shape];
+            return (
+              <div
+                className="creation-preview flow-creation-preview"
+                style={{
+                  left: createPreview.x - (width * view.z) / 2,
+                  top: createPreview.y - (height * view.z) / 2,
+                  width: width * view.z,
+                  height: height * view.z,
+                }}
+              >
+                <Workflow size={20} />
+              </div>
+            );
+          })()}
+
+        {menu && (
+          <CanvasContextMenu x={menu.x} y={menu.y}>
+            {menu.kind === "connection" && menuEdge && menuConn ? (
+              <ConnectionStyleMenu
+                routing={menuEdge.routing ?? "elbow"}
+                arrowheads={menuEdge.arrowheads ?? "end"}
+                selectionEffect={menuEdge.selectionEffect ?? "highlight"}
+                alwaysFlow={!!menuEdge.alwaysFlow}
+                hasLabel={!!menuEdge.label}
+                canReverse={
+                  !data.edges.some(
+                    (other) =>
+                      other.id !== menuEdge.id &&
+                      other.from.node === menuEdge.to.node &&
+                      other.to.node === menuEdge.from.node &&
+                      other.from.side === menuEdge.to.side &&
+                      other.to.side === menuEdge.from.side,
+                  )
+                }
+                onChange={(style) => {
+                  if (style) {
+                    setFlow((before) => ({
+                      ...before,
+                      edges: before.edges.map((edge) =>
+                        edge.id === menuEdge.id ? { ...edge, ...style } : edge,
+                      ),
+                    }));
+                  }
+                  setMenu(null);
+                  focusEdgeHit(menuEdge.id);
+                }}
+                onEditLabel={() => {
+                  setMenu(null);
+                  setSelectedEdge(menuEdge.id);
+                  setSelection([]);
+                  setEditingEdge(menuEdge.id);
+                }}
+                onReverse={() => {
+                  setFlow((before) => ({
+                    ...before,
+                    edges: before.edges.map((edge) =>
+                      edge.id === menuEdge.id
+                        ? {
+                            ...edge,
+                            from: edge.to,
+                            to: edge.from,
+                            ...(edge.labelPosition !== undefined
+                              ? {
+                                  labelPosition: Number(
+                                    (1 - edge.labelPosition).toFixed(4),
+                                  ),
+                                }
+                              : {}),
+                          }
+                        : edge,
+                    ),
+                  }));
+                  setMenu(null);
+                  focusEdgeHit(menuEdge.id);
+                }}
+                onDelete={() => {
+                  deleteSelection([], menuEdge.id);
+                  setMenu(null);
+                }}
+              />
+            ) : menu.kind === "node" && menuNode ? (
               <>
-                <label className="flow-field">
-                  {tr(node ? "节点文字" : "连线标签")}
-                  <textarea
-                    key={detail.id + ":" + detail.label}
-                    ref={labelInput}
-                    rows={2}
-                    maxLength={node ? FLOW_LIMITS.label : FLOW_LIMITS.edgeLabel}
-                    defaultValue={detail.label}
-                    onBlur={(event) => {
-                      const label = event.currentTarget.value.trim();
-                      event.currentTarget.value = label;
-                      if (label === detail.label) return;
-                      if (node) updateNode(node.id, { label });
-                      else if (edge)
-                        commit((before) => ({
-                          ...before,
-                          edges: before.edges.map((item) =>
-                            item.id === edge.id ? { ...item, label } : item,
-                          ),
-                        }));
+                <MenuSection label={tr("编辑")}>
+                  <MenuButton
+                    shortcut="editLabel"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenu(null);
+                      setSelection([menuNode.id]);
+                      setEditingNode(menuNode.id);
                     }}
-                    onKeyDown={(event) => {
-                      if (event.nativeEvent.isComposing) return;
-                      if (
-                        (event.key === "Enter" && !event.shiftKey) ||
-                        event.key === "Escape"
-                      ) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        if (event.key === "Escape")
-                          event.currentTarget.value = detail.label;
-                        svg.current?.focus();
-                      }
+                  >
+                    <Pencil size={14} />
+                    {tr("编辑文字")}
+                  </MenuButton>
+                  <ContextSubmenu label={tr("切换图形")}>
+                    {shapes.map((shape) => {
+                      const entry = FLOW_SHAPES[shape];
+                      const sw = flowPalette(menuNode.tone, dark);
+                      return (
+                        <button
+                          key={shape}
+                          role="menuitemradio"
+                          aria-checked={menuNode.shape === shape}
+                          onClick={() => {
+                            if (menuNode.shape !== shape) {
+                              updateNode(menuNode.id, { shape });
+                            }
+                            setMenu(null);
+                          }}
+                        >
+                          <svg
+                            viewBox="-2 -2 28 20"
+                            width="20"
+                            height="14"
+                            aria-hidden="true"
+                          >
+                            <FlowShapeView
+                              shape={shape}
+                              width={24}
+                              height={16}
+                              fill={sw.fill}
+                              stroke={sw.stroke}
+                              strokeWidth={1.5}
+                            />
+                          </svg>
+                          {tr(entry.name)}
+                        </button>
+                      );
+                    })}
+                  </ContextSubmenu>
+                </MenuSection>
+                <MenuSection label={tr("颜色")}>
+                  <ColorSwatches
+                    label={tr("颜色")}
+                    optionLabel={tr("颜色")}
+                    colors={tones.map((tone) => {
+                      const sw = flowPalette(tone, dark);
+                      return {
+                        name: FLOW_TONES[tone],
+                        value: tone,
+                        background: sw.fill,
+                      };
+                    })}
+                    value={menuNode.tone}
+                    onChange={(tone) => {
+                      const targets = selection.includes(menuNode.id)
+                        ? selection
+                        : [menuNode.id];
+                      const idSet = new Set(targets);
+                      setFlow((before) => ({
+                        ...before,
+                        nodes: before.nodes.map((n) =>
+                          idSet.has(n.id) ? { ...n, tone } : n,
+                        ),
+                      }));
+                      setMenu(null);
                     }}
                   />
-                </label>
-                {node && (
-                  <>
-                    <div className="flow-field">
-                      <SelectField
-                        label={tr("图形")}
-                        compact
-                        placement="popover"
-                        value={node.shape}
-                        options={shapes.map((shape) => ({
-                          value: shape,
-                          label: tr(FLOW_SHAPES[shape].name),
-                        }))}
-                        onChange={(shape) =>
-                          updateNode(node.id, {
-                            shape: shape as FlowShape,
-                          })
-                        }
-                      />
-                    </div>
-                    <div className="flow-field">
-                      <span>{tr("颜色")}</span>
-                      <div className="flow-colors">
-                        {tones.map((tone) => {
-                          const { fill, stroke } = flowPalette(tone, dark);
-                          return (
-                            <button
-                              key={tone}
-                              aria-pressed={node.tone === tone}
-                              aria-label={tr(FLOW_TONES[tone])}
-                              title={tr(FLOW_TONES[tone])}
-                              style={{ background: fill, borderColor: stroke }}
-                              onClick={() => {
-                                if (node.tone !== tone)
-                                  updateNode(node.id, { tone });
-                              }}
-                            />
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </>
-                )}
+                </MenuSection>
+                <MenuSection label={tr("剪贴板")}>
+                  <MenuButton
+                    shortcut="copy"
+                    role="menuitem"
+                    onClick={() => {
+                      copySelection();
+                      setMenu(null);
+                    }}
+                  >
+                    <Copy size={14} />
+                    {tr("复制")}
+                  </MenuButton>
+                  <MenuButton
+                    shortcut="cut"
+                    role="menuitem"
+                    onClick={() => {
+                      copySelection();
+                      deleteSelection();
+                      setMenu(null);
+                    }}
+                  >
+                    <Scissors size={14} />
+                    {tr("剪切")}
+                  </MenuButton>
+                  <MenuButton
+                    shortcut="duplicate"
+                    role="menuitem"
+                    onClick={() => {
+                      duplicateNodes(
+                        selection.includes(menuNode.id)
+                          ? selection
+                          : [menuNode.id],
+                      );
+                      setMenu(null);
+                    }}
+                  >
+                    <Copy size={14} />
+                    {tr("创建副本")}
+                  </MenuButton>
+                </MenuSection>
+                <MenuSection label={tr("删除操作")}>
+                  <MenuButton
+                    shortcut="delete"
+                    role="menuitem"
+                    className="danger"
+                    onClick={() => {
+                      deleteSelection(
+                        selection.includes(menuNode.id)
+                          ? selection
+                          : [menuNode.id],
+                      );
+                      setMenu(null);
+                    }}
+                  >
+                    <Trash2 size={14} />
+                    {tr("删除")}
+                  </MenuButton>
+                </MenuSection>
               </>
             ) : (
-              <p>{tr("选择节点或连线以编辑属性")}</p>
+              <>
+                <MenuSection label={tr("新建")}>
+                  <ContextSubmenu label={tr("新建图形")}>
+                    {shapes.map((shape) => {
+                      const entry = FLOW_SHAPES[shape];
+                      const sw = flowPalette(entry.tone, dark);
+                      return (
+                        <button
+                          key={shape}
+                          role="menuitem"
+                          disabled={data.nodes.length >= FLOW_LIMITS.nodes}
+                          onClick={() => {
+                            const world = toWorld(menu.x, menu.y);
+                            setMenu(null);
+                            addNodeAt(shape, world, true);
+                          }}
+                        >
+                          <svg
+                            viewBox="-2 -2 28 20"
+                            width="20"
+                            height="14"
+                            aria-hidden="true"
+                          >
+                            <FlowShapeView
+                              shape={shape}
+                              width={24}
+                              height={16}
+                              fill={sw.fill}
+                              stroke={sw.stroke}
+                              strokeWidth={1.5}
+                            />
+                          </svg>
+                          {tr(entry.name)}
+                        </button>
+                      );
+                    })}
+                  </ContextSubmenu>
+                  <MenuButton
+                    shortcut="paste"
+                    role="menuitem"
+                    disabled={!clipboard.current?.nodes.length}
+                    onClick={() => {
+                      pasteClipboard(toWorld(menu.x, menu.y));
+                      setMenu(null);
+                    }}
+                  >
+                    {tr("粘贴")}
+                  </MenuButton>
+                  <button
+                    role="menuitem"
+                    disabled={!data.nodes.length}
+                    onClick={() => {
+                      setSelection(data.nodes.map((n) => n.id));
+                      setSelectedEdge(undefined);
+                      setMenu(null);
+                    }}
+                  >
+                    {tr("全选")}
+                  </button>
+                </MenuSection>
+                <MenuSection label={tr("整理布局")}>
+                  <ContextSubmenu
+                    label={tr("整理布局")}
+                    disabled={!data.nodes.length}
+                  >
+                    <button
+                      role="menuitem"
+                      onClick={() => applyAutoLayout("TB")}
+                    >
+                      {tr("纵向整理")}
+                    </button>
+                    <button
+                      role="menuitem"
+                      onClick={() => applyAutoLayout("LR")}
+                    >
+                      {tr("横向整理")}
+                    </button>
+                  </ContextSubmenu>
+                  <ContextSubmenu label={tr("应用模板")}>
+                    {FLOW_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.kind}
+                        role="menuitem"
+                        onClick={() => applyTemplate(tpl.kind)}
+                      >
+                        {tr(tpl.name)}
+                      </button>
+                    ))}
+                  </ContextSubmenu>
+                </MenuSection>
+              </>
             )}
-          </aside>
-        </div>
-        <footer className="flow-status">
-          <span role="status">
-            {tr(
-              mode === "connect"
-                ? source
-                  ? "选择连线终点"
-                  : "选择连线起点"
-                : mode === "pan"
-                  ? "拖动画布以平移"
-                  : "拖动连接点创建连线，双击节点或连线编辑文字",
-            )}
-          </span>
-          <span>
-            {tr(
-              "{0} 个节点 · {1} 条连线",
-              data.nodes.length,
-              data.edges.length,
-            )}
-          </span>
-        </footer>
+          </CanvasContextMenu>
+        )}
+
+        {targetPick && (
+          <ConnectionTargetDialog
+            cards={syntheticCards}
+            from={targetPick.from}
+            connections={connections}
+            reconnect={targetPick.reconnect}
+            onConnect={(to) => {
+              connectFlowEndpoints(targetPick.from, to, targetPick.reconnect);
+              setTargetPick(undefined);
+            }}
+            onClose={() => setTargetPick(undefined)}
+          />
+        )}
       </div>
     </ModalBackdrop>
-  );
-}
-
-function FlowButton({
-  label,
-  shortcut,
-  pressed,
-  disabled,
-  onClick,
-  children,
-}: {
-  label: string;
-  shortcut?: string;
-  pressed?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      className="flow-icon-button"
-      type="button"
-      aria-label={tr(label)}
-      title={shortcut ? `${tr(label)} (${shortcut})` : tr(label)}
-      aria-keyshortcuts={shortcut}
-      aria-pressed={pressed}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {children}
-    </button>
   );
 }
