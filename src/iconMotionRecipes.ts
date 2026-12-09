@@ -67,19 +67,21 @@ for (const [family, names] of Object.entries({
   document: "Copy ClipboardPaste Scissors Save Package",
   viewport: "Plus Minus Maximize Square",
   navigation:
-    "ArrowLeft ArrowUpRight Link2 LogOut ChevronUp ChevronDown ChevronLeft ChevronRight",
-  history: "Undo2 RotateCcw RotateCw RefreshCw",
+    "ArrowLeft ArrowUpRight Link2 LogOut ChevronUp ChevronDown ChevronLeft ChevronRight Hand MousePointer2",
+  history: "Undo2 Redo2 RotateCcw RotateCw RefreshCw",
   visibility: "Eye EyeOff LockKeyhole",
   remove: "Trash2 Delete X Unlink",
   drawing: "Paintbrush Pencil Palette Highlighter",
   typography: "Type Bold Italic Underline Strikethrough",
-  layout: "Layers PanelsTopLeft PanelsLeftBottom LayoutGrid List",
+  layout:
+    "Layers PanelsTopLeft PanelsLeftBottom LayoutGrid List AlignStartHorizontal AlignCenterHorizontal AlignEndHorizontal AlignStartVertical AlignCenterVertical AlignEndVertical",
   tasks: "ListTodo Check MoreHorizontal WrapText ArrowLeftRight",
   assistance: "Pin MessageSquare Mail CircleHelp Info Search",
   agent: "Bot Send Play Terminal Code2 VSCodeIcon",
-  spatial: "Box Network Workflow",
+  spatial: "Box Network Workflow GitBranch Shapes Sparkles",
   files: "Image ImagePlus FileText Folder",
-  tools: "Calculator CalendarDays CalendarRange CalendarCheck Thermometer Ruler CloudSun",
+  tools:
+    "Calculator CalendarDays CalendarRange CalendarCheck Thermometer Ruler CloudSun",
   status: "Cloud WifiOff CircleAlert FileWarning Bell BellOff",
 }))
   for (const name of names.split(" ")) iconMotionFamilies[name] = family;
@@ -985,6 +987,78 @@ export function iconMotionRecipe(
       draw(linear(shapes), "warning");
       transform(circles, "scale(1.04)", "warning-ring");
       break;
+    case "Redo2":
+      draw(paths, "redo-arc");
+      rotate(shapes, 12, "redo");
+      break;
+    case "Hand":
+      rotate(shapes, -8, "hand", "12px 19px");
+      break;
+    case "MousePointer2":
+      move(shapes, -0.8, -0.8, "pointer");
+      break;
+    case "AlignStartHorizontal":
+      draw(linear(paths), "guide");
+      move(rects, 0, -0.8, "block");
+      break;
+    case "AlignEndHorizontal":
+      draw(linear(paths), "guide");
+      move(rects, 0, 0.8, "block");
+      break;
+    case "AlignStartVertical":
+      draw(linear(paths), "guide");
+      move(rects, -0.8, 0, "block");
+      break;
+    case "AlignEndVertical":
+      draw(linear(paths), "guide");
+      move(rects, 0.8, 0, "block");
+      break;
+    case "AlignCenterHorizontal": {
+      const guides = linear(paths);
+      draw(guides, "guide");
+      list(paths, (node) => !guides.includes(node)).forEach((node) =>
+        move(
+          [node],
+          0,
+          node.getBBox().y + node.getBBox().height / 2 < 12 ? 0.6 : -0.6,
+          "block",
+        ),
+      );
+      break;
+    }
+    case "AlignCenterVertical": {
+      const guides = linear(paths);
+      draw(guides, "guide");
+      list(paths, (node) => !guides.includes(node)).forEach((node) =>
+        move(
+          [node],
+          node.getBBox().x + node.getBBox().width / 2 < 12 ? 0.6 : -0.6,
+          0,
+          "block",
+        ),
+      );
+      break;
+    }
+    case "GitBranch":
+      draw(paths, "branch");
+      stagger(circles, "node");
+      break;
+    case "Shapes":
+      move(paths, 0, -0.7, "triangle");
+      move(rects, -0.5, 0.5, "square");
+      move(circles, 0.5, 0.5, "circle");
+      break;
+    case "Sparkles": {
+      const glints = linear(paths);
+      transform(
+        list(paths, (node) => !glints.includes(node)),
+        "scale(1.08) rotate(8deg)",
+        "star",
+      );
+      draw(glints, "glint");
+      transform(circles, "scale(1.15)", "spark", "4px 20px");
+      break;
+    }
     default:
       draw(shapes, "outline");
   }
