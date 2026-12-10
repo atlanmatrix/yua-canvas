@@ -2,16 +2,31 @@ import { ModalBackdrop } from "./ModalBackdrop";
 import { locale, t as tr } from "./i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { LogOut, RefreshCw, X } from "./icons";
+import { ArrowUpRight, LogOut, RefreshCw, X } from "./icons";
 import { SelectField } from "./SelectField";
+import { ConflictResolver } from "./ConflictResolver";
+import {
+  diffAndMergeBoards,
+  normalizeServerConflicts,
+  type CanvasConflict,
+} from "./canvasMerge";
 import { cloudClient, CloudError, OFFICIAL_API, packCloud } from "./cloud";
 import {
   beginOfficialLogin,
   completeOfficialLogin,
   hasOfficialCallback,
   OFFICIAL_SERVER_ID,
+  type OfficialUser,
 } from "./officialAuth";
-import { type Board, exportBoard, saveBoard, saveRecovery } from "./storage";
+import {
+  type Board,
+  clearSyncBase,
+  exportBoard,
+  readSyncBase,
+  saveBoard,
+  saveRecovery,
+  saveSyncBase,
+} from "./storage";
 
 function linkedTimeoutSignal(parent: AbortSignal, ms: number) {
   if (
@@ -40,13 +55,35 @@ function linkedTimeoutSignal(parent: AbortSignal, ms: number) {
 }
 
 let syncQueue: Promise<void> = Promise.resolve();
-type Baseline = { owner: string; revision: number; fingerprint: string };
+type Baseline = {
+  owner: string;
+  revision: number;
+  fingerprint: string;
+  syncedAt?: string;
+};
 function baseline(META: string): Baseline | null {
   try {
     return JSON.parse(localStorage.getItem(META) || "null");
   } catch {
     return null;
   }
+}
+function resolveOriginUrl(origin: string, path?: string | null): string | null {
+  if (!path) return null;
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = origin.replace(/\/+$/, "");
+  return base ? `${base}${path.startsWith("/") ? "" : "/"}${path}` : path;
+}
+function formatSyncTime(iso?: string | null): string {
+  if (!iso) return tr("尚未同步");
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  return new Date(ms).toLocaleString(locale(), {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 export function CloudPanel({
   board,
@@ -94,9 +131,7 @@ export function CloudPanel({
       ? "yua-cloud-baseline"
       : "yua-cloud-baseline:" + server.id;
   const open = visible;
-  const [user, setUser] = useState<{ owner_id: string; name: string } | null>(
-      null,
-    ),
+  const [user, setUser] = useState<OfficialUser | null>(null),
     [available, setAvailable] = useState(false),
     [checking, setChecking] = useState(true),
     [connection, setConnection] = useState<"checking" | "connected" | "failed">(
@@ -112,7 +147,30 @@ export function CloudPanel({
     [syncError, setSyncError] = useState(false),
     [link, setLink] = useState(""),
     [days, setDays] = useState("7"),
-    [shares, setShares] = useState<any[]>([]);
+    [shares, setShares] = useState<any[]>([]),
+    [lastSyncedAt, setLastSyncedAt] = useState<string | null>(
+      () => baseline(META)?.syncedAt || null,
+    ),
+    [remoteRevision, setRemoteRevision] = useState<number | null>(null),
+    [remoteUpdatedAt, setRemoteUpdatedAt] = useState<string | null>(null),
+    [dataUrl, setDataUrl] = useState<string | null>(null),
+    [avatarBroken, setAvatarBroken] = useState(false),
+    [conflictInfo, setConflictInfo] = useState<Record<string, any> | null>(null),
+    [resolverSession, setResolverSession] = useState<{
+      localBoard: Board;
+      remoteBoard: Board;
+      baseMerged: Board;
+      conflicts: CanvasConflict[];
+      autoMergedCount: number;
+      remoteRevision: number;
+      remoteUpdatedAt: string | null;
+    } | null>(null);
+  useEffect(() => {
+    setAvatarBroken(false);
+  }, [user?.avatar_url]);
+  useEffect(() => {
+    setLastSyncedAt(baseline(META)?.syncedAt || null);
+  }, [META]);
   useEffect(() => {
     onAttention?.(selected && (conflict || syncError));
   }, [selected, conflict, syncError, onAttention]);
@@ -137,7 +195,7 @@ export function CloudPanel({
     };
   }, [official]);
   useEffect(() => {
-    if (!open || confirmLogout) return;
+    if (!open || confirmLogout || resolverSession) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
@@ -147,7 +205,7 @@ export function CloudPanel({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, confirmLogout, onClose]);
+  }, [open, confirmLogout, resolverSession, onClose]);
   const current = useRef(board),
     apply = useRef(restore),
     state = useRef<{ base: Baseline | null; busy: boolean; conflict: boolean }>(
@@ -158,6 +216,7 @@ export function CloudPanel({
   function remember(b: Baseline) {
     localStorage.setItem(META, JSON.stringify(b));
     state.current.base = b;
+    setLastSyncedAt(b.syncedAt || null);
   }
   function error(e: unknown) {
     if (e instanceof DOMException && e.name === "AbortError") return;
@@ -172,6 +231,17 @@ export function CloudPanel({
     if (e instanceof CloudError && e.status === 409) {
       state.current.conflict = true;
       setConflict(true);
+      const details =
+        e.details && typeof e.details === "object"
+          ? (e.details as Record<string, any>)
+          : null;
+      setConflictInfo(details);
+      if (typeof details?.remote_revision === "number") {
+        setRemoteRevision(details.remote_revision);
+      }
+      if (typeof details?.remote_updated_at === "string") {
+        setRemoteUpdatedAt(details.remote_updated_at);
+      }
     }
   }
   async function lock(fn: () => Promise<void>) {
@@ -211,29 +281,70 @@ export function CloudPanel({
       await saveBoard(current.current);
       throw Error("读取期间发生编辑，请重试");
     }
+    const syncedAt = remote.updated_at || new Date().toISOString();
+    await saveSyncBase(server.id, next).catch(() => {});
+    if (remote.data_url) setDataUrl(remote.data_url);
+    setRemoteRevision(remote.revision);
+    setRemoteUpdatedAt(syncedAt);
+    setConflictInfo(null);
     remember({
       owner,
       revision: remote.revision,
       fingerprint: packed.fingerprint,
+      syncedAt,
     });
     apply.current(next);
     setStatus(manual ? "已从云端拉取，本地原内容已备份" : "已与云端同步");
     return true;
   }
-  async function push(owner: string, revision: number, manual = false) {
+  async function push(
+    owner: string,
+    revision: number,
+    manual = false,
+    sourceOverride?: Board,
+  ) {
     const signal = controller.current.signal;
     const allowed = () => !signal.aborted && (manual || selection.current);
     if (!allowed()) return false;
-    const source = current.current;
+    const source = sourceOverride ?? current.current;
     setStatus("正在同步…");
     const result = await uploadCloud(source, revision);
     if (!allowed()) return false;
+    const syncedAt = result.updated_at || new Date().toISOString();
+    let baseBoard = source;
+    let finalFingerprint = result.fingerprint;
+    if (result.snapshot) {
+      const unpacked = await unpackCloud(result.snapshot);
+      const packedNext = await packCloud(unpacked);
+      baseBoard = unpacked;
+      finalFingerprint = packedNext.fingerprint;
+      if (sourceOverride || (result.merged && current.current === source)) {
+        if (!sourceOverride) await saveRecovery(source);
+        await saveBoard(unpacked);
+        apply.current(unpacked);
+      }
+    } else if (sourceOverride) {
+      await saveBoard(sourceOverride);
+      apply.current(sourceOverride);
+    }
+    await saveSyncBase(server.id, baseBoard).catch(() => {});
+    if (result.data_url) setDataUrl(result.data_url);
+    setRemoteRevision(result.revision);
+    setRemoteUpdatedAt(syncedAt);
+    setConflictInfo(null);
     remember({
       owner,
       revision: result.revision,
-      fingerprint: result.fingerprint,
+      fingerprint: finalFingerprint,
+      syncedAt,
     });
-    setStatus(manual ? "已上传至云端" : "已与云端同步");
+    setStatus(
+      result.merged
+        ? tr("已自动合并云端更改 (r{0})", result.revision)
+        : manual
+          ? "已上传至云端"
+          : "已与云端同步",
+    );
     return true;
   }
   async function reconcile(owner: string, initial = false) {
@@ -242,6 +353,12 @@ export function CloudPanel({
       packed = await packCloud(source),
       remote = await api("/canvas");
     if (!selection.current || current.current !== source) return;
+    if (typeof remote.revision === "number") {
+      setRemoteRevision(remote.revision > 0 ? remote.revision : null);
+    }
+    if ("updated_at" in remote) setRemoteUpdatedAt(remote.updated_at ?? null);
+    if (typeof remote.data_url === "string" && remote.data_url)
+      setDataUrl(remote.data_url);
     const base = state.current.base || baseline(META);
     const valid = base?.owner === owner ? base : null;
     if (!remote.snapshot) {
@@ -261,6 +378,10 @@ export function CloudPanel({
     state.current.base = valid;
     if (remote.revision !== valid.revision) {
       if (packed.fingerprint !== valid.fingerprint) {
+        if (official) {
+          await push(owner, valid.revision);
+          return;
+        }
         state.current.conflict = true;
         setConflict(true);
         setStatus("发现其他设备的修改，本地内容已保留");
@@ -274,6 +395,143 @@ export function CloudPanel({
   function clearConflict() {
     state.current.conflict = false;
     setConflict(false);
+    setConflictInfo(null);
+  }
+  function applySessionMeta(d: any) {
+    const ws =
+      d?.workspace && typeof d.workspace === "object" ? d.workspace : null;
+    const rev =
+      typeof ws?.revision === "number"
+        ? ws.revision
+        : typeof d?.revision === "number"
+          ? d.revision
+          : null;
+    const updated =
+      ws && "updated_at" in ws
+        ? (ws.updated_at ?? null)
+        : d && "updated_at" in d
+          ? (d.updated_at ?? null)
+          : null;
+    if (rev !== null && rev > 0) setRemoteRevision(rev);
+    else if (d && "workspace" in d && d.workspace === null)
+      setRemoteRevision(null);
+    if (ws || (d && "updated_at" in d)) setRemoteUpdatedAt(updated);
+    else if (d && "workspace" in d && d.workspace === null)
+      setRemoteUpdatedAt(null);
+    if (typeof d?.data_url === "string" && d.data_url) setDataUrl(d.data_url);
+  }
+  async function openConflictResolver() {
+    if (state.current.busy || !user) return;
+    state.current.busy = true;
+    setBusy(true);
+    try {
+      const localBoard = current.current;
+      const details = conflictInfo;
+      let rev =
+        typeof details?.remote_revision === "number"
+          ? details.remote_revision
+          : remoteRevision;
+      let updated =
+        typeof details?.remote_updated_at === "string"
+          ? details.remote_updated_at
+          : remoteUpdatedAt;
+
+      let remoteSnapshot = details?.remote_snapshot;
+      const baseSnapshot = details?.base_snapshot;
+
+      if (!remoteSnapshot) {
+        const remote = await api("/canvas");
+        if (!remote.snapshot) {
+          clearConflict();
+          setStatus("云端暂无画布，可直接上传本地版本");
+          return;
+        }
+        remoteSnapshot = remote.snapshot;
+        rev = remote.revision;
+        updated = remote.updated_at ?? null;
+        if (typeof remote.revision === "number" && remote.revision > 0)
+          setRemoteRevision(remote.revision);
+        else setRemoteRevision(null);
+        setRemoteUpdatedAt(updated);
+      }
+
+      const remoteBoard = await unpackCloud(remoteSnapshot);
+      const baseBoard = baseSnapshot
+        ? await unpackCloud(baseSnapshot).catch(() =>
+            readSyncBase(server.id).catch(() => undefined),
+          )
+        : await readSyncBase(server.id).catch(() => undefined);
+
+      const diffed = await diffAndMergeBoards(
+        baseBoard,
+        remoteBoard,
+        localBoard,
+      );
+      const serverConflicts = normalizeServerConflicts(details?.conflicts);
+      const serverMerged = details?.merged_snapshot
+        ? await unpackCloud(details.merged_snapshot).catch(() => null)
+        : null;
+
+      const conflicts = serverConflicts.length
+        ? serverConflicts
+        : diffed.conflicts;
+      const baseMerged = serverMerged || diffed.merged;
+      const autoMergedCount =
+        typeof details?.auto_merged_count === "number"
+          ? details.auto_merged_count
+          : diffed.autoMergedCount;
+
+      if (!conflicts.length) {
+        const synced = await push(
+          user.owner_id,
+          rev ?? 0,
+          true,
+          baseMerged,
+        );
+        if (synced) clearConflict();
+        return;
+      }
+
+      setResolverSession({
+        localBoard,
+        remoteBoard,
+        baseMerged,
+        conflicts,
+        autoMergedCount,
+        remoteRevision: rev ?? 0,
+        remoteUpdatedAt: updated ?? null,
+      });
+    } catch (e) {
+      error(e);
+    } finally {
+      state.current.busy = false;
+      setBusy(false);
+    }
+  }
+  async function applyResolvedBoard(resolvedBoard: Board) {
+    if (!user || !resolverSession || state.current.busy) return;
+    state.current.busy = true;
+    setBusy(true);
+    try {
+      await saveRecovery(current.current);
+      const ok = await push(
+        user.owner_id,
+        resolverSession.remoteRevision,
+        true,
+        resolvedBoard,
+      );
+      if (ok) {
+        clearConflict();
+        setSyncError(false);
+        setResolverSession(null);
+      }
+    } catch (e) {
+      error(e);
+      throw e;
+    } finally {
+      state.current.busy = false;
+      setBusy(false);
+    }
   }
   async function transfer(direction: "pull" | "upload") {
     if (!user) return;
@@ -357,6 +615,7 @@ export function CloudPanel({
           setConnection("connected");
           setSyncError(false);
           setUser(d.user);
+          applySessionMeta(d);
           return;
         } catch (e) {
           if (!active || (e instanceof DOMException && e.name === "AbortError"))
@@ -455,6 +714,7 @@ export function CloudPanel({
       void api("/session")
         .then((d) => {
           setUser(d.user);
+          applySessionMeta(d);
           setAvailable(true);
           setConnection("connected");
           setSyncError(false);
@@ -484,9 +744,24 @@ export function CloudPanel({
       localStorage.removeItem(authKey);
       state.current.base = null;
       localStorage.removeItem(META);
+      await clearSyncBase(server.id).catch(() => {});
+      setLastSyncedAt(null);
+      setRemoteRevision(null);
+      setRemoteUpdatedAt(null);
+      setDataUrl(null);
+      setConflictInfo(null);
+      setResolverSession(null);
+      clearConflict();
       setStatus("已退出，画布保留在本地");
     });
   }
+  const avatarSrc = !avatarBroken
+    ? resolveOriginUrl(server.origin, user?.avatar_url)
+    : null;
+  const dataPageHref =
+    official || dataUrl
+      ? resolveOriginUrl(server.origin, dataUrl || "/services/canvas")
+      : null;
   const connectionLabel = tr(
     connection === "checking"
       ? "正在连接"
@@ -580,7 +855,44 @@ export function CloudPanel({
               ) : (
                 <>
                   <div className="cloud-account">
-                    <span>{user.name}</span>
+                    <div className="cloud-account-main">
+                      {avatarSrc ? (
+                        <img
+                          className="cloud-avatar"
+                          src={avatarSrc}
+                          alt=""
+                          onError={() => setAvatarBroken(true)}
+                        />
+                      ) : (
+                        <span
+                          className="cloud-avatar cloud-avatar-fallback"
+                          aria-hidden="true"
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            width="18"
+                            height="18"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                          >
+                            <circle cx="12" cy="8.5" r="3.5" />
+                            <path
+                              d="M5.5 19.5c1.4-3.2 4-4.5 6.5-4.5s5.1 1.3 6.5 4.5"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                        </span>
+                      )}
+                      <div className="cloud-account-info">
+                        <span className="cloud-account-name">{user.name}</span>
+                        {user.email && (
+                          <span className="cloud-account-email">
+                            {user.email}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                     <button
                       className="cloud-icon-button"
                       disabled={busy}
@@ -592,6 +904,34 @@ export function CloudPanel({
                       <LogOut size={18} />
                     </button>
                   </div>
+                  <div className="cloud-sync-meta">
+                    <div className="cloud-sync-row">
+                      <span>{tr("最近同步")}</span>
+                      <strong>{formatSyncTime(lastSyncedAt)}</strong>
+                    </div>
+                    {(remoteRevision !== null || remoteUpdatedAt) && (
+                      <div className="cloud-sync-row">
+                        <span>{tr("云端版本")}</span>
+                        <strong>
+                          {remoteRevision !== null ? `r${remoteRevision}` : "—"}
+                          {remoteUpdatedAt
+                            ? ` · ${formatSyncTime(remoteUpdatedAt)}`
+                            : ""}
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+                  {dataPageHref && (
+                    <a
+                      className="cloud-data-link"
+                      href={dataPageHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <span>{tr("在 Yua 查看画布数据")}</span>
+                      <ArrowUpRight size={16} />
+                    </a>
+                  )}
                   <div className="cloud-auto-row">
                     <span>{tr("自动同步")}</span>
                     <button
@@ -626,11 +966,25 @@ export function CloudPanel({
                   {conflict && (
                     <div className="cloud-conflict">
                       <p>
-                        {tr(
-                          "同步已暂停，不会覆盖任何一端。采用云端前会在本机保留一份恢复副本。",
-                        )}
+                        {conflictInfo &&
+                        Array.isArray(conflictInfo.conflicts) &&
+                        conflictInfo.conflicts.length > 0
+                          ? tr(
+                              "检测到 {0} 处无法自动合并的冲突，同步已暂停。请打开分屏对比逐项处理，或选择单端保留。",
+                              conflictInfo.conflicts.length,
+                            )
+                          : tr(
+                              "同步已暂停，不会覆盖任何一端。采用云端前会在本机保留一份恢复副本。",
+                            )}
                       </p>
                       <div className="cloud-actions">
+                        <button
+                          className="cloud-primary"
+                          disabled={busy}
+                          onClick={() => void openConflictResolver()}
+                        >
+                          {tr("分屏对比处理冲突")}
+                        </button>
                         <button
                           disabled={busy}
                           onClick={() =>
@@ -817,6 +1171,20 @@ export function CloudPanel({
           </ModalBackdrop>,
           document.body,
         )}
+      {open && resolverSession && (
+        <ConflictResolver
+          localBoard={resolverSession.localBoard}
+          remoteBoard={resolverSession.remoteBoard}
+          baseMerged={resolverSession.baseMerged}
+          conflicts={resolverSession.conflicts}
+          autoMergedCount={resolverSession.autoMergedCount}
+          remoteRevision={resolverSession.remoteRevision}
+          remoteUpdatedAt={resolverSession.remoteUpdatedAt}
+          busy={busy}
+          onCancel={() => setResolverSession(null)}
+          onApply={applyResolvedBoard}
+        />
+      )}
     </>
   );
 }

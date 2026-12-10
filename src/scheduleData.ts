@@ -58,6 +58,7 @@ export type ScheduleItem = {
   checkable?: boolean; // Whether the schedule item can be checked off as completed
   completedDates?: string[]; // YYYY-MM-DD occurrence start dates marked completed
   reminder?: ScheduleReminderRules; // Per-item advance reminder policy
+  updatedAt?: number;
 };
 
 export type ScheduleState = {
@@ -964,6 +965,13 @@ export function normalizeScheduleState(
           parsed.completedDates = completedDates;
         }
         if (reminder) parsed.reminder = reminder;
+        if (
+          typeof item.updatedAt === "number" &&
+          Number.isFinite(item.updatedAt) &&
+          item.updatedAt > 0
+        ) {
+          parsed.updatedAt = item.updatedAt;
+        }
         return [parsed];
       })
     : [];

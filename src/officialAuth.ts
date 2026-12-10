@@ -5,7 +5,13 @@ const PENDING_KEY = "yua-official-login";
 export const OFFICIAL_SERVER_ID = "official";
 export const officialTokenKey = "yua-cloud-token:" + OFFICIAL_ORIGIN;
 type Pending = { verifier: string; state: string; callback: string };
-export type OfficialUser = { owner_id: string; name: string };
+export type OfficialUser = {
+  owner_id: string;
+  name: string;
+  email?: string;
+  avatar_url?: string;
+  role?: string;
+};
 
 function base64url(bytes: Uint8Array) {
   let text = "";

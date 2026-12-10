@@ -2,6 +2,7 @@ import { pruneConnections } from "./connections";
 import { updateGroupMembership } from "./geometry";
 import { useRef, useState } from "react";
 import { emptyBoard, type Board } from "./storage";
+import { stampBoardChanges } from "./canvasSyncMeta";
 function normalize(board: Board, previous?: Board, layout = false): Board {
   let next = board;
   const cards = board.cards.map((card) => {
@@ -32,12 +33,15 @@ export function useBoardHistory() {
   ) => {
     const previous = current.current,
       raw = typeof action === "function" ? action(previous) : action,
-      next = normalize(
+      normalized = normalize(
         raw,
         previous,
         !transaction.current && !options?.preserveLayout,
       );
-    if (next === previous) return;
+    if (normalized === previous) return;
+    const next = transaction.current
+      ? normalized
+      : stampBoardChanges(previous, normalized);
     if (!transaction.current && options?.recordHistory !== false)
       push(previous);
     current.current = next;
@@ -48,7 +52,8 @@ export function useBoardHistory() {
   };
   const end = () => {
     if (transaction.current) {
-      current.current = normalize(current.current, transaction.current, true);
+      const normalized = normalize(current.current, transaction.current, true);
+      current.current = stampBoardChanges(transaction.current, normalized);
       setState(current.current);
     }
     const start = transaction.current;

@@ -13,5 +13,6 @@
 @import "./share.css";
 @import "./features/tools.css";
 @import "./features/cloud.css";
+@import "./features/conflict.css";
 @import "./features/mind-map.css";
 @import "./card-shell.css";

@@ -93,6 +93,7 @@ export type Card = {
   strokesHidden?: boolean;
   anchors?: ImageAnchor[];
   createdAt?: number;
+  updatedAt?: number;
 };
 export type Task = { id: string; text: string; done: boolean };
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -108,6 +109,7 @@ export type Group = {
   activeCard?: string;
   masked?: boolean;
   remark?: string;
+  updatedAt?: number;
 };
 export function groupBounds(cards: Card[], frames: Rect[] = []): Rect {
   const rects = [...cards.map(cardRect), ...frames];
@@ -198,6 +200,12 @@ export function containingGroup(
 }
 export type View = { x: number; y: number; z: number };
 export type Navigation = { path: string[]; views: Record<string, View> };
+export type BoardSyncMeta = {
+  schema: 2;
+  clientId?: string;
+  updatedAt?: number;
+  tombstones?: Record<string, number>;
+};
 export type Board = {
   protection?: Envelope;
   lockProfile?: LockProfile;
@@ -210,6 +218,7 @@ export type Board = {
   strokes?: Stroke[];
   strokesHidden?: boolean;
   connections?: Connection[];
+  sync?: BoardSyncMeta;
 };
 export const emptyBoard: Board = { version: 1, cards: [], groups: [] };
 
@@ -499,6 +508,11 @@ export async function importBoard(
             height: g.bounds.height,
           }
         : undefined,
+      ...(typeof g.updatedAt === "number" &&
+      Number.isFinite(g.updatedAt) &&
+      g.updatedAt >= 0
+        ? { updatedAt: g.updatedAt }
+        : {}),
     };
   });
   ids.clear();
@@ -747,6 +761,12 @@ export async function importBoard(
         height: c.height as number | undefined,
         id: c.id,
         ...(typeof c.createdAt === "number" ? { createdAt: c.createdAt } : {}),
+        ...(!c.locked &&
+        typeof c.updatedAt === "number" &&
+        Number.isFinite(c.updatedAt) &&
+        c.updatedAt >= 0
+          ? { updatedAt: c.updatedAt }
+          : {}),
         ...(validPin(c.pin) !== undefined ? { pin: validPin(c.pin) } : {}),
         pinColor: validPinColor(c.pinColor),
         kind: c.kind as Card["kind"],
@@ -846,6 +866,11 @@ export async function importBoard(
           ...(c.to.task !== undefined ? { task: c.to.task } : {}),
           ...(c.to.anchor !== undefined ? { anchor: c.to.anchor } : {}),
         },
+        ...(typeof c.updatedAt === "number" &&
+        Number.isFinite(c.updatedAt) &&
+        c.updatedAt >= 0
+          ? { updatedAt: c.updatedAt }
+          : {}),
       };
     });
   if (
@@ -854,6 +879,7 @@ export async function importBoard(
   )
     throw Error("画笔显示设置无效");
   if (!validStrokes(data.strokes)) throw Error("画笔数据无效");
+  const sync = validSyncMeta(data.sync);
   if (data.lockProfile || hasProtected({ cards })) await protectPreviewCaches();
   const mergedSchedule = mergeScheduleStates([
     ...(normalizedSchedule ? [normalizedSchedule] : []),
@@ -876,8 +902,52 @@ export async function importBoard(
     cards,
     groups,
     ...(data.connections !== undefined ? { connections } : {}),
+    ...(sync ? { sync } : {}),
   });
   return depth === 0 ? migrateLegacySchedule(result) : result;
+}
+
+function validSyncMeta(value: unknown): BoardSyncMeta | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw Error("画布同步元数据无效");
+  const raw = value as Record<string, unknown>;
+  const meta: BoardSyncMeta = { schema: 2 };
+  if (typeof raw.clientId === "string" && raw.clientId.length <= 128) {
+    meta.clientId = raw.clientId;
+  }
+  if (
+    typeof raw.updatedAt === "number" &&
+    Number.isFinite(raw.updatedAt) &&
+    raw.updatedAt >= 0
+  ) {
+    meta.updatedAt = raw.updatedAt;
+  }
+  if (raw.tombstones !== undefined) {
+    if (
+      !raw.tombstones ||
+      typeof raw.tombstones !== "object" ||
+      Array.isArray(raw.tombstones)
+    )
+      throw Error("画布同步删除记录无效");
+    const tombstones: Record<string, number> = Object.create(null);
+    const entries = Object.entries(raw.tombstones as Record<string, unknown>);
+    if (entries.length > 5000) throw Error("画布同步删除记录过多");
+    for (const [k, v] of entries) {
+      if (
+        typeof k === "string" &&
+        k.length > 0 &&
+        k.length <= 256 &&
+        typeof v === "number" &&
+        Number.isFinite(v) &&
+        v >= 0
+      ) {
+        tombstones[k] = v;
+      }
+    }
+    if (Object.keys(tombstones).length) meta.tombstones = tombstones;
+  }
+  return meta;
 }
 
 // Kept separately from the active workspace so adopting cloud content is recoverable.
@@ -901,6 +971,40 @@ export async function readRecovery(): Promise<Board | undefined> {
     r.onsuccess = () =>
       resolve(r.result && migrateLegacySchedule(migrateGroups(r.result)));
     r.onerror = () => reject(r.error);
+  });
+}
+
+export async function saveSyncBase(serverId: string, board: Board) {
+  board = await sealBoard(board);
+  const db = await database;
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("boards", "readwrite");
+    tx.objectStore("boards").put(board, "cloud-base:" + serverId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+export async function readSyncBase(
+  serverId: string,
+): Promise<Board | undefined> {
+  const db = await database;
+  return new Promise((resolve, reject) => {
+    const r = db
+      .transaction("boards")
+      .objectStore("boards")
+      .get("cloud-base:" + serverId);
+    r.onsuccess = () =>
+      resolve(r.result && migrateLegacySchedule(migrateGroups(r.result)));
+    r.onerror = () => reject(r.error);
+  });
+}
+export async function clearSyncBase(serverId: string) {
+  const db = await database;
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("boards", "readwrite");
+    tx.objectStore("boards").delete("cloud-base:" + serverId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
   });
 }
 

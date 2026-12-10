@@ -29,6 +29,7 @@ export type Connection = ConnectionStyle & {
   to: Endpoint;
   label?: string;
   labelPosition?: number;
+  updatedAt?: number;
 };
 export type Reconnect = { id: string; end: "from" | "to" };
 export type ConnectionGeometryResolver = {

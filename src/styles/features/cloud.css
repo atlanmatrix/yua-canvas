@@ -199,10 +199,110 @@
   .cloud-account {
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: space-between;
     gap: var(--action-gap);
+    width: 100%;
     font-weight: 600;
     overflow-wrap: anywhere;
+  }
+
+  .cloud-account-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .cloud-avatar {
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1px solid var(--border);
+  }
+
+  .cloud-avatar-fallback {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface-muted);
+    color: var(--muted);
+  }
+
+  .cloud-account-info {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    text-align: left;
+  }
+
+  .cloud-account-name {
+    font-weight: 600;
+    font-size: var(--text-md);
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+
+  .cloud-account-email {
+    font-size: var(--text-sm);
+    font-weight: 400;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
+  .cloud-sync-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+    font-size: var(--text-sm);
+  }
+
+  .cloud-sync-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--muted);
+  }
+
+  .cloud-sync-row strong {
+    font-weight: 500;
+    color: var(--ink);
+    text-align: right;
+  }
+
+  .cloud-data-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: var(--action-height);
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink);
+    text-decoration: none;
+    font-size: var(--text-md);
+    font-weight: 500;
+    transition:
+      border-color var(--motion-fast) var(--ease-standard),
+      color var(--motion-fast) var(--ease-standard);
+  }
+
+  .cloud-data-link:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .cloud-data-link:focus-visible {
+    outline: 2px solid var(--focus-color);
+    outline-offset: 2px;
   }
 
   .cloud-auto-row {

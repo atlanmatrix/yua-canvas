@@ -3,6 +3,8 @@ export class CloudError extends Error {
   constructor(
     public status: number,
     message: string,
+    public code?: string,
+    public details?: any,
   ) {
     super(message);
   }
@@ -64,6 +66,8 @@ export function cloudClient(
       throw new CloudError(
         response.status,
         data?.error?.message || data?.message || "云端请求失败",
+        data?.error?.code,
+        data?.error?.details,
       );
     // The official server wraps successful payloads as `{ data: ... }`.
     return options.envelope ? data?.data : data;
