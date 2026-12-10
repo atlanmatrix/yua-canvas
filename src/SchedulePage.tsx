@@ -98,9 +98,9 @@ const CELL_STACK_GAP = 4;
 // Year/month nav: gentle, smoothly overlapped zoom-out -> glide -> settle-in.
 const NAV_ZOOM_SCALE = 0.74;
 const NAV_ZOOM_GAP = 32;
-const NAV_SHRINK_MS = 360;
-const NAV_TRAVEL_MS = 540;
-const NAV_GROW_MS = 440;
+const NAV_SHRINK_MS = 540;
+const NAV_TRAVEL_MS = 810;
+const NAV_GROW_MS = 660;
 const NAV_TRAVEL_LEAD_RATIO = 0.42;
 const NAV_GROW_OVERLAP_RATIO = 0.44;
 
