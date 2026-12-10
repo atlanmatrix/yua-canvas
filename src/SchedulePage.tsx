@@ -7,6 +7,7 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
@@ -63,7 +64,6 @@ import {
   schedulePanDeltaMonths,
   shiftIsoMonthChecked,
   toggleScheduleItemCompleted,
-  visiblePanAxisRange,
   type ScheduleItem,
   type ScheduleState,
   type WeekRowLayout,
@@ -80,13 +80,27 @@ import {
   type LinkedMatterItem,
 } from "./scheduleWorkspace";
 import type { Board } from "./storage";
-import { easeOutNonlinear } from "./useAnimatedView";
 import "./styles/features/schedule.css";
 
 const CELL_CREATED_GROUP_LIMIT = 4;
 const SPAN_BAR_HEIGHT = 24;
 const SPAN_BAR_GAP = 4;
 const PAN_PANE_GAP = 20;
+// Fit-to-screen collapse model for month cells. Components (created content)
+// collapse first through these per-group link limits, then into one bar;
+// only after that are schedule entries folded behind a "+N" bar.
+const COMPONENT_LINK_LIMITS = [CELL_CREATED_GROUP_LIMIT, 2, 1, 0] as const;
+const COMPONENT_BAR_LEVEL = COMPONENT_LINK_LIMITS.length;
+const SPAN_LAYER_TOP = 31;
+const CELL_BOTTOM_PAD = 8;
+const COLLAPSED_BAR_RESERVE = 24;
+const CELL_STACK_GAP = 4;
+// Year/month nav: zoom out -> travel -> zoom in.
+const NAV_ZOOM_SCALE = 0.62;
+const NAV_ZOOM_GAP = 96;
+const NAV_SHRINK_MS = 230;
+const NAV_TRAVEL_MS = 330;
+const NAV_GROW_MS = 270;
 
 type AnchorRect = {
   left: number;
@@ -102,6 +116,100 @@ type DetailPopoverState = {
   dateIso: string;
   rect: AnchorRect;
 };
+
+type CollapsedEntry = { itemId: string; dateIso: string };
+
+type CollapsedPayload =
+  | { kind: "items"; dateIso: string; entries: CollapsedEntry[] }
+  | { kind: "components"; dateIso: string; groupKey?: string };
+
+type CollapsedPopoverState = CollapsedPayload & { rect: AnchorRect };
+
+type CellFit = { comp: number; hide: number };
+
+type GridFitState = {
+  sig: object;
+  cells: Record<string, CellFit>;
+  lanes: Record<string, number>;
+};
+
+function toAnchorRect(el: Element): AnchorRect {
+  const r = el.getBoundingClientRect();
+  return {
+    left: r.left,
+    top: r.top,
+    right: r.right,
+    bottom: r.bottom,
+    width: r.width,
+    height: r.height,
+  };
+}
+
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+/**
+ * Stage transform for a camera offset (unscaled px) viewed at `scale`, zooming
+ * around the viewport center. The translate component is the on-screen offset.
+ */
+function stageTransform(x: number, y: number, scale = 1): string {
+  if (Math.abs(scale - 1) < 1e-4) return `translate3d(${x}px, ${y}px, 0)`;
+  return `translate3d(${x * scale}px, ${y * scale}px, 0) scale(${scale})`;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+/** Pane index range visible for a camera offset at the given zoom scale. */
+function zoomedPanAxisRange(
+  offset: number,
+  step: number,
+  size: number,
+  scale: number,
+): [number, number] {
+  const center = -offset;
+  const half = size / (2 * Math.max(0.05, scale));
+  const lo = (center - half - size / 2) / step;
+  const hi = (center + half + size / 2) / step;
+  const min = Math.max(-2, Math.floor(lo + 1e-6) + 1);
+  const max = Math.min(2, Math.ceil(hi - 1e-6) - 1);
+  return [Math.min(min, 0), Math.max(max, 0)];
+}
+
+function computeBubbleLayout(anchor: AnchorRect, width = 300) {
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+  const w = Math.min(width, vw - 16);
+  const margin = 8;
+  const gap = 10;
+  const spaceBelow = vh - anchor.bottom - margin - gap;
+  const spaceAbove = anchor.top - margin - gap;
+  const placement: "top" | "bottom" =
+    spaceBelow < 220 && spaceAbove > spaceBelow ? "top" : "bottom";
+  const anchorCenter = anchor.left + anchor.width / 2;
+  const left = Math.max(margin, Math.min(anchorCenter - w / 2, vw - w - margin));
+  const arrowX = Math.max(14, Math.min(w - 14, anchorCenter - left));
+  const style: CSSProperties & Record<string, string | number> = {
+    position: "fixed",
+    left,
+    width: w,
+    "--bubble-arrow-x": `${Math.round(arrowX)}px`,
+  };
+  if (placement === "top") {
+    style.bottom = Math.max(margin, vh - anchor.top + gap);
+    style.maxHeight = Math.max(160, spaceAbove);
+  } else {
+    style.top = Math.max(margin, anchor.bottom + gap);
+    style.maxHeight = Math.max(160, spaceBelow);
+  }
+  return { style, placement };
+}
 
 type ScheduleEditorState = {
   key: string;
@@ -140,6 +248,9 @@ type PendingSettleState = {
   stepY: number;
   currentX: number;
   currentY: number;
+  /** Nav zoom transition: current stage scale and inter-month gap (px). */
+  currentScale?: number;
+  currentGap?: number;
 };
 
 type PanGestureState = {
@@ -270,6 +381,9 @@ function renderDayItemsStackView(
   ctx: DayItemsStackContext,
 ) {
   const isToday = dateIso === ctx.todayIso;
+  // Month cells use the page-level left rail for the current time; only the
+  // day modal keeps the inline now-line between entries.
+  const showNowLine = isToday && variant === "modal";
   let nowInserted = false;
   return (
     <>
@@ -377,6 +491,7 @@ function renderDayItemsStackView(
         return (
           <div key={item.id} className="schedule-item-entry">
             {insertBefore &&
+              showNowLine &&
               renderNowLine(ctx.currentClock, `now-before-${item.id}`)}
             <div
               className={
@@ -512,6 +627,7 @@ function renderDayItemsStackView(
                 </>
               )}
               {overlayTopPct !== undefined &&
+                showNowLine &&
                 renderNowLine(
                   ctx.currentClock,
                   `now-in-${item.id}`,
@@ -521,7 +637,9 @@ function renderDayItemsStackView(
           </div>
         );
       })}
-      {isToday && !nowInserted && renderNowLine(ctx.currentClock, "now-end")}
+      {showNowLine &&
+        !nowInserted &&
+        renderNowLine(ctx.currentClock, "now-end")}
     </>
   );
 }
@@ -668,6 +786,7 @@ type ScheduleMonthGridProps = {
   hasToggleMatterCompleted: boolean;
   dragSelection?: { start: string; end: string } | null;
   detailPopover?: DetailPopoverState | null;
+  collapsedPopover?: CollapsedPopoverState | null;
   suppressNextClickRef?: RefObject<boolean>;
   onStartCellDrag?: (
     e: ReactPointerEvent<HTMLDivElement>,
@@ -677,10 +796,150 @@ type ScheduleMonthGridProps = {
   onOpenDayModal?: (dateIso: string) => void;
   onOpenNewDraft?: (date?: string, endDate?: string) => void;
   onTogglePopover?: (itemId: string, dateIso: string, rect: AnchorRect) => void;
+  onToggleCollapsed?: (payload: CollapsedPayload, rect: AnchorRect) => void;
   onToggleItemCompleted?: (itemId: string, dateIso: string) => void;
   onOpenEditDraft?: (item: ScheduleItem) => void;
   onBeforeOpenLink?: () => void;
 };
+
+function isSameCollapsed(
+  a: CollapsedPopoverState | null | undefined,
+  b: CollapsedPayload,
+): boolean {
+  if (!a || a.kind !== b.kind || a.dateIso !== b.dateIso) return false;
+  if (a.kind === "components" && b.kind === "components") {
+    return (a.groupKey || "") === (b.groupKey || "");
+  }
+  return true;
+}
+
+/**
+ * Keeps every week row inside the viewport: measures each cell after layout
+ * and progressively folds content (components first, then schedule entries,
+ * plus multi-day lanes that no longer fit) until nothing overflows.
+ */
+function useMonthGridFit(
+  gridEl: RefObject<HTMLDivElement | null>,
+  monthWeeks: WeekRowLayout[],
+  itemsByDate: Map<string, ScheduleItem[]>,
+  createdGroupsByDate: Map<string, CreatedContentGroup[]>,
+  extraDeps: readonly unknown[],
+): GridFitState {
+  const [sizeTick, setSizeTick] = useState(0);
+  useLayoutEffect(() => {
+    const el = gridEl.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let last = `${el.clientWidth}x${el.clientHeight}`;
+    const ro = new ResizeObserver(() => {
+      const next = `${el.clientWidth}x${el.clientHeight}`;
+      if (next === last) return;
+      last = next;
+      setSizeTick((t) => t + 1);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [gridEl]);
+
+  const sig = useMemo(
+    () => ({}),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [monthWeeks, itemsByDate, createdGroupsByDate, sizeTick, ...extraDeps],
+  );
+  const [fit, setFit] = useState<GridFitState>(() => ({
+    sig,
+    cells: {},
+    lanes: {},
+  }));
+  const active: GridFitState =
+    fit.sig === sig ? fit : { sig, cells: {}, lanes: {} };
+
+  useLayoutEffect(() => {
+    const grid = gridEl.current;
+    if (!grid) return;
+    const stale = fit.sig !== sig;
+    const base = active;
+
+    let lanes = base.lanes;
+    let lanesChanged = false;
+    for (const week of monthWeeks) {
+      if (!week.laneCount) continue;
+      const weekEl = grid.querySelector<HTMLElement>(
+        `.schedule-month-week[data-week-start="${week.weekStart}"]`,
+      );
+      if (!weekEl) continue;
+      const h = weekEl.clientHeight;
+      const needed =
+        SPAN_LAYER_TOP +
+        week.laneCount * SPAN_BAR_HEIGHT +
+        (week.laneCount - 1) * SPAN_BAR_GAP +
+        CELL_BOTTOM_PAD;
+      let limit: number | undefined;
+      if (needed > h) {
+        const avail =
+          h - SPAN_LAYER_TOP - CELL_BOTTOM_PAD - COLLAPSED_BAR_RESERVE;
+        limit = Math.max(
+          0,
+          Math.floor((avail + SPAN_BAR_GAP) / (SPAN_BAR_HEIGHT + SPAN_BAR_GAP)),
+        );
+      }
+      if (lanes[week.weekStart] !== limit) {
+        lanes = { ...lanes };
+        if (limit === undefined) delete lanes[week.weekStart];
+        else lanes[week.weekStart] = limit;
+        lanesChanged = true;
+      }
+    }
+    if (lanesChanged) {
+      // Re-measure cells on the next pass once spacer heights are updated.
+      setFit({ sig, cells: base.cells, lanes });
+      return;
+    }
+
+    let cells = base.cells;
+    let changed = false;
+    grid
+      .querySelectorAll<HTMLElement>(".schedule-month-cell[data-date]")
+      .forEach((cellEl) => {
+        const stack = cellEl.querySelector<HTMLElement>(".schedule-cell-stack");
+        if (!stack) return;
+        const overflow = stack.scrollHeight - stack.clientHeight;
+        if (overflow <= 1) return;
+        const date = cellEl.dataset.date || "";
+        const cur = cells[date] || { comp: 0, hide: 0 };
+        const groupCount = createdGroupsByDate.get(date)?.length || 0;
+        const singleCount = (itemsByDate.get(date) || []).filter(
+          (item) => itemSpanDays(item) === 0,
+        ).length;
+        let next: CellFit | null = null;
+        if (groupCount > 0 && cur.comp < COMPONENT_BAR_LEVEL) {
+          next = { ...cur, comp: cur.comp + 1 };
+        } else if (cur.hide < singleCount) {
+          const entries = Array.from(
+            stack.querySelectorAll<HTMLElement>(":scope > .schedule-item-entry"),
+          );
+          let need = overflow + (cur.hide === 0 ? COLLAPSED_BAR_RESERVE : 0);
+          let count = 0;
+          for (let i = entries.length - 1; i >= 0 && need > 0; i--) {
+            need -= entries[i].offsetHeight + CELL_STACK_GAP;
+            count++;
+          }
+          next = {
+            ...cur,
+            hide: Math.min(singleCount, cur.hide + Math.max(1, count)),
+          };
+        }
+        if (!next) return;
+        if (!changed) {
+          cells = { ...cells };
+          changed = true;
+        }
+        cells[date] = next;
+      });
+    if (changed || stale) setFit({ sig, cells, lanes });
+  });
+
+  return active;
+}
 
 function ScheduleMonthGrid({
   interactive,
@@ -699,12 +958,14 @@ function ScheduleMonthGrid({
   hasToggleMatterCompleted,
   dragSelection,
   detailPopover,
+  collapsedPopover,
   suppressNextClickRef,
   onStartCellDrag,
   onSelectDay,
   onOpenDayModal,
   onOpenNewDraft,
   onTogglePopover,
+  onToggleCollapsed,
   onToggleItemCompleted,
   onOpenEditDraft,
   onBeforeOpenLink,
@@ -723,6 +984,188 @@ function ScheduleMonthGrid({
     onToggleItemCompleted,
     onOpenEditDraft,
     onBeforeOpenLink,
+  };
+
+  const innerGridRef = useRef<HTMLDivElement | null>(null);
+  const setGridEl = (el: HTMLDivElement | null) => {
+    innerGridRef.current = el;
+    if (gridRef) {
+      (gridRef as { current: HTMLDivElement | null }).current = el;
+    }
+  };
+  const fit = useMonthGridFit(
+    innerGridRef,
+    monthWeeks,
+    itemsByDate,
+    createdGroupsByDate,
+    [editable, lang],
+  );
+
+  const collapsedTriggerProps = (payload: CollapsedPayload) => ({
+    "aria-haspopup": "dialog" as const,
+    "aria-expanded": isSameCollapsed(collapsedPopover, payload),
+    onPointerDown: (e: ReactPointerEvent) => e.stopPropagation(),
+    onDoubleClick: (e: { stopPropagation: () => void }) => e.stopPropagation(),
+    onClick: (e: {
+      stopPropagation: () => void;
+      currentTarget: HTMLElement;
+    }) => {
+      e.stopPropagation();
+      onToggleCollapsed?.(payload, toAnchorRect(e.currentTarget));
+    },
+  });
+
+  const renderCreatedLinks = (
+    group: CreatedContentGroup,
+    limit: number,
+    dateIso: string,
+  ) => {
+    const visibleItems = group.items.slice(0, limit);
+    const overflow = group.items.length - visibleItems.length;
+    if (visibleItems.length === 0) return null;
+    return (
+      <div className="schedule-created-group-links">
+        {visibleItems.map((entry) =>
+          interactive ? (
+            <a
+              key={entry.cardId}
+              className="schedule-created-link"
+              href={entry.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-card-link-id={entry.cardId}
+              data-content-group={group.key}
+              title={
+                entry.canvasBreadcrumb
+                  ? `${entry.canvasBreadcrumb} / ${entry.label}`
+                  : entry.label
+              }
+              onPointerDown={() => onBeforeOpenLink?.()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onBeforeOpenLink?.();
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              <span className="schedule-created-link-label">{entry.label}</span>
+              <ArrowUpRight
+                size={11}
+                className="schedule-created-link-icon"
+                aria-hidden="true"
+              />
+            </a>
+          ) : (
+            <span
+              key={entry.cardId}
+              className="schedule-created-link"
+              data-card-link-id={entry.cardId}
+              data-content-group={group.key}
+            >
+              <span className="schedule-created-link-label">{entry.label}</span>
+              <ArrowUpRight
+                size={11}
+                className="schedule-created-link-icon"
+                aria-hidden="true"
+              />
+            </span>
+          ),
+        )}
+        {overflow > 0 &&
+          (interactive ? (
+            <button
+              type="button"
+              className="schedule-created-more schedule-collapsed-trigger"
+              aria-label={tr("查看其余 {0} 个{1}", String(overflow), group.label)}
+              {...collapsedTriggerProps({
+                kind: "components",
+                dateIso,
+                groupKey: group.key,
+              })}
+            >
+              +{overflow}
+            </button>
+          ) : (
+            <span className="schedule-created-more">+{overflow}</span>
+          ))}
+      </div>
+    );
+  };
+
+  const renderCreatedSection = (
+    dateIso: string,
+    groups: CreatedContentGroup[],
+    comp: number,
+    hasSchedule: boolean,
+  ) => {
+    const total = groups.reduce((sum, g) => sum + g.items.length, 0);
+    if (comp >= COMPONENT_BAR_LEVEL) {
+      const label = tr("查看组件 {0}", String(total));
+      return interactive ? (
+        <button
+          type="button"
+          className="schedule-collapsed-bar schedule-collapsed-trigger"
+          data-collapsed-kind="components"
+          data-has-schedule={hasSchedule ? "true" : undefined}
+          {...collapsedTriggerProps({ kind: "components", dateIso })}
+        >
+          <span className="schedule-collapsed-bar-label">{label}</span>
+        </button>
+      ) : (
+        <span
+          className="schedule-collapsed-bar"
+          data-collapsed-kind="components"
+          data-has-schedule={hasSchedule ? "true" : undefined}
+        >
+          <span className="schedule-collapsed-bar-label">{label}</span>
+        </span>
+      );
+    }
+    const limit = COMPONENT_LINK_LIMITS[comp] ?? 0;
+    return (
+      <div
+        className="schedule-created-section"
+        aria-label={interactive ? tr("当日创建内容") : undefined}
+        data-has-schedule={hasSchedule ? "true" : undefined}
+        data-fit-level={comp || undefined}
+      >
+        {groups.map((group) => {
+          const GroupIcon = CONTENT_GROUP_ICONS[group.key];
+          const headInner = (
+            <>
+              <GroupIcon size={11} aria-hidden="true" />
+              <span>{group.label}</span>
+              <span className="schedule-created-group-count">
+                {group.items.length}
+              </span>
+            </>
+          );
+          return (
+            <div
+              key={group.key}
+              className="schedule-created-group"
+              data-content-group={group.key}
+            >
+              {limit === 0 && interactive ? (
+                <button
+                  type="button"
+                  className="schedule-created-group-head schedule-collapsed-trigger"
+                  {...collapsedTriggerProps({
+                    kind: "components",
+                    dateIso,
+                    groupKey: group.key,
+                  })}
+                >
+                  {headInner}
+                </button>
+              ) : (
+                <div className="schedule-created-group-head">{headInner}</div>
+              )}
+              {limit > 0 && renderCreatedLinks(group, limit, dateIso)}
+            </div>
+          );
+        })}
+      </div>
+    );
   };
 
   return (
@@ -744,12 +1187,17 @@ function ScheduleMonthGrid({
       </div>
 
       <div
-        ref={gridRef}
+        ref={setGridEl}
         className="schedule-month-grid"
         role={interactive ? "grid" : undefined}
         aria-label={interactive ? tr("月度日程") : undefined}
       >
         {monthWeeks.map((week) => {
+          const laneLimit = fit.lanes[week.weekStart];
+          const visibleBars =
+            laneLimit === undefined
+              ? week.bars
+              : week.bars.filter((bar) => bar.lane < laneLimit);
           const weekDragSeg =
             interactive &&
             dragSelection &&
@@ -787,6 +1235,7 @@ function ScheduleMonthGrid({
               className="schedule-month-week"
               role={interactive ? "row" : undefined}
               data-week-start={week.weekStart}
+              data-lane-limit={laneLimit}
             >
               <div className="schedule-month-week-cells">
                 {week.days.map((cell, colIdx) => {
@@ -805,12 +1254,52 @@ function ScheduleMonthGrid({
                   ).filter((item) => itemSpanDays(item) === 0);
                   const cellCreatedGroups =
                     createdGroupsByDate.get(cell.date) || [];
-                  const reservedLanes = week.colLanes[colIdx] || 0;
+                  const cellFit = fit.cells[cell.date];
+                  const comp = cellFit?.comp ?? 0;
+                  const hide = Math.min(
+                    cellFit?.hide ?? 0,
+                    singleDayItems.length,
+                  );
+                  const visibleSingles = singleDayItems.slice(
+                    0,
+                    singleDayItems.length - hide,
+                  );
+                  const hiddenEntries: CollapsedEntry[] = [
+                    ...(laneLimit === undefined
+                      ? []
+                      : week.bars
+                          .filter(
+                            (bar) =>
+                              bar.lane >= laneLimit &&
+                              colIdx >= bar.startCol &&
+                              colIdx < bar.startCol + bar.colSpan,
+                          )
+                          .map((bar) => ({
+                            itemId: bar.item.id,
+                            dateIso: bar.occStart,
+                          }))),
+                    ...singleDayItems
+                      .slice(singleDayItems.length - hide)
+                      .map((item) => ({ itemId: item.id, dateIso: cell.date })),
+                  ];
+                  const reservedLanes = Math.min(
+                    week.colLanes[colIdx] || 0,
+                    laneLimit ?? Number.POSITIVE_INFINITY,
+                  );
                   const spacerHeight =
                     reservedLanes > 0
                       ? reservedLanes * SPAN_BAR_HEIGHT +
                         (reservedLanes - 1) * SPAN_BAR_GAP
                       : 0;
+                  const itemsPayload: CollapsedPayload = {
+                    kind: "items",
+                    dateIso: cell.date,
+                    entries: hiddenEntries,
+                  };
+                  const hiddenLabel = tr(
+                    "还有 {0} 项日程",
+                    String(hiddenEntries.length),
+                  );
                   return (
                     <div
                       key={cell.date}
@@ -898,139 +1387,57 @@ function ScheduleMonthGrid({
                       )}
                       {(singleDayItems.length > 0 ||
                         cellCreatedGroups.length > 0 ||
-                        isToday) && (
-                        <div className="schedule-cell-stack">
-                          {(singleDayItems.length > 0 || isToday) &&
+                        hiddenEntries.length > 0) && (
+                        <div
+                          className="schedule-cell-stack"
+                          data-fit-comp={comp || undefined}
+                          data-fit-hidden={hiddenEntries.length || undefined}
+                        >
+                          {visibleSingles.length > 0 &&
                             renderDayItemsStackView(
                               cell.date,
-                              singleDayItems,
+                              visibleSingles,
                               "cell",
                               stackCtx,
                             )}
-                          {cellCreatedGroups.length > 0 && (
-                            <div
-                              className="schedule-created-section"
-                              aria-label={
-                                interactive ? tr("当日创建内容") : undefined
-                              }
-                              data-has-schedule={
-                                singleDayItems.length > 0 ? "true" : undefined
-                              }
-                            >
-                              {cellCreatedGroups.map((group) => {
-                                const GroupIcon =
-                                  CONTENT_GROUP_ICONS[group.key];
-                                const visibleItems = group.items.slice(
-                                  0,
-                                  CELL_CREATED_GROUP_LIMIT,
-                                );
-                                const overflow =
-                                  group.items.length - visibleItems.length;
-                                return (
-                                  <div
-                                    key={group.key}
-                                    className="schedule-created-group"
-                                    data-content-group={group.key}
-                                  >
-                                    <div className="schedule-created-group-head">
-                                      <GroupIcon
-                                        size={11}
-                                        aria-hidden="true"
-                                      />
-                                      <span>{group.label}</span>
-                                      <span className="schedule-created-group-count">
-                                        {group.items.length}
-                                      </span>
-                                    </div>
-                                    <div className="schedule-created-group-links">
-                                      {visibleItems.map((entry) =>
-                                        interactive ? (
-                                          <a
-                                            key={entry.cardId}
-                                            className="schedule-created-link"
-                                            href={entry.href}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            data-card-link-id={entry.cardId}
-                                            data-content-group={group.key}
-                                            title={
-                                              entry.canvasBreadcrumb
-                                                ? `${entry.canvasBreadcrumb} / ${entry.label}`
-                                                : entry.label
-                                            }
-                                            onPointerDown={() =>
-                                              onBeforeOpenLink?.()
-                                            }
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              onBeforeOpenLink?.();
-                                            }}
-                                            onDoubleClick={(e) =>
-                                              e.stopPropagation()
-                                            }
-                                          >
-                                            <span className="schedule-created-link-label">
-                                              {entry.label}
-                                            </span>
-                                            <ArrowUpRight
-                                              size={11}
-                                              className="schedule-created-link-icon"
-                                              aria-hidden="true"
-                                            />
-                                          </a>
-                                        ) : (
-                                          <span
-                                            key={entry.cardId}
-                                            className="schedule-created-link"
-                                            data-card-link-id={entry.cardId}
-                                            data-content-group={group.key}
-                                          >
-                                            <span className="schedule-created-link-label">
-                                              {entry.label}
-                                            </span>
-                                            <ArrowUpRight
-                                              size={11}
-                                              className="schedule-created-link-icon"
-                                              aria-hidden="true"
-                                            />
-                                          </span>
-                                        ),
-                                      )}
-                                      {overflow > 0 &&
-                                        (interactive ? (
-                                          <button
-                                            type="button"
-                                            className="schedule-created-more"
-                                            onDoubleClick={(e) =>
-                                              e.stopPropagation()
-                                            }
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              onOpenDayModal?.(cell.date);
-                                            }}
-                                          >
-                                            +{overflow}
-                                          </button>
-                                        ) : (
-                                          <span className="schedule-created-more">
-                                            +{overflow}
-                                          </span>
-                                        ))}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
+                          {hiddenEntries.length > 0 &&
+                            (interactive ? (
+                              <button
+                                type="button"
+                                className="schedule-collapsed-bar schedule-collapsed-trigger"
+                                data-collapsed-kind="items"
+                                {...collapsedTriggerProps(itemsPayload)}
+                              >
+                                <span className="schedule-collapsed-bar-label">
+                                  {hiddenLabel}
+                                </span>
+                              </button>
+                            ) : (
+                              <span
+                                className="schedule-collapsed-bar"
+                                data-collapsed-kind="items"
+                              >
+                                <span className="schedule-collapsed-bar-label">
+                                  {hiddenLabel}
+                                </span>
+                              </span>
+                            ))}
+                          {cellCreatedGroups.length > 0 &&
+                            renderCreatedSection(
+                              cell.date,
+                              cellCreatedGroups,
+                              comp,
+                              singleDayItems.length > 0,
+                            )}
                         </div>
                       )}
                     </div>
                   );
                 })}
               </div>
-              {week.bars.length > 0 && (
+              {visibleBars.length > 0 && (
                 <div className="schedule-week-spans">
-                  {week.bars.map((bar) => renderWeekSpanBarView(bar, stackCtx))}
+                  {visibleBars.map((bar) => renderWeekSpanBarView(bar, stackCtx))}
                 </div>
               )}
               {weekDragSeg && (
@@ -1128,7 +1535,7 @@ const ScheduleNeighborPane = memo(function ScheduleNeighborPane({
       data-pan-target={isTarget ? "true" : undefined}
       aria-hidden="true"
       style={{
-        transform: `translate3d(calc(${col * 100}% + ${col * PAN_PANE_GAP}px), calc(${row * 100}% + ${row * PAN_PANE_GAP}px), 0)`,
+        transform: `translate3d(calc(${col * 100}% + ${col} * var(--schedule-pan-gap, ${PAN_PANE_GAP}px)), calc(${row * 100}% + ${row} * var(--schedule-pan-gap, ${PAN_PANE_GAP}px)), 0)`,
       }}
     >
       <div className="schedule-pan-neighbor-scroll">
@@ -1158,6 +1565,30 @@ const ScheduleNeighborPane = memo(function ScheduleNeighborPane({
   );
 });
 
+export type ScheduleRevealOrigin = {
+  rect: AnchorRect;
+  radius: number;
+  background: string;
+};
+
+/** Capture the geometry/colors of the element the schedule page grows from. */
+export function captureScheduleRevealOrigin(
+  el: Element | null | undefined,
+): ScheduleRevealOrigin | null {
+  if (!el || typeof window === "undefined") return null;
+  const rect = toAnchorRect(el);
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const cs = window.getComputedStyle(el);
+  const radius = Math.min(
+    parseFloat(cs.borderTopLeftRadius) || 0,
+    rect.height / 2,
+    rect.width / 2,
+  );
+  const bg = cs.backgroundColor;
+  const transparent = !bg || bg === "transparent" || /rgba\(.*,\s*0\)$/.test(bg);
+  return { rect, radius, background: transparent ? "" : bg };
+}
+
 export function SchedulePage({
   state,
   onChange,
@@ -1171,6 +1602,7 @@ export function SchedulePage({
   onDeleteMatter,
   onToggleMatterCompleted,
   onBeforeOpenLink,
+  revealFrom,
 }: {
   state: ScheduleState;
   onChange?: (
@@ -1193,6 +1625,8 @@ export function SchedulePage({
     dateIso: string,
   ) => void;
   onBeforeOpenLink?: () => void;
+  /** When set, the page expands out of this element with a mask reveal. */
+  revealFrom?: ScheduleRevealOrigin | null;
 }) {
   usePreferences();
   const lang = locale();
@@ -1256,12 +1690,29 @@ export function SchedulePage({
   const gridWrapRef = useRef<HTMLDivElement>(null);
   const suppressNextClickRef = useRef(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const collapsedRef = useRef<HTMLDivElement>(null);
+  const pageRef = useRef<HTMLElement>(null);
+  const revealMaskRef = useRef<HTMLDivElement>(null);
+  const [collapsedPopover, setCollapsedPopover] =
+    useState<CollapsedPopoverState | null>(null);
+  const [revealing, setRevealing] = useState(
+    () => !!revealFrom && !prefersReducedMotion(),
+  );
+  const [nowRail, setNowRail] = useState<{
+    top: number;
+    rowTop: number;
+    rowBottom: number;
+    end: number;
+  } | null>(null);
+  const [, setRailTick] = useState(0);
 
   const [panSession, setPanSession] = useState<PanSessionState | null>(null);
   const panGestureRef = useRef<PanGestureState | null>(null);
   const settleRafRef = useRef<number | null>(null);
   const pendingSettleRef = useRef<PendingSettleState | null>(null);
-  const stageOffsetRef = useRef<{ x: number; y: number } | null>(null);
+  const stageOffsetRef = useRef<{ x: number; y: number; scale?: number } | null>(
+    null,
+  );
   const resetScrollAfterCommitRef = useRef(false);
   const panCleanupRef = useRef<(() => void) | null>(null);
   const contextSuppressCleanupRef = useRef<(() => void) | null>(null);
@@ -1318,6 +1769,13 @@ export function SchedulePage({
     }
   };
 
+  const resetStageStyle = () => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    stage.style.transform = "";
+    stage.style.removeProperty("--schedule-pan-gap");
+  };
+
   const finishSettle = (targetMonth: string, changed: boolean) => {
     if (settleRafRef.current !== null) {
       cancelAnimationFrame(settleRafRef.current);
@@ -1327,9 +1785,7 @@ export function SchedulePage({
     panGestureRef.current = null;
     stageOffsetRef.current = null;
     resetScrollAfterCommitRef.current = changed;
-    if (!changed && stageRef.current) {
-      stageRef.current.style.transform = "";
-    }
+    if (!changed) resetStageStyle();
     setPanSession(null);
     if (changed) {
       commitNavMonth(targetMonth);
@@ -1347,9 +1803,7 @@ export function SchedulePage({
     pendingSettleRef.current = null;
     stageOffsetRef.current = null;
     resetScrollAfterCommitRef.current = false;
-    if (stageRef.current) {
-      stageRef.current.style.transform = "";
-    }
+    resetStageStyle();
     setPanSession(null);
   };
 
@@ -1450,13 +1904,12 @@ export function SchedulePage({
     }
     if (panSession === null) {
       stageOffsetRef.current = null;
-      if (stageRef.current) {
-        stageRef.current.style.transform = "";
-      }
+      resetStageStyle();
       return;
     }
     if (stageRef.current && stageOffsetRef.current) {
-      stageRef.current.style.transform = `translate3d(${stageOffsetRef.current.x}px, ${stageOffsetRef.current.y}px, 0)`;
+      const { x, y, scale } = stageOffsetRef.current;
+      stageRef.current.style.transform = stageTransform(x, y, scale);
     }
   }, [panSession, activeMonth]);
 
@@ -1514,9 +1967,7 @@ export function SchedulePage({
           commitNavMonth(pending.targetMonth);
         }
       }
-      if (stageRef.current) {
-        stageRef.current.style.transform = "";
-      }
+      resetStageStyle();
       resetScrollAfterCommitRef.current = false;
       setPanSession(null);
     }
@@ -1695,6 +2146,7 @@ export function SchedulePage({
         panSession ||
         panGestureRef.current?.moved ||
         detailPopover ||
+        collapsedPopover ||
         dayModalDate ||
         editorDraft
       )
@@ -1709,6 +2161,7 @@ export function SchedulePage({
     dragRange?.active,
     panSession,
     detailPopover,
+    collapsedPopover,
     dayModalDate,
     editorDraft,
     onClose,
@@ -1738,6 +2191,127 @@ export function SchedulePage({
     };
   }, [detailPopover]);
 
+  // Dismiss collapsed-content bubble on outside click or Escape
+  useEffect(() => {
+    if (!collapsedPopover) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (collapsedRef.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest(".schedule-collapsed-trigger")
+      )
+        return;
+      setCollapsedPopover(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setCollapsedPopover(null);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [collapsedPopover]);
+
+  // Entry reveal: the page grows out of the entry button through an
+  // expanding clip mask while a button-colored veil fades away.
+  useLayoutEffect(() => {
+    if (!revealing) return;
+    const page = pageRef.current;
+    const origin = revealFrom;
+    if (
+      !page ||
+      !origin ||
+      typeof page.animate !== "function" ||
+      prefersReducedMotion()
+    ) {
+      setRevealing(false);
+      return;
+    }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const r = origin.rect;
+    const from = `inset(${Math.max(0, r.top)}px ${Math.max(0, vw - r.right)}px ${Math.max(0, vh - r.bottom)}px ${Math.max(0, r.left)}px round ${origin.radius}px)`;
+    const to = `inset(0px 0px 0px 0px round 0px)`;
+    const duration = 620;
+    const clip = page.animate([{ clipPath: from }, { clipPath: to }], {
+      duration,
+      easing: "cubic-bezier(0.76, 0, 0.24, 1)",
+    });
+    const veil = revealMaskRef.current?.animate(
+      [
+        { opacity: 1, offset: 0 },
+        { opacity: 1, offset: 0.28 },
+        { opacity: 0, offset: 1 },
+      ],
+      { duration, easing: "cubic-bezier(0.33, 0, 0.2, 1)", fill: "forwards" },
+    );
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      setRevealing(false);
+    };
+    clip.onfinish = finish;
+    clip.oncancel = finish;
+    return () => {
+      clip.onfinish = null;
+      clip.oncancel = null;
+      clip.cancel();
+      veil?.cancel();
+    };
+    // Mount-only: the reveal runs once per page open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => setRailTick((t) => t + 1);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Current-time rail: pinned to the left screen edge at today's row, with
+  // the vertical position mapped to the time of day.
+  useLayoutEffect(() => {
+    const page = pageRef.current;
+    const grid = gridRef.current;
+    let next: typeof nowRail = null;
+    if (page && grid && !panSession) {
+      const cell = grid.querySelector<HTMLElement>(
+        '.schedule-month-cell[data-today="true"]',
+      );
+      const row = cell?.closest<HTMLElement>(".schedule-month-week");
+      if (cell && row) {
+        const pr = page.getBoundingClientRect();
+        const rr = row.getBoundingClientRect();
+        const cr = cell.getBoundingClientRect();
+        const ratio = Math.min(1, Math.max(0, currentMinutes / (24 * 60)));
+        next = {
+          top: Math.round(rr.top - pr.top + rr.height * ratio),
+          rowTop: Math.round(rr.top - pr.top),
+          rowBottom: Math.round(rr.bottom - pr.top),
+          end: Math.max(0, Math.round(cr.left - pr.left)),
+        };
+      }
+    }
+    setNowRail((prev) =>
+      prev === next ||
+      (prev &&
+        next &&
+        prev.top === next.top &&
+        prev.rowTop === next.rowTop &&
+        prev.rowBottom === next.rowBottom &&
+        prev.end === next.end)
+        ? prev
+        : next,
+    );
+  });
   const shiftMonth = (deltaCol: number, deltaRow: number) => {
     const deltaMonths = schedulePanDeltaMonths(deltaCol, deltaRow);
     if (deltaMonths === 0) return;
@@ -1754,54 +2328,124 @@ export function SchedulePage({
       panGestureRef.current = null;
     }
     setDetailPopover(null);
+    setCollapsedPopover(null);
     if (settleRafRef.current !== null) {
       cancelAnimationFrame(settleRafRef.current);
       settleRafRef.current = null;
     }
 
     const rect = viewportRef.current?.getBoundingClientRect();
-    const reduceMotion =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    if (!rect || rect.width <= 0 || rect.height <= 0 || reduceMotion) {
+    const commitInstantly = () => {
       pendingSettleRef.current = null;
       stageOffsetRef.current = null;
       resetScrollAfterCommitRef.current = true;
-      if (stageRef.current) {
-        stageRef.current.style.transform = "";
-      }
+      resetStageStyle();
       setPanSession(null);
       commitNavMonth(nextMonth);
+    };
+    if (
+      !rect ||
+      rect.width <= 0 ||
+      rect.height <= 0 ||
+      prefersReducedMotion()
+    ) {
+      commitInstantly();
       return;
     }
 
-    const stepX = rect.width + PAN_PANE_GAP;
-    const stepY = rect.height + PAN_PANE_GAP;
+    const width = rect.width;
+    const height = rect.height;
+    const stepX = width + PAN_PANE_GAP;
+    const stepY = height + PAN_PANE_GAP;
+    // Camera offset in pane units relative to the incoming month. Retargeting
+    // mid-flight continues from wherever the previous transition currently is.
     const prevNormX =
       pending && pending.stepX > 0 ? pending.currentX / pending.stepX : 0;
     const prevNormY =
       pending && pending.stepY > 0 ? pending.currentY / pending.stepY : 0;
-    const startX =
-      (prevNormX + (pending ? pending.targetCol : 0) + deltaCol) * stepX;
-    const startY =
-      (prevNormY + (pending ? pending.targetRow : 0) + deltaRow) * stepY;
-
-    if (Math.hypot(startX, startY) < 0.5) {
-      pendingSettleRef.current = null;
-      stageOffsetRef.current = null;
-      resetScrollAfterCommitRef.current = true;
-      if (stageRef.current) {
-        stageRef.current.style.transform = "";
-      }
-      setPanSession(null);
-      commitNavMonth(nextMonth);
+    const startNX = prevNormX + (pending ? pending.targetCol : 0) + deltaCol;
+    const startNY = prevNormY + (pending ? pending.targetRow : 0) + deltaRow;
+    if (Math.hypot(startNX, startNY) < 1e-3) {
+      commitInstantly();
       return;
     }
+    const startScale = pending?.currentScale ?? 1;
+    const startGap = pending?.currentGap ?? PAN_PANE_GAP;
 
-    const [colMin, colMax] = visiblePanAxisRange(startX, stepX);
-    const [rowMin, rowMax] = visiblePanAxisRange(startY, stepY);
+    // Phase 1: shrink while gaps widen. Phase 2: travel at the zoomed-out
+    // scale. Phase 3: grow back while gaps close again.
+    const shrinkRatio = Math.max(
+      0,
+      Math.min(1, (startScale - NAV_ZOOM_SCALE) / (1 - NAV_ZOOM_SCALE)),
+    );
+    const shrinkMs = NAV_SHRINK_MS * shrinkRatio;
+    const dist = Math.hypot(startNX, startNY);
+    const travelMs = NAV_TRAVEL_MS * (0.8 + 0.2 * Math.min(2.5, dist));
+    const totalMs = shrinkMs + travelMs + NAV_GROW_MS;
+    const lerp = (a: number, b: number, p: number) => a + (b - a) * p;
+
+    const frameAt = (elapsed: number) => {
+      let scale: number;
+      let gap: number;
+      let nx: number;
+      let ny: number;
+      if (elapsed < shrinkMs) {
+        const p = easeInOutCubic(elapsed / shrinkMs);
+        scale = lerp(startScale, NAV_ZOOM_SCALE, p);
+        gap = lerp(startGap, NAV_ZOOM_GAP, p);
+        nx = startNX;
+        ny = startNY;
+      } else if (elapsed < shrinkMs + travelMs) {
+        const p = easeInOutCubic((elapsed - shrinkMs) / travelMs);
+        scale = NAV_ZOOM_SCALE;
+        gap = shrinkMs > 0 ? NAV_ZOOM_GAP : lerp(startGap, NAV_ZOOM_GAP, p);
+        nx = startNX * (1 - p);
+        ny = startNY * (1 - p);
+      } else {
+        const p = easeInOutCubic(
+          Math.min(1, (elapsed - shrinkMs - travelMs) / NAV_GROW_MS),
+        );
+        scale = lerp(NAV_ZOOM_SCALE, 1, p);
+        gap = lerp(NAV_ZOOM_GAP, PAN_PANE_GAP, p);
+        nx = 0;
+        ny = 0;
+      }
+      return {
+        scale,
+        gap,
+        nx,
+        ny,
+        x: nx * (width + gap),
+        y: ny * (height + gap),
+      };
+    };
+
+    // Mount every pane the whole transition will reveal up front so nothing
+    // pops in mid-flight.
+    const startFrame = frameAt(0);
+    const startCols = zoomedPanAxisRange(
+      startNX * (width + NAV_ZOOM_GAP),
+      width + NAV_ZOOM_GAP,
+      width,
+      NAV_ZOOM_SCALE,
+    );
+    const endCols = zoomedPanAxisRange(0, width + NAV_ZOOM_GAP, width, NAV_ZOOM_SCALE);
+    const startRows = zoomedPanAxisRange(
+      startNY * (height + NAV_ZOOM_GAP),
+      height + NAV_ZOOM_GAP,
+      height,
+      NAV_ZOOM_SCALE,
+    );
+    const endRows = zoomedPanAxisRange(
+      0,
+      height + NAV_ZOOM_GAP,
+      height,
+      NAV_ZOOM_SCALE,
+    );
+    const colMin = Math.min(startCols[0], endCols[0]);
+    const colMax = Math.max(startCols[1], endCols[1]);
+    const rowMin = Math.min(startRows[0], endRows[0]);
+    const rowMax = Math.max(startRows[1], endRows[1]);
 
     const settleState: PendingSettleState = {
       mode: "nav",
@@ -1812,11 +2456,21 @@ export function SchedulePage({
       changed: false,
       stepX,
       stepY,
-      currentX: startX,
-      currentY: startY,
+      currentX: startNX * stepX,
+      currentY: startNY * stepY,
+      currentScale: startScale,
+      currentGap: startGap,
     };
     pendingSettleRef.current = settleState;
-    stageOffsetRef.current = { x: startX, y: startY };
+    stageOffsetRef.current = {
+      x: startFrame.x,
+      y: startFrame.y,
+      scale: startFrame.scale,
+    };
+    stageRef.current?.style.setProperty(
+      "--schedule-pan-gap",
+      `${startFrame.gap}px`,
+    );
     resetScrollAfterCommitRef.current = true;
     commitNavMonth(nextMonth);
     setPanSession({
@@ -1831,47 +2485,27 @@ export function SchedulePage({
       targetMonth: nextMonth,
     });
 
-    const steps = Math.hypot(startX / stepX, startY / stepY);
-    const duration = Math.round(280 + Math.min(1.5, steps) * 100);
-    let started: number | null = null;
-
+    // Advance a virtual clock with a per-frame cap: the first frames are
+    // expensive (neighbor panes mount), and a long hitch must not swallow
+    // the whole shrink phase.
+    let lastTs: number | null = null;
+    let elapsed = 0;
     const step = (ts: number) => {
       if (pendingSettleRef.current !== settleState) return;
-      if (started === null) started = ts;
-      const elapsed = Math.max(0, ts - started);
-      const t = Math.min(1, elapsed / duration);
-      const eased = easeOutNonlinear(t);
-      const remain = 1 - eased;
-      const x = startX * remain;
-      const y = startY * remain;
-      settleState.currentX = x;
-      settleState.currentY = y;
-      stageOffsetRef.current = { x, y };
-      if (stageRef.current) {
-        stageRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      if (lastTs !== null) elapsed += Math.min(34, Math.max(0, ts - lastTs));
+      lastTs = ts;
+      const frame = frameAt(elapsed);
+      settleState.currentX = frame.nx * stepX;
+      settleState.currentY = frame.ny * stepY;
+      settleState.currentScale = frame.scale;
+      settleState.currentGap = frame.gap;
+      stageOffsetRef.current = { x: frame.x, y: frame.y, scale: frame.scale };
+      const stage = stageRef.current;
+      if (stage) {
+        stage.style.setProperty("--schedule-pan-gap", `${frame.gap}px`);
+        stage.style.transform = stageTransform(frame.x, frame.y, frame.scale);
       }
-      if (t < 1) {
-        const [nextColMin, nextColMax] = visiblePanAxisRange(x, stepX);
-        const [nextRowMin, nextRowMax] = visiblePanAxisRange(y, stepY);
-        setPanSession((prev) => {
-          if (
-            !prev ||
-            prev.baseMonth !== nextMonth ||
-            (prev.colMin === nextColMin &&
-              prev.colMax === nextColMax &&
-              prev.rowMin === nextRowMin &&
-              prev.rowMax === nextRowMax)
-          ) {
-            return prev;
-          }
-          return {
-            ...prev,
-            colMin: nextColMin,
-            colMax: nextColMax,
-            rowMin: nextRowMin,
-            rowMax: nextRowMax,
-          };
-        });
+      if (elapsed < totalMs) {
         settleRafRef.current = requestAnimationFrame(step);
       } else {
         finishSettle(nextMonth, false);
@@ -1883,6 +2517,7 @@ export function SchedulePage({
   const jumpToday = () => {
     cancelActivePan();
     setDetailPopover(null);
+    setCollapsedPopover(null);
     if (gridWrapRef.current) {
       gridWrapRef.current.scrollTop = 0;
       gridWrapRef.current.scrollLeft = 0;
@@ -2287,6 +2922,13 @@ export function SchedulePage({
     );
   };
 
+  const toggleCollapsed = (payload: CollapsedPayload, rect: AnchorRect) => {
+    setDetailPopover(null);
+    setCollapsedPopover((prev) =>
+      isSameCollapsed(prev, payload) ? null : { ...payload, rect },
+    );
+  };
+
   const modalStackCtx: DayItemsStackContext = {
     interactive: true,
     editable,
@@ -2326,9 +2968,172 @@ export function SchedulePage({
     ? combinedItems.find((i) => i.id === detailPopover.itemId)
     : undefined;
 
+  const collapsedBubble = (() => {
+    if (!collapsedPopover || typeof document === "undefined") return null;
+    const { style, placement } = computeBubbleLayout(collapsedPopover.rect);
+    const dateIso = collapsedPopover.dateIso;
+    let title: string;
+    let body: ReactNode;
+    if (collapsedPopover.kind === "items") {
+      const rows = collapsedPopover.entries
+        .map((entry) => ({
+          entry,
+          item: combinedItems.find((i) => i.id === entry.itemId),
+        }))
+        .filter(
+          (row): row is { entry: CollapsedEntry; item: ScheduleItem } =>
+            !!row.item,
+        );
+      title = tr("{0} 项折叠日程", String(rows.length));
+      body = (
+        <div className="schedule-collapsed-list">
+          {rows.map(({ entry, item }) => {
+            const completed = isScheduleItemCompleted(item, entry.dateIso);
+            const span = itemSpanDays(item);
+            const occStart =
+              occurrenceStartOnDate(item, entry.dateIso) || entry.dateIso;
+            const timeLabel =
+              span > 0
+                ? formatDateRange(occStart, addDaysIso(occStart, span), lang)
+                : formatDisplayTime(item.time);
+            return (
+              <div
+                key={`${item.id}-${entry.dateIso}`}
+                className="schedule-item schedule-collapsed-item"
+                role="button"
+                tabIndex={0}
+                data-tone={item.tone || "normal"}
+                data-completed={completed ? "true" : undefined}
+                onClick={(e) => {
+                  const rect = toAnchorRect(e.currentTarget);
+                  setCollapsedPopover(null);
+                  setDetailPopover({ itemId: item.id, dateIso: entry.dateIso, rect });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    const rect = toAnchorRect(e.currentTarget);
+                    setCollapsedPopover(null);
+                    setDetailPopover({
+                      itemId: item.id,
+                      dateIso: entry.dateIso,
+                      rect,
+                    });
+                  }
+                }}
+              >
+                {timeLabel && (
+                  <span className="schedule-item-time">{timeLabel}</span>
+                )}
+                <span className="schedule-item-title">{item.title}</span>
+              </div>
+            );
+          })}
+        </div>
+      );
+    } else {
+      const allGroups = workspaceEntries.createdGroupsByDate.get(dateIso) || [];
+      const groupKey = collapsedPopover.groupKey;
+      const groups = groupKey
+        ? allGroups.filter((g) => g.key === groupKey)
+        : allGroups;
+      const total = groups.reduce((sum, g) => sum + g.items.length, 0);
+      title =
+        groupKey && groups[0]
+          ? `${groups[0].label} · ${total}`
+          : tr("当日创建内容") + ` · ${total}`;
+      body = (
+        <div className="schedule-collapsed-list">
+          {groups.map((group) => {
+            const GroupIcon = CONTENT_GROUP_ICONS[group.key];
+            return (
+              <div
+                key={group.key}
+                className="schedule-day-created-group"
+                data-content-group={group.key}
+              >
+                {!groupKey && (
+                  <div className="schedule-day-created-group-head">
+                    <GroupIcon size={13} aria-hidden="true" />
+                    <span>{group.label}</span>
+                    <span className="schedule-created-group-count">
+                      {group.items.length}
+                    </span>
+                  </div>
+                )}
+                <div className="schedule-day-created-list">
+                  {group.items.map((entry) => (
+                    <a
+                      key={entry.cardId}
+                      className="schedule-day-created-link"
+                      href={entry.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-card-link-id={entry.cardId}
+                      data-content-group={group.key}
+                      onPointerDown={() => onBeforeOpenLink?.()}
+                      onClick={() => onBeforeOpenLink?.()}
+                    >
+                      <span className="schedule-day-created-time">
+                        {entry.timeLabel}
+                      </span>
+                      <span className="schedule-day-created-label">
+                        {entry.label}
+                      </span>
+                      <ArrowUpRight
+                        size={13}
+                        className="schedule-created-link-icon"
+                        aria-hidden="true"
+                      />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+    return createPortal(
+      <div
+        ref={collapsedRef}
+        className="schedule-collapsed-popover"
+        role="dialog"
+        aria-label={tr("折叠内容")}
+        data-kind={collapsedPopover.kind}
+        data-placement={placement}
+        style={style}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+      >
+        <div className="schedule-popover-head">
+          <div className="schedule-collapsed-heading">
+            <span className="schedule-collapsed-date">
+              {formatFullDate(dateIso, lang)}
+            </span>
+            <span className="schedule-collapsed-title">{title}</span>
+          </div>
+          <button
+            type="button"
+            className="schedule-popover-close"
+            aria-label={tr("关闭")}
+            onClick={() => setCollapsedPopover(null)}
+          >
+            <X size={15} />
+          </button>
+        </div>
+        <div className="schedule-collapsed-body">{body}</div>
+      </div>,
+      document.body,
+    );
+  })();
+
   const portals =
     typeof document !== "undefined" ? (
       <>
+        {collapsedBubble}
         {detailPopover &&
           activePopoverItem &&
           (() => {
@@ -2694,30 +3499,33 @@ export function SchedulePage({
   return (
     <>
       <section
+        ref={pageRef}
         className="schedule-page"
         aria-label={tr("日程")}
         data-save-state={saveStatus}
         data-dragging-range={dragSelection ? "true" : undefined}
         data-panning={panSession?.phase === "dragging" ? "true" : undefined}
+        data-revealing={revealing ? "true" : undefined}
         onDoubleClick={(e) => e.stopPropagation()}
       >
         <header className="schedule-header schedule-page-header">
           <div className="schedule-header-left">
-            <button
-              type="button"
-              className="schedule-back-btn"
-              aria-label={tr("返回画布")}
-              onClick={onClose}
-            >
-              <ArrowLeft size={16} />
-              <span>{tr("返回画布")}</span>
-            </button>
             <div className="schedule-title-wrap">
               <CalendarDays size={17} aria-hidden="true" />
               <h1>{tr("日程")}</h1>
             </div>
           </div>
           <div className="schedule-header-center">
+            <button
+              type="button"
+              className="schedule-nav-side-btn schedule-back-btn"
+              aria-label={tr("返回画布")}
+              title={tr("返回画布")}
+              onClick={onClose}
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              <span className="schedule-nav-side-label">{tr("返回画布")}</span>
+            </button>
             <div
               className="schedule-week-nav"
               role="group"
@@ -2762,11 +3570,15 @@ export function SchedulePage({
             {displayedMonth !== todayMonth && (
               <button
                 type="button"
-                className="schedule-return-today-btn"
+                className="schedule-nav-side-btn schedule-return-today-btn"
+                aria-label={tr("回到当前月份")}
+                title={tr("回到当前月份")}
                 onClick={jumpToday}
               >
-                <RotateCcw size={12} aria-hidden="true" />
-                <span>{tr("回到当前月份")}</span>
+                <RotateCcw size={13} aria-hidden="true" />
+                <span className="schedule-nav-side-label">
+                  {tr("回到当前月份")}
+                </span>
               </button>
             )}
           </div>
@@ -2821,12 +3633,14 @@ export function SchedulePage({
                 hasToggleMatterCompleted={!!onToggleMatterCompleted}
                 dragSelection={dragSelection}
                 detailPopover={detailPopover}
+                collapsedPopover={collapsedPopover}
                 suppressNextClickRef={suppressNextClickRef}
                 onStartCellDrag={startCellDrag}
                 onSelectDay={selectDay}
                 onOpenDayModal={(dateIso) => setDayModalDate(dateIso)}
                 onOpenNewDraft={openNewDraft}
                 onTogglePopover={toggleDetailPopover}
+                onToggleCollapsed={toggleCollapsed}
                 onToggleItemCompleted={toggleItemCompleted}
                 onOpenEditDraft={openEditDraft}
                 onBeforeOpenLink={onBeforeOpenLink}
@@ -2869,6 +3683,45 @@ export function SchedulePage({
             )}
           </div>
         </div>
+        {nowRail && (
+          <div
+            className="schedule-now-rail"
+            role="img"
+            aria-label={tr("当前时间 {0}", currentClock)}
+            style={
+              {
+                top: nowRail.top,
+                "--now-rail-end": `${nowRail.end}px`,
+              } as CSSProperties
+            }
+          >
+            <span className="schedule-now-bar" aria-hidden="true" />
+            <span className="schedule-now-dot" aria-hidden="true" />
+            <span
+              className="schedule-now-pill"
+              style={{
+                top: Math.min(
+                  Math.max(-22, nowRail.rowTop - nowRail.top),
+                  nowRail.rowBottom - nowRail.top - 44,
+                ),
+              }}
+            >
+              {currentClock}
+            </span>
+          </div>
+        )}
+        {revealing && (
+          <div
+            ref={revealMaskRef}
+            className="schedule-reveal-veil"
+            aria-hidden="true"
+            style={
+              revealFrom?.background
+                ? { background: revealFrom.background }
+                : undefined
+            }
+          />
+        )}
       </section>
       {portals}
     </>

@@ -35,7 +35,11 @@ import {
   type ScheduleReminderPin,
 } from "./scheduleReminders";
 import { collectWorkspaceScheduleEntries } from "./scheduleWorkspace";
-import { SchedulePage } from "./SchedulePage";
+import {
+  captureScheduleRevealOrigin,
+  SchedulePage,
+  type ScheduleRevealOrigin,
+} from "./SchedulePage";
 import { newMindMap } from "./mindMapData";
 import { MindMapEditor } from "./MindMapEditor";
 import { CanvasCard } from "./CanvasCard";
@@ -1571,8 +1575,10 @@ function App({
     history.replaceState(null, "", location.pathname + location.search);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
-  const openSchedulePage = () => {
+  const scheduleRevealRef = useRef<ScheduleRevealOrigin | null>(null);
+  const openSchedulePage = (originEl?: Element | null) => {
     if (location.hash === "#/schedule") return;
+    scheduleRevealRef.current = captureScheduleRevealOrigin(originEl);
     history.pushState(null, "", "#/schedule");
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
@@ -1581,6 +1587,9 @@ function App({
     history.replaceState(null, "", location.pathname + location.search);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
+  useEffect(() => {
+    if (!scheduleOpen) scheduleRevealRef.current = null;
+  }, [scheduleOpen]);
   useEffect(() => {
     if (
       preview3D ||
@@ -3585,7 +3594,7 @@ function App({
                 }
                 aria-label={tr("日程：{0}", todayScheduleSummary.label)}
                 data-tooltip={todayScheduleSummary.tooltip}
-                onClick={openSchedulePage}
+                onClick={(e) => openSchedulePage(e.currentTarget)}
               >
                 <CalendarDays size={16} aria-hidden="true" />
                 <span className="schedule-entry-text">
@@ -5544,6 +5553,7 @@ function App({
           onDeleteMatter={deleteMatter}
           onToggleMatterCompleted={toggleMatterCompleted}
           onBeforeOpenLink={flushSave}
+          revealFrom={scheduleRevealRef.current}
         />
       ) : (
         <section key="loading-schedule" className="schedule-page" role="status">

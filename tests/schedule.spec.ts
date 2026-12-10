@@ -18,6 +18,8 @@ async function openSchedule(page: Page) {
     .toBe("#/schedule");
   const schedulePage = page.locator(".schedule-page");
   await expect(schedulePage).toBeVisible();
+  // Wait for the mask reveal to finish so the whole page is hit-testable.
+  await expect(schedulePage).not.toHaveAttribute("data-revealing");
   return schedulePage;
 }
 
@@ -422,18 +424,38 @@ test("red now-line overlays inside in-progress event, updates HUD summary, and f
 
   const lunchItem = schedule.locator(".schedule-item", { hasText: "吃饭" });
   await expect(lunchItem).toHaveAttribute("data-in-progress", "true");
-  const nowLine = lunchItem.locator('.schedule-now-line[data-overlay="true"]');
-  await expect(nowLine).toBeVisible();
-  await expect(nowLine.locator(".schedule-now-pill")).toHaveText("12:21");
-  await expect(nowLine).toHaveAttribute("style", /top:\s*52%/);
-
-  const itemBox = await lunchItem.boundingBox();
-  const lineBox = await nowLine.boundingBox();
-  expect(itemBox).not.toBeNull();
-  expect(lineBox).not.toBeNull();
-  const lineMidY = lineBox!.y + lineBox!.height / 2;
-  expect(lineMidY).toBeGreaterThan(itemBox!.y);
-  expect(lineMidY).toBeLessThan(itemBox!.y + itemBox!.height);
+  // Cells no longer draw their own now-line; a single red rail on the far
+  // left edge carries the vertical clock and extends to today's cell.
+  await expect(schedule.locator(".schedule-month-grid .schedule-now-line")).toHaveCount(0);
+  const rail = schedule.locator(".schedule-now-rail");
+  await expect(rail).toHaveCount(1);
+  const railPill = rail.locator(".schedule-now-pill");
+  await expect(railPill).toHaveText("12:21");
+  const pillBox = await railPill.boundingBox();
+  const pageBox = await schedule.boundingBox();
+  expect(pillBox).not.toBeNull();
+  expect(pageBox).not.toBeNull();
+  expect(Math.abs(pillBox!.x - pageBox!.x)).toBeLessThanOrEqual(1);
+  expect(pillBox!.height).toBeGreaterThan(pillBox!.width);
+  expect(
+    await railPill.evaluate((el) => getComputedStyle(el).writingMode),
+  ).toBe("vertical-rl");
+  const todayCellBox = await schedule
+    .locator('.schedule-month-cell[data-date="2026-12-03"]')
+    .boundingBox();
+  const barBox = await rail.locator(".schedule-now-bar").boundingBox();
+  expect(todayCellBox).not.toBeNull();
+  expect(barBox).not.toBeNull();
+  expect(barBox!.x).toBeLessThanOrEqual(pageBox!.x + 1);
+  expect(Math.abs(barBox!.x + barBox!.width - todayCellBox!.x)).toBeLessThanOrEqual(2);
+  const barMidY = barBox!.y + barBox!.height / 2;
+  expect(barMidY).toBeGreaterThan(todayCellBox!.y);
+  expect(barMidY).toBeLessThan(todayCellBox!.y + todayCellBox!.height);
+  expect(
+    await rail
+      .locator(".schedule-now-bar")
+      .evaluate((el) => getComputedStyle(el).backgroundColor),
+  ).toBe("rgb(239, 68, 68)");
 
   // Entry button reflects live in-progress count on canvas
   await closeSchedule(page);
@@ -521,7 +543,9 @@ test("schedule supports configuring recurrence frequencies, custom weekdays, end
   await expect(form).toHaveCount(0);
 
   const cell = (date: string) =>
-    schedule.locator(`.schedule-month-cell[data-date="${date}"]`);
+    schedule.locator(
+      `.schedule-grid-wrap .schedule-month-cell[data-date="${date}"]`,
+    );
   await expect(cell("2026-12-02")).not.toContainText("晨间打卡");
   await expect(cell("2026-12-03")).toContainText("晨间打卡");
   await expect(cell("2026-12-04")).toContainText("晨间打卡");
@@ -803,26 +827,63 @@ test("schedule cells hide time, open detail bubble without stretching cell, supp
     await f.getByRole("button", { name: "保存日程" }).click();
   }
 
+  // The month grid always fits the viewport: overflowing content collapses
+  // (components first, then items) into bars that open a bubble popover.
   const gridWrap = schedule.locator(".schedule-grid-wrap");
-  const metrics = await gridWrap.evaluate((el) => ({
-    overflowY: getComputedStyle(el).overflowY,
-    scrollHeight: el.scrollHeight,
-    clientHeight: el.clientHeight,
-  }));
-  expect(metrics.overflowY).toBe("auto");
-  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
-
-  const weekdayHeader = schedule.locator(".schedule-month-weekdays");
-  const weekdayTopBefore = (await weekdayHeader.boundingBox())!.y;
-  await expect(weekdayHeader).toHaveCSS("position", "sticky");
-
-  const tenthItem = schedule.locator(".schedule-item", {
-    hasText: "长列表事项 10",
+  await expect
+    .poll(() =>
+      gridWrap.evaluate((el) => el.scrollHeight - el.clientHeight),
+    )
+    .toBeLessThanOrEqual(1);
+  const pageFits = await page.evaluate(() => {
+    const el = document.querySelector(".schedule-page") as HTMLElement;
+    const rect = el.getBoundingClientRect();
+    return rect.bottom <= window.innerHeight + 1 && el.scrollHeight <= el.clientHeight + 1;
   });
-  await tenthItem.scrollIntoViewIfNeeded();
-  await expect(tenthItem).toBeVisible();
-  const weekdayTopAfter = (await weekdayHeader.boundingBox())!.y;
-  expect(Math.abs(weekdayTopAfter - weekdayTopBefore)).toBeLessThanOrEqual(2);
+  expect(pageFits).toBe(true);
+
+  const busyCell = schedule.locator('.schedule-month-cell[data-date="2026-12-10"]');
+  const itemsBar = busyCell.locator(
+    '.schedule-collapsed-bar[data-collapsed-kind="items"]',
+  );
+  await expect(itemsBar).toBeVisible();
+  await expect(itemsBar).toHaveText(/还有 \d+ 项日程/);
+  const hiddenCount = Number(
+    ((await itemsBar.textContent()) || "").match(/\d+/)![0],
+  );
+  expect(hiddenCount).toBeGreaterThan(0);
+  // Every cell stack stays inside its cell.
+  const stackOverflow = await busyCell
+    .locator(".schedule-cell-stack")
+    .evaluate((el) => el.scrollHeight - el.clientHeight);
+  expect(stackOverflow).toBeLessThanOrEqual(1);
+
+  await itemsBar.click();
+  const collapsedBubble = page.getByRole("dialog", { name: "折叠内容" });
+  await expect(collapsedBubble).toBeVisible();
+  await expect(collapsedBubble).toHaveAttribute("data-kind", "items");
+  await expect(collapsedBubble.locator(".schedule-collapsed-item")).toHaveCount(
+    hiddenCount,
+  );
+  await expect(collapsedBubble).toContainText("长列表事项 10");
+  const bubbleBox = (await collapsedBubble.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(bubbleBox.x).toBeGreaterThanOrEqual(0);
+  expect(bubbleBox.y).toBeGreaterThanOrEqual(0);
+  expect(bubbleBox.x + bubbleBox.width).toBeLessThanOrEqual(viewport.width);
+  expect(bubbleBox.y + bubbleBox.height).toBeLessThanOrEqual(viewport.height);
+
+  await page.keyboard.press("Escape");
+  await expect(collapsedBubble).toHaveCount(0);
+  await expect(schedule).toBeVisible();
+
+  await itemsBar.click();
+  await collapsedBubble
+    .locator(".schedule-collapsed-item", { hasText: "长列表事项 10" })
+    .click();
+  await expect(page.getByRole("dialog", { name: "日程详情" })).toContainText(
+    "长列表事项 10",
+  );
 });
 
 test("wheel scrolling inside standalone schedule dialogs, detail bubble, and grid does not pan or zoom the canvas", async ({
@@ -1010,7 +1071,9 @@ test("press-and-drag across dates creates all-day cross-date tasks with live spa
   await singleForm.getByRole("button", { name: "取消" }).click();
 
   const cell = (date: string) =>
-    schedule.locator(`.schedule-month-cell[data-date="${date}"]`);
+    schedule.locator(
+      `.schedule-grid-wrap .schedule-month-cell[data-date="${date}"]`,
+    );
 
   // 1. Same-week press-and-drag 2026-12-03 -> 2026-12-05
   await startDragDateRange(page, schedule, "2026-12-03", "2026-12-05");
@@ -1312,6 +1375,8 @@ test("standalone schedule auto-generates daily created content grouped by type a
   ).toBeVisible();
 
   // 4. Open standalone schedule page and verify Dec 3 created-content groups
+  // (tall viewport so the month grid has room to show every group expanded)
+  await page.setViewportSize({ width: 1280, height: 1200 });
   const schedule = await openSchedule(page);
   const dec3Cell = schedule.locator(
     '.schedule-month-cell[data-date="2026-12-03"]',
@@ -1396,6 +1461,43 @@ test("standalone schedule auto-generates daily created content grouped by type a
     modalNestedLink.locator(".schedule-day-created-time"),
   ).toContainText("10:15");
   await dayDialog.getByRole("button", { name: "关闭" }).first().click();
+  await expect(dayDialog).toHaveCount(0);
+
+  // 6b. Shorter viewports progressively collapse components (links first,
+  // then group heads, finally a single "查看组件" bar) while the grid keeps
+  // filling exactly one screen; collapsed content opens in a bubble.
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await expect(dec3Cell.locator(".schedule-created-link")).toHaveCount(0);
+  const groupTrigger = dec3Cell.locator(".schedule-collapsed-trigger").first();
+  await expect(groupTrigger).toBeVisible();
+  await groupTrigger.click();
+  const componentsBubble = page.getByRole("dialog", { name: "折叠内容" });
+  await expect(componentsBubble).toBeVisible();
+  await expect(componentsBubble).toHaveAttribute("data-kind", "components");
+  await page.keyboard.press("Escape");
+  await expect(componentsBubble).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1280, height: 420 });
+  const componentsBar = dec3Cell.locator(
+    '.schedule-collapsed-bar[data-collapsed-kind="components"]',
+  );
+  await expect(componentsBar).toBeVisible();
+  await expect(componentsBar).toHaveText(/查看组件 4/);
+  await expect(dec3Cell.locator(".schedule-created-group")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      schedule
+        .locator(".schedule-grid-wrap")
+        .evaluate((el) => el.scrollHeight - el.clientHeight),
+    )
+    .toBeLessThanOrEqual(1);
+  await componentsBar.click();
+  await expect(componentsBubble).toBeVisible();
+  await expect(componentsBubble).toContainText("子画布笔记");
+  await expect(componentsBubble).toContainText("今日待办项");
+  await page.keyboard.press("Escape");
+  await expect(componentsBubble).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 1200 });
 
   // 7. Deleting root text card on canvas live-updates the schedule group and persists across reload
   await closeSchedule(page);
@@ -1983,6 +2085,29 @@ test("schedule uses Sunday-first weeks, omits top-right import/add buttons, cent
   expect(returnBox.x).toBeGreaterThanOrEqual(navBoxOff.x + navBoxOff.width);
   await expectCentered();
 
+  // "返回画布" flanks the year/month control on the left; both side buttons
+  // share the control's background/foreground and hover treatment.
+  const backBtn = header.getByRole("button", { name: "返回画布" });
+  const backBox = (await backBtn.boundingBox())!;
+  expect(backBox.x + backBox.width).toBeLessThanOrEqual(navBoxOff.x);
+  expect(Math.abs(backBox.y + backBox.height / 2 - (returnBox.y + returnBox.height / 2))).toBeLessThanOrEqual(2);
+  const colorsOf = (loc: ReturnType<Page["locator"]>) =>
+    loc.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { bg: cs.backgroundColor, fg: cs.color };
+    });
+  const navColors = {
+    bg: (await colorsOf(weekNav)).bg,
+    fg: (await colorsOf(weekNav.locator(".schedule-week-range"))).fg,
+  };
+  expect(await colorsOf(backBtn)).toEqual(navColors);
+  expect(await colorsOf(returnCurrentBtn)).toEqual(navColors);
+  await backBtn.hover();
+  await expect
+    .poll(async () => (await colorsOf(backBtn)).bg)
+    .not.toBe(navColors.bg);
+  await page.mouse.move(5, 790);
+
   // Returning via 下一年 hides "回到当前月份" again
   await weekNav.getByRole("button", { name: "下一年" }).click();
   await expect(weekNav.locator(".schedule-week-range")).toHaveText("2026年12月");
@@ -2209,7 +2334,7 @@ test("right-click 2D drag shows distinct sheet boundaries, navigates smoothly ac
   await expect(monthLabel).toHaveText("2028年1月");
 });
 
-test("top year/month nav buttons transition with nonlinear 2D spatial pan animation matching right-click drag", async ({
+test("top year/month nav buttons transition with nonlinear shrink → travel → enlarge zoom animation whose month gaps widen then close", async ({
   page,
 }) => {
   await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) });
@@ -2221,21 +2346,23 @@ test("top year/month nav buttons transition with nonlinear 2D spatial pan animat
   const monthLabel = schedule.locator(".schedule-week-range");
   await expect(monthLabel).toHaveText("2026年12月");
 
+  type Box = { x: number; y: number; width: number; height: number };
   type FrameSample = {
     ts: number;
     x: number;
     y: number;
+    scale: number;
+    gap: number;
     activeTarget: string | null;
+    activeBadge: string | null;
+    activeBox: Box | null;
     neighbors: {
       col: string | null;
       row: string | null;
       month: string | null;
-      target: string | null;
+      badge: string | null;
+      box: Box;
     }[];
-    activeBox: { x: number; y: number; width: number; height: number } | null;
-    neighborBox: { x: number; y: number; width: number; height: number } | null;
-    activeBadge: string | null;
-    neighborBadge: string | null;
   };
 
   const startTransitionSampler = () =>
@@ -2245,47 +2372,43 @@ test("top year/month nav buttons transition with nonlinear 2D spatial pan animat
       let active = true;
       let rafId = 0;
 
-      const parseTranslate = (transform: string) => {
-        const m = transform.match(
-          /translate3d\(\s*([-\d.eE]+)px,\s*([-\d.eE]+)px/,
-        );
-        return m ? { x: Number(m[1]), y: Number(m[2]) } : { x: 0, y: 0 };
-      };
-
       const capture = (ts: number): FrameSample => {
         const stage = document.querySelector<HTMLElement>(".schedule-pan-stage");
-        const { x, y } = parseTranslate(stage?.style.transform || "");
-        const activeSheet = document.querySelector(".schedule-grid-wrap");
-        const neighborEls = Array.from(
-          document.querySelectorAll(".schedule-pan-neighbor"),
+        const transform = stage?.style.transform || "";
+        const t = transform.match(
+          /translate3d\(\s*([-\d.eE]+)px,\s*([-\d.eE]+)px/,
         );
-        const firstNeighbor = neighborEls[0] ?? null;
+        const s = transform.match(/scale\(\s*([-\d.eE]+)\s*\)/);
+        const gapRaw = stage?.style.getPropertyValue("--schedule-pan-gap") || "";
+        const activeSheet = document.querySelector(".schedule-grid-wrap");
         const ab = activeSheet?.getBoundingClientRect();
-        const nb = firstNeighbor?.getBoundingClientRect();
+        const toBox = (r: DOMRect) => ({
+          x: r.x,
+          y: r.y,
+          width: r.width,
+          height: r.height,
+        });
         return {
           ts,
-          x,
-          y,
+          x: t ? Number(t[1]) : 0,
+          y: t ? Number(t[2]) : 0,
+          scale: s ? Number(s[1]) : 1,
+          gap: gapRaw ? parseFloat(gapRaw) : 20,
           activeTarget: activeSheet?.getAttribute("data-pan-target") ?? null,
-          neighbors: neighborEls.map((el) => ({
-            col: el.getAttribute("data-pan-col"),
-            row: el.getAttribute("data-pan-row"),
-            month: el.getAttribute("data-pan-month"),
-            target: el.getAttribute("data-pan-target"),
-          })),
-          activeBox: ab
-            ? { x: ab.x, y: ab.y, width: ab.width, height: ab.height }
-            : null,
-          neighborBox: nb
-            ? { x: nb.x, y: nb.y, width: nb.width, height: nb.height }
-            : null,
           activeBadge:
             document.querySelector(
               ".schedule-pan-active-overlay .schedule-pan-badge",
             )?.textContent ?? null,
-          neighborBadge:
-            firstNeighbor?.querySelector(".schedule-pan-badge")?.textContent ??
-            null,
+          activeBox: ab ? toBox(ab) : null,
+          neighbors: Array.from(
+            document.querySelectorAll(".schedule-pan-neighbor"),
+          ).map((el) => ({
+            col: el.getAttribute("data-pan-col"),
+            row: el.getAttribute("data-pan-row"),
+            month: el.getAttribute("data-pan-month"),
+            badge: el.querySelector(".schedule-pan-badge")?.textContent ?? null,
+            box: toBox(el.getBoundingClientRect()),
+          })),
         };
       };
 
@@ -2294,17 +2417,12 @@ test("top year/month nav buttons transition with nonlinear 2D spatial pan animat
         if (vp?.getAttribute("data-pan-phase") === "settling") {
           samples.push(capture(ts));
         }
-        if (active) {
-          rafId = requestAnimationFrame(tick);
-        }
+        if (active) rafId = requestAnimationFrame(tick);
       };
 
       const vp = document.querySelector(".schedule-pan-viewport");
       const observer = new MutationObserver(() => {
-        if (
-          !initialFrame &&
-          vp?.getAttribute("data-pan-phase") === "settling"
-        ) {
+        if (!initialFrame && vp?.getAttribute("data-pan-phase") === "settling") {
           initialFrame = capture(0);
           rafId = requestAnimationFrame(tick);
           observer.disconnect();
@@ -2341,13 +2459,18 @@ test("top year/month nav buttons transition with nonlinear 2D spatial pan animat
     await weekNav.getByRole("button", { name: opts.buttonName }).click();
     await expect(monthLabel).toHaveText(opts.expectedHeading);
 
-    // Wait for settle to complete cleanly
+    // Settles cleanly back to an unscaled stage with the default pane gap
     await expect(viewport).not.toHaveAttribute("data-pan-phase");
     await expect(schedule.locator(".schedule-pan-neighbor")).toHaveCount(0);
     await expect(schedule.locator(".schedule-pan-stage")).toHaveJSProperty(
       "style.transform",
       "",
     );
+    expect(
+      await schedule
+        .locator(".schedule-pan-stage")
+        .evaluate((el) => el.style.getPropertyValue("--schedule-pan-gap")),
+    ).toBe("");
     await expect(
       schedule.locator(
         `.schedule-month-cell[data-date="${opts.expectedMonthIso}-15"]:not([data-outside-month])`,
@@ -2366,67 +2489,103 @@ test("top year/month nav buttons transition with nonlinear 2D spatial pan animat
     expect(initial).not.toBeNull();
     expect(initial!.activeTarget).toBe("true");
     expect(initial!.activeBadge).toBe(opts.expectedHeading);
-    expect(initial!.neighborBadge).toBe(opts.outgoingHeading);
-    expect(initial!.neighbors).toEqual([
-      {
-        col: String(opts.outgoingCol),
-        row: String(opts.outgoingRow),
-        month: opts.outgoingMonthIso,
-        target: null,
-      },
-    ]);
-
+    const outgoing = initial!.neighbors.find(
+      (n) =>
+        n.col === String(opts.outgoingCol) && n.row === String(opts.outgoingRow),
+    );
+    expect(outgoing).toBeDefined();
+    expect(outgoing!.month).toBe(opts.outgoingMonthIso);
+    expect(outgoing!.badge).toBe(opts.outgoingHeading);
+    const mainVal = (f: FrameSample) => (opts.axis === "x" ? f.x : f.y);
+    const crossVal = (f: FrameSample) => (opts.axis === "x" ? f.y : f.x);
+    expect(crossVal(initial!)).toBe(0);
+    expect(Math.sign(mainVal(initial!))).toBe(opts.expectedSign);
     const ab = initial!.activeBox!;
-    const nb = initial!.neighborBox!;
-    if (opts.axis === "y") {
-      expect(initial!.x).toBe(0);
-      expect(Math.sign(initial!.y)).toBe(opts.expectedSign);
-      const gap =
-        opts.expectedSign > 0
+    const nb = outgoing!.box;
+    const sheetGap =
+      opts.axis === "y"
+        ? opts.expectedSign > 0
           ? ab.y - (nb.y + nb.height)
-          : nb.y - (ab.y + ab.height);
-      expect(gap).toBeGreaterThanOrEqual(16);
-    } else {
-      expect(initial!.y).toBe(0);
-      expect(Math.sign(initial!.x)).toBe(opts.expectedSign);
-      const gap =
-        opts.expectedSign > 0
+          : nb.y - (ab.y + ab.height)
+        : opts.expectedSign > 0
           ? ab.x - (nb.x + nb.width)
           : nb.x - (ab.x + ab.width);
-      expect(gap).toBeGreaterThanOrEqual(16);
-    }
+    expect(sheetGap).toBeGreaterThanOrEqual(16);
 
     const samples = result.samples;
-    expect(samples.length).toBeGreaterThanOrEqual(3);
-    const startVal = opts.axis === "x" ? samples[0].x : samples[0].y;
-    const otherStart = opts.axis === "x" ? samples[0].y : samples[0].x;
-    expect(otherStart).toBe(0);
-    expect(Math.sign(startVal)).toBe(opts.expectedSign);
-    expect(Math.abs(startVal)).toBeGreaterThan(200);
+    expect(samples.length).toBeGreaterThanOrEqual(6);
+    // Normalised camera position in pane units (translate is pre-multiplied
+    // by the scale, so divide it out before comparing frames).
+    const extent = opts.axis === "x" ? ab.width : ab.height;
+    const norm = (f: FrameSample) =>
+      Math.abs(mainVal(f) / f.scale) / (extent + f.gap);
 
-    const t0 = samples[0].ts;
-    let sawNonlinearMid = false;
-    let prevAbs = Math.abs(startVal);
-    for (const sample of samples) {
-      const val = opts.axis === "x" ? sample.x : sample.y;
-      const other = opts.axis === "x" ? sample.y : sample.x;
-      expect(other).toBe(0);
-      expect(Math.abs(val)).toBeLessThanOrEqual(prevAbs + 0.01);
-      prevAbs = Math.abs(val);
+    let minIdx = 0;
+    let maxGapIdx = 0;
+    samples.forEach((s, i) => {
+      expect(crossVal(s)).toBe(0);
+      if (s.scale < samples[minIdx].scale) minIdx = i;
+      if (s.gap > samples[maxGapIdx].gap) maxGapIdx = i;
+    });
+    const minScale = samples[minIdx].scale;
+    const maxGap = samples[maxGapIdx].gap;
+    // 1) Shrinks noticeably, and month gaps widen well past the 20px default
+    expect(minScale).toBeLessThan(0.75);
+    expect(minScale).toBeGreaterThan(0.4);
+    expect(maxGap).toBeGreaterThan(60);
 
-      const frac = (sample.ts - t0) / 380;
-      if (frac >= 0.15 && frac <= 0.75) {
-        const progress = 1 - Math.abs(val) / Math.abs(startVal);
-        expect(progress).toBeGreaterThan(frac + 0.1);
-        sawNonlinearMid = true;
+    // Scale never grows before reaching the minimum and never shrinks after
+    // the travel; gaps mirror it (widen while shrinking, close while growing).
+    const firstMin = samples.findIndex((s) => s.scale <= minScale + 1e-3);
+    const lastMin =
+      samples.length -
+      1 -
+      [...samples].reverse().findIndex((s) => s.scale <= minScale + 1e-3);
+    for (let i = 1; i < samples.length; i++) {
+      const prev = samples[i - 1];
+      const cur = samples[i];
+      if (i <= firstMin) {
+        expect(cur.scale).toBeLessThanOrEqual(prev.scale + 1e-3);
+        expect(cur.gap).toBeGreaterThanOrEqual(prev.gap - 0.5);
+      } else if (i > lastMin) {
+        expect(cur.scale).toBeGreaterThanOrEqual(prev.scale - 1e-3);
+        expect(cur.gap).toBeLessThanOrEqual(prev.gap + 0.5);
       }
+      // Camera only ever approaches the target
+      expect(norm(cur)).toBeLessThanOrEqual(norm(prev) + 0.02);
     }
-    expect(sawNonlinearMid).toBe(true);
-    const lastVal =
-      opts.axis === "x"
-        ? samples[samples.length - 1].x
-        : samples[samples.length - 1].y;
-    expect(Math.abs(lastVal)).toBeLessThan(Math.abs(startVal) * 0.5);
+
+    // 2) While shrinking the camera holds position (shrink happens before move)
+    const startNorm = norm(samples[0]);
+    expect(startNorm).toBeGreaterThan(0.8);
+    const shrinking = samples.filter(
+      (s, i) => i < firstMin && s.scale < 0.95 && s.scale > minScale + 0.02,
+    );
+    expect(shrinking.length).toBeGreaterThan(0);
+    for (const s of shrinking) {
+      expect(Math.abs(norm(s) - startNorm)).toBeLessThan(0.03);
+    }
+    // 3) Travel happens fully zoomed out, with nonlinear (eased) pacing
+    const travelling = samples.filter(
+      (s) => s.scale <= minScale + 1e-3 && norm(s) > 0.05 && norm(s) < startNorm - 0.05,
+    );
+    expect(travelling.length).toBeGreaterThan(1);
+    const t0 = samples[firstMin].ts;
+    const t1 = samples[lastMin].ts;
+    const steps = samples
+      .slice(firstMin, lastMin + 1)
+      .map((s, i, arr) => (i ? norm(arr[i - 1]) - norm(s) : 0))
+      .slice(1);
+    if (steps.length >= 4 && t1 > t0) {
+      const peak = Math.max(...steps);
+      expect(peak).toBeGreaterThan(steps[0] * 1.3);
+    }
+    // 4) Enlarging only begins once the camera has arrived
+    const growing = samples.filter((s, i) => i > lastMin && s.scale < 0.98);
+    expect(growing.length).toBeGreaterThan(0);
+    for (const s of growing) {
+      expect(norm(s)).toBeLessThan(0.02);
+    }
   };
 
   // 1. 下个月: 2026-12 -> 2027-01 (outgoing 2026-12 above at row -1, stage slides UP y > 0 -> 0)
@@ -2534,3 +2693,73 @@ test("top year/month nav buttons transition with nonlinear 2D spatial pan animat
 });
 
 
+
+test("schedule entry button expands into the page through a clip-path mask reveal instead of a scale", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  const entry = page.getByTestId("schedule-entry");
+  await expect(entry).toBeEnabled();
+  const entryBox = (await entry.boundingBox())!;
+
+  await page.evaluate(() => {
+    const frames: {
+      revealing: string | null;
+      clip: string;
+      transform: string;
+      veil: boolean;
+      veilOpacity: number;
+    }[] = [];
+    (window as unknown as Record<string, unknown>).__revealFrames = frames;
+    const tick = () => {
+      const el = document.querySelector<HTMLElement>(".schedule-page");
+      if (el) {
+        const veil = el.querySelector<HTMLElement>(".schedule-reveal-veil");
+        frames.push({
+          revealing: el.getAttribute("data-revealing"),
+          clip: getComputedStyle(el).clipPath,
+          transform: getComputedStyle(el).transform,
+          veil: !!veil,
+          veilOpacity: veil ? Number(getComputedStyle(veil).opacity) : 0,
+        });
+      }
+      if (frames.length < 400) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await entry.click();
+  const schedulePage = page.locator(".schedule-page");
+  await expect(schedulePage).toBeVisible();
+  await expect(schedulePage).not.toHaveAttribute("data-revealing");
+  await expect(schedulePage.locator(".schedule-reveal-veil")).toHaveCount(0);
+
+  const frames = await page.evaluate(
+    () =>
+      (window as unknown as Record<string, unknown>).__revealFrames as {
+        revealing: string | null;
+        clip: string;
+        transform: string;
+        veil: boolean;
+        veilOpacity: number;
+      }[],
+  );
+  const revealFrames = frames.filter((f) => f.revealing === "true");
+  expect(revealFrames.length).toBeGreaterThan(3);
+  // Never a plain scale on the page itself
+  for (const f of frames) {
+    expect(f.transform === "none" || f.transform === "").toBe(true);
+  }
+  const insets = revealFrames
+    .map((f) => f.clip.match(/inset\(([-\d.]+)px/))
+    .filter((m): m is RegExpMatchArray => !!m)
+    .map((m) => Number(m[1]));
+  expect(insets.length).toBeGreaterThan(2);
+  // Mask starts at the entry button and expands outward to full screen
+  expect(insets[0]).toBeGreaterThan(entryBox.y - 40);
+  for (let i = 1; i < insets.length; i++) {
+    expect(insets[i]).toBeLessThanOrEqual(insets[i - 1] + 0.5);
+  }
+  expect(revealFrames.some((f) => f.veil && f.veilOpacity > 0.9)).toBe(true);
+  expect(revealFrames.some((f) => f.veil && f.veilOpacity < 0.6)).toBe(true);
+});
