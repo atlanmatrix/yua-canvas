@@ -261,7 +261,6 @@
   )
     :is(button, select, input, textarea):focus-visible,
   :is(
-    .note-link-icon,
     .connection-port,
     .connection-reconnect,
     .floating-button,

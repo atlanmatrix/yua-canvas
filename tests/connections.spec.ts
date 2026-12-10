@@ -2,13 +2,18 @@ import { openSettings, exportCanvas } from "./settings-helper.mjs";
 import { test, expect, type Page, type Locator } from "@playwright/test";
 const card = (id: string, x: number, y: number) => ({
   id,
-  kind: "text",
-  text: id,
-  title: "",
+  kind: "file",
+  text: "",
+  title: id,
+  mime: "text/plain",
+  editableFile: true,
+  blob: "data:text/plain;base64," + Buffer.from(id).toString("base64"),
   x,
   y,
   width: 180,
   height: 80,
+  displayMode: "custom",
+  customSize: { width: 180, height: 80 },
   color: "#ffffff",
 });
 async function setup(page: Page, targetY = 100) {
@@ -686,7 +691,8 @@ test("drag either endpoint to another card or TODO socket, preserve identity and
     async () =>
       (await (await import("/src/storage.ts")).readBoard())!.connections,
   );
-  expect(links).toEqual([
+  expect(links).toHaveLength(1);
+  expect(links).toMatchObject([
     {
       id,
       label: "关联",

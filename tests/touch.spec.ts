@@ -167,10 +167,10 @@ test("touch drags a node, double-tap edits once, long-press opens node and backg
   r = (await card.boundingBox())!;
   await page.touchscreen.tap(r.x + 45, r.y + 25);
   await page.touchscreen.tap(r.x + 45, r.y + 25);
-  await expect(page.getByRole("textbox", { name: "文本内容" })).toHaveCount(1);
-  await page.getByRole("textbox", { name: "文本内容" }).fill("触屏已编辑");
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveCount(1);
+  await page.getByRole("textbox", { name: "文件内容" }).fill("触屏已编辑");
   await page.touchscreen.tap(30, 270);
-  await expect(page.getByRole("textbox", { name: "文本内容" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveCount(0);
   r = (await card.boundingBox())!;
   await touch.send("touchStart", [{ id: 1, x: r.x + 45, y: r.y + 25 }]);
   await expect(
@@ -200,12 +200,13 @@ test("double-tapping empty canvas creates exactly one text and touch ports make 
   page,
 }) => {
   await setup(page);
-  await page.touchscreen.tap(30, 270);
-  await page.touchscreen.tap(30, 270);
-  await expect(page.getByRole("textbox", { name: "文本内容" })).toHaveCount(1);
+  await page.touchscreen.tap(120, 510);
+  await page.touchscreen.tap(120, 510);
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveCount(1);
   await expect(page.locator(".card")).toHaveCount(3);
-  await page.getByRole("textbox", { name: "文本内容" }).fill("新触屏文本");
-  await page.touchscreen.tap(30, 600);
+  await page.getByRole("textbox", { name: "文件内容" }).fill("新触屏文本");
+  await page.touchscreen.tap(500, 200);
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveCount(0);
   const a = (await page
       .locator('.card[data-card-id="a"] .port-e')
       .boundingBox())!,
@@ -232,7 +233,7 @@ test("double-tapping empty canvas creates exactly one text and touch ports make 
   const endpoint = page.getByRole("button", { name: "拖动连线终点" });
   const start = (await endpoint.boundingBox())!;
   const third = page.locator(".card").filter({ hasText: "新触屏文本" });
-  const dest = (await third.locator(".port-s").boundingBox())!;
+  const dest = (await third.locator(".port-n").boundingBox())!;
   await touch.send("touchStart", [
     { id: 1, x: start.x + start.width / 2, y: start.y + start.height / 2 },
   ]);

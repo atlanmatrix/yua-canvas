@@ -29,13 +29,18 @@ async function seed(page: Page, groups: any[] = [], extra: any = {}) {
         cards: [
           {
             id: "a",
-            kind: "text",
-            title: "笔记甲",
-            text: "完整内容甲",
+            kind: "file",
+            title: "笔记甲.txt",
+            text: "",
+            mime: "text/plain",
+            editableFile: true,
+            blob:
+              "data:text/plain;base64," +
+              Buffer.from("完整内容甲").toString("base64"),
             x: 100,
             y: 140,
-            width: 640,
-            height: 400,
+            width: 460,
+            height: 342,
             color: "#ffffff",
             displayMode: "medium",
             group: groups.length ? "g" : undefined,
@@ -78,7 +83,7 @@ test("component sizes preserve natural dimensions, mask unmounts content, and re
 }) => {
   await seed(page);
   const card = page.locator('[data-card-id="a"]');
-  await expect(card).toHaveCSS("width", "410px");
+  await expect(card).toHaveCSS("width", "460px");
   const scaled = await card
     .locator(".component-content")
     .evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
@@ -86,13 +91,13 @@ test("component sizes preserve natural dimensions, mask unmounts content, and re
   expect(scaled).toBe(1);
   await cardMenu(page);
   await mode(page, "小");
-  await expect(card.locator(".component-type-icon")).toHaveText("笔记甲");
+  await expect(card.locator(".component-type-icon")).toHaveText("笔记甲.txt");
   await expect(card).toHaveCSS("height", "56px");
-  await expect(card.locator(".note-body")).toHaveCount(0);
+  await expect(card.locator(".file-content-thumbnail")).toHaveCount(0);
   await expect(card.locator(".component-type-icon")).toBeVisible();
   await cardMenu(page);
   await mode(page, "大");
-  await expect(card).toHaveCSS("width", "640px");
+  await expect(card).toHaveCSS("width", "918px");
   await expect(card.locator(".component-content")).toHaveCSS(
     "transform",
     "none",
@@ -109,19 +114,23 @@ test("component sizes preserve natural dimensions, mask unmounts content, and re
   await cardMenu(page);
   await page.getByRole("menuitem", { name: "遮罩", exact: true }).click();
   await expect(card.locator(".component-mask")).toBeVisible();
-  await expect(card.locator(".note-body,.component-remark")).toHaveCount(0);
+  await expect(
+    card.locator(".file-content-thumbnail,.component-remark"),
+  ).toHaveCount(0);
   await saved(page);
   await page.reload();
   await expect(card.locator(".component-mask")).toBeVisible();
   await cardMenu(page);
   await page.getByRole("menuitem", { name: "取消遮罩" }).click();
-  await expect(card.locator(".note-body")).toContainText("完整内容甲");
+  await expect(card.locator(".file-content-thumbnail")).toContainText(
+    "完整内容甲",
+  );
   await expect(card.locator(".component-remark")).toContainText("右侧备注");
   const data = await snapshot(page);
   expect(data.cards[0]).toMatchObject({
     displayMode: "large",
-    width: 640,
-    height: 400,
+    width: 460,
+    height: 342,
     remark: "右侧备注\n第二行",
     masked: false,
   });
@@ -145,54 +154,58 @@ test("migrated groups keep their editable content and positions after navigation
   await page.reload();
   await expect(task).toBeChecked();
   await task.uncheck();
-  expect((await snapshot(page)).cards).toEqual(before.cards);
+  const stripSync = (v: any): any =>
+    Array.isArray(v)
+      ? v.map(stripSync)
+      : v && typeof v === "object"
+        ? Object.fromEntries(
+            Object.entries(v)
+              .filter(([k]) => k !== "sync" && k !== "updatedAt")
+              .map(([k, val]) => [k, stripSync(val)]),
+          )
+        : v;
+  expect(stripSync((await snapshot(page)).cards)).toEqual(
+    stripSync(before.cards),
+  );
 });
-test("double-click text offers formatting, Escape restores it, format-only edits undo as one action", async ({
+test("double-click blank canvas creates an inline file, switches to Markdown toolbar formatting, Escape restores, and edits undo as one action", async ({
   page,
 }) => {
   await page.goto("/");
   await saved(page);
   await page.locator(".canvas").dblclick({ position: { x: 240, y: 220 } });
-  const editor = page.getByRole("textbox", { name: "文本内容" });
-  await editor.fill("格式化文字");
-  await editor.press("ControlOrMeta+a");
-  const toolbar = page.getByRole("toolbar", { name: "文本格式" });
+  const card = page.getByTestId("card");
+  const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
+  const editor = card.getByRole("textbox", { name: "文件内容" });
+  await expect(editor).toBeFocused();
+  await editor.fill("重点内容");
+  await toolbar.getByRole("combobox", { name: "文件类型" }).click();
+  await page.getByRole("option", { name: "markdown (.md)", exact: true }).click();
+  await editor.selectText();
   await toolbar.getByRole("button", { name: "加粗", exact: true }).click();
-  await toolbar.getByRole("button", { name: "倾斜" }).click();
-  await toolbar.getByRole("button", { name: "下划线" }).click();
-  await toolbar.getByRole("button", { name: "删除线" }).click();
-  await toolbar.getByRole("combobox", { name: "字体", exact: true }).click();
-  await page.getByRole("option", { name: "Georgia", exact: true }).click();
-  await toolbar.getByLabel("字号", { exact: true }).fill("24");
-  await toolbar.getByLabel("文字颜色").fill("#dc2626");
-  await toolbar.getByLabel("文本背景色").fill("#fef9c3");
-  await editor.click();
+  await expect(editor).toHaveValue("**重点内容**");
   await page.keyboard.press("ControlOrMeta+Enter");
-  const p = page.locator(".note-body p span");
-  await expect(p).toHaveCSS("font-weight", "700");
-  await expect(p).toHaveCSS("font-size", "24px");
-  await expect(p).toHaveCSS("font-style", "italic");
-  await expect(p).toHaveCSS("background-color", "rgb(254, 249, 195)");
-  await expect(p).toHaveCSS("color", "rgb(220, 38, 38)");
-  await expect(p).toHaveCSS("text-decoration-line", "underline line-through");
+
+  const strong = card.locator(".markdown-file-preview strong");
+  await expect(strong).toHaveText("重点内容");
   expect((await snapshot(page)).cards[0].displayMode).toBe("medium");
-  await page.getByTestId("card").dblclick();
-  await editor.press("ControlOrMeta+a");
-  await toolbar.getByRole("button", { name: "加粗", exact: true }).click();
-  await editor.click();
+
+  await card.dblclick();
+  await editor.fill("未保存改写");
   await page.keyboard.press("Escape");
-  await expect(p).toHaveCSS("font-weight", "700");
-  await page.getByTestId("card").dblclick();
-  await editor.press("ControlOrMeta+a");
-  await toolbar.getByRole("button", { name: "加粗", exact: true }).click();
-  await editor.click();
+  await expect(strong).toHaveText("重点内容");
+
+  await card.dblclick();
+  await editor.fill("已提交改写");
   await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(p).toHaveCSS("font-weight", "400");
+  await expect(card.locator(".markdown-file-preview")).toContainText("已提交改写");
+  await expect(strong).toHaveCount(0);
+
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(p).toHaveCSS("font-weight", "700");
+  await expect(strong).toHaveText("重点内容");
   await saved(page);
   await page.reload();
-  await expect(p).toHaveCSS("font-size", "24px");
+  await expect(strong).toHaveText("重点内容");
 });
 test("freehand smooths strokes, stays above cards, undoes per stroke and survives export/import", async ({
   page,
@@ -261,7 +274,6 @@ test("every component type offers icon mode and masking; child canvases omit siz
   await page.goto("/");
   await saved(page);
   const cards = [
-    "text",
     "image",
     "file",
     "todo",
@@ -324,16 +336,21 @@ test("every component type offers icon mode and masking; child canvases omit siz
   }
   await saved(page);
   await page.reload();
-  await expect(page.locator(".card>.component-mask")).toHaveCount(9);
+  await expect(page.locator(".card>.component-mask")).toHaveCount(8);
 });
 test("shared boards retain masks, notes, list selection and brush strokes without exposing masked content", async ({
   page,
 }) => {
   const text = (id: string, group?: string) => ({
     id,
-    kind: "text",
-    title: id,
-    text: `secret-${id}`,
+    kind: "file",
+    title: `${id}.txt`,
+    text: "",
+    mime: "text/plain",
+    editableFile: true,
+    blob:
+      "data:text/plain;base64," +
+      Buffer.from(`secret-${id}`).toString("base64"),
     x: 70,
     y: 100,
     width: 300,

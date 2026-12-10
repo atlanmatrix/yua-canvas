@@ -169,7 +169,7 @@ function nodesBounds(nodes: FlowNode[]): Rect {
 function flowNodesToCards(nodes: FlowNode[]): Card[] {
   return nodes.map((node) => ({
     id: node.id,
-    kind: "text",
+    kind: "file",
     title: node.label || tr(FLOW_SHAPES[node.shape].name),
     text: node.label,
     x: node.x,

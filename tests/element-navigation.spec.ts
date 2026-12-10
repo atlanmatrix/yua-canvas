@@ -84,11 +84,11 @@ test("text editing, menus and parent-child shortcuts retain their own keys", asy
   await setup(page);
   await start(page);
   await card(page, "origin").dblclick();
-  const editor = page.getByRole("textbox", { name: "文本内容" });
+  const editor = page.getByRole("textbox", { name: "文件内容" });
   await editor.fill("abc");
   await page.keyboard.press("ArrowLeft");
   expect(
-    await editor.evaluate(() => document.getSelection()?.focusOffset),
+    await editor.evaluate((el) => (el as HTMLTextAreaElement).selectionStart),
   ).toBe(2);
   await expect(card(page, "origin")).toHaveClass(/selected/);
   await page.keyboard.press("Escape");

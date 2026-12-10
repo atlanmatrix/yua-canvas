@@ -243,7 +243,7 @@ test("a directory read failure does not import partial files or overwrite the bo
 }) => {
   await page.goto("/");
   await openTextEditor(page);
-  await page.getByRole("textbox", { name: "文本内容" }).fill("保留内容");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("保留内容");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.evaluate(() => {
     const event = new ClipboardEvent("paste", {

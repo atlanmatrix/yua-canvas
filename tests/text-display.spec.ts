@@ -1,263 +1,213 @@
-import { openSettings, exportCanvas } from "./settings-helper.mjs";
-import { downloadSelectionMenu } from "./helpers";
-import { test, expect, type Page } from "@playwright/test";
-import { unzipSync, strFromU8 } from "fflate";
-import { textWidth80 } from "./helpers";
+import { unzipSync } from "fflate";
+import { expect, test, type Page } from "@playwright/test";
 
-async function paste(page: Page, text: string) {
-  await page.evaluate((value) => {
-    const data = new DataTransfer();
-    data.setData("text/plain", value);
-    document.querySelector(".canvas")!.dispatchEvent(
-      new ClipboardEvent("paste", {
-        clipboardData: data,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-  }, text);
-  await expect(
-    page.getByTestId("card").last().locator(".note-body"),
-  ).toHaveText(text);
-  // These checks exercise the unscaled text layout; default medium previews
-  // and their natural-size preservation are covered in presentation.spec.ts.
-  await page
-    .getByTestId("card")
-    .last()
-    .dispatchEvent("contextmenu", { clientX: 400, clientY: 180 });
-  await page
-    .getByRole("menuitemradio", { name: "显示模式：大", exact: true })
-    .click();
-}
-async function ready(page: Page) {
-  await page.goto("/");
-  await expect(
-    page.getByRole("button", { name: "添加任务", exact: true }),
-  ).toBeEnabled();
-}
-async function camera(page: Page) {
-  return page
-    .locator(".world")
-    .evaluate((el) => getComputedStyle(el).transform);
-}
-async function download(page: Page, label: string) {
-  if (label === "导出画布") await openSettings(page);
-  const pending = page.waitForEvent("download");
-  if (label === "导出画布") await exportCanvas(page);
-  else if (label === "批量下载") await downloadSelectionMenu(page);
-  else await page.getByRole("button", { name: label, exact: true }).click();
-  const stream = await (await pending).createReadStream(),
-    chunks: Buffer[] = [];
-  for await (const chunk of stream!) chunks.push(chunk);
-  return Buffer.concat(chunks);
-}
-
-test("text wraps at 80 columns, adapts to content and only scrolls vertically beyond 20 rows", async ({
-  page,
-}) => {
-  await ready(page);
-  await paste(page, "A".repeat(161));
-  const cards = page.getByTestId("card");
+const saved = (page: Page) =>
   expect(
-    await cards
-      .last()
-      .evaluate((el) => parseFloat((el as HTMLElement).style.width)),
-  ).toBe(await textWidth80(page));
-  expect(
-    await cards
-      .last()
-      .locator("p")
-      .evaluate((el) => el.clientHeight),
-  ).toBe(72);
-  for (const lines of [1, 19, 20, 21]) {
-    await paste(
-      page,
-      Array.from({ length: lines }, (_, i) => `第 ${i + 1} 行`).join("\n"),
-    );
-    const sizes = await cards
-      .last()
-      .locator(".note-body")
-      .evaluate((el) => ({
-        height: el.clientHeight,
-        content: el.scrollHeight,
-        width: el.clientWidth,
-        contentWidth: el.scrollWidth,
-      }));
-    expect(
-      await cards
-        .last()
-        .evaluate((el) => parseFloat((el as HTMLElement).style.height)),
-    ).toBe(Math.min(lines, 20) * 24 + 26);
-    expect(sizes.content > sizes.height).toBe(lines > 20);
-    expect(sizes.contentWidth).toBeLessThanOrEqual(sizes.width);
-  }
-  const last = cards.last(),
-    body = last.locator(".note-body"),
-    before = await camera(page);
-  const geometry = await last.evaluate(
-    (el) => (el as HTMLElement).style.cssText,
-  );
-  const box = (await body.boundingBox())!;
-  await page.mouse.move(box.x + 100, box.y + 100);
-  await page.mouse.wheel(0, 120);
-  await expect
-    .poll(() => body.evaluate((el) => el.scrollTop))
-    .toBeGreaterThan(0);
-  expect(await camera(page)).toBe(before);
-  expect(await last.evaluate((el) => (el as HTMLElement).style.cssText)).toBe(
-    geometry,
-  );
-  await body.evaluate((el) => {
-    el.scrollTop = 0;
-  });
-  const gutter = await body.evaluate((el) => el.offsetWidth - el.clientWidth);
-  if (gutter > 0) {
-    await page.mouse.move(box.x + box.width - 3, box.y + 25);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width - 3, box.y + 65, { steps: 8 });
-    await page.mouse.up();
-    await expect
-      .poll(() => body.evaluate((el) => el.scrollTop))
-      .toBeGreaterThan(0);
-    expect(await last.evaluate((el) => (el as HTMLElement).style.cssText)).toBe(
-      geometry,
-    );
-    expect(await camera(page)).toBe(before);
-  }
-  await last.dblclick({ position: { x: 100, y: 100 } });
-  await page.getByRole("textbox", { name: "文本内容" }).fill("缩短后的内容");
-  await page.keyboard.press("ControlOrMeta+Enter");
-  expect(
-    await last.evaluate((el) => parseFloat((el as HTMLElement).style.height)),
-  ).toBe(50);
-  expect(await body.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(
-    true,
-  );
-});
-
-test("scroll mode preserves original lines, fits short content and survives undo, copy, JSON and ZIP", async ({
-  page,
-}) => {
-  await ready(page);
-  const text = "普通文本 " + "segment/".repeat(30);
-  await paste(page, text);
-  const card = page.getByTestId("card").first(),
-    body = card.locator(".note-body");
-  const wrapHeight = await card.evaluate((el) =>
-    parseFloat((el as HTMLElement).style.height),
-  );
-  await card.hover();
-  await card
-    .getByRole("toolbar", { name: "组件操作" })
-    .getByRole("button", { name: "切换为滚动模式" })
-    .click();
-  await expect(body).toHaveClass(/text-scroll/);
-  const sizes = await body.evaluate((el) => ({
-    width: el.clientWidth,
-    contentWidth: el.scrollWidth,
-    height: el.clientHeight,
-    contentHeight: el.scrollHeight,
-  }));
-  expect(sizes.contentWidth).toBeGreaterThan(sizes.width);
-  expect(sizes.contentHeight).toBeLessThanOrEqual(sizes.height);
-  expect(
-    await card.evaluate((el) => parseFloat((el as HTMLElement).style.height)),
-  ).toBeLessThan(wrapHeight);
-  const before = await camera(page),
-    box = (await body.boundingBox())!;
-  await page.mouse.move(box.x + 100, box.y + 25);
-  await page.mouse.wheel(150, 0);
-  await expect
-    .poll(() => body.evaluate((el) => el.scrollLeft))
-    .toBeGreaterThan(0);
-  expect(await camera(page)).toBe(before);
-  await page.keyboard.press("ControlOrMeta+z");
-  await expect(body).toHaveClass(/text-wrap/);
-  await page.keyboard.press("ControlOrMeta+Shift+z");
-  await expect(body).toHaveClass(/text-scroll/);
-  await expect(
     page.locator('.save-indicator[data-state="已保存至本地"]'),
   ).toBeVisible();
-  await page.reload();
-  await expect(body).toHaveClass(/text-scroll/);
-  await card.click({ position: { x: 100, y: 25 } });
-  await page.keyboard.press("ControlOrMeta+d");
-  await expect(page.getByTestId("card")).toHaveCount(2);
-  await expect(page.locator(".text-scroll")).toHaveCount(2);
-  const json = JSON.parse((await download(page, "导出画布")).toString());
-  expect(
-    json.cards.every(
-      (c: any) =>
-        c.textMode === "scroll" && c.textAutoHeight && c.text === text,
-    ),
-  ).toBe(true);
-  await page.keyboard.press("ControlOrMeta+a");
-  const zip = await download(page, "批量下载"),
-    files = unzipSync(zip);
-  const metadata = JSON.parse(strFromU8(files["yua-canvas.metadata.json"]));
-  expect(
-    metadata.cards.every(
-      (c: any) => c.textMode === "scroll" && c.textAutoHeight,
-    ),
-  ).toBe(true);
-  await page.getByTestId("import").setInputFiles({
-    name: "modes.zip",
-    mimeType: "application/zip",
-    buffer: zip,
-  });
-  await expect(page.locator(".text-scroll")).toHaveCount(4);
-  await page.getByTestId("import").setInputFiles({
-    name: "modes.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(json)),
-  });
-  await page.getByRole("button", { name: "确认替换" }).click();
-  await expect(page.getByTestId("card")).toHaveCount(2);
-  await expect(page.locator(".text-scroll")).toHaveCount(2);
-});
 
-test("width resizing recalculates automatic height without vertical resize handles", async ({
+async function download(page: Page, trigger: () => Promise<void>) {
+  const pending = page.waitForEvent("download");
+  await trigger();
+  const file = await pending;
+  const stream = await file.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream!) chunks.push(chunk);
+  return { name: file.suggestedFilename(), bytes: Buffer.concat(chunks) };
+}
+
+test("pasted text creates an editable .txt file with wrap/scroll toggling in active toolbar", async ({
   page,
 }) => {
-  await ready(page);
-  await paste(page, "X".repeat(160));
-  const card = page.getByTestId("card"),
-    before = await card.evaluate((el) => ({
-      width: parseFloat((el as HTMLElement).style.width),
-      height: parseFloat((el as HTMLElement).style.height),
-    }));
-  await expect(card.getByTestId("card-resize-s")).toHaveCount(0);
-  const handle = (await card.getByTestId("card-resize-e").boundingBox())!;
-  await page.mouse.move(handle.x + handle.width / 2, handle.y + 10);
+  await page.goto("/");
+  await saved(page);
+
+  await page.locator(".canvas").click({ position: { x: 240, y: 180 } });
+  const longLine =
+    "长文本一行内容用于测试换行模式与水平滚动模式切换效果-ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789";
+  await page.evaluate((text) => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", text);
+    document
+      .querySelector(".canvas")!
+      .dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, clipboardData: dt }),
+      );
+  }, longLine);
+
+  const card = page.locator(".card-file").last();
+  await expect(card).toBeVisible();
+  await expect(page.locator(".card-text")).toHaveCount(0);
+  await expect(card.locator(".attachment-title")).toHaveText("pasted.txt");
+  const body = card.locator(".file-content-thumbnail");
+  await expect(body).toHaveClass(/\bfile-text-wrap\b/);
+  expect(parseFloat(await card.evaluate((el) => el.style.width))).toBe(460);
+
+  // Switch display mode to Large (918px) and back to Medium (460px)
+  await card.click({ button: "right" });
+  await page.getByRole("menuitemradio", { name: "显示模式：大" }).click();
+  expect(parseFloat(await card.evaluate((el) => el.style.width))).toBe(918);
+
+  await card.click({ button: "right" });
+  await page.getByRole("menuitemradio", { name: "显示模式：中" }).click();
+  expect(parseFloat(await card.evaluate((el) => el.style.width))).toBe(460);
+
+  // Double-click activates inline editing; wrap button toggles is-wrap & scroll mode
+  await card.dblclick();
+  const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
+  const editor = card.getByRole("textbox", { name: "文件内容" });
+  await expect(editor).toHaveClass(/\bis-wrap\b/);
+  await toolbar.getByRole("button", { name: "切换为滚动模式", exact: true }).click();
+  await expect(editor).not.toHaveClass(/\bis-wrap\b/);
+  await toolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
+  await expect(body).not.toHaveClass(/\bfile-text-wrap\b/);
+  await saved(page);
+
+  // Horizontal wheel scroll stays inside the scroll-mode file preview
+  const unspaced = "HorizontalScrollSegment_".repeat(24);
+  await card.dblclick();
+  await card.getByRole("textbox", { name: "文件内容" }).fill(unspaced);
+  await card
+    .locator(".card-toolbar.file-edit-toolbar")
+    .getByRole("button", { name: "完成编辑", exact: true })
+    .click();
+  await saved(page);
+
+  await expect
+    .poll(() =>
+      body.evaluate((el) => el.scrollWidth > el.clientWidth),
+    )
+    .toBe(true);
+  const canvasPanBefore = await page
+    .locator(".world")
+    .evaluate((el) => getComputedStyle(el).transform);
+  const box = (await body.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(120, 0);
+  await expect.poll(() => body.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  const canvasPanAfter = await page
+    .locator(".world")
+    .evaluate((el) => getComputedStyle(el).transform);
+  expect(canvasPanAfter).toBe(canvasPanBefore);
+});
+
+test("JSON and ZIP exports preserve textMode across wrap and scroll file cards", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await saved(page);
+
+  await page.keyboard.press("n");
+  const editor = page.getByRole("textbox", { name: "文件内容" });
+  await editor.fill("换行保存模式文本");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await saved(page);
+
+  await page.locator(".canvas").dblclick({ position: { x: 640, y: 200 } });
+  const secondCard = page.locator(".card-file").last();
+  await secondCard
+    .getByRole("textbox", { name: "文件内容" })
+    .fill("scroll-line-" + "x".repeat(80));
+  await secondCard
+    .locator(".card-toolbar.file-edit-toolbar")
+    .getByRole("button", { name: "切换为滚动模式", exact: true })
+    .click();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await saved(page);
+
+  // Export JSON and verify textMode
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "导出", exact: true }).click();
+  const jsonFile = await download(page, () =>
+    page.getByRole("menuitem", { name: "画布", exact: true }).click(),
+  );
+  await page.keyboard.press("Escape");
+  const exported = JSON.parse(jsonFile.bytes.toString());
+  expect(exported.cards).toHaveLength(2);
+  expect(exported.cards.map((c: { textMode?: string }) => c.textMode)).toEqual([
+    "wrap",
+    "scroll",
+  ]);
+
+  // Export ZIP and re-import via file input, preserving textMode
+  await page.locator(".canvas").click({ button: "right", position: { x: 8, y: 8 } });
+  await page.getByRole("menuitem", { name: "导出", exact: true }).click();
+  const zipFile = await download(page, () =>
+    page
+      .getByRole("menu", { name: "导出格式" })
+      .getByRole("menuitem", { name: "组件压缩包", exact: true })
+      .click(),
+  );
+  const meta = JSON.parse(
+    Buffer.from(unzipSync(zipFile.bytes)["yua-canvas.metadata.json"]).toString(),
+  );
+  expect(meta.cards.map((c: { textMode?: string }) => c.textMode)).toEqual([
+    "wrap",
+    "scroll",
+  ]);
+
+  await page.getByTestId("files").setInputFiles({
+    name: zipFile.name,
+    mimeType: "application/zip",
+    buffer: zipFile.bytes,
+  });
+  await expect(page.locator(".card-file")).toHaveCount(4);
+  await expect(
+    page.locator(".card-file .file-content-thumbnail.file-text-wrap"),
+  ).toHaveCount(2);
+});
+
+test("resizing a file card preserves its custom size and .card-file identity without legacy text chrome", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await saved(page);
+
+  await page.keyboard.press("n");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("自定义尺寸文件内容");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await saved(page);
+
+  const card = page.locator(".card-file");
+  await card.click();
+  const startWidth = parseFloat(
+    await card.evaluate((el) => (el as HTMLElement).style.width),
+  );
+  const handle = card.getByTestId("card-resize-e");
+  const box = (await handle.boundingBox())!;
+  const grabY = box.y + box.height / 10;
+  await page.mouse.move(box.x + box.width / 2, grabY);
   await page.mouse.down();
-  await page.mouse.move(handle.x + handle.width / 2 - 300, handle.y + 10, {
-    steps: 10,
+  await page.mouse.move(box.x + box.width / 2 + 120, grabY, {
+    steps: 4,
   });
   await page.mouse.up();
-  const after = await card.evaluate((el) => ({
-    width: parseFloat((el as HTMLElement).style.width),
-    height: parseFloat((el as HTMLElement).style.height),
-  }));
-  expect(after.width).toBeLessThan(before.width);
-  expect(after.height).toBeGreaterThan(before.height);
-  expect(
-    await card
-      .locator(".note-body")
-      .evaluate((el) => el.scrollHeight <= el.clientHeight),
-  ).toBe(true);
+
+  await expect(card).toHaveClass(/\bcard-file\b/);
+  await expect(page.locator(".card-text")).toHaveCount(0);
+  const nextWidth = parseFloat(
+    await card.evaluate((el) => (el as HTMLElement).style.width),
+  );
+  expect(nextWidth).toBeGreaterThan(startWidth + 80);
+
+  await saved(page);
+  await page.reload();
+  const reloadedWidth = parseFloat(
+    await card.evaluate((el) => (el as HTMLElement).style.width),
+  );
+  expect(reloadedWidth).toBeCloseTo(nextWidth, 1);
 });
 
-test("toolbar keeps creation tools without a search interface", async ({
+test("bottom toolbar presents primary tools in order without search bar", async ({
   page,
 }) => {
-  await ready(page);
-  const tools = page.locator(".toolbar > button");
+  await page.goto("/");
+  const tools = page.locator(".toolbar button");
   await expect(tools).toHaveCount(6);
-  expect(
-    await tools.evaluateAll((els) =>
-      els.map((el) => el.getAttribute("aria-label")),
-    ),
-  ).toEqual([
+  const names = await tools.evaluateAll((buttons) =>
+    buttons.map((b) => b.getAttribute("aria-label") || b.textContent),
+  );
+  expect(names).toEqual([
     "添加任务",
     "上传图片",
     "上传文件",
@@ -265,6 +215,5 @@ test("toolbar keeps creation tools without a search interface", async ({
     "创建子画布",
     "添加 miniature",
   ]);
-  await page.keyboard.press("ControlOrMeta+k");
   await expect(page.locator(".search")).toHaveCount(0);
 });

@@ -22,7 +22,7 @@ export type Shortcut =
   | "editLabel"
   | "open"
   | "mask"
-  | "text"
+  | "file"
   | "todo"
   | "image";
 const keys: Record<Shortcut, string[]> = {
@@ -40,7 +40,7 @@ const keys: Record<Shortcut, string[]> = {
   editLabel: ["F2"],
   open: ["Enter"],
   mask: ["H"],
-  text: ["N"],
+  file: ["N"],
   todo: ["T"],
   image: ["I"],
 };

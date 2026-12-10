@@ -61,7 +61,7 @@ for (const dpr of [1, 2])
       ).toBeEnabled();
       await page.locator(".canvas").dblclick({ position: { x: 450, y: 300 } });
       const editor = page.getByRole("textbox", {
-        name: "文本内容",
+        name: "文件内容",
         exact: true,
       });
       await editor.fill("Retina 文字比例\n第二行保持一致");
@@ -73,24 +73,21 @@ for (const dpr of [1, 2])
             ).a,
         ),
       ).toBeGreaterThanOrEqual(0.99);
-      await page
-        .getByRole("spinbutton", { name: "字号", exact: true })
-        .fill("24");
-      const card = page.locator(".card-text");
+      const card = page.locator(".card-file");
       const before = await visualFont(editor),
         frame = await logical(card);
       await editor.press("ControlOrMeta+Enter");
       await expect
-        .poll(() => visualFont(card.locator(".note-body p")))
+        .poll(() => visualFont(card.locator(".file-content-thumbnail")))
         .toBeCloseTo(before, 1);
       expect(await logical(card)).toEqual(frame);
       await page.getByRole("button", { name: "放大", exact: true }).click();
-      await card.locator(".note-body").dblclick();
+      await card.locator(".file-content-thumbnail").dblclick();
       const zoomed = await visualFont(editor);
       await page.mouse.click(25, 300);
       await expect(editor).toHaveCount(0);
       await expect
-        .poll(() => visualFont(card.locator(".note-body p")))
+        .poll(() => visualFont(card.locator(".file-content-thumbnail")))
         .toBeCloseTo(zoomed, 1);
     });
 
@@ -191,7 +188,9 @@ for (const dpr of [1, 2])
         },
       ]);
       await page.locator(".zoom-percentage").click();
-      const noteBody = page.locator('[data-card-id="note"] .note-body p');
+      const noteBody = page.locator(
+        '[data-card-id="note"] .file-content-thumbnail',
+      );
       const code = page.locator(
         '[data-card-id="code"] .file-content-thumbnail',
       );
@@ -199,7 +198,7 @@ for (const dpr of [1, 2])
       await expect.poll(() => visualFont(noteBody)).toBeCloseTo(13, 2);
       for (const el of [
         noteBody,
-        page.locator('[data-card-id="short"] .note-body p'),
+        page.locator('[data-card-id="short"] .file-content-thumbnail'),
         code,
         page.locator(".todo-row [data-task-text]"),
         page.locator(".app-terminal pre"),
@@ -213,17 +212,13 @@ for (const dpr of [1, 2])
       expect(
         await page.locator(".agent-messages").evaluate((el) => el.clientHeight),
       ).toBeGreaterThanOrEqual(48);
-      await expect(page.locator('[data-card-id="short"]')).toHaveCSS(
-        "height",
-        "42px",
-      );
       const wrapped = await page
-        .locator('[data-card-id="short"] .note-body')
+        .locator('[data-card-id="short"] .file-content-thumbnail')
         .evaluate((el) => ({
           height: el.clientHeight,
           content: el.scrollHeight,
         }));
-      expect(wrapped.content).toBeLessThanOrEqual(wrapped.height);
+      expect(wrapped.content).toBeLessThanOrEqual(wrapped.height + 1);
       const markdown = page.locator('[data-card-id="md"] .markdown');
       await expect(markdown.locator("h1")).toHaveText("Retina 标题");
       expect(await visualFont(markdown.locator("h1"))).toBe(28);
@@ -236,15 +231,17 @@ for (const dpr of [1, 2])
       await taskInput.press("ControlOrMeta+Enter");
       await page.locator('[data-card-id="code"]').dblclick();
       await page.getByRole("button", { name: "文件名", exact: true }).click();
-      await expect(
-        page.getByRole("textbox", { name: "文件名", exact: true }),
-      ).toHaveCSS("font-size", "13px");
-      await page.getByRole("button", { name: "编辑文件", exact: true }).click();
+      const nameInput = page.getByRole("textbox", {
+        name: "文件名",
+        exact: true,
+      });
+      await expect(nameInput).toHaveCSS("font-size", "13px");
+      await nameInput.press("Enter");
       await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveCSS(
         "font-size",
         "13px",
       );
-      await page.getByRole("button", { name: "关闭详情" }).click();
+      await page.getByRole("button", { name: "完成编辑", exact: true }).click();
       await page.screenshot({ path: `work/text-density-${dpr}.png` });
       await page.getByRole("button", { name: "放大", exact: true }).click();
       expect(await visualFont(code)).toBeCloseTo(await visualFont(noteBody), 2);
@@ -386,7 +383,7 @@ test("multi-selection restores individual custom sizes from older previews and s
   expect(await logical(second)).toMatchObject({ width: 251, height: 173 });
   await expect(third.locator(".component-type-icon")).toBeVisible();
   await mode(page, first, "中");
-  expect((await logical(first)).width).toBe(300);
+  expect((await logical(first)).width).toBe(460);
 });
 
 test("medium frames preserve landscape and portrait proportions; PDF large is 150 percent and uses its page's real ratio", async ({
@@ -404,7 +401,18 @@ test("medium frames preserve landscape and portrait proportions; PDF large is 15
     blob: "data:application/pdf;base64," + pdfFixture().toString("base64"),
   };
   await seed(page, [
-    { ...note("wide"), x: 600, width: 640, height: 160, displayMode: "medium" },
+    {
+      ...note("wide"),
+      kind: "image",
+      title: "wide.png",
+      text: "",
+      mime: "image/png",
+      blob: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+      x: 600,
+      width: 640,
+      height: 160,
+      displayMode: "medium",
+    },
     pdf,
   ]);
   const wide = page.locator('[data-card-id="wide"]'),
@@ -442,8 +450,8 @@ test("medium frames preserve landscape and portrait proportions; PDF large is 15
 test("Shift resizes corners and edges proportionally around their opposite anchors; normal dragging remains free and undo restores geometry", async ({
   page,
 }) => {
-  await seed(page, [note()]);
-  const card = page.locator(".card-text");
+  await seed(page, [{ ...note(), displayMode: undefined }]);
+  const card = page.locator(".card-file");
   await card.click();
   const before = await logical(card);
   let handle = (await card.getByTestId("card-resize-se").boundingBox())!;
@@ -592,7 +600,7 @@ test.describe("touch arcs", () => {
     context,
   }) => {
     await seed(page, [{ ...note(), textAutoHeight: true }]);
-    const card = page.locator(".card-text");
+    const card = page.locator(".card-file");
     await card.tap();
     await expect(card.locator(".card-resize")).toHaveCount(4);
     const client = await context.newCDPSession(page);

@@ -19,7 +19,7 @@ test("zoom and pan are saved without editing cards and restored on reload or a n
   await page.goto("/");
   await saved(page);
   await openTextEditor(page);
-  await page.getByRole("textbox", { name: "文本内容" }).fill("位置保持不变");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("位置保持不变");
   await page.keyboard.press("ControlOrMeta+Enter");
   const cardPosition = () =>
     page
@@ -57,7 +57,7 @@ test("invalid stored viewport falls back safely without losing cards", async ({
   await page.goto("/");
   await saved(page);
   await openTextEditor(page);
-  await page.getByRole("textbox", { name: "文本内容" }).fill("保留数据");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("保留数据");
   await page.keyboard.press("ControlOrMeta+Enter");
   await saved(page);
   await page.evaluate(

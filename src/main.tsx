@@ -102,7 +102,6 @@ import {
   Plus,
   ArrowUpRight,
   Download,
-  Type,
   ImagePlus,
   FileUp,
   Minus,
@@ -157,9 +156,12 @@ import {
   workspaceCounts,
   type CanvasImport,
 } from "./workspaceBackup";
-import { linkTarget, noteCardHref, openLink } from "./noteLinks";
+function openLink(href: string) {
+  if (href.startsWith("mailto:")) window.location.href = href;
+  else window.open(href, "_blank", "noopener,noreferrer");
+}
 import { TodoEditor } from "./TodoEditor";
-import { TextFileEditor } from "./TextFileEditor";
+import { InlineFileEditor, type FileEditorPatch } from "./TextFileEditor";
 import {
   FlowchartBottomDock,
   FlowchartModeOverlays,
@@ -191,8 +193,7 @@ import {
   presentationHidden,
   groupFrame,
 } from "./CardPresentation";
-import { TextEditor } from "./TextEditor";
-import { strokeBounds, remarkBounds, type TextRun } from "./presentation";
+import { strokeBounds, remarkBounds } from "./presentation";
 import { mermaidSource, DEFAULT_MERMAID } from "./mermaidSource";
 import { ApplicationDialog, type ApplicationDraft } from "./ApplicationDialog";
 import { LocalLauncherDialog } from "./LocalLauncherDialog";
@@ -239,9 +240,6 @@ import {
   savedCustomSize,
   resizeRect,
   pdfGeometry,
-  textSize,
-  pastedLinkWidth,
-  TEXT_MAX_WIDTH,
 } from "./geometry";
 import {
   cardContentBox,
@@ -380,7 +378,6 @@ function App({
       y: number;
       id: string;
       kind: "card" | "group" | "canvas" | "connection";
-      noteLinkIcon?: boolean;
       anchorId?: string;
       fromMoreButton?: boolean;
     } | null>(null);
@@ -516,14 +513,17 @@ function App({
     kind: "card" | "group";
     text: string;
   }>();
+  const flushActiveEditor = useRef<(() => void) | null>(null);
   const editSession = useRef<{
     id: string;
-    value: string;
-    original: string;
+    kind: "file" | "todo";
+    value?: string;
+    original?: string;
     tasks?: Task[];
+    changed?: boolean;
     hasContent: boolean;
     fresh: boolean;
-    styleChanged?: boolean;
+    keepEmpty?: boolean;
   } | null>(null);
   const surface = useRef<HTMLDivElement>(null),
     connectionEditors = useRef<HTMLDivElement>(null),
@@ -934,10 +934,8 @@ function App({
     }
     const text = clipboard.getData("text/plain");
     if (!text.trim()) return false;
-    const address = linkTarget(text);
-    const diagram = address ? undefined : mermaidSource(text);
-    const format =
-      !address && diagram === undefined ? detectTextFormat(text) : undefined;
+    const diagram = mermaidSource(text);
+    const format = diagram === undefined ? detectTextFormat(text) : undefined;
     const id = uid();
     setBoard((b) => ({
       ...b,
@@ -945,34 +943,34 @@ function App({
         ...b.cards,
         {
           id,
-          kind: diagram !== undefined ? "mermaid" : format ? "file" : "text",
+          kind: diagram !== undefined ? "mermaid" : "file",
           createdAt: Date.now(),
           displayMode: "medium",
-          title: format ? `pasted.${format.extension}` : "",
-          text: diagram ?? (format ? "" : text),
+          title:
+            diagram !== undefined
+              ? ""
+              : format
+                ? `pasted.${format.extension}`
+                : "pasted.txt",
+          text: diagram ?? "",
           color: colors[0],
           ...(point || center()),
-          ...(format
+          ...(diagram === undefined
             ? {
-                width: 480,
-                height: 360,
-                blob: new Blob([format.content], {
-                  type: fileMime(`pasted.${format.extension}`),
+                width: format ? 480 : 460,
+                height: format ? 360 : 342,
+                blob: new Blob([format ? format.content : text], {
+                  type: format
+                    ? fileMime(`pasted.${format.extension}`)
+                    : "text/plain",
                 }),
-                mime: fileMime(`pasted.${format.extension}`),
+                mime: format
+                  ? fileMime(`pasted.${format.extension}`)
+                  : "text/plain",
                 editableFile: true,
+                ...(!format ? { textMode: "wrap" as const } : {}),
               }
-            : diagram === undefined
-              ? {
-                  ...textSize(
-                    text,
-                    "wrap",
-                    address ? pastedLinkWidth(text) : undefined,
-                  ),
-                  textMode: "wrap" as const,
-                  textAutoHeight: true,
-                }
-              : {}),
+            : {}),
         },
       ],
     }));
@@ -1039,20 +1037,27 @@ function App({
   const finishEditing = (id: string, cancelled = false) => {
     const session = editSession.current;
     if (!session || session.id !== id) return;
+    if (!cancelled && session.kind === "file") {
+      flushActiveEditor.current?.();
+    }
+    const finalSession = editSession.current;
+    if (!finalSession) return;
     editSession.current = null;
     setEditingCard(undefined);
-    const tasks = session.tasks
+    const tasks = finalSession.tasks
       ?.filter((task) => task.text.trim())
       .map((task) => ({ ...task, text: task.text.trim() }));
-    const value = tasks ? JSON.stringify(tasks) : session.value;
+    const value = tasks ? JSON.stringify(tasks) : finalSession.value;
     if (
       cancelled ||
-      (session.fresh
-        ? !session.hasContent
-        : value === session.original && !session.styleChanged)
+      (finalSession.fresh
+        ? !finalSession.keepEmpty && !finalSession.hasContent
+        : finalSession.kind === "file"
+          ? !finalSession.changed
+          : value === finalSession.original)
     ) {
       cancel();
-      if (session.fresh) setSelection([]);
+      if (finalSession.fresh) setSelection([]);
     } else {
       if (tasks)
         updateCards((cards) =>
@@ -1067,6 +1072,7 @@ function App({
     task?: string,
     offset?: number,
     appendTask = false,
+    keepEmpty = false,
   ) => {
     if (editSession.current) finishEditing(editSession.current.id);
     begin();
@@ -1084,17 +1090,28 @@ function App({
         ],
       }));
     const tasks = card.kind === "todo" ? card.tasks || [] : undefined;
-    const value = tasks ? JSON.stringify(tasks) : card.text;
-    editSession.current = {
-      id: card.id,
-      value,
-      original: value,
-      tasks,
-      hasContent: tasks
-        ? tasks.some((task) => !!task.text.trim())
-        : !!card.text.trim(),
-      fresh,
-    };
+    if (card.kind === "todo") {
+      const value = JSON.stringify(tasks);
+      editSession.current = {
+        id: card.id,
+        kind: "todo",
+        value,
+        original: value,
+        tasks,
+        hasContent: tasks!.some((t) => !!t.text.trim()),
+        fresh,
+        keepEmpty,
+      };
+    } else {
+      editSession.current = {
+        id: card.id,
+        kind: "file",
+        changed: false,
+        hasContent: !!card.blob && card.blob.size > 0,
+        fresh,
+        keepEmpty,
+      };
+    }
     setEditingCard(card.id);
     if (appendTask && tasks) {
       const next = { id: uid(), text: "", done: false };
@@ -1110,48 +1127,44 @@ function App({
     setSelectedConnection(undefined);
     setMenu(null);
   };
-  const addText = (point?: { x: number; y: number }) => {
+  const addFile = (
+    point?: { x: number; y: number },
+    options?: { keepEmpty?: boolean },
+  ) => {
     editCard(
       {
         id: uid(),
-        kind: "text",
+        kind: "file",
         createdAt: Date.now(),
         displayMode: "medium",
-        title: "",
+        title: tr("未命名.txt"),
         text: "",
         color: colors[0],
-        ...(point || center()),
-        ...textSize("", "wrap", 320),
+        width: 460,
+        height: 342,
+        mime: "text/plain",
+        blob: new Blob([""], { type: "text/plain" }),
+        editableFile: true,
         textMode: "wrap",
-        textAutoHeight: true,
+        ...(point || center()),
       },
       true,
+      undefined,
+      undefined,
+      false,
+      !!options?.keepEmpty,
     );
   };
-  const changeText = (id: string, text: string, runs: TextRun[]) => {
+  const changeFile = (
+    id: string,
+    patch: FileEditorPatch,
+    meta: { changed: boolean; hasContent: boolean },
+  ) => {
     if (editSession.current?.id !== id) return;
-    editSession.current.styleChanged = true;
-    editSession.current.value = text;
-    editSession.current.hasContent = !!text.trim();
+    editSession.current.changed = meta.changed;
+    editSession.current.hasContent = meta.hasContent;
     updateCards((cards) =>
-      cards.map((card) =>
-        card.id === id
-          ? {
-              ...card,
-              text,
-              textStyle: undefined,
-              textRuns: runs.length ? runs : undefined,
-              ...textSize(
-                text,
-                card.textMode,
-                card.width || TEXT_MAX_WIDTH,
-                undefined,
-                runs,
-              ),
-              textAutoHeight: true,
-            }
-          : card,
-      ),
+      cards.map((card) => (card.id === id ? { ...card, ...patch } : card)),
     );
   };
   const changeTodo = (id: string, tasks: Task[]) => {
@@ -1245,10 +1258,11 @@ function App({
       }
       return;
     }
-    if (kind === "text") addText(point);
-    else if (kind === "todo") addTodo(point);
+    if (kind === "todo") addTodo(point);
     else if (kind === "matter") {
       setMatterDraft({ path: [...path], x: point.x, y: point.y });
+    } else if (kind === "file") {
+      addFile(point, { keepEmpty: true });
     } else if (kind === "agent" || isToolKind(kind)) {
       const game = isGameKind(kind) ? newGame(kind) : undefined;
       if (game) saveNextChangeImmediately();
@@ -1293,7 +1307,7 @@ function App({
       });
     } else if (isApplicationKind(kind))
       setApplicationDraft({ kind, ...point, text: "" });
-    else if (kind === "file" || isDiagramKind(kind)) {
+    else if (isDiagramKind(kind)) {
       const mind = kind === "mindmap" ? newMindMap() : undefined;
       const id = uid();
       const card: Card = {
@@ -1305,9 +1319,7 @@ function App({
           ? tr("思维导图")
           : kind === "flowchart"
             ? tr("流程图")
-            : kind === "file"
-              ? tr("未命名.txt")
-              : "",
+            : "",
         text: mind
           ? JSON.stringify(mind)
           : kind === "mermaid"
@@ -1317,17 +1329,7 @@ function App({
               : "",
         color: colors[0],
         ...point,
-        ...(kind === "file"
-          ? {
-              width: 320,
-              height: 240,
-              mime: "text/plain",
-              blob: new Blob([""], { type: "text/plain" }),
-              editableFile: true,
-            }
-          : kind === "flowchart"
-            ? { width: 460, height: 420 }
-            : {}),
+        ...(kind === "flowchart" ? { width: 460, height: 420 } : {}),
       };
       setBoard((b) => ({
         ...b,
@@ -1335,8 +1337,7 @@ function App({
           ...b.cards,
           {
             ...card,
-            displayMode:
-              card.kind === "canvas" ? undefined : card.displayMode || "medium",
+            displayMode: card.displayMode || "medium",
             group: containingGroup(card, b.groups),
           },
         ],
@@ -1397,6 +1398,12 @@ function App({
       { preserveLayout: true },
     );
   };
+  const isInlineEditableFile = (card: Card) =>
+    card.kind === "file" &&
+    isTextFile(card) &&
+    !isXlsxFile(card) &&
+    !officeKind(card) &&
+    !isPdfFile(card);
   const openCard = (
     card: Card,
     task?: string,
@@ -1410,7 +1417,7 @@ function App({
     if (card.masked) return;
     if (
       presentationHidden(board, card.group) &&
-      (card.kind === "text" || card.kind === "todo")
+      (card.kind === "todo" || isInlineEditableFile(card))
     ) {
       editCard(card, false, task, offset, appendTask);
       setDetail(card.id);
@@ -1451,7 +1458,7 @@ function App({
       setSelectedConnection(undefined);
       latestFlowMode.current?.enter(card);
       return;
-    } else if (card.kind === "text" || card.kind === "todo")
+    } else if (card.kind === "todo" || isInlineEditableFile(card))
       editCard(card, false, task, offset, appendTask);
     else setDetail(card.id);
   };
@@ -2216,27 +2223,10 @@ function App({
         proportional,
         64,
         32,
-        original.kind === "text" && !original.locked ? TEXT_MAX_WIDTH : 8000,
+        8000,
       );
-      const autoHeight =
-        original.kind === "text" &&
-        original.textAutoHeight &&
-        !e.shiftKey &&
-        (edge === "e" || edge === "w");
-      if (noteCardHref(original)) rect.height = b.height;
-      else if (autoHeight)
-        rect.height = textSize(
-          original.text,
-          original.textMode,
-          rect.width,
-          original.textStyle,
-          original.textRuns,
-        ).height;
       const next: Card = {
         ...original,
-        ...(original.kind === "text" && !autoHeight
-          ? { textAutoHeight: false }
-          : {}),
         ...(original.kind === "canvas"
           ? { width: rect.width, height: rect.height }
           : {
@@ -2391,7 +2381,6 @@ function App({
           y: (e.clientY - r.top - view.y) / view.z - 125,
         };
         if (g.createKind === "canvas") addCanvas(point);
-        else if (g.createKind === "text") addText(point);
         else if (g.createKind === "todo") addTodo(point);
         else if (g.createKind === "miniature") addMiniature(point);
         else {
@@ -2719,8 +2708,8 @@ function App({
           return;
         }
         if (tool === "draw") setTool("select");
-        if (editSession.current && detail === editSession.current.id)
-          finishEditing(detail, true);
+        if (editSession.current)
+          finishEditing(editSession.current.id, true);
         cancelViewAnimation();
         cancelGesture();
         if (gesture.current?.kind === "link") gesture.current = null;
@@ -2861,7 +2850,7 @@ function App({
         setTool("draw");
       } else if (key === "n" && !e.repeat) {
         e.preventDefault();
-        addText();
+        addFile();
       } else if (key === "t" && !e.repeat) {
         e.preventDefault();
         addTodo();
@@ -2917,8 +2906,7 @@ function App({
       c.id === detail &&
       !c.masked &&
       !c.locked &&
-      (c.kind === "text" ||
-        c.kind === "todo" ||
+      (c.kind === "todo" ||
         c.kind === "image" ||
         c.kind === "file" ||
         isDiagramKind(c.kind)),
@@ -3163,31 +3151,6 @@ function App({
     setSelection([]);
     setSelectedGroup(undefined);
   };
-  const menuAddress =
-    menuCard?.kind === "text" && !menuCard.masked && !menuCard.locked
-      ? linkTarget(menuCard.text)
-      : undefined;
-  const setNoteLink = (id: string, enabled: boolean) => {
-    setMenu(null);
-    updateCards((cards) =>
-      cards.map((card) =>
-        card.id === id
-          ? {
-              ...card,
-              linkDisabled: enabled ? undefined : true,
-              ...(card.textAutoHeight &&
-                textSize(
-                  card.text,
-                  card.textMode,
-                  card.width || TEXT_MAX_WIDTH,
-                  card.textStyle,
-                  card.textRuns,
-                )),
-            }
-          : card,
-      ),
-    );
-  };
   const menuCardIds = menuCard
     ? selection.includes(menuCard.id)
       ? selection
@@ -3415,7 +3378,10 @@ function App({
         }), game ? { preserveLayout: true, recordHistory: false } : undefined);
       },
       navigateCanvas,
-      changeText,
+      changeFile,
+      registerEditorFlush: (fn: (() => void) | null) => {
+        flushActiveEditor.current = fn;
+      },
       changeTodo,
       finishEditing,
       downloadCard,
@@ -3702,7 +3668,7 @@ function App({
             }
             if ((e.target as Element).closest(".relax-body")) return;
             if (touch.down(e)) return;
-            if ((e.target as Element).closest(".canvas-editor,.note-link-icon"))
+            if ((e.target as Element).closest(".canvas-editor"))
               return;
             if (
               e.button === 2 ||
@@ -3730,7 +3696,7 @@ function App({
             }
             if (
               e.button === 2 &&
-              !(e.target as Element).closest(".canvas-editor,.note-link-icon,.relax-body")
+              !(e.target as Element).closest(".canvas-editor,.relax-body")
             ) {
               e.preventDefault();
               e.stopPropagation();
@@ -3795,7 +3761,7 @@ function App({
             }
             if (e.target === surface.current && !e.ctrlKey && !e.metaKey) {
               const r = surface.current!.getBoundingClientRect();
-              addText({
+              addFile({
                 x: (e.clientX - r.left - view.x) / view.z,
                 y: (e.clientY - r.top - view.y) / view.z,
               });
@@ -4448,28 +4414,7 @@ function App({
       )}
       {menu && showContextMenu && (
         <CanvasContextMenu x={menu.x} y={menu.y}>
-          {menu.noteLinkIcon && menuCard ? (
-            <button
-              role="menuitem"
-              autoFocus
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setMenu(null);
-                  surface.current
-                    ?.querySelector<HTMLButtonElement>(
-                      `[data-card-id="${CSS.escape(menuCard.id)}"] .note-link-icon`,
-                    )
-                    ?.focus({ preventScroll: true });
-                }
-              }}
-              onClick={() => setNoteLink(menuCard.id, false)}
-            >
-              <Unlink size={14} />
-              {tr("取消链接")}
-            </button>
-          ) : menu.anchorId &&
+          {menu.anchorId &&
             menuCard &&
             menuCard.kind === "image" &&
             menuCard.anchors?.some((a) => a.id === menu.anchorId) ? (
@@ -4578,13 +4523,13 @@ function App({
               <MenuSection label={tr("新建内容")}>
                 <ContextSubmenu key={`${menu.x}:${menu.y}`} label={tr("新建")}>
                   <MenuButton
-                    shortcut="text"
+                    shortcut="file"
                     role="menuitem"
                     disabled={!ready}
-                    onClick={() => createFromMenu("text")}
+                    onClick={() => createFromMenu("file")}
                   >
-                    <Type size={14} />
-                    {tr("文本")}
+                    <FileText size={14} />
+                    {tr("文件")}
                   </MenuButton>
                   <MenuButton
                     shortcut="image"
@@ -4595,14 +4540,6 @@ function App({
                     <ImagePlus size={14} />
                     {tr("图片")}
                   </MenuButton>
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("file")}
-                  >
-                    <FileText size={14} />
-                    {tr("文件")}
-                  </button>
                   <button
                     role="menuitem"
                     disabled={!ready}
@@ -4819,15 +4756,6 @@ function App({
                         {tr("添加锚点")}
                       </button>
                     )}
-                  {menuAddress && menuCard.linkDisabled && (
-                    <button
-                      role="menuitem"
-                      onClick={() => setNoteLink(menuCard.id, true)}
-                    >
-                      <Link2 size={14} />
-                      {tr("设为链接")}
-                    </button>
-                  )}
                   <MenuButton
                     shortcut="copy"
                     role="menuitem"
@@ -5297,42 +5225,26 @@ function App({
                 <X size={20} />
               </button>
             </div>
-            {current.kind === "text" || current.kind === "todo" ? (
+            {current.kind === "todo" ? (
               <div className="group-component-editor">
-                {current.kind === "text" ? (
-                  <TextEditor
-                    text={current.text}
-                    textRuns={current.textRuns}
-                    textStyle={current.textStyle}
-                    mode={current.textMode}
-                    onChange={(text, runs) =>
-                      changeText(current.id, text, runs)
-                    }
-                    onFinish={(cancelled) => {
-                      finishEditing(current.id, cancelled);
-                      setDetail(undefined);
-                    }}
-                  />
-                ) : (
-                  <TodoEditor
-                    tasks={current.tasks || []}
-                    initialTask={editingTask}
-                    initialOffset={editingTaskOffset}
-                    onChange={(tasks) =>
-                      editSession.current?.id === current.id
-                        ? changeTodo(current.id, tasks)
-                        : updateCards((cards) =>
-                            cards.map((c) =>
-                              c.id === current.id ? { ...c, tasks } : c,
-                            ),
-                          )
-                    }
-                    onFinish={(cancelled) => {
-                      finishEditing(current.id, cancelled);
-                      setDetail(undefined);
-                    }}
-                  />
-                )}
+                <TodoEditor
+                  tasks={current.tasks || []}
+                  initialTask={editingTask}
+                  initialOffset={editingTaskOffset}
+                  onChange={(tasks) =>
+                    editSession.current?.id === current.id
+                      ? changeTodo(current.id, tasks)
+                      : updateCards((cards) =>
+                          cards.map((c) =>
+                            c.id === current.id ? { ...c, tasks } : c,
+                          ),
+                        )
+                  }
+                  onFinish={(cancelled) => {
+                    finishEditing(current.id, cancelled);
+                    setDetail(undefined);
+                  }}
+                />
               </div>
             ) : currentOfficeKind ? (
               <OfficePreview
@@ -5363,26 +5275,28 @@ function App({
                 onSave={saveOfficeFile}
               />
             ) : current.kind === "file" && isTextFile(current) ? (
-              <TextFileEditor
+              <InlineFileEditor
                 key={current.id}
                 card={current}
-                preview={<Attachment card={current} large />}
-                onDownload={() => void downloadCard(current)}
-                onSave={(blob, name) =>
-                  updateCards((cards) =>
-                    cards.map((card) =>
-                      card.id === current.id
-                        ? {
-                            ...card,
-                            blob,
-                            mime: blob.type,
-                            title: name || card.title,
-                            contentAspectRatio: undefined,
-                          }
-                        : card,
-                    ),
-                  )
+                toolbarHost={null}
+                inlineToolbar
+                onRegisterFlush={(fn) => {
+                  flushActiveEditor.current = fn;
+                }}
+                onChange={(patch, meta) =>
+                  editSession.current?.id === current.id
+                    ? changeFile(current.id, patch, meta)
+                    : updateCards((cards) =>
+                        cards.map((card) =>
+                          card.id === current.id ? { ...card, ...patch } : card,
+                        ),
+                      )
                 }
+                onFinish={(cancelled) => {
+                  finishEditing(current.id, cancelled);
+                  setDetail(undefined);
+                }}
+                onDownload={() => void downloadCard(current)}
               />
             ) : (
               <>
@@ -5579,8 +5493,6 @@ function App({
             <PanelsTopLeft />
           ) : createPreview.kind === "miniature" ? (
             <Box />
-          ) : createPreview.kind === "text" ? (
-            <Type />
           ) : createPreview.kind === "todo" ? (
             <ListTodo />
           ) : createPreview.kind === "image" ? (

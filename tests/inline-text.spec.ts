@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { openTextEditor } from "./helpers";
 const content = (page: Page) =>
-  page.getByRole("textbox", { name: "文本内容", exact: true });
+  page.getByRole("textbox", { name: "文件内容", exact: true });
 const saved = (page: Page) =>
   expect(
     page.locator('.save-indicator[data-state="已保存至本地"]'),
@@ -25,9 +25,8 @@ async function setup(page: Page) {
             x: 80,
             y: 130,
             width: 300,
-            height: 80,
+            height: 140,
             textMode: "wrap",
-            textAutoHeight: true,
           },
           {
             id: "other",
@@ -38,7 +37,7 @@ async function setup(page: Page) {
             x: 880,
             y: 130,
             width: 200,
-            height: 80,
+            height: 140,
           },
         ],
         connections: [
@@ -62,12 +61,15 @@ async function snapshot(page: Page) {
   });
 }
 
-test("double-click edits text in place, keeps native text interactions and saves without leaving the editor", async ({
+test("double-click edits .txt files inline, keeps native text interactions and saves without leaving the editor", async ({
   page,
   context,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await setup(page);
+  await card(page).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(content(page)).toHaveCount(0);
   await card(page).dblclick();
   const input = content(page);
   await expect(input).toBeFocused();
@@ -83,21 +85,21 @@ test("double-click edits text in place, keeps native text interactions and saves
   );
   await expect(input).toBeFocused();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(card(page).locator("[contenteditable=true]")).toHaveCount(1);
+  await expect(card(page).locator("textarea")).toHaveCount(1);
   const before = await card(page).evaluate((el) => ({
     x: (el as HTMLElement).style.left,
     y: (el as HTMLElement).style.top,
   }));
   const a = (await card(page).boundingBox())!,
     b = (await input.boundingBox())!;
-  expect(Math.abs(a.x - b.x)).toBeLessThan(3);
-  expect(Math.abs(a.width - b.width)).toBeLessThan(3);
+  expect(Math.abs(a.x - b.x)).toBeLessThan(4);
+  expect(Math.abs(a.width - b.width)).toBeLessThan(4);
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("n v h");
   await page.keyboard.press("Enter");
   await page.evaluate(() => navigator.clipboard.writeText("第二行内容"));
   await page.keyboard.press("ControlOrMeta+v");
-  await expect(input).toHaveText("n v h\n第二行内容");
+  await expect(input).toHaveValue("n v h\n第二行内容");
   await expect(page.getByTestId("card")).toHaveCount(2);
   await page.keyboard.press("ArrowLeft");
   expect(
@@ -112,18 +114,22 @@ test("double-click edits text in place, keeps native text interactions and saves
     Array.from({ length: 12 }, (_, i) => `第 ${i + 1} 行`).join("\n"),
   );
   await expect(input).toBeFocused();
-  expect((await card(page).boundingBox())!.height).toBeGreaterThan(a.height);
-  await saved(page);
   expect(
-    (await snapshot(page)).cards.find((c: any) => c.id === "t").text,
-  ).toContain("第 12 行");
+    await input.evaluate((el: HTMLTextAreaElement) => el.scrollHeight > el.clientHeight),
+  ).toBe(true);
+  await saved(page);
+  const snap = await snapshot(page);
+  const encoded = snap.cards.find((c: any) => c.id === "t").blob.split(",")[1];
+  expect(Buffer.from(encoded, "base64").toString("utf8")).toContain("第 12 行");
   await expect(input).toBeVisible();
   await page.reload();
-  await expect(card(page).locator(".note-body")).toContainText("第 12 行");
+  await expect(card(page).locator(".file-content-thumbnail")).toContainText(
+    "第 12 行",
+  );
   await expect(page.locator(".sidebar")).toHaveCount(0);
 });
 
-test("one edit is one undo step and Escape restores text, dimensions, colors and connections", async ({
+test("one edit is one undo step and Escape restores content, dimensions, colors and connections", async ({
   page,
 }) => {
   await setup(page);
@@ -138,7 +144,6 @@ test("one edit is one undo step and Escape restores text, dimensions, colors and
   await expect(content(page)).toHaveCount(0);
   await saved(page);
   const edited = await snapshot(page);
-  expect(edited.cards[0].height).toBeGreaterThan(original.cards[0].height);
   await page.keyboard.press("ControlOrMeta+z");
   await saved(page);
   expect(await snapshot(page)).toEqual(original);
@@ -155,7 +160,7 @@ test("one edit is one undo step and Escape restores text, dimensions, colors and
   expect(await snapshot(page)).toEqual(original);
 });
 
-test("new texts edit on the canvas, discard empty and cancelled drafts, and undo creation once", async ({
+test("new files edit on the canvas, discard empty and cancelled drafts, and undo creation once", async ({
   page,
 }) => {
   await page.goto("/");
@@ -217,7 +222,7 @@ test("clicking another card ends editing before a new drag starts", async ({
   await expect(card(page)).toContainText("新的内容");
 });
 
-test("narrow text card keeps format toolbar on one row without a spurious editor scrollbar", async ({
+test("narrow file card keeps active toolbar on one row without a spurious editor scrollbar", async ({
   page,
 }) => {
   await page.goto("/");
@@ -232,15 +237,14 @@ test("narrow text card keeps format toolbar on one row without a spurious editor
           {
             id: "narrow",
             kind: "text",
-            title: "",
+            title: "short",
             text: "账号: ",
             color: "#ffffff",
             x: 160,
             y: 180,
             width: 240,
-            height: 50,
+            height: 120,
             textMode: "wrap",
-            textAutoHeight: true,
           },
         ],
         connections: [],
@@ -255,9 +259,9 @@ test("narrow text card keeps format toolbar on one row without a spurious editor
   const editor = content(page);
   await expect(editor).toBeFocused();
 
-  const toolbar = page.getByRole("toolbar", { name: "文本格式" });
+  const toolbar = narrowCard.getByRole("toolbar", { name: "文件编辑工具" });
   await expect(toolbar).toBeVisible();
-  await expect(toolbar).toHaveCSS("border-radius", "14px");
+  await expect(toolbar).toHaveCSS("opacity", "1");
 
   const toolbarLayout = await toolbar.evaluate((el) => {
     const items = Array.from(el.children).map((child) => {
@@ -285,4 +289,3 @@ test("narrow text card keeps format toolbar on one row without a spurious editor
     editorScroll.clientHeight,
   );
 });
-

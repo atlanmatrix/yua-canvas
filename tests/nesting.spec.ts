@@ -4,9 +4,9 @@ test("explicit legacy parents survive partial overlap and blank groups survive m
   page,
 }) => {
   await page.goto("/");
-  const migrated = await page.evaluate(async () => {
+  const result = await page.evaluate(async () => {
     const { importBoard } = await import("/src/storage.ts");
-    return importBoard(
+    const migrated = await importBoard(
       JSON.stringify({
         version: 1,
         groups: [
@@ -37,12 +37,27 @@ test("explicit legacy parents survive partial overlap and blank groups survive m
         ],
       }),
     );
+    const child = migrated.cards[0].canvas!.cards.find((c) => c.id === "c")!;
+    const fileCard = child.canvas!.cards.find((c) => c.id === "file")!;
+    return {
+      rootIds: migrated.cards.map((c) => c.id),
+      cards: child.canvas!.cards,
+      fileText: fileCard.blob
+        ? await fileCard.blob.text()
+        : String(fileCard.text || ""),
+    };
   });
-  expect(migrated.cards.map((c) => c.id)).toEqual(["p"]);
-  const child = migrated.cards[0].canvas!.cards.find((c) => c.id === "c")!;
-  expect(child.canvas!.cards).toEqual(
+  expect(result.rootIds).toEqual(["p"]);
+  expect(result.fileText).toBe("保留内容");
+  expect(result.cards).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ id: "file", x: 50, y: 70, text: "保留内容" }),
+      expect.objectContaining({
+        id: "file",
+        kind: "file",
+        title: "未命名.txt",
+        x: 50,
+        y: 70,
+      }),
       expect.objectContaining({
         id: "empty",
         canvas: expect.objectContaining({ cards: [] }),

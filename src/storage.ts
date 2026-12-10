@@ -47,7 +47,6 @@ export type Card = {
   pin?: string;
   pinColor?: PinColor;
   kind:
-    | "text"
     | "image"
     | "file"
     | "todo"
@@ -222,6 +221,142 @@ export type Board = {
 };
 export const emptyBoard: Board = { version: 1, cards: [], groups: [] };
 
+export function legacyTextFilename(title: string): string {
+  const trimmed = title.trim();
+  if (!trimmed) return "未命名.txt";
+  return /\.txt$/i.test(trimmed) ? trimmed : `${trimmed}.txt`;
+}
+
+export function convertLegacyTextCard(
+  c: Record<string, unknown>,
+  blob?: Blob,
+): Card {
+  if (c.locked === true) {
+    return {
+      id: String(c.id),
+      kind: "file",
+      title: String(c.title || "已锁定组件"),
+      text: "",
+      x: Number(c.x),
+      y: Number(c.y),
+      ...(typeof c.width === "number" ? { width: c.width } : {}),
+      ...(typeof c.height === "number" ? { height: c.height } : {}),
+      color:
+        typeof c.color === "string" && /^#[0-9a-f]{6}$/i.test(c.color)
+          ? c.color
+          : "#fffdf5",
+      ...(typeof c.group === "string" ? { group: c.group } : {}),
+      ...(c.displayMode !== undefined
+        ? { displayMode: c.displayMode as Card["displayMode"] }
+        : {}),
+      ...(c.customSize !== undefined
+        ? { customSize: c.customSize as Card["customSize"] }
+        : {}),
+      ...(typeof c.previewWidth === "number"
+        ? { previewWidth: c.previewWidth }
+        : {}),
+      ...(typeof c.previewHeight === "number"
+        ? { previewHeight: c.previewHeight }
+        : {}),
+      ...(c.masked !== undefined ? { masked: c.masked as boolean } : {}),
+      lock: c.lock as Envelope,
+      locked: true,
+      blob: blob ?? (c.blob as Blob | undefined),
+    };
+  }
+  const preserveExplicitSize =
+    c.displayMode === undefined &&
+    typeof c.width === "number" &&
+    typeof c.height === "number";
+  const next: Card = {
+    id: String(c.id),
+    kind: "file",
+    title: legacyTextFilename(String(c.title || "")),
+    text: "",
+    x: Number(c.x),
+    y: Number(c.y),
+    color:
+      typeof c.color === "string" && /^#[0-9a-f]{6}$/i.test(c.color)
+        ? c.color
+        : "#fffdf5",
+    mime: "text/plain",
+    blob: new Blob([String(c.text || "")], { type: "text/plain" }),
+    editableFile: true,
+    ...(typeof c.width === "number" ? { width: c.width } : {}),
+    ...(typeof c.height === "number" ? { height: c.height } : {}),
+    ...(preserveExplicitSize
+      ? {
+          displayMode: "custom" as const,
+          customSize: {
+            width: c.width as number,
+            height: c.height as number,
+          },
+        }
+      : {
+          ...(c.displayMode !== undefined
+            ? { displayMode: c.displayMode as Card["displayMode"] }
+            : {}),
+          ...(c.customSize !== undefined
+            ? { customSize: c.customSize as Card["customSize"] }
+            : {}),
+        }),
+    ...(typeof c.previewWidth === "number"
+      ? { previewWidth: c.previewWidth }
+      : {}),
+    ...(typeof c.previewHeight === "number"
+      ? { previewHeight: c.previewHeight }
+      : {}),
+    ...(c.masked !== undefined ? { masked: c.masked as boolean } : {}),
+    ...(c.remark !== undefined ? { remark: c.remark as string } : {}),
+    ...(c.pin !== undefined ? { pin: c.pin as string } : {}),
+    ...(c.pinColor !== undefined
+      ? { pinColor: c.pinColor as PinColor }
+      : {}),
+    ...(typeof c.group === "string" ? { group: c.group } : {}),
+    ...(c.strokes !== undefined ? { strokes: c.strokes as CardStroke[] } : {}),
+    ...(c.strokesHidden !== undefined
+      ? { strokesHidden: c.strokesHidden as boolean }
+      : {}),
+    ...(typeof c.createdAt === "number" ? { createdAt: c.createdAt } : {}),
+    ...(typeof c.updatedAt === "number" ? { updatedAt: c.updatedAt } : {}),
+    ...(c.textMode === "wrap" || c.textMode === "scroll"
+      ? { textMode: c.textMode }
+      : {}),
+    ...(c.inheritedLock !== undefined
+      ? { inheritedLock: c.inheritedLock as Envelope }
+      : {}),
+  };
+  return next;
+}
+
+export function hasLegacyText(board: Board): boolean {
+  return board.cards.some(
+    (c) =>
+      (c.kind as string) === "text" ||
+      (c.canvas && hasLegacyText(c.canvas)),
+  );
+}
+
+export function migrateLegacyText(board: Board): Board {
+  if (!hasLegacyText(board)) return board;
+  let changed = false;
+  const cards = board.cards.map((card) => {
+    if ((card.kind as string) === "text") {
+      changed = true;
+      return convertLegacyTextCard(card as unknown as Record<string, unknown>);
+    }
+    if (card.canvas) {
+      const nextCanvas = migrateLegacyText(card.canvas);
+      if (nextCanvas !== card.canvas) {
+        changed = true;
+        return { ...card, canvas: nextCanvas };
+      }
+    }
+    return card;
+  });
+  return changed ? { ...board, cards } : board;
+}
+
 export function hasLegacySchedule(board: Board): boolean {
   return board.cards.some(
     (c) =>
@@ -291,6 +426,7 @@ export async function readBoard(): Promise<Board | undefined> {
   const needsMigration = (b: Board): boolean =>
     !!b.groups.length ||
     hasLegacySchedule(b) ||
+    hasLegacyText(b) ||
     b.cards.some((c) => c.canvas && needsMigration(c.canvas));
   if (result && needsMigration(result))
     result = await new Promise<Board | undefined>((resolve, reject) => {
@@ -302,7 +438,9 @@ export async function readBoard(): Promise<Board | undefined> {
       r.onsuccess = () => {
         try {
           if (!r.result) return;
-          board = migrateLegacySchedule(migrateGroups(r.result));
+          board = migrateGroups(
+            migrateLegacySchedule(migrateLegacyText(r.result)),
+          );
           if (board === r.result) return;
           store.put(board, "main");
           const nav = store.get("navigation");
@@ -521,12 +659,13 @@ export async function importBoard(
       data.cards.map(
         async (c: Record<string, unknown>): Promise<Card | null> => {
           const isLegacyCal = isCalendarKind(c.kind as string);
+          const isLegacyText = c.kind === "text";
           if (
             typeof c.id !== "string" ||
             ids.has(c.id) ||
             (!isLegacyCal &&
+              !isLegacyText &&
               ![
-                "text",
                 "image",
                 "file",
                 "todo",
@@ -570,7 +709,7 @@ export async function importBoard(
             if (
               !validEnvelope(c.lock) ||
               c.locked !== true ||
-              c.kind !== "text" ||
+              (c.kind !== "file" && c.kind !== "text") ||
               c.text !== "" ||
               c.title !== "已锁定组件" ||
               c.canvas !== undefined ||
@@ -647,7 +786,7 @@ export async function importBoard(
         (c.textMode !== undefined &&
           !["wrap", "scroll"].includes(c.textMode as string)) ||
         (c.linkDisabled !== undefined &&
-          (c.kind !== "text" || typeof c.linkDisabled !== "boolean")) ||
+          (!isLegacyText || typeof c.linkDisabled !== "boolean")) ||
         (c.textAutoHeight !== undefined &&
           typeof c.textAutoHeight !== "boolean")
       )
@@ -740,8 +879,37 @@ export async function importBoard(
               boardIds,
             )
           : undefined;
+      const sanitizedGroup =
+        typeof c.group === "string" && groups.some((g) => g.id === c.group)
+          ? c.group
+          : undefined;
+      const sanitizedColor =
+        typeof c.color === "string" && /^#[0-9a-f]{6}$/i.test(c.color)
+          ? c.color
+          : "#fffdf5";
+      const sanitizedPin = validPin(c.pin);
+      const sanitizedPinColor = validPinColor(c.pinColor);
+      const sanitizedUpdatedAt =
+        !c.locked &&
+        typeof c.updatedAt === "number" &&
+        Number.isFinite(c.updatedAt) &&
+        c.updatedAt >= 0
+          ? c.updatedAt
+          : undefined;
+      if (isLegacyText || c.locked === true) {
+        return convertLegacyTextCard(
+          {
+            ...c,
+            color: sanitizedColor,
+            group: sanitizedGroup,
+            pin: sanitizedPin,
+            pinColor: sanitizedPinColor,
+            updatedAt: sanitizedUpdatedAt,
+          },
+          blob,
+        );
+      }
       return {
-        ...(c.lock ? { lock: c.lock as Envelope, locked: true } : {}),
         displayMode: c.displayMode as Card["displayMode"],
         customSize: c.customSize as Card["customSize"],
         previewWidth: c.previewWidth as number | undefined,
@@ -755,20 +923,15 @@ export async function importBoard(
         tasks,
         ...(anchors ? { anchors } : {}),
         textMode: c.textMode as Card["textMode"],
-        linkDisabled: c.linkDisabled as Card["linkDisabled"],
-        textAutoHeight: c.textAutoHeight as boolean | undefined,
         width: c.width as number | undefined,
         height: c.height as number | undefined,
         id: c.id,
         ...(typeof c.createdAt === "number" ? { createdAt: c.createdAt } : {}),
-        ...(!c.locked &&
-        typeof c.updatedAt === "number" &&
-        Number.isFinite(c.updatedAt) &&
-        c.updatedAt >= 0
-          ? { updatedAt: c.updatedAt }
+        ...(sanitizedUpdatedAt !== undefined
+          ? { updatedAt: sanitizedUpdatedAt }
           : {}),
-        ...(validPin(c.pin) !== undefined ? { pin: validPin(c.pin) } : {}),
-        pinColor: validPinColor(c.pinColor),
+        ...(sanitizedPin !== undefined ? { pin: sanitizedPin } : {}),
+        pinColor: sanitizedPinColor,
         kind: c.kind as Card["kind"],
         miniatureView: c.miniatureView as string | undefined,
         pdfPage: c.pdfPage as number | undefined,
@@ -782,14 +945,8 @@ export async function importBoard(
         text: c.text,
         x: c.x as number,
         y: c.y as number,
-        color:
-          typeof c.color === "string" && /^#[0-9a-f]{6}$/i.test(c.color)
-            ? c.color
-            : "#fffdf5",
-        group:
-          typeof c.group === "string" && groups.some((g) => g.id === c.group)
-            ? c.group
-            : undefined,
+        color: sanitizedColor,
+        group: sanitizedGroup,
         mime:
           typeof c.mime === "string"
             ? c.mime
@@ -969,7 +1126,10 @@ export async function readRecovery(): Promise<Board | undefined> {
       .objectStore("boards")
       .get("cloud-recovery");
     r.onsuccess = () =>
-      resolve(r.result && migrateLegacySchedule(migrateGroups(r.result)));
+      resolve(
+        r.result &&
+          migrateGroups(migrateLegacySchedule(migrateLegacyText(r.result))),
+      );
     r.onerror = () => reject(r.error);
   });
 }
@@ -994,7 +1154,10 @@ export async function readSyncBase(
       .objectStore("boards")
       .get("cloud-base:" + serverId);
     r.onsuccess = () =>
-      resolve(r.result && migrateLegacySchedule(migrateGroups(r.result)));
+      resolve(
+        r.result &&
+          migrateGroups(migrateLegacySchedule(migrateLegacyText(r.result))),
+      );
     r.onerror = () => reject(r.error);
   });
 }
@@ -1048,7 +1211,9 @@ export async function readCanvasClipboard(): Promise<
       resolve(
         copy && {
           ...copy,
-          fragment: migrateGroups({ version: 1, ...copy.fragment }),
+          fragment: migrateGroups(
+            migrateLegacyText({ version: 1, ...copy.fragment }),
+          ),
         },
       );
     };

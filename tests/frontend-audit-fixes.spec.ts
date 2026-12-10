@@ -71,7 +71,7 @@ test("Escape inside FlowchartEditor, MindMapEditor and TextFileEditor never dest
   await mind.getByRole("button", { name: "取消", exact: true }).click();
   await expect(mind).toHaveCount(0);
 
-  // 3. TextFileEditor: Esc while renaming cancels rename without closing file detail modal
+  // 3. InlineFileEditor: Esc while renaming cancels rename without closing inline canvas editor
   await page.getByTestId("files").setInputFiles({
     name: "notes.md",
     mimeType: "text/markdown",
@@ -80,17 +80,18 @@ test("Escape inside FlowchartEditor, MindMapEditor and TextFileEditor never dest
   const fileCard = page.locator(".card-file").first();
   await expect(fileCard).toBeVisible();
   await fileCard.dblclick();
-  const detail = page.getByRole("dialog", { name: "内容详情" });
-  await expect(detail).toBeVisible();
-  await detail.getByRole("button", { name: "文件名" }).click();
-  const nameInput = detail.getByRole("textbox", { name: "文件名" });
+  await expect(fileCard).toHaveClass(/\bcanvas-editing\b/);
+  const fileToolbar = fileCard.locator(".card-toolbar.file-edit-toolbar");
+  await fileToolbar.getByRole("button", { name: "文件名" }).click();
+  const nameInput = fileToolbar.getByRole("textbox", { name: "文件名" });
   await nameInput.fill("changed.md");
   await page.keyboard.press("Escape");
-  await expect(detail).toBeVisible();
-  await expect(detail.getByRole("button", { name: "文件名" })).toHaveText(
+  await expect(fileCard).toHaveClass(/\bcanvas-editing\b/);
+  await expect(fileToolbar.getByRole("button", { name: "文件名" })).toHaveText(
     "notes.md",
   );
-  await detail.getByRole("button", { name: "关闭详情" }).click();
+  await fileToolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
+  await expect(fileCard).not.toHaveClass(/\bcanvas-editing\b/);
 });
 
 test("context menu ArrowDown moves past submenus, menu blocks Delete shortcut, and CloudPanel logout Tab cycles cleanly", async ({
@@ -226,11 +227,13 @@ test("inset focus rings stay intact, SVG connection hit stays outline-free, marq
   await hit.focus();
   await expect(hit).toHaveCSS("outline-style", "none");
 
-  // Link icon button opens menu on plain left-click
-  const linkIcon = page.getByRole("button", { name: "链接选项" });
-  await linkIcon.click();
-  await expect(page.getByRole("menuitem", { name: "取消链接" })).toBeVisible();
-  await page.keyboard.press("Escape");
+  // Legacy URL text card migrates cleanly into an editable .txt file without note-link icons
+  const urlCard = page.locator('.card-file[data-card-id="a"]');
+  await expect(urlCard).toBeVisible();
+  await expect(urlCard.locator(".file-content-thumbnail")).toHaveText(
+    "https://example.com/audit",
+  );
+  await expect(page.locator(".note-link-icon")).toHaveCount(0);
 
   // Marquee z-index layers above cards
   const box = (await page.locator(".canvas").boundingBox())!;
@@ -560,8 +563,12 @@ test("touch tap selects and double-tap opens a scrollable Markdown card without 
   // Stationary tap selects the scrollable card
   await page.touchscreen.tap(box.x + 80, box.y + 80);
   await expect(card).toHaveClass(/selected/);
-  // Double-tap opens detail modal
+  // Double-tap activates inline editing on the canvas
   await page.touchscreen.tap(box.x + 80, box.y + 80);
-  await expect(page.getByRole("dialog", { name: "内容详情" })).toBeVisible();
+  await expect(card).toHaveClass(/\bcanvas-editing\b/);
+  await expect(
+    card.getByRole("textbox", { name: "文件内容" }),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await context.close();
 });

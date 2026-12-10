@@ -187,6 +187,11 @@
     scrollbar-gutter: stable;
   }
 
+  .file-detail-modal > .inline-file-editor {
+    flex: 1;
+    min-height: 0;
+  }
+
   .file-detail-modal > .file-editing-content {
     display: flex;
     overflow: hidden;
@@ -228,151 +233,6 @@
 
   .detail-content .file-preview {
     padding: 35px;
-  }
-
-  /* File Editing Controls & Editor */
-  .file-edit-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    gap: var(--action-gap);
-    padding-bottom: 12px;
-  }
-
-  .file-edit-controls > label {
-    display: flex;
-    flex: 1 1 180px;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-    font-size: var(--text-base);
-  }
-
-  .file-edit-controls > label input {
-    width: 100%;
-    padding: 8px 12px;
-  }
-
-  .file-edit-controls .app-select {
-    flex: 1 1 180px;
-    min-width: 0;
-  }
-
-  .file-edit-controls .app-select-options {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    right: 0;
-    z-index: var(--z-hud);
-    max-height: min(320px, 45dvh);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-
-  .file-edit-controls > button {
-    padding: 0 10px;
-    font-size: var(--text-sm);
-    color: var(--muted);
-  }
-
-  .file-edit-controls > button.active {
-    color: var(--accent-strong);
-    background: var(--accent-soft);
-    border-color: var(--accent);
-  }
-
-  .file-detail-modal .file-edit-controls {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
-    align-items: end;
-    gap: var(--action-gap);
-    padding-bottom: 12px;
-  }
-
-  .file-name-field {
-    display: grid;
-    align-content: start;
-    min-width: 0;
-    gap: 6px;
-  }
-
-  .file-name-field > span,
-  .file-detail-modal .app-select-label {
-    color: var(--muted);
-    font-size: var(--text-sm);
-    line-height: 1.35;
-    font-weight: 500;
-  }
-
-  .file-detail-modal
-    .file-edit-controls
-    :is(input, button[role="combobox"], .file-name-title) {
-    min-width: 0;
-    width: 100%;
-    height: var(--action-height);
-    min-height: var(--action-height);
-    margin: 0;
-    padding: 0 10px;
-    border: 1px solid var(--field-border);
-    border-radius: var(--field-radius-compact);
-    background: var(--surface-muted);
-    text-align: left;
-    color: var(--ink);
-    font-size: var(--text-base);
-  }
-
-  .file-detail-modal .file-edit-controls .file-name-title {
-    justify-content: flex-start;
-  }
-
-  .file-detail-modal .file-edit-controls > button {
-    height: var(--action-height);
-    min-height: var(--action-height);
-    border-radius: var(--field-radius-compact);
-  }
-
-  .file-name-title,
-  .file-detail-modal .app-select > button > span {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .file-detail-modal .app-select-options {
-    top: calc(100% + 4px);
-    inset-inline: 0;
-    max-height: min(260px, 30dvh);
-  }
-
-  .file-content-editor {
-    display: block;
-    width: 100%;
-    min-height: 330px;
-    height: 50dvh;
-    padding: 14px;
-    border: 1px solid var(--float-edge);
-    border-radius: var(--radius-lg);
-    color: var(--ink);
-    background: var(--surface-muted);
-    font: var(--text-base) / 24px var(--font-mono);
-    text-align: left;
-    resize: vertical;
-    tab-size: 4;
-  }
-
-  .file-content-editor:focus {
-    border-color: var(--accent);
-  }
-
-  .file-detail-modal .file-content-editor {
-    flex: 1;
-    height: 100%;
-    min-height: 0;
-    margin: 0;
-    resize: none;
-    overscroll-behavior: contain;
-    border-radius: var(--radius-lg);
   }
 
   /* Mermaid & Full-Screen Diagram Editor Modals */
@@ -634,9 +494,6 @@
     .modal-backdrop {
       padding: 14px;
     }
-    .file-content-editor {
-      min-height: 230px;
-    }
     .shortcut-list > div {
       grid-template-columns: 1fr;
       gap: 4px;
@@ -648,12 +505,6 @@
       grid-template-columns: 1fr;
       grid-template-rows: 1fr 1fr;
       height: 60dvh;
-    }
-  }
-
-  @media (max-width: 600px) {
-    .file-detail-modal .file-edit-controls {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     }
   }
 

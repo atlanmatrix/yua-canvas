@@ -32,13 +32,20 @@ async function setupImageAndNote(page: Page) {
           },
           {
             id: "note",
-            kind: "text",
-            title: "",
-            text: "外部说明",
+            kind: "file",
+            title: "外部说明",
+            text: "",
+            mime: "text/plain",
+            editableFile: true,
+            blob:
+              "data:text/plain;base64," +
+              Buffer.from("外部说明").toString("base64"),
             x: 520,
             y: 160,
             width: 180,
             height: 90,
+            displayMode: "custom",
+            customSize: { width: 180, height: 90 },
             color: "#ffffff",
           },
         ],

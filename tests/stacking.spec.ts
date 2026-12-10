@@ -89,7 +89,7 @@ test("overlapping imports, creation, resizing and duplication preserve all other
 
   for (const text of ["新建一", "新建二"]) {
     await openTextEditor(page);
-    await page.getByRole("textbox", { name: "文本内容" }).fill(text);
+    await page.getByRole("textbox", { name: "文件内容" }).fill(text);
     await page.keyboard.press("ControlOrMeta+Enter");
   }
   const created = await rectangles(page);

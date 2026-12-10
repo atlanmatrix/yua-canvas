@@ -2,29 +2,21 @@ import { toPng } from "html-to-image";
 import { withExportScene } from "./exportPng";
 import type { Board, Card } from "./storage";
 import { t as tr } from "./i18n";
-import { addressStyle } from "./noteLinks";
-import addressCss from "./styles/address.css?raw";
+import { isPdfFile, isTextFile } from "./clipboard";
+import { isXlsxFile, officeKind } from "./files";
+import { readPreviewText } from "./previewCache";
+import { languageForFile } from "./textFormats";
 import css from "./htmlExport/page.css?raw";
 import runtime from "./htmlExport/page.js?raw";
 
-function noteContent(card: Card, frame: HTMLElement, doc: Document) {
+function textFileContent(card: Card, text: string, doc: Document) {
   const note = doc.createElement("div");
   note.className = "note " + (card.textMode || "wrap");
   note.setAttribute("contenteditable", "plaintext-only");
   note.setAttribute("role", "textbox");
-  note.setAttribute("aria-label", tr("文本内容"));
+  note.setAttribute("aria-label", card.title || tr("文件"));
   note.setAttribute("aria-multiline", "true");
-  const paragraph = frame.querySelector<HTMLElement>(".note-body p")!;
-  note.style.cssText = paragraph.style.cssText;
-  const spans = paragraph.querySelectorAll("span");
-  if (!spans.length) note.textContent = card.text;
-  spans.forEach((source, i) => {
-    const span = doc.createElement("span");
-    span.dataset.run = String(i);
-    span.style.cssText = source.style.cssText;
-    span.textContent = source.textContent;
-    note.append(span);
-  });
+  note.textContent = text;
   return note;
 }
 
@@ -128,7 +120,7 @@ export function exportHtml(board: Board) {
     viewport.name = "viewport";
     viewport.content = "width=device-width, initial-scale=1";
     const style = doc.createElement("style");
-    style.textContent = css + addressCss;
+    style.textContent = css;
     doc.head.prepend(charset, policy, viewport);
     doc.head.append(style);
     const colors = getComputedStyle(scene);
@@ -147,8 +139,6 @@ export function exportHtml(board: Board) {
         name,
         colors.getPropertyValue(name),
       );
-    for (const [name, value] of Object.entries(addressStyle))
-      doc.documentElement.style.setProperty(name, value);
     doc.documentElement.style.colorScheme =
       document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     const canvas = doc.createElement("main");
@@ -198,16 +188,24 @@ export function exportHtml(board: Board) {
       }
       const editable =
         !card.masked && !card.locked && card.displayMode !== "small";
-      if (editable && card.kind === "text") {
-        const icon = frame.querySelector(".note-address .note-link-icon");
-        if (icon) {
-          article.className = "is-link-note note-address";
-          article.append(icon.cloneNode(true));
-        }
-        article.append(noteContent(card, frame, doc));
-      } else if (editable && card.kind === "todo")
+      if (
+        editable &&
+        card.kind === "file" &&
+        isTextFile(card) &&
+        !isPdfFile(card) &&
+        !officeKind(card) &&
+        !isXlsxFile(card) &&
+        languageForFile(card.title) === "plaintext" &&
+        card.blob
+      ) {
+        const text = await readPreviewText(
+          card.blob,
+          Math.max(1, card.blob.size),
+        );
+        article.append(textFileContent(card, text, doc));
+      } else if (editable && card.kind === "todo") {
         article.append(todoContent(card, doc));
-      else {
+      } else {
         const image = doc.createElement("img");
         image.alt = card.masked
           ? tr("已遮罩")

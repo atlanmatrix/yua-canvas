@@ -265,7 +265,7 @@ function shell(card: Card, lock: Envelope, blob: Blob): Card {
   const r = cardRect(card);
   return {
     id: card.id,
-    kind: "text",
+    kind: "file",
     title: "已锁定组件",
     text: "",
     color: card.color,

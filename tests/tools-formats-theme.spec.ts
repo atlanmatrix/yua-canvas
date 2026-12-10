@@ -555,7 +555,9 @@ test("format detection preserves prose while recognizing code, data, configurati
     "flowchart is an ordinary word",
   ]) {
     await paste(page, prose);
-    await expect(page.locator(".card-text").last()).toContainText(prose);
+    const pasted = page.locator(".card-file").last();
+    await expect(pasted).toHaveAttribute("aria-label", "pasted.txt");
+    await expect(pasted).toContainText(prose);
   }
   for (const [source, extension] of samples) {
     await paste(page, source);
@@ -592,12 +594,10 @@ test("uploaded source files and Markdown fences highlight safely, and editing up
   await expect(card.locator(".hljs-keyword")).toContainText(["def", "return"]);
   expect(await page.evaluate(() => (window as any).unsafe)).toBeUndefined();
   await card.dblclick();
-  await page.getByRole("button", { name: "编辑文件", exact: true }).click();
   await page
     .getByRole("textbox", { name: "文件内容" })
     .fill("def updated():\n    return 99");
-  await page.getByRole("button", { name: "保存文件", exact: true }).click();
-  await page.getByRole("button", { name: "关闭详情" }).click();
+  await page.getByRole("button", { name: "完成编辑", exact: true }).click();
   await expect(card).toContainText("updated");
   await expect(card).not.toContainText("greet");
   await page.getByTestId("files").setInputFiles({
@@ -627,7 +627,7 @@ test("English and dark/system preferences update live, preserve user content and
   await expect(page.getByTestId("schedule-entry")).toContainText("本日无日程");
   const card = await tool(page, "天气");
   await expect(card).toContainText("天气");
-  await expect(page.locator(".card-text")).toHaveCSS(
+  await expect(page.locator(".card-file")).toHaveCSS(
     "background-color",
     "rgb(255, 255, 255)",
   );
@@ -635,7 +635,7 @@ test("English and dark/system preferences update live, preserve user content and
   await openSettings(page);
   await page.getByRole("slider", { name: "语言", exact: true }).press("End");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.locator(".card-text")).toHaveText("使用说明");
+  await expect(page.locator(".card-file")).toContainText("使用说明");
   await expect(page.getByTestId("schedule-entry")).toContainText(
     "No events today",
   );

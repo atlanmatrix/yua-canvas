@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { FlowchartPreview } from "./Flowchart";
 import { MindMap } from "./MindMap";
-import { noteCardHref } from "./noteLinks";
 import { useCanvasTouch } from "./useCanvasTouch";
 import { LockedContent } from "./ComponentLock";
 import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
@@ -25,7 +24,6 @@ import {
   groupCards,
 } from "./CardPresentation";
 import { StrokeView } from "./PaintLayer";
-import { NoteText } from "./NoteText";
 import {
   type Board,
   type Card,
@@ -413,13 +411,11 @@ export function ReadOnlyBoardSurface({
           .filter((c) => !presentationHidden(board, c.group))
           .map((c) => {
             const r = cardRect(c);
-            const address = noteCardHref(c);
             const conflictState = conflictStates?.get(`card:${c.id}`);
             return (
               <article
                 className={
                   "share-card" +
-                  (address ? " is-link-note" : "") +
                   (c.kind === "miniature" ? " share-miniature" : "")
                 }
                 key={c.id}
@@ -440,10 +436,7 @@ export function ReadOnlyBoardSurface({
                   background:
                     c.kind === "miniature"
                       ? "transparent"
-                      : surfaceColor(
-                          c.color,
-                          address ? "var(--address-surface)" : undefined,
-                        ),
+                      : surfaceColor(c.color),
                   ...diagramFrameStyle(c),
                 }}
               >
@@ -473,14 +466,6 @@ export function ReadOnlyBoardSurface({
                         {tr("进入 ")}
                         {c.title}
                       </button>
-                    ) : c.kind === "text" ? (
-                      <NoteText
-                        text={c.text}
-                        mode={c.textMode}
-                        textStyle={c.textStyle}
-                        textRuns={c.textRuns}
-                        linkDisabled={c.linkDisabled}
-                      />
                     ) : c.kind === "mindmap" ? (
                       <MindMap text={c.text} />
                     ) : c.kind === "flowchart" ? (

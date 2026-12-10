@@ -11,6 +11,7 @@ import { OfficePreview } from "./OfficePreview";
 import { isXlsxFile, officeKind } from "./files";
 import { PdfPreview } from "./PdfPreview";
 import { isTextFile, isMarkdownFile, isPdfFile } from "./clipboard";
+import { languageForFile } from "./textFormats";
 const AttachmentContent = memo(function AttachmentContent({
   card,
   large = false,
@@ -104,7 +105,11 @@ const AttachmentContent = memo(function AttachmentContent({
         onAspectChange={onPdfAspectChange}
       />
     );
-  if (card.kind === "file" && isTextFile(card))
+  if (card.kind === "file" && isTextFile(card)) {
+    const lang = languageForFile(card.title);
+    const wrap = card.textMode
+      ? card.textMode === "wrap"
+      : lang === "plaintext" || (!lang && card.mime === "text/plain");
     return decodeFailed ? (
       <div className="file-preview" role="alert">
         <FileText size={large ? 48 : 32} />
@@ -117,8 +122,10 @@ const AttachmentContent = memo(function AttachmentContent({
         mime={card.mime}
         thumbnail={!large}
         loading={decoded?.source !== card.blob}
+        wrap={wrap}
       />
     );
+  }
   if (card.kind === "image")
     return (
       <img

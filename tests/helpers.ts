@@ -6,7 +6,7 @@ export async function openTextEditor(page: Page) {
   ).toBeEnabled();
   await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
   await page.keyboard.press("n");
-  await expect(page.getByRole("textbox", { name: "文本内容" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toBeVisible();
 }
 export async function textWidth80(page: Page) {
   return page.evaluate(() => {

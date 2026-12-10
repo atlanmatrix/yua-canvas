@@ -10,12 +10,14 @@ const Content = memo(function CodeContent({
   className = "file-text",
   label,
   loading = false,
+  wrap = false,
 }: {
   source: string;
   language?: string;
   className?: string;
   label?: string;
   loading?: boolean;
+  wrap?: boolean;
 }) {
   usePreferences();
   const full = useContext(FullContentExportContext);
@@ -41,11 +43,20 @@ const Content = memo(function CodeContent({
   return (
     <>
       <pre
-        className={className}
+        className={className + (wrap ? " file-text-wrap" : "")}
         aria-label={label}
         data-code-language={normalizeLanguage(language)}
         data-code-state={html !== undefined ? "ready" : "plain"}
         data-file-preview-state={loading ? "loading" : "ready"}
+        onWheel={(e) => {
+          if (
+            !e.ctrlKey &&
+            !e.metaKey &&
+            (e.currentTarget.scrollHeight > e.currentTarget.clientHeight ||
+              e.currentTarget.scrollWidth > e.currentTarget.clientWidth)
+          )
+            e.stopPropagation();
+        }}
       >
         <code
           className={`hljs language-${language}`}
@@ -75,6 +86,7 @@ export function CodePreview({
   label?: string;
   lazy?: boolean;
   loading?: boolean;
+  wrap?: boolean;
 }) {
   return lazy ? (
     <PreviewBoundary allowTiny>

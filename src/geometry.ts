@@ -1,29 +1,7 @@
 import { isTextFile } from "./clipboard";
-import { addressLayout, noteCardHref, NOTE_LINK_TEXT_STYLE } from "./noteLinks";
-import {
-  textCss,
-  textSegments,
-  type TextRun,
-  type TextStyle,
-} from "./presentation";
 import { type Board, type Card, type Rect, attachParents } from "./storage";
 import { activeConversionModes, isCalculatorToolKind } from "./tools";
 const textContext = document.createElement("canvas").getContext("2d")!;
-textContext.font = "13px monospace";
-export const TEXT_MAX_WIDTH =
-  Math.ceil(textContext.measureText("0").width * 80) + 26;
-export const TEXT_MAX_LINES = 20;
-let scrollbar: number | undefined;
-function scrollbarSize() {
-  if (scrollbar !== undefined) return scrollbar;
-  const element = document.createElement("div");
-  element.style.cssText =
-    "position:fixed;visibility:hidden;width:100px;height:100px;overflow:scroll;border:0;padding:0";
-  document.body.append(element);
-  scrollbar = element.offsetHeight - element.clientHeight;
-  element.remove();
-  return scrollbar;
-}
 type CardGeometry = Pick<Card, "x" | "y" | "width" | "height"> &
   Partial<
     Pick<
@@ -37,14 +15,9 @@ type CardGeometry = Pick<Card, "x" | "y" | "width" | "height"> &
       | "mime"
       | "title"
       | "contentAspectRatio"
-      | "linkDisabled"
       | "locked"
       | "masked"
-      | "textRuns"
-      | "textStyle"
       | "text"
-      | "textMode"
-      | "textAutoHeight"
     >
   >;
 export const pdfGeometry = (c: Pick<CardGeometry, "kind" | "mime" | "title">) =>
@@ -59,36 +32,6 @@ export function contentCardSize(c: CardGeometry) {
       ? width / c.contentAspectRatio
       : (c.height || 250) * factor,
   };
-}
-const previewTextHeights = new WeakMap<
-  CardGeometry,
-  { width: number; height: number }
->();
-function previewTextHeight(c: CardGeometry, width: number) {
-  const cached = previewTextHeights.get(c);
-  if (cached?.width === width) return cached.height;
-  const height = textSize(
-    c.text || "",
-    c.textMode,
-    width,
-    c.textStyle,
-    c.textRuns,
-  ).height;
-  previewTextHeights.set(c, { width, height });
-  return height;
-}
-export function pastedLinkWidth(text: string) {
-  textContext.font = `${NOTE_LINK_TEXT_STYLE.fontSize}px system-ui`;
-  // Frame border, horizontal insets, icon and the gap beside it.
-  return Math.min(
-    320,
-    Math.ceil(textContext.measureText(text.trim()).width) +
-      addressLayout.border * 2 +
-      addressLayout.icon +
-      addressLayout.inset +
-      addressLayout.end +
-      addressLayout.gap,
-  );
 }
 
 // Document widths exclude the two 1px frame edges and the reading insets.
@@ -105,7 +48,8 @@ export function documentReadingPreset(
   return documentLayouts[large ? "large" : "medium"];
 }
 export function documentLayout(c: CardGeometry) {
-  if (c.kind !== "file" || pdfGeometry(c) || !isTextFile(c)) return;
+  if (c.locked || c.kind !== "file" || pdfGeometry(c) || !isTextFile(c))
+    return;
   return documentReadingPreset(c);
 }
 
@@ -122,37 +66,13 @@ export const cardRect = (c: CardGeometry): Rect => {
     }
     return { x: c.x, y: c.y, width, height: 56 };
   }
-  if (noteCardHref(c)) {
-    const previewWidth =
-      c.displayMode === "medium"
-        ? c.previewWidth || Math.min(width, 320)
-        : c.displayMode === "custom"
-          ? c.customSize?.width || width
-          : width;
-    const baseSize = c.textStyle?.fontSize || NOTE_LINK_TEXT_STYLE.fontSize;
-    const fontSize = (c.textRuns || []).reduce(
-      (max, run) => Math.max(max, run.style.fontSize || baseSize),
-      baseSize,
-    );
-    return {
-      x: c.x,
-      y: c.y,
-      width: Math.max(64, previewWidth),
-      height:
-        Math.max(addressLayout.icon, Math.ceil(fontSize * 1.5)) +
-        2 * (addressLayout.inset + addressLayout.border),
-    };
-  }
   if (c.displayMode === "custom" && c.customSize) {
     const { width, height } = c.customSize;
     return {
       x: c.x,
       y: c.y,
       width,
-      height:
-        c.kind === "text" && c.textAutoHeight
-          ? previewTextHeight(c, width)
-          : height,
+      height,
     };
   }
   const layout = documentLayout(c);
@@ -188,23 +108,12 @@ export const cardRect = (c: CardGeometry): Rect => {
     const scale = pdfGeometry(c)
       ? 1 / 1.5
       : Math.min(1, mediumWidth / width, (mediumWidth * 0.75) / height);
-    const previewWidth =
-      c.previewWidth ||
-      (c.kind === "text" && c.textAutoHeight
-        ? Math.min(width, mediumWidth)
-        : width * scale);
+    const previewWidth = c.previewWidth || width * scale;
     const previewHeight =
-      c.kind === "text" && c.textAutoHeight && typeof c.text === "string"
-        ? previewTextHeight(c, previewWidth)
-        : c.previewHeight ||
-          Math.max(
-            c.kind === "text"
-              ? 26 + Math.max(24, (c.textStyle?.fontSize || 13) * 1.5)
-              : 0,
-            c.contentAspectRatio
-              ? previewWidth / c.contentAspectRatio
-              : height * scale,
-          );
+      c.previewHeight ||
+      (c.contentAspectRatio
+        ? previewWidth / c.contentAspectRatio
+        : height * scale);
     return {
       x: c.x,
       y: c.y,
@@ -284,58 +193,6 @@ export const contains = (a: Rect, b: Rect) =>
   b.y >= a.y - 0.001 &&
   b.x + b.width <= a.x + a.width + 0.001 &&
   b.y + b.height <= a.y + a.height + 0.001;
-export function textSize(
-  text: string,
-  mode: "wrap" | "scroll" = "wrap",
-  requestedWidth = TEXT_MAX_WIDTH,
-  style?: TextStyle,
-  runs?: TextRun[],
-) {
-  const css = textCss(style);
-  textContext.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize}px ${css.fontFamily}`;
-  const ctx = textContext,
-    inset = 26;
-  const width = Math.max(64, Math.min(TEXT_MAX_WIDTH, requestedWidth));
-  const contentWidth = width - inset;
-  let used = 0,
-    longest = 0,
-    row = 1,
-    height = 0;
-  let rowHeight = parseFloat(css.lineHeight);
-  const nextRow = () => {
-    if (row <= TEXT_MAX_LINES) height += rowHeight;
-    row++;
-    used = 0;
-    rowHeight = parseFloat(css.lineHeight);
-  };
-  for (const segment of textSegments(text, runs, style)) {
-    const font = textCss(segment.style);
-    ctx.font = `${font.fontStyle} ${font.fontWeight} ${font.fontSize}px ${font.fontFamily}`;
-    const advances = new Map<string, number>();
-    const tab = ctx.measureText("0").width * 4;
-    for (const character of segment.text) {
-      if (character === "\n") {
-        nextRow();
-        continue;
-      }
-      let advance = advances.get(character);
-      if (advance === undefined) {
-        advance = ctx.measureText(character).width;
-        advances.set(character, advance);
-      }
-      if (character === "\t") advance = tab - (used % tab);
-      if (mode === "wrap" && used && used + advance > contentWidth) nextRow();
-      used += advance;
-      rowHeight = Math.max(rowHeight, parseFloat(font.lineHeight));
-      longest = Math.max(used, longest);
-    }
-  }
-  if (row <= TEXT_MAX_LINES) height += rowHeight;
-  const horizontal =
-    mode === "scroll" &&
-    longest > contentWidth - (row > TEXT_MAX_LINES ? scrollbarSize() : 0);
-  return { width, height: height + inset + (horizontal ? scrollbarSize() : 0) };
-}
 
 export function settleGroups(board: Board, moved: string[]): Board {
   if (!board.groups.length) return board;

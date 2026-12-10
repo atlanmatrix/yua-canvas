@@ -10,12 +10,14 @@ export function TextFilePreview({
   mime,
   thumbnail = false,
   loading = false,
+  wrap = false,
 }: {
   source: string;
   name: string;
   mime?: string;
   thumbnail?: boolean;
   loading?: boolean;
+  wrap?: boolean;
 }) {
   const language = languageForFile(name);
   if (language === "markdown" || (!language && mime === "text/markdown"))
@@ -51,6 +53,7 @@ export function TextFilePreview({
       className={thumbnail ? "file-content-thumbnail" : "file-text"}
       label={thumbnail ? tr("{0} 内容预览", name) : undefined}
       loading={loading}
+      wrap={wrap}
     />
   );
 }

@@ -203,7 +203,7 @@ test("offline reload restores IndexedDB and lazy diagrams while APIs never enter
   try {
     const page = await app(context);
     await page.keyboard.press("n");
-    await page.getByRole("textbox", { name: "文本内容" }).fill("离线画布");
+    await page.getByRole("textbox", { name: "文件内容" }).fill("离线画布");
     await page.keyboard.press("ControlOrMeta+Enter");
     await page.getByTestId("files").setInputFiles({
       name: "offline.md",
@@ -244,11 +244,16 @@ test("offline reload restores IndexedDB and lazy diagrams while APIs never enter
       ),
       "offline",
     );
+    const offlineMd = page.locator('.card-file[aria-label="offline.md"]');
     await expect(
-      page.locator('.card-file [data-diagram-state="ready"] svg'),
+      offlineMd.locator('[data-diagram-state="ready"] svg'),
     ).toBeVisible({ timeout: 20000 });
-    await page.locator(".card-file").dblclick();
-    await expect(page.locator(".detail-content svg")).toBeVisible({
+    await offlineMd.dblclick();
+    await offlineMd
+      .locator(".card-toolbar.file-edit-toolbar")
+      .getByRole("button", { name: "预览文件", exact: true })
+      .click();
+    await expect(offlineMd.locator(".inline-file-preview svg")).toBeVisible({
       timeout: 20000,
     });
   } finally {
@@ -316,7 +321,7 @@ test("3D hierarchy and component opening work offline at the Pages subpath", asy
     await expect(page.locator(".canvas3d-layer")).toHaveCount(2);
 
     await page.locator('[data-3d-card="note"]').dblclick();
-    await expect(page.getByRole("textbox", { name: "文本内容" })).toHaveText(
+    await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(
       "离线 3D 组件",
     );
     assert.equal(new URL(page.url()).pathname, prefix);
@@ -379,6 +384,16 @@ test("complete workspace backup restores all canvases and views offline at the P
         chunks.push(chunk);
       return Buffer.concat(chunks);
     };
+    const normalizeSync = (value) => {
+      if (Array.isArray(value)) return value.map(normalizeSync);
+      if (!value || typeof value !== "object") return value;
+      const out = {};
+      for (const [key, item] of Object.entries(value)) {
+        if (key === "sync" || key === "updatedAt") continue;
+        out[key] = normalizeSync(item);
+      }
+      return out;
+    };
     const bytes = await download(),
       original = JSON.parse(bytes.toString());
     assert.equal(original.cards.length, 2);
@@ -393,10 +408,16 @@ test("complete workspace backup restores all canvases and views offline at the P
     });
     await page.getByRole("button", { name: "确认替换" }).click();
     await expect(page.locator(".canvas-navigation")).toHaveText("子画布");
-    assert.deepEqual(JSON.parse((await download()).toString()), original);
+    assert.deepEqual(
+      normalizeSync(JSON.parse((await download()).toString())),
+      normalizeSync(original),
+    );
     await page.reload();
     await expect(page.locator(".canvas-navigation")).toHaveText("子画布");
-    assert.deepEqual(JSON.parse((await download()).toString()), original);
+    assert.deepEqual(
+      normalizeSync(JSON.parse((await download()).toString())),
+      normalizeSync(original),
+    );
   } finally {
     await context.close();
   }
@@ -597,7 +618,7 @@ test("canvas deep links and inline names survive offline direct entry at the Pag
     assert.equal(new URL(childUrl).pathname, prefix);
     assert.ok(new URL(childUrl).searchParams.get("canvas"));
     await page.keyboard.press("n");
-    await page.getByRole("textbox", { name: "文本内容" }).fill("直达内容");
+    await page.getByRole("textbox", { name: "文件内容" }).fill("直达内容");
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(
       page.locator('.save-indicator[data-state="已保存至本地"]'),
@@ -609,9 +630,13 @@ test("canvas deep links and inline names survive offline direct entry at the Pag
     ).toHaveText("离线子画布");
     await page.goto(childUrl);
     await expect(page.locator(".canvas-navigation")).toHaveText("离线子画布");
-    await expect(page.locator(".card-text")).toHaveText("直达内容");
+    await expect(
+      page.locator(".card-file .file-content-thumbnail"),
+    ).toHaveText("直达内容");
     await page.reload();
-    await expect(page.locator(".card-text")).toHaveText("直达内容");
+    await expect(
+      page.locator(".card-file .file-content-thumbnail"),
+    ).toHaveText("直达内容");
   } finally {
     await context.close();
   }
@@ -623,7 +648,7 @@ test("component envelopes unlock and permanently remove encryption offline at th
     const page = await app(context);
     await page.keyboard.press("n");
     await page
-      .getByRole("textbox", { name: "文本内容", exact: true })
+      .getByRole("textbox", { name: "文件内容", exact: true })
       .fill("离线加密秘密");
     await page.keyboard.press("ControlOrMeta+Enter");
     await page
@@ -648,7 +673,9 @@ test("component envelopes unlock and permanently remove encryption offline at th
       .getByRole("textbox", { name: "主密码", exact: true })
       .fill(password);
     await page.getByRole("dialog").locator("button.primary").click();
-    await expect(page.locator(".note-body")).toHaveText("离线加密秘密");
+    await expect(page.locator(".file-content-thumbnail")).toHaveText(
+      "离线加密秘密",
+    );
     const pending = page.waitForEvent("download");
     await openSettings(page);
     await exportCanvas(page);
@@ -669,9 +696,13 @@ test("component envelopes unlock and permanently remove encryption offline at th
       .fill(password);
     await page.getByRole("dialog").locator("button.primary").click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(page.locator(".note-body")).toHaveText("离线加密秘密");
+    await expect(page.locator(".file-content-thumbnail")).toHaveText(
+      "离线加密秘密",
+    );
     await page.reload();
-    await expect(page.locator(".note-body")).toHaveText("离线加密秘密");
+    await expect(page.locator(".file-content-thumbnail")).toHaveText(
+      "离线加密秘密",
+    );
     await expect(page.locator(".component-locked")).toHaveCount(0);
     const plainDownload = page.waitForEvent("download");
     await openSettings(page);
@@ -680,7 +711,14 @@ test("component envelopes unlock and permanently remove encryption offline at th
     for await (const chunk of await (await plainDownload).createReadStream())
       plainChunks.push(chunk);
     const plain = JSON.parse(Buffer.concat(plainChunks).toString());
-    assert.equal(plain.cards[0].text, "离线加密秘密");
+    assert.equal(plain.cards[0].kind, "file");
+    assert.equal(
+      Buffer.from(
+        String(plain.cards[0].blob || "").split(",")[1] || "",
+        "base64",
+      ).toString("utf8"),
+      "离线加密秘密",
+    );
     assert.equal(plain.cards[0].lock, undefined);
   } finally {
     await context.close();
@@ -692,7 +730,7 @@ test("update saves pending canvas edits and does not reload other open tabs", as
   try {
     const page = await app(context);
     await page.keyboard.press("n");
-    await page.getByRole("textbox", { name: "文本内容" }).fill("更新之前");
+    await page.getByRole("textbox", { name: "文件内容" }).fill("更新之前");
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(
       page.locator('.save-indicator[data-state="已保存至本地"]'),
@@ -710,9 +748,9 @@ test("update saves pending canvas edits and does not reload other open tabs", as
     await expect(
       page.getByRole("button", { name: "更新应用", exact: true }),
     ).toBeVisible({ timeout: 20000 });
-    await page.locator(".card-text").dblclick();
+    await page.locator(".card-file").dblclick();
     await page
-      .getByRole("textbox", { name: "文本内容" })
+      .getByRole("textbox", { name: "文件内容" })
       .fill("升级前未等待自动保存的修改");
     const navigation = page.waitForEvent(
       "framenavigated",

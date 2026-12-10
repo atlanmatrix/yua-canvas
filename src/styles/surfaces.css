@@ -144,10 +144,6 @@
     box-shadow: var(--card-hover-shadow);
   }
 
-  .card.is-link-note {
-    --element-radius: var(--radius-pill);
-  }
-
   .card.is-small {
     --element-radius: var(--radius-card);
     border-radius: var(--radius-card) !important;

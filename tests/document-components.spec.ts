@@ -87,11 +87,14 @@ for (const source of [
   });
 }
 
-test("ordinary prose stays text and invalid diagram source remains editable", async ({
+test("ordinary prose creates a .txt file and invalid diagram source remains editable", async ({
   page,
 }) => {
   await paste(page, "flowchart is an ordinary word in this sentence");
-  await expect(page.locator(".card-text")).toHaveCount(1);
+  await expect(page.locator(".card-file")).toHaveCount(1);
+  await expect(page.locator(".card-file .attachment-title")).toHaveText(
+    "pasted.txt",
+  );
   await paste(page, "```mermaid\nnot valid mermaid\n```");
   const card = page.locator(".card-mermaid");
   await expect(card.locator('[data-diagram-state="error"]')).toHaveCount(1);
@@ -106,7 +109,7 @@ test("ordinary prose stays text and invalid diagram source remains editable", as
   await expect(card.locator('[data-diagram-state="ready"] svg')).toHaveCount(1);
 });
 
-test("new files appear without a picker, edit on click, render Markdown and retain filenames", async ({
+test("new files edit inline via double-click, render Markdown and retain filenames", async ({
   page,
 }) => {
   let chooserOpened = false;
@@ -118,13 +121,14 @@ test("new files appear without a picker, edit on click, render Markdown and reta
   await expect(card).toHaveAttribute("aria-label", "未命名.txt");
   expect(chooserOpened).toBe(false);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await card.click();
+  await expect(card).toHaveClass(/\bcanvas-editing\b/);
   await page.getByRole("button", { name: "文件名", exact: true }).click();
-  await page.getByRole("textbox", { name: "文件名" }).fill("方案.md");
+  const nameInput = page.getByRole("textbox", { name: "文件名" });
+  await nameInput.fill("方案.md");
+  await nameInput.press("Enter");
   const markdown = "# 画布上的文档\n\n- [x] 完成\n\n**直接渲染**";
   await page.getByRole("textbox", { name: "文件内容" }).fill(markdown);
-  await page.getByRole("button", { name: "保存文件", exact: true }).click();
-  await page.getByRole("button", { name: "关闭详情" }).click();
+  await page.getByRole("button", { name: "完成编辑", exact: true }).click();
   await expect(
     card.getByRole("heading", { name: "画布上的文档" }),
   ).toBeVisible();
@@ -143,21 +147,25 @@ test("new files appear without a picker, edit on click, render Markdown and reta
   await card.hover();
   await card.locator(".connection-port").first().click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await card.click();
+  await expect(card).toHaveClass(/\bselected\b/);
+  await expect(card).not.toHaveClass(/\bcanvas-editing\b/);
   const before = (await card.boundingBox())!;
   await page.mouse.move(before.x + 40, before.y + 40);
   await page.mouse.down();
   await page.mouse.move(before.x + 90, before.y + 80, { steps: 5 });
   await page.mouse.up();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await card.click();
+  await card.dblclick();
   await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(
     markdown,
   );
   await page.getByRole("button", { name: "文件名", exact: true }).click();
-  await page.getByRole("textbox", { name: "文件名" }).fill("无扩展名文件");
-  await page.getByRole("button", { name: "保存文件", exact: true }).click();
-  await page.getByRole("button", { name: "关闭详情" }).click();
-  await card.click();
+  const renameInput = page.getByRole("textbox", { name: "文件名" });
+  await renameInput.fill("无扩展名文件");
+  await renameInput.press("Enter");
+  await page.getByRole("button", { name: "完成编辑", exact: true }).click();
+  await card.dblclick();
   await expect(
     page.getByRole("button", { name: "文件名", exact: true }),
   ).toHaveText("无扩展名文件");

@@ -114,7 +114,7 @@ try {
   ).toBeEnabled();
   await canvas.locator(".canvas").dblclick({ position: { x: 550, y: 350 } });
   await canvas
-    .getByRole("textbox", { name: "文本内容" })
+    .getByRole("textbox", { name: "文件内容" })
     .fill("DSH 安装包验证");
   await page.keyboard.press("ControlOrMeta+Enter");
   await canvas.getByTestId("files").setInputFiles({

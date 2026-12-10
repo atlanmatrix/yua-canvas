@@ -363,6 +363,9 @@ test("Official auto-sync sends baseRevision for server 3-way auto-merge and appl
         },
       });
     }
+    if (path.startsWith("/assets/") && req.method() === "PUT") {
+      return r.fulfill({ json: { data: { ok: true } } });
+    }
     return r.fulfill({ status: 404, json: { error: { message: "missing" } } });
   });
 
@@ -469,7 +472,8 @@ test("unmergeable 409 opens split-screen ConflictResolver for root and nested su
   remoteBoard.cards[1].canvas!.cards[0].text = "子画布云端修改";
   remoteBoard.cards[1].canvas!.cards[0].updatedAt = 2200;
 
-  const commits: any[] = [];
+  const commits: any[] = [],
+    assets = new Map<string, string>();
   await page.route(api + "/**", async (r) => {
     const req = r.request();
     const path = new URL(req.url()).pathname.replace("/api/canvas-sync", "");
@@ -561,6 +565,21 @@ test("unmergeable 409 opens split-screen ConflictResolver for root and nested su
         },
       });
     }
+    if (path.startsWith("/assets/") && req.method() === "PUT") {
+      assets.set(
+        path.slice("/assets/".length),
+        req.postDataBuffer()?.toString("utf8") || "",
+      );
+      return r.fulfill({ json: { data: { ok: true } } });
+    }
+    if (path.startsWith("/assets/") && req.method() === "GET") {
+      const id = path.slice("/assets/".length);
+      if (assets.has(id))
+        return r.fulfill({
+          body: Buffer.from(assets.get(id)!),
+          contentType: "application/octet-stream",
+        });
+    }
     return r.fulfill({ status: 404, json: { error: { message: "missing" } } });
   });
 
@@ -624,14 +643,16 @@ test("unmergeable 409 opens split-screen ConflictResolver for root and nested su
   await expect(panel.locator(".cloud-conflict")).toHaveCount(0);
 
   const committed = commits[1];
+  const textOf = (c: any) =>
+    c?.archiveFile ? assets.get(c.archiveFile) : c?.text;
   expect(committed.baseRevision).toBe(2);
-  expect(committed.snapshot.cards.find((c: any) => c.id === "c1")?.text).toBe(
+  expect(textOf(committed.snapshot.cards.find((c: any) => c.id === "c1"))).toBe(
     "本地版本正文",
   );
   const resolvedSub = committed.snapshot.cards.find(
     (c: any) => c.id === "sub1",
   )?.canvas;
-  expect(resolvedSub.cards.map((c: any) => c.text).sort()).toEqual([
+  expect(resolvedSub.cards.map((c: any) => textOf(c)).sort()).toEqual([
     "子画布云端修改",
     "子画布本地修改",
   ]);

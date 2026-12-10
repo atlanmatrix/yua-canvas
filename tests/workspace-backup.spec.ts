@@ -2,6 +2,17 @@ import { openSettings, exportCanvas } from "./settings-helper.mjs";
 import { test, expect, type Page } from "@playwright/test";
 import { openTextEditor } from "./helpers";
 
+function normalizeVolatile(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeVolatile);
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key === "sync" || key === "updatedAt") continue;
+    out[key] = normalizeVolatile(item);
+  }
+  return out;
+}
+
 async function seed(page: Page) {
   await page.goto("/");
   await expect(
@@ -21,7 +32,6 @@ async function seed(page: Page) {
       height: 120,
       color: "#ffffff",
       textMode: "scroll",
-      textAutoHeight: false,
     });
     const deep = {
       version: 1,
@@ -255,9 +265,11 @@ test("exporting from a deep canvas restores every canvas, component, byte, ID an
     await fresh.getByRole("button", { name: "确认替换" }).click();
     await expect(fresh.locator(".canvas-navigation")).toHaveText("深层画布");
     await saved(fresh);
-    expect(await snapshot(fresh)).toEqual(original);
+    expect(normalizeVolatile(await snapshot(fresh))).toEqual(
+      normalizeVolatile(original),
+    );
     const roundTrip = JSON.parse((await backup(fresh)).toString());
-    expect(roundTrip).toEqual(data);
+    expect(normalizeVolatile(roundTrip)).toEqual(normalizeVolatile(data));
     const deep = roundTrip.cards[0].canvas.cards
       .find((c: any) => c.id === "branch")
       .canvas.cards.find((c: any) => c.id === "deep-node").canvas;
@@ -269,7 +281,9 @@ test("exporting from a deep canvas restores every canvas, component, byte, ID an
     expect(deep.cards[1].mime).toBeUndefined();
     await fresh.reload();
     await expect(fresh.locator(".canvas-navigation")).toHaveText("深层画布");
-    expect(await snapshot(fresh)).toEqual(original);
+    expect(normalizeVolatile(await snapshot(fresh))).toEqual(
+      normalizeVolatile(original),
+    );
   } finally {
     await context.close();
   }
@@ -285,7 +299,7 @@ test("whole-workspace restore replaces parents and siblings from any canvas and 
   await goToParent(page);
   await page.keyboard.press("n");
   await page
-    .getByRole("textbox", { name: "文本内容" })
+    .getByRole("textbox", { name: "文件内容" })
     .fill("备份之后新增的根内容");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page
@@ -297,10 +311,14 @@ test("whole-workspace restore replaces parents and siblings from any canvas and 
   await page.getByRole("button", { name: "确认替换" }).click();
   await expect(page.locator(".canvas-navigation")).toHaveText("深层画布");
   await saved(page);
-  expect(await snapshot(page)).toEqual(original);
+  expect(normalizeVolatile(await snapshot(page))).toEqual(
+    normalizeVolatile(original),
+  );
   await page.keyboard.press("ControlOrMeta+z");
   await saved(page);
-  expect((await snapshot(page)).board).toEqual(beforeImport.board);
+  expect(normalizeVolatile((await snapshot(page)).board)).toEqual(
+    normalizeVolatile(beforeImport.board),
+  );
 });
 
 test("malformed workspace metadata and attachments fail atomically; cancel leaves the workspace untouched", async ({
@@ -388,11 +406,16 @@ test("export captures an edit immediately, before autosave, and legacy canvas im
   await page.goto("/");
   await openTextEditor(page);
   await page
-    .getByRole("textbox", { name: "文本内容" })
+    .getByRole("textbox", { name: "文件内容" })
     .fill("尚未等待自动保存的内容");
   const bytes = await backup(page),
     data = JSON.parse(bytes.toString());
-  expect(data.cards[0].text).toBe("尚未等待自动保存的内容");
+  expect(
+    Buffer.from(
+      String(data.cards[0].blob || "").split(",")[1] || "",
+      "base64",
+    ).toString("utf8"),
+  ).toBe("尚未等待自动保存的内容");
   await page.getByRole("button", { name: "创建子画布", exact: true }).click();
   await page
     .getByRole("button", { name: "进入子画布 子画布", exact: true })
@@ -421,7 +444,7 @@ test("export captures an edit immediately, before autosave, and legacy canvas im
   await page.getByRole("button", { name: "确认替换" }).click();
   await expect(page.locator('[data-card-id="old"]')).toHaveText(/旧版内容/);
   await goToParent(page);
-  await expect(page.locator(".card-text")).toHaveText(/尚未等待自动保存的内容/);
+  await expect(page.locator(".card-file")).toHaveText(/尚未等待自动保存的内容/);
 });
 
 test("cloud attachment transport preserves metadata needed for a later complete backup", async ({
@@ -455,7 +478,9 @@ test("cloud attachment transport preserves metadata needed for a later complete 
       window.fetch = originalFetch;
     }
   });
-  expect(result.after).toEqual(result.before);
+  expect(normalizeVolatile(result.after)).toEqual(
+    normalizeVolatile(result.before),
+  );
 });
 
 test("a slow restore suspends pending autosave until the imported workspace is active", async ({

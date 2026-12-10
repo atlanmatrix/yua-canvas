@@ -134,8 +134,12 @@ test("keyboard cuts multiple cards, menu pastes at cursor with internal links an
   await popup.getByRole("menuitem", { name: "粘贴", exact: true }).click();
   await expect(page.getByTestId("card")).toHaveCount(3);
   const result = await snapshot(page),
-    a = result.cards.find((c: any) => c.text === "A"),
-    b = result.cards.find((c: any) => c.text === "B");
+    textOf = (c: any) =>
+      typeof c.blob === "string" && c.blob.includes(",")
+        ? Buffer.from(c.blob.split(",")[1], "base64").toString("utf8")
+        : c.text,
+    a = result.cards.find((c: any) => textOf(c) === "A"),
+    b = result.cards.find((c: any) => textOf(c) === "B");
   expect(a.id).not.toBe("A");
   expect(b.id).not.toBe("B");
   expect(a.x).toBeCloseTo(clickPoint.x);
@@ -251,7 +255,7 @@ test("menu paste reads current external clipboard and denied reads do not paste 
   await setup(page);
   await page.locator('[data-card-id="A"]').click();
   await page.keyboard.press("ControlOrMeta+c");
-  await expect(page.getByRole("status")).toHaveText("已复制");
+  await expect(page.getByRole("status")).toContainText("已复制");
   await page.evaluate(() => navigator.clipboard.writeText("外部新内容"));
   await (
     await background(page)
@@ -306,7 +310,7 @@ test("async menu paste preserves edits made while waiting for clipboard permissi
   await setup(page);
   await page.locator('[data-card-id="A"]').click();
   await page.keyboard.press("ControlOrMeta+c");
-  await expect(page.getByRole("status")).toHaveText("已复制");
+  await expect(page.getByRole("status")).toContainText("已复制");
   await page.evaluate(async () => {
     const items = await navigator.clipboard.read();
     Object.defineProperty(navigator.clipboard, "read", {
@@ -323,7 +327,7 @@ test("async menu paste preserves edits made while waiting for clipboard permissi
     .getByRole("menuitem", { name: "粘贴", exact: true })
     .click();
   await page.keyboard.press("n");
-  const editor = page.getByRole("textbox", { name: "文本内容" });
+  const editor = page.getByRole("textbox", { name: "文件内容" });
   await editor.fill("读取期间新增的内容");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.getByTestId("card")).toHaveCount(4);

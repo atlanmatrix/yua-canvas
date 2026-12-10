@@ -1,6 +1,30 @@
 import { t as tr } from "./i18n";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Download, Pencil, Eye, Save } from "./icons";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import {
+  ArrowLeftRight,
+  Bold,
+  Check,
+  Code2,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  Italic,
+  Link2,
+  List,
+  ListTodo,
+  Pencil,
+  Sparkles,
+  WrapText,
+} from "./icons";
 import type { Card } from "./storage";
 import { fileMime } from "./files";
 import { TextFilePreview } from "./TextFilePreview";
@@ -11,11 +35,32 @@ import {
   TEXT_FILE_TYPES,
   withFileExtension,
 } from "./textFormats";
+import {
+  applyCompletion,
+  applyMarkdownCommand,
+  formatJsonText,
+  getCompletions,
+  handleSmartEnter,
+  handleSmartKey,
+  handleSmartTab,
+  validateJson,
+  type CompletionItem,
+  type EditResult,
+} from "./fileSmartComplete";
+
 export type TextFormat = {
   encoding: "utf-8" | "utf-16le" | "utf-16be";
   bom: boolean;
   newline: "\n" | "\r\n" | "\r";
 };
+
+export type FileEditorPatch = Partial<
+  Pick<
+    Card,
+    "blob" | "mime" | "title" | "editableFile" | "textMode" | "contentAspectRatio"
+  >
+>;
+
 export async function decodeTextFile(blob: Blob) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const encoding =
@@ -35,6 +80,7 @@ export async function decodeTextFile(blob: Blob) {
     format: { encoding, bom, newline } as TextFormat,
   };
 }
+
 export function encodeTextFile(
   text: string,
   format: TextFormat,
@@ -63,194 +109,1098 @@ export function encodeTextFile(
     );
   return new Blob([bytes], { type: mime });
 }
-export function TextFileEditor({
+
+const LARGE_TEXT_THRESHOLD = 256 * 1024;
+const COMPLETION_BADGES: Record<CompletionItem["kind"], string> = {
+  key: "KEY",
+  value: "VAL",
+  snippet: "SNP",
+  heading: "HD",
+  language: "LNG",
+  tag: "TAG",
+  attr: "ATR",
+  property: "CSS",
+  keyword: "KW",
+  identifier: "ID",
+  anchor: "ANC",
+  callout: "TIP",
+};
+
+function defaultWrapFor(
+  textMode: Card["textMode"],
+  name: string,
+  mime?: string,
+) {
+  if (textMode) return textMode === "wrap";
+  const lang = languageForFile(name);
+  return (
+    lang === "plaintext" ||
+    lang === "markdown" ||
+    (!lang && (mime === "text/plain" || mime === "text/markdown"))
+  );
+}
+
+function measureTextareaCaret(
+  textarea: HTMLTextAreaElement,
+  cursor: number,
+  wrap: boolean,
+): { x: number; y: number; aboveY: number } {
+  const rect = textarea.getBoundingClientRect();
+  const scale = textarea.offsetWidth ? rect.width / textarea.offsetWidth : 1;
+  const cs = getComputedStyle(textarea);
+  const mirror = document.createElement("div");
+  mirror.style.position = "fixed";
+  mirror.style.visibility = "hidden";
+  mirror.style.pointerEvents = "none";
+  mirror.style.top = "-99999px";
+  mirror.style.left = "-99999px";
+  mirror.style.boxSizing = cs.boxSizing;
+  mirror.style.width = `${textarea.clientWidth}px`;
+  mirror.style.font = cs.font;
+  mirror.style.letterSpacing = cs.letterSpacing;
+  mirror.style.lineHeight = cs.lineHeight;
+  mirror.style.paddingTop = cs.paddingTop;
+  mirror.style.paddingRight = cs.paddingRight;
+  mirror.style.paddingBottom = cs.paddingBottom;
+  mirror.style.paddingLeft = cs.paddingLeft;
+  mirror.style.borderTopWidth = cs.borderTopWidth;
+  mirror.style.borderLeftWidth = cs.borderLeftWidth;
+  mirror.style.tabSize = cs.tabSize;
+  mirror.style.whiteSpace = wrap ? "pre-wrap" : "pre";
+  mirror.style.overflowWrap = wrap ? "anywhere" : "normal";
+  mirror.style.wordBreak = wrap ? "break-word" : "normal";
+
+  mirror.append(document.createTextNode(textarea.value.slice(0, cursor)));
+  const marker = document.createElement("span");
+  marker.textContent = "\u200b";
+  mirror.append(marker);
+  mirror.append(document.createTextNode(textarea.value.slice(cursor) || " "));
+  document.body.append(mirror);
+
+  const mirrorRect = mirror.getBoundingClientRect();
+  const markerRect = marker.getBoundingClientRect();
+  mirror.remove();
+
+  const localX = Math.max(
+    0,
+    Math.min(
+      textarea.clientWidth - 12,
+      markerRect.left - mirrorRect.left - textarea.scrollLeft,
+    ),
+  );
+  const lineH = parseFloat(cs.lineHeight) || 22;
+  const localY = Math.max(
+    0,
+    Math.min(
+      textarea.clientHeight,
+      markerRect.top - mirrorRect.top - textarea.scrollTop,
+    ),
+  );
+  return {
+    x: rect.left + localX * scale,
+    y: rect.top + (localY + lineH) * scale + 4,
+    aboveY: rect.top + localY * scale - 4,
+  };
+}
+
+export function InlineFileEditor({
   card,
-  preview,
-  onSave,
+  toolbarHost,
+  inlineToolbar = false,
+  onRegisterFlush,
+  onChange,
+  onFinish,
   onDownload,
 }: {
   card: Card;
-  preview: ReactNode;
-  onSave: (blob: Blob, name?: string) => void;
+  toolbarHost: HTMLElement | null;
+  inlineToolbar?: boolean;
+  onRegisterFlush?: (fn: (() => void) | null) => void;
+  onChange: (
+    patch: FileEditorPatch,
+    meta: { changed: boolean; hasContent: boolean },
+  ) => void;
+  onFinish: (cancelled?: boolean) => void;
   onDownload: () => void;
 }) {
-  const [editing, setEditing] = useState(!!card.editableFile),
-    [name, setName] = useState(card.title),
-    [renaming, setRenaming] = useState(false),
-    [text, setText] = useState(""),
-    [original, setOriginal] = useState(""),
-    [format, setFormat] = useState<TextFormat>(),
-    [error, setError] = useState("");
+  const emptyInitial = !!card.blob && card.blob.size === 0;
+  const [previewing, setPreviewing] = useState(false);
+  const [name, setName] = useState(card.title || "未命名.txt");
+  const [renaming, setRenaming] = useState(false);
+  const [text, setText] = useState("");
+  const [format, setFormat] = useState<TextFormat | undefined>(() =>
+    emptyInitial ? { encoding: "utf-8", bom: false, newline: "\n" } : undefined,
+  );
+  const [wrap, setWrap] = useState(() =>
+    defaultWrapFor(card.textMode, card.title, card.mime),
+  );
+  const [error, setError] = useState("");
+  const [statusNotice, setStatusNotice] = useState("");
+  const [copiedAt, setCopiedAt] = useState(0);
+  const [completions, setCompletions] = useState<CompletionItem[]>([]);
+  const [activeCompletion, setActiveCompletion] = useState(0);
+  const [popupPos, setPopupPos] = useState<{
+    left: number;
+    top: number;
+    above?: boolean;
+  }>();
+  const [editTick, setEditTick] = useState(0);
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const completionListRef = useRef<HTMLDivElement>(null);
+  const previousNameRef = useRef(name);
+  const composingRef = useRef(false);
+  const initialFocusAppliedRef = useRef(emptyInitial);
+
+  const originalBlobRef = useRef<Blob | undefined>(card.blob);
+  const originalTextRef = useRef("");
+  const originalTitleRef = useRef(card.title || "未命名.txt");
+  const originalTextModeRef = useRef<Card["textMode"]>(card.textMode);
+  const originalSetRef = useRef(emptyInitial);
+  const decodedBlobRef = useRef<Blob | undefined>(
+    emptyInitial ? card.blob : undefined,
+  );
+  const lastEmittedBlobRef = useRef<Blob | undefined>(card.blob);
+  const formatRef = useRef<TextFormat | undefined>(format);
+  formatRef.current = format;
+
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
+  const emitNowRef = useRef<
+    ((nextText: string, nextName: string, nextWrap: boolean) => void) | undefined
+  >(undefined);
+
+  const pendingEmitTimerRef = useRef<number | undefined>(undefined);
+  const latestDraftRef = useRef({
+    text: "",
+    name: card.title || "未命名.txt",
+    wrap: defaultWrapFor(card.textMode, card.title, card.mime),
+  });
+  latestDraftRef.current = { text, name, wrap };
+
+  const pendingSelectionRef = useRef<{
+    start: number;
+    end: number;
+    trigger?: boolean;
+    lang?: string;
+  } | null>(null);
+
   useEffect(() => {
+    if (!card.blob) return;
+    if (
+      card.blob === lastEmittedBlobRef.current &&
+      decodedBlobRef.current !== undefined
+    )
+      return;
     let active = true;
-    setFormat(undefined);
     setError("");
-    decodeTextFile(card.blob!)
+    decodeTextFile(card.blob)
       .then((result) => {
-        if (active) {
-          setText(result.text);
-          setOriginal(result.text);
-          setFormat(result.format);
+        if (!active) return;
+        formatRef.current = result.format;
+        decodedBlobRef.current = card.blob;
+        if (!originalSetRef.current) {
+          originalTextRef.current = result.text;
+          originalBlobRef.current = card.blob;
+          originalSetRef.current = true;
+        }
+        setFormat(result.format);
+        setText(result.text);
+        if (latestDraftRef.current.name !== originalTitleRef.current) {
+          emitNowRef.current?.(
+            result.text,
+            latestDraftRef.current.name,
+            latestDraftRef.current.wrap,
+          );
+        }
+        if (!initialFocusAppliedRef.current) {
+          initialFocusAppliedRef.current = true;
+          pendingSelectionRef.current = {
+            start: result.text.length,
+            end: result.text.length,
+          };
         }
       })
       .catch(() => {
-        if (active) setError("无法解码此文件，原文件仍可下载");
+        if (active) setError(tr("无法解码此文件，原文件仍可下载"));
       });
     return () => {
       active = false;
     };
   }, [card.blob]);
-  const previousName = useRef(name);
+
+  useEffect(() => {
+    if (!copiedAt) return;
+    const timer = window.setTimeout(() => setCopiedAt(0), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copiedAt]);
+
+  useEffect(() => {
+    if (!statusNotice) return;
+    const timer = window.setTimeout(() => setStatusNotice(""), 2600);
+    return () => window.clearTimeout(timer);
+  }, [statusNotice]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingEmitTimerRef.current !== undefined) {
+        window.clearTimeout(pendingEmitTimerRef.current);
+      }
+    };
+  }, []);
+
+  const emitNow = useCallback(
+    (nextText: string, nextName: string, nextWrap: boolean) => {
+      if (pendingEmitTimerRef.current !== undefined) {
+        window.clearTimeout(pendingEmitTimerRef.current);
+        pendingEmitTimerRef.current = undefined;
+      }
+      const fmt = formatRef.current;
+      const origBlob = originalBlobRef.current;
+      if (!fmt || !origBlob) return;
+      const trimmedName =
+        nextName.trim() || originalTitleRef.current || "未命名.txt";
+      const renamed = trimmedName !== originalTitleRef.current;
+      const declaredMime =
+        renamed || card.editableFile
+          ? fileMime(trimmedName)
+          : origBlob.type || card.mime || "text/plain";
+      const mime =
+        renamed && declaredMime === "application/octet-stream"
+          ? "text/plain"
+          : declaredMime;
+      const textUnchanged = nextText === originalTextRef.current;
+      const blob = textUnchanged
+        ? origBlob.slice(0, origBlob.size, mime)
+        : encodeTextFile(nextText, fmt, mime);
+      lastEmittedBlobRef.current = blob;
+      decodedBlobRef.current = blob;
+      const nextMode: Card["textMode"] = nextWrap ? "wrap" : "scroll";
+      const changed =
+        !textUnchanged ||
+        renamed ||
+        nextMode !== originalTextModeRef.current;
+      const hasContent = nextText.trim().length > 0 || renamed;
+      onChangeRef.current(
+        {
+          blob,
+          mime,
+          title: trimmedName,
+          textMode: nextMode,
+          contentAspectRatio: undefined,
+          ...(renamed && declaredMime === "application/octet-stream"
+            ? { editableFile: true }
+            : {}),
+        },
+        { changed, hasContent },
+      );
+    },
+    [card.editableFile, card.mime],
+  );
+  emitNowRef.current = emitNow;
+
+  const scheduleEmit = useCallback(
+    (nextText: string, nextName: string, nextWrap: boolean) => {
+      if (pendingEmitTimerRef.current !== undefined) {
+        window.clearTimeout(pendingEmitTimerRef.current);
+        pendingEmitTimerRef.current = undefined;
+      }
+      if (nextText.length > LARGE_TEXT_THRESHOLD) {
+        pendingEmitTimerRef.current = window.setTimeout(() => {
+          emitNow(nextText, nextName, nextWrap);
+        }, 150);
+      } else {
+        emitNow(nextText, nextName, nextWrap);
+      }
+    },
+    [emitNow],
+  );
+
+  const onRegisterFlushRef = useRef(onRegisterFlush);
+  onRegisterFlushRef.current = onRegisterFlush;
+
+  const flushEmit = useCallback(() => {
+    if (pendingEmitTimerRef.current !== undefined || latestDraftRef.current) {
+      const { text: t, name: n, wrap: w } = latestDraftRef.current;
+      if (formatRef.current && originalBlobRef.current) {
+        emitNow(t, n, w);
+      }
+    }
+  }, [emitNow]);
+
+  useEffect(() => {
+    onRegisterFlushRef.current?.(flushEmit);
+    return () => {
+      onRegisterFlushRef.current?.(null);
+    };
+  }, [flushEmit]);
+
+  const cancelPendingEmit = useCallback(() => {
+    if (pendingEmitTimerRef.current !== undefined) {
+      window.clearTimeout(pendingEmitTimerRef.current);
+      pendingEmitTimerRef.current = undefined;
+    }
+  }, []);
+
+  const language = languageForFile(name.trim()) || "plaintext";
   const extension = fileExtension(name.trim());
-  const types = TEXT_FILE_TYPES.map((type) => ({
-    value: type.extension,
-    label: `${type.language === "plaintext" ? tr("纯文本") : type.language} (.${type.extension})`,
-  }));
-  if (!types.some((type) => type.value === extension))
-    types.unshift({
-      value: extension,
-      label: extension ? `.${extension}` : tr("无后缀"),
-    });
-  const dirty = text !== original || name.trim() !== card.title;
-  const save = () => {
-    if (!format || !name.trim() || !dirty) return;
-    const declaredMime =
-      name.trim() !== card.title || card.editableFile
-        ? fileMime(name.trim())
-        : card.blob?.type || card.mime || "text/plain";
-    // A decoded text file remains editable when given a custom/no extension.
-    const mime =
-      name.trim() !== card.title && declaredMime === "application/octet-stream"
-        ? "text/plain"
-        : declaredMime;
-    onSave(
-      text === original
-        ? card.blob!.slice(0, card.blob!.size, mime)
-        : encodeTextFile(text, format, mime),
-      name.trim(),
+  const effectiveMime = useMemo(() => {
+    const m = fileMime(name.trim() || card.title);
+    return m === "application/octet-stream" ? "text/plain" : m;
+  }, [name, card.title]);
+
+  const jsonDiagnostic = useMemo(
+    () => (language === "json" && !previewing ? validateJson(text) : undefined),
+    [language, previewing, text],
+  );
+
+  const types = useMemo(() => {
+    const list = TEXT_FILE_TYPES.map((type) => ({
+      value: type.extension,
+      label: `${type.language === "plaintext" ? tr("纯文本") : type.language} (.${type.extension})`,
+      shortLabel: `.${type.extension}`,
+    }));
+    if (!list.some((type) => type.value === extension)) {
+      list.unshift({
+        value: extension,
+        label: extension ? `.${extension}` : tr("无后缀"),
+        shortLabel: extension ? `.${extension}` : tr("无后缀"),
+      });
+    }
+    return list;
+  }, [extension]);
+
+  const positionPopup = useCallback(
+    (cursor: number, itemCount: number) => {
+      const el = textareaRef.current;
+      if (!el || itemCount === 0) {
+        setPopupPos(undefined);
+        return;
+      }
+      const caret = measureTextareaCaret(el, cursor, wrap);
+      const menuW = 260;
+      const menuH = Math.min(240, itemCount * 32 + 12);
+      const margin = 8;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const left = Math.max(margin, Math.min(caret.x, vw - menuW - margin));
+      const spaceBelow = vh - caret.y - margin;
+      if (spaceBelow < menuH && caret.aboveY > spaceBelow) {
+        setPopupPos({
+          left,
+          top: Math.max(margin, caret.aboveY - menuH),
+          above: true,
+        });
+      } else {
+        setPopupPos({
+          left,
+          top: Math.max(margin, Math.min(caret.y, vh - menuH - margin)),
+          above: false,
+        });
+      }
+    },
+    [wrap],
+  );
+
+  const refreshCompletions = useCallback(
+    (
+      sourceText: string,
+      cursor: number,
+      lang: string,
+      manual: boolean,
+    ) => {
+      const items = getCompletions(sourceText, cursor, lang, manual);
+      setCompletions(items);
+      setActiveCompletion(0);
+      if (items.length > 0) {
+        positionPopup(cursor, items.length);
+      } else {
+        setPopupPos(undefined);
+      }
+    },
+    [positionPopup],
+  );
+
+  useLayoutEffect(() => {
+    const pending = pendingSelectionRef.current;
+    if (!pending || !textareaRef.current) return;
+    pendingSelectionRef.current = null;
+    const el = textareaRef.current;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(pending.start, pending.end);
+    if (pending.trigger) {
+      refreshCompletions(
+        el.value,
+        pending.end,
+        pending.lang || language,
+        false,
+      );
+    }
+  }, [text, format, previewing, language, editTick, refreshCompletions]);
+
+  useEffect(() => {
+    if (!completions.length) return;
+    const active = completionListRef.current?.querySelector(
+      '[data-active="true"]',
     );
-    setOriginal(text);
+    active?.scrollIntoView({ block: "nearest" });
+  }, [activeCompletion, completions]);
+
+  const applyEdit = useCallback(
+    (result: EditResult, triggerNext?: boolean, nextLang?: string) => {
+      pendingSelectionRef.current = {
+        start: result.selectionStart,
+        end: result.selectionEnd,
+        trigger: triggerNext ?? result.triggerCompletion,
+        lang: nextLang,
+      };
+      latestDraftRef.current = {
+        ...latestDraftRef.current,
+        text: result.text,
+      };
+      setText(result.text);
+      setEditTick((n) => n + 1);
+      scheduleEmit(
+        result.text,
+        latestDraftRef.current.name,
+        latestDraftRef.current.wrap,
+      );
+      if (!(triggerNext ?? result.triggerCompletion)) {
+        setCompletions([]);
+        setPopupPos(undefined);
+      }
+    },
+    [scheduleEmit],
+  );
+
+  const acceptCompletion = useCallback(
+    (item: CompletionItem) => {
+      const res = applyCompletion(latestDraftRef.current.text, item);
+      applyEdit(res, !!res.triggerCompletion);
+    },
+    [applyEdit],
+  );
+
+  const runMarkdownCmd = useCallback(
+    (cmd: "bold" | "italic" | "code" | "list" | "todo" | "link") => {
+      const el = textareaRef.current;
+      if (!el) return;
+      const start = el.selectionStart ?? text.length;
+      const end = el.selectionEnd ?? text.length;
+      const res = applyMarkdownCommand(text, start, end, cmd);
+      applyEdit(res, false);
+    },
+    [text, applyEdit],
+  );
+
+  const formatJson = useCallback(() => {
+    const formatted = formatJsonText(latestDraftRef.current.text);
+    if (!formatted.ok) {
+      setStatusNotice(
+        tr(
+          "第 {0} 行第 {1} 列：{2}",
+          formatted.diagnostic.line,
+          formatted.diagnostic.column,
+          formatted.diagnostic.message,
+        ),
+      );
+      return;
+    }
+    setStatusNotice("");
+    const len = formatted.text.length;
+    applyEdit(
+      { text: formatted.text, selectionStart: len, selectionEnd: len },
+      false,
+    );
+  }, [applyEdit]);
+
+  const handleRenameCommit = (candidate: string) => {
+    const next = candidate.trim() || previousNameRef.current;
+    setName(next);
+    setRenaming(false);
+    emitNow(latestDraftRef.current.text, next, latestDraftRef.current.wrap);
+    if (!previewing) {
+      requestAnimationFrame(() =>
+        textareaRef.current?.focus({ preventScroll: true }),
+      );
+    }
   };
-  return (
+
+  const handleTypeChange = (nextExtension: string) => {
+    const nextName = withFileExtension(name, nextExtension);
+    setName(nextName);
+    setCompletions([]);
+    setPopupPos(undefined);
+    const nextWrap =
+      card.textMode !== undefined
+        ? wrap
+        : defaultWrapFor(undefined, nextName, fileMime(nextName));
+    setWrap(nextWrap);
+    emitNow(latestDraftRef.current.text, nextName, nextWrap);
+    if (!previewing) {
+      requestAnimationFrame(() =>
+        textareaRef.current?.focus({ preventScroll: true }),
+      );
+    }
+  };
+
+  const handleCopyContent = async () => {
+    try {
+      await navigator.clipboard?.writeText(latestDraftRef.current.text);
+      setCopiedAt(performance.now());
+    } catch {
+      setStatusNotice(tr("复制失败，请允许访问剪贴板"));
+    }
+  };
+
+  const toolbarContent = (
     <>
-      <div className="file-edit-controls">
-        <div className="file-name-field">
-          <span>{tr("文件名")}</span>
-          {renaming ? (
-            <input
-              aria-label={tr("文件名")}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoFocus
-              onFocus={(e) => e.target.select()}
-              onBlur={() => {
-                setName(name.trim() || previousName.current);
-                setRenaming(false);
-              }}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  e.currentTarget.blur();
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setName(previousName.current);
-                  setRenaming(false);
-                }
-              }}
-            />
-          ) : (
-            <button
-              className="file-name-title"
-              aria-label={tr("文件名")}
-              onClick={() => {
-                previousName.current = name;
-                setRenaming(true);
-              }}
-            >
-              {name}
-            </button>
-          )}
-        </div>
-        <SelectField
-          label={tr("文件类型")}
-          value={extension}
-          options={types}
-          onChange={(extension) => setName(withFileExtension(name, extension))}
-        />
-        <button
-          className={!editing ? "active" : ""}
-          aria-label={tr("预览文件")}
-          aria-pressed={!editing}
-          onClick={() => setEditing(false)}
-        >
-          <Eye size={15} />
-          {tr("预览")}
-        </button>
-        <button
-          className={editing ? "active" : ""}
-          aria-label={tr("编辑文件")}
-          aria-pressed={editing}
-          disabled={!format}
-          onClick={() => setEditing(true)}
-        >
-          <Pencil size={15} />
-          {tr("编辑")}
-        </button>
-      </div>
-      {error && <p role="alert">{tr(error)}</p>}
-      <div
-        className={`detail-content${editing ? " file-editing-content" : ""}`}
-      >
-        {editing ? (
-          <textarea
-            className="file-content-editor"
-            aria-label={tr("文件内容")}
-            value={text}
+      <div className="file-toolbar-name-wrap">
+        {renaming ? (
+          <input
+            aria-label={tr("文件名")}
+            className="file-toolbar-name-input"
+            value={name}
             autoFocus
-            spellCheck={false}
-            onChange={(e) => setText(e.target.value)}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={(e) => handleRenameCommit(e.target.value)}
             onKeyDown={(e) => {
-              if (
-                (e.ctrlKey || e.metaKey) &&
-                e.key === "Enter" &&
-                !e.nativeEvent.isComposing &&
-                e.keyCode !== 229
-              ) {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Enter") {
                 e.preventDefault();
                 e.stopPropagation();
-                save();
+                handleRenameCommit(e.currentTarget.value);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setName(previousNameRef.current);
+                setRenaming(false);
+                requestAnimationFrame(() =>
+                  textareaRef.current?.focus({ preventScroll: true }),
+                );
               }
             }}
           />
-        ) : dirty && format ? (
-          <TextFilePreview
-            source={text}
-            name={name.trim()}
-            mime={fileMime(name.trim())}
-          />
         ) : (
-          preview
+          <button
+            type="button"
+            className="file-toolbar-name"
+            aria-label={tr("文件名")}
+            title={name}
+            onClick={() => {
+              previousNameRef.current = name;
+              setRenaming(true);
+            }}
+          >
+            <FileText size={14} aria-hidden="true" />
+            <span>{name}</span>
+          </button>
         )}
       </div>
-      <div className="modal-bottom">
-        <small>{languageForFile(name) || card.mime || tr("文件")}</small>
-        <div className="modal-action-group">
-          <button className="button" onClick={onDownload}>
-            <Download size={15} />
-            {tr("下载原文件")}
+      <SelectField
+        ariaLabel={tr("文件类型")}
+        hideLabel
+        compact
+        placement="portal"
+        className="file-toolbar-type"
+        menuClassName="canvas-editor"
+        value={extension}
+        options={types}
+        onChange={handleTypeChange}
+      />
+      <span className="file-toolbar-sep" aria-hidden="true" />
+      <button
+        type="button"
+        className={"file-toolbar-btn" + (!previewing ? " active" : "")}
+        aria-label={tr("编辑文件")}
+        data-tooltip={tr("编辑")}
+        aria-pressed={!previewing}
+        disabled={!format}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          setPreviewing(false);
+          requestAnimationFrame(() =>
+            textareaRef.current?.focus({ preventScroll: true }),
+          );
+        }}
+      >
+        <Pencil size={15} />
+      </button>
+      <button
+        type="button"
+        className={"file-toolbar-btn" + (previewing ? " active" : "")}
+        aria-label={tr("预览文件")}
+        data-tooltip={tr("预览")}
+        aria-pressed={previewing}
+        disabled={!format}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          flushEmit();
+          setCompletions([]);
+          setPopupPos(undefined);
+          setPreviewing(true);
+        }}
+      >
+        <Eye size={15} />
+      </button>
+      {!previewing && language === "markdown" && (
+        <>
+          <span className="file-toolbar-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="file-toolbar-btn"
+            aria-label={tr("加粗")}
+            data-tooltip={tr("加粗 (⌘/Ctrl + B)")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => runMarkdownCmd("bold")}
+          >
+            <Bold size={15} />
           </button>
           <button
-            className="primary"
-            disabled={!format || !name.trim() || !dirty}
-            onClick={save}
+            type="button"
+            className="file-toolbar-btn"
+            aria-label={tr("倾斜")}
+            data-tooltip={tr("倾斜 (⌘/Ctrl + I)")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => runMarkdownCmd("italic")}
           >
-            <Save size={15} />
-            {tr("保存文件")}
+            <Italic size={15} />
           </button>
-        </div>
-      </div>
+          <button
+            type="button"
+            className="file-toolbar-btn"
+            aria-label={tr("行内代码")}
+            data-tooltip={tr("行内代码 (⌘/Ctrl + E)")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => runMarkdownCmd("code")}
+          >
+            <Code2 size={15} />
+          </button>
+          <button
+            type="button"
+            className="file-toolbar-btn"
+            aria-label={tr("无序列表")}
+            data-tooltip={tr("无序列表")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => runMarkdownCmd("list")}
+          >
+            <List size={15} />
+          </button>
+          <button
+            type="button"
+            className="file-toolbar-btn"
+            aria-label={tr("待办列表")}
+            data-tooltip={tr("待办列表")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => runMarkdownCmd("todo")}
+          >
+            <ListTodo size={15} />
+          </button>
+          <button
+            type="button"
+            className="file-toolbar-btn"
+            aria-label={tr("插入链接")}
+            data-tooltip={tr("插入链接 (⌘/Ctrl + K)")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => runMarkdownCmd("link")}
+          >
+            <Link2 size={15} />
+          </button>
+        </>
+      )}
+      {!previewing && language === "json" && (
+        <>
+          <span className="file-toolbar-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="file-toolbar-btn"
+            aria-label={tr("格式化 JSON")}
+            data-tooltip={tr("格式化 JSON (⇧⌥F)")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={formatJson}
+          >
+            <Sparkles size={15} />
+          </button>
+        </>
+      )}
+      <span className="file-toolbar-sep" aria-hidden="true" />
+      <button
+        type="button"
+        className="file-toolbar-btn"
+        aria-label={wrap ? tr("切换为滚动模式") : tr("切换为换行模式")}
+        data-tooltip={wrap ? tr("滚动") : tr("换行")}
+        aria-pressed={!wrap}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          const nextWrap = !wrap;
+          setWrap(nextWrap);
+          emitNow(latestDraftRef.current.text, latestDraftRef.current.name, nextWrap);
+        }}
+      >
+        {wrap ? <ArrowLeftRight size={15} /> : <WrapText size={15} />}
+      </button>
+      <button
+        type="button"
+        className="file-toolbar-btn"
+        aria-label={tr("复制文件内容")}
+        data-tooltip={tr(copiedAt ? "已复制" : "复制内容")}
+        data-copied={copiedAt ? true : undefined}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => void handleCopyContent()}
+      >
+        {copiedAt ? <Check size={15} /> : <Copy size={15} />}
+      </button>
+      <button
+        type="button"
+        className="file-toolbar-btn"
+        aria-label={tr("下载原文件")}
+        data-tooltip={tr("下载原文件")}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          flushEmit();
+          onDownload();
+        }}
+      >
+        <Download size={15} />
+      </button>
+      <button
+        type="button"
+        className="file-toolbar-btn file-toolbar-done"
+        aria-label={tr("完成编辑")}
+        data-tooltip={tr("完成 (⌘/Ctrl + Enter)")}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          flushEmit();
+          onFinishRef.current(false);
+        }}
+      >
+        <Check size={15} />
+      </button>
     </>
   );
+
+  return (
+    <div
+      className="inline-file-editor canvas-editor"
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onWheel={(e) => {
+        if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+      }}
+      onBlur={(e) => {
+        const related = e.relatedTarget as HTMLElement | null;
+        if (related && !related.closest(".canvas-editor")) {
+          flushEmit();
+          onFinishRef.current(false);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+          e.preventDefault();
+          e.stopPropagation();
+          cancelPendingEmit();
+          onFinishRef.current(true);
+        } else if (e.key !== "Escape") {
+          e.stopPropagation();
+        }
+      }}
+    >
+      {toolbarHost ? (
+        createPortal(toolbarContent, toolbarHost)
+      ) : inlineToolbar ? (
+        <div
+          className="file-edit-toolbar file-edit-toolbar-inline canvas-editor"
+          role="toolbar"
+          aria-label={tr("文件编辑工具")}
+        >
+          {toolbarContent}
+        </div>
+      ) : null}
+      {error && (
+        <p className="inline-file-error" role="alert">
+          {error}
+        </p>
+      )}
+      {previewing ? (
+        <div className="inline-file-preview">
+          <TextFilePreview
+            source={text}
+            name={name.trim() || card.title}
+            mime={effectiveMime}
+            thumbnail
+            wrap={wrap}
+          />
+        </div>
+      ) : (
+        <textarea
+          ref={textareaRef}
+          className={"inline-file-textarea" + (wrap ? " is-wrap" : "")}
+          aria-label={tr("文件内容")}
+          value={text}
+          autoFocus
+          disabled={!format}
+          spellCheck={false}
+          onCompositionStart={() => {
+            composingRef.current = true;
+          }}
+          onCompositionEnd={(e) => {
+            composingRef.current = false;
+            const pos =
+              e.currentTarget.selectionStart ?? e.currentTarget.value.length;
+            refreshCompletions(e.currentTarget.value, pos, language, false);
+          }}
+          onChange={(e) => {
+            const nextText = e.target.value;
+            const pos = e.target.selectionStart ?? nextText.length;
+            setText(nextText);
+            setStatusNotice("");
+            scheduleEmit(nextText, name, wrap);
+            if (!composingRef.current) {
+              refreshCompletions(nextText, pos, language, false);
+            }
+          }}
+          onClick={() => {
+            if (completions.length) {
+              setCompletions([]);
+              setPopupPos(undefined);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (
+              e.nativeEvent.isComposing ||
+              e.keyCode === 229 ||
+              composingRef.current
+            )
+              return;
+            const mod = e.ctrlKey || e.metaKey;
+            const keyLower = e.key.toLowerCase();
+
+            if (completions.length > 0) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                e.stopPropagation();
+                setActiveCompletion((i) => (i + 1) % completions.length);
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                e.stopPropagation();
+                setActiveCompletion(
+                  (i) => (i - 1 + completions.length) % completions.length,
+                );
+                return;
+              }
+              if (
+                e.key === "Tab" ||
+                (e.key === "Enter" && !mod && !e.shiftKey && !e.altKey)
+              ) {
+                e.preventDefault();
+                e.stopPropagation();
+                acceptCompletion(completions[activeCompletion] || completions[0]);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setCompletions([]);
+                setPopupPos(undefined);
+                return;
+              }
+            }
+
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              cancelPendingEmit();
+              onFinishRef.current(true);
+              return;
+            }
+            if (mod && e.key === "Enter") {
+              e.preventDefault();
+              e.stopPropagation();
+              flushEmit();
+              onFinishRef.current(false);
+              return;
+            }
+            if (mod && keyLower === "s" && !e.altKey) {
+              e.preventDefault();
+              e.stopPropagation();
+              flushEmit();
+              return;
+            }
+            if (
+              (e.ctrlKey && e.key === " ") ||
+              (e.altKey && e.key === "/")
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              const pos = e.currentTarget.selectionStart ?? text.length;
+              refreshCompletions(text, pos, language, true);
+              return;
+            }
+            if (
+              language === "json" &&
+              e.shiftKey &&
+              e.altKey &&
+              keyLower === "f"
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              formatJson();
+              return;
+            }
+            if (
+              language === "markdown" &&
+              mod &&
+              !e.altKey &&
+              !e.shiftKey &&
+              (keyLower === "b" ||
+                keyLower === "i" ||
+                keyLower === "e" ||
+                keyLower === "k")
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              const map = {
+                b: "bold",
+                i: "italic",
+                e: "code",
+                k: "link",
+              } as const;
+              runMarkdownCmd(map[keyLower as keyof typeof map]);
+              return;
+            }
+
+            const start = e.currentTarget.selectionStart ?? text.length;
+            const end = e.currentTarget.selectionEnd ?? start;
+
+            if (e.key === "Tab" && !mod && !e.altKey) {
+              e.preventDefault();
+              e.stopPropagation();
+              applyEdit(
+                handleSmartTab(text, start, end, e.shiftKey, language),
+                false,
+              );
+              return;
+            }
+
+            if (
+              e.key === "Enter" &&
+              !mod &&
+              !e.shiftKey &&
+              !e.altKey
+            ) {
+              const res = handleSmartEnter(text, start, end, language);
+              if (res) {
+                e.preventDefault();
+                e.stopPropagation();
+                applyEdit(res, false);
+                return;
+              }
+            }
+
+            if (
+              !mod &&
+              !e.altKey &&
+              (e.key === "Backspace" ||
+                e.key === "{" ||
+                e.key === "}" ||
+                e.key === "[" ||
+                e.key === "]" ||
+                e.key === "(" ||
+                e.key === ")" ||
+                e.key === '"' ||
+                e.key === "'" ||
+                e.key === "`" ||
+                e.key === "*" ||
+                e.key === "~" ||
+                e.key === ">" ||
+                e.key === ":")
+            ) {
+              const res = handleSmartKey(text, start, end, e.key, language);
+              if (res) {
+                e.preventDefault();
+                e.stopPropagation();
+                applyEdit(res, !!res.triggerCompletion);
+              }
+            }
+          }}
+        />
+      )}
+      {!previewing && (statusNotice || jsonDiagnostic) && (
+        <div
+          className={
+            "inline-file-status " +
+            (statusNotice || (jsonDiagnostic && !jsonDiagnostic.valid)
+              ? "is-error"
+              : "is-valid")
+          }
+          role={
+            statusNotice || (jsonDiagnostic && !jsonDiagnostic.valid)
+              ? "status"
+              : undefined
+          }
+        >
+          {statusNotice
+            ? statusNotice
+            : jsonDiagnostic && !jsonDiagnostic.valid
+              ? tr(
+                  "第 {0} 行第 {1} 列：{2}",
+                  jsonDiagnostic.line,
+                  jsonDiagnostic.column,
+                  jsonDiagnostic.message,
+                )
+              : tr("JSON 有效")}
+        </div>
+      )}
+      {!previewing &&
+        completions.length > 0 &&
+        popupPos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={completionListRef}
+            role="listbox"
+            aria-label={tr("智能补全")}
+            className="file-autocomplete-menu canvas-editor"
+            style={{ left: popupPos.left, top: popupPos.top }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => {
+              if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+            }}
+          >
+            {completions.map((item, i) => (
+              <button
+                key={item.label + ":" + item.kind + ":" + i}
+                type="button"
+                role="option"
+                aria-selected={i === activeCompletion}
+                data-active={i === activeCompletion}
+                className="file-autocomplete-item"
+                onMouseDown={(e) => e.preventDefault()}
+                onPointerMove={() => setActiveCompletion(i)}
+                onClick={() => acceptCompletion(item)}
+              >
+                <span className="file-autocomplete-badge">
+                  {COMPLETION_BADGES[item.kind]}
+                </span>
+                <span className="file-autocomplete-label">{item.label}</span>
+                {item.detail && (
+                  <span className="file-autocomplete-detail">
+                    {item.detail}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
 }
+
+export { InlineFileEditor as TextFileEditor };

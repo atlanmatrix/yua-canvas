@@ -13,7 +13,6 @@ const note = (id: string, x: number, y: number) => ({
   width: 180,
   height: 100,
   color: "#ffffff",
-  displayMode: "large",
 });
 const card = (page: Page, id: string) =>
   page.locator(`.card[data-card-id="${id}"]`);
@@ -177,10 +176,10 @@ test("PDF downloads use a single page sized to the selected components", async (
   expect(file.name).toMatch(/\.pdf$/);
   const pdf = await PDFDocument.load(file.data);
   expect(pdf.getPageCount()).toBe(1);
-  // Both selected notes and their internal link fit inside these bounds.
-  // Including the third note would extend the page down and to the right.
+  // Both selected files (b has 180 - 2*(1+24) = 130 reading width -> right 630) fit cleanly.
+  // Including the third card at x=900 would extend the page down and to the right.
   const size = pdf.getPages()[0].getSize();
-  expect(size.width).toBe((680 - 100 + 2 * 24) * 0.75);
+  expect(size.width).toBe((630 - 100 + 2 * 24) * 0.75);
   expect(size.height).toBeGreaterThanOrEqual((24 + 2 * 16) * 0.75);
   expect(size.height).toBeLessThan((60 + 2 * 16) * 0.75);
   await expect(page.locator(".pdf-export")).toHaveCount(0);
@@ -287,7 +286,7 @@ test("dialogs are opaque, controls are lighter, and menu shortcuts remain access
   await page.keyboard.press("Escape");
   await card(page, "a").click();
   await page.keyboard.press("Enter");
-  await page.getByRole("textbox", { name: "文本内容", exact: true }).fill("h");
+  await page.getByRole("textbox", { name: "文件内容", exact: true }).fill("h");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(card(page, "a")).toContainText("h");
   await expect(page.locator(".component-mask")).toHaveCount(0);
@@ -509,11 +508,7 @@ test("HTML selection opens offline with editable text, persistent checkboxes and
   await context.setOffline(true);
   await file.goto(url);
   await expect(file.locator("article")).toHaveCount(6);
-  const address = file.locator("article.note-address");
-  await expect(address).toHaveCSS("height", "42px");
-  await expect(address.locator(".note-link-icon")).toHaveCSS("width", "32px");
-  await expect(address).toHaveCSS("padding", "4px 14px 4px 4px");
-  await expect(address).toHaveCSS("gap", "10px");
+  await expect(file.getByText("person@example.org")).toBeVisible();
   await expect(file.getByText("inside link")).toBeVisible();
   await expect(file.locator("button:visible,nav,iframe,form")).toHaveCount(0);
   const first = file.getByRole("textbox").first();
@@ -582,12 +577,9 @@ test("HTML selection opens offline with editable text, persistent checkboxes and
   await file.reload();
   await expect(first).toHaveText("修订后的内容");
   await expect(check).toBeChecked();
-  await expect(file.getByText("<标题>", { exact: true })).toHaveCSS(
-    "font-weight",
-    "700",
-  );
+  await expect(file.getByText("<标题> 正文", { exact: true })).toBeVisible();
   expect(remoteRequests).toEqual([]);
-  await expect(card(page, "a").locator(".note-body")).toHaveText("a");
+  await expect(card(page, "a").locator(".file-content-thumbnail")).toHaveText("a");
   await expect(card(page, "list").getByRole("checkbox")).not.toBeChecked();
 });
 

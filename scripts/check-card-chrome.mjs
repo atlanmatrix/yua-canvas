@@ -392,7 +392,7 @@ const AFTER_HOST_ALLOWLIST = new Set([
   "src/styles/features/mind-map.css",
 ]);
 
-const UNLAYERED_EXEMPT = new Set(["src/styles/address.css", "src/styles/index.css"]);
+const UNLAYERED_EXEMPT = new Set(["src/styles/index.css"]);
 
 const FORBIDDEN_HOST_PADDING_PROPS = new Set([
   "padding",
@@ -659,16 +659,6 @@ export function runCardChromeCheck(rootDir = process.cwd()) {
       property: "card-shell.css",
       value: "(missing)",
       message: "src/styles/index.css must import ./card-shell.css.",
-    });
-  }
-  if (!/@import\s+["']\.\/address\.css["']\s+layer\(/m.test(indexCss)) {
-    violations.push({
-      file: "src/styles/index.css",
-      line: 1,
-      selector: "@import",
-      property: "address.css",
-      value: "(unlayered)",
-      message: "src/styles/index.css must import ./address.css inside a @layer.",
     });
   }
 

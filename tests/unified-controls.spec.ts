@@ -390,24 +390,26 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
     await agentCard.screenshot({ path: `${shotDir}/agent-settings.png` });
   }
 
-  // 4. TextFileEditor modal: filename button/input, file type combobox, preview/edit buttons share height & alignment
+  // 4. InlineFileEditor active toolbar: filename button, file type combobox, preview/edit buttons share 28px height & alignment
   await page.getByTestId("files").setInputFiles({
     name: "controls-check.md",
     mimeType: "text/markdown",
     buffer: Buffer.from("# Controls\n"),
   });
-  await page.locator(".card-file").last().dblclick();
-  const fileDialog = page.getByRole("dialog", { name: "内容详情" });
-  const fileNameBtn = fileDialog.getByRole("button", {
+  const fileCard = page.locator(".card-file").last();
+  await fileCard.dblclick();
+  const fileToolbar = fileCard.locator(".card-toolbar.file-edit-toolbar");
+  await expect(fileToolbar).toBeVisible();
+  const fileNameBtn = fileToolbar.getByRole("button", {
     name: "文件名",
     exact: true,
   });
-  const fileTypeCombo = fileDialog.getByRole("combobox", { name: "文件类型" });
-  const previewBtn = fileDialog.getByRole("button", {
+  const fileTypeCombo = fileToolbar.getByRole("combobox", { name: "文件类型" });
+  const previewBtn = fileToolbar.getByRole("button", {
     name: "预览文件",
     exact: true,
   });
-  const editBtn = fileDialog.getByRole("button", {
+  const editBtn = fileToolbar.getByRole("button", {
     name: "编辑文件",
     exact: true,
   });
@@ -418,13 +420,13 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
     editBtn.boundingBox(),
   ]);
   for (const box of fileRowBoxes) {
-    expect(box!.height).toBeCloseTo(32, 1);
+    expect(box!.height).toBeCloseTo(28, 1);
   }
   await expect(fileTypeCombo).toHaveCSS("justify-content", "space-between");
   if (shotDir) {
-    await fileDialog.screenshot({ path: `${shotDir}/file-editor.png` });
+    await fileToolbar.screenshot({ path: `${shotDir}/file-editor.png` });
   }
-  await fileDialog.getByRole("button", { name: "关闭详情" }).click();
+  await fileToolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
 
   // 5. CloudPanel: SelectField matches 40px modal field height and keeps clean transparent unselected options
   await page.locator(".settings-trigger").click();

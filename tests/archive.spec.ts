@@ -145,6 +145,7 @@ test("multi-selection ZIP retains original bytes, avoids duplicate names and res
   expect(imported).toHaveLength(5);
   for (const [index, card] of imported.entries()) {
     const original = cards[index];
+    const migratedText = original.kind === "text";
     expect([
       card.x,
       card.y,
@@ -158,11 +159,15 @@ test("multi-selection ZIP retains original bytes, avoids duplicate names and res
       original.y,
       original.width,
       original.height,
-      original.kind,
-      original.title,
-      original.text,
+      migratedText ? "file" : original.kind,
+      migratedText ? "未命名.txt" : original.title,
+      migratedText ? "" : original.text,
     ]);
-    if (original.blob) expect(card.blob).toBe(original.blob);
+    if (migratedText) {
+      expect(
+        Buffer.from(card.blob.split(",")[1], "base64").toString("utf8"),
+      ).toBe(original.text);
+    } else if (original.blob) expect(card.blob).toBe(original.blob);
   }
   expect(imported[4].tasks[0]).toMatchObject({
     text: "任务第一行\n第二行",
@@ -205,9 +210,13 @@ test("ordinary ZIP uploads unpack nested files, infer image and Markdown types a
     page.locator('.card[aria-label=".env"] .file-content-thumbnail'),
   ).toContainText("TOKEN=local");
   await page.locator('.card[aria-label="说明.md"]').dblclick();
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(
+    "# 压缩包内的 Markdown\n",
+  );
+  await page.getByRole("button", { name: "预览文件", exact: true }).click();
   await expect(
     page
-      .getByRole("dialog")
+      .locator(".inline-file-preview .markdown-file-preview")
       .getByRole("heading", { name: "压缩包内的 Markdown" }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
@@ -222,7 +231,7 @@ test("damaged archives and missing metadata files leave existing content untouch
 }) => {
   await page.goto("/");
   await openTextEditor(page);
-  await page.getByRole("textbox", { name: "文本内容" }).fill("保留内容");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("保留内容");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.getByTestId("files").setInputFiles({
     name: "broken.zip",

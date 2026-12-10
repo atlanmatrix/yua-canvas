@@ -1266,12 +1266,21 @@ test("standalone schedule auto-generates daily created content grouped by type a
     .click();
   await expect(page.locator(".canvas-navigation")).toBeVisible();
   await page.keyboard.press("n");
-  const childTextEditor = page.getByRole("textbox", { name: "文本内容" });
+  const childTextEditor = page.getByRole("textbox", { name: "文件内容" });
   await expect(childTextEditor).toBeVisible();
   await childTextEditor.fill("子画布笔记");
+  await page
+    .locator(".card-toolbar.file-edit-toolbar")
+    .getByRole("button", { name: "文件名", exact: true })
+    .click();
+  await page
+    .locator(".card-toolbar.file-edit-toolbar")
+    .getByRole("textbox", { name: "文件名", exact: true })
+    .fill("子画布笔记.txt");
+  await page.keyboard.press("Enter");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(
-    page.locator(".card-text", { hasText: "子画布笔记" }),
+    page.locator(".card-file", { hasText: "子画布笔记" }),
   ).toBeVisible();
 
   await page.getByRole("button", { name: "返回父画布", exact: true }).click();
@@ -1279,14 +1288,23 @@ test("standalone schedule auto-generates daily created content grouped by type a
     page.locator(".card-canvas .attachment-title span"),
   ).toHaveText("子画布");
 
-  // 3. Create a root text card ("根画布日报")
+  // 3. Create a root text file card ("根画布日报.txt")
   await page.keyboard.press("n");
-  const rootTextEditor = page.getByRole("textbox", { name: "文本内容" });
+  const rootTextEditor = page.getByRole("textbox", { name: "文件内容" });
   await expect(rootTextEditor).toBeVisible();
   await rootTextEditor.fill("根画布日报");
+  await page
+    .locator(".card-toolbar.file-edit-toolbar")
+    .getByRole("button", { name: "文件名", exact: true })
+    .click();
+  await page
+    .locator(".card-toolbar.file-edit-toolbar")
+    .getByRole("textbox", { name: "文件名", exact: true })
+    .fill("根画布日报.txt");
+  await page.keyboard.press("Enter");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(
-    page.locator(".card-text", { hasText: "根画布日报" }),
+    page.locator(".card-file", { hasText: "根画布日报" }),
   ).toBeVisible();
 
   await expect(
@@ -1302,11 +1320,11 @@ test("standalone schedule auto-generates daily created content grouped by type a
   await expect(createdSection).toBeVisible();
 
   const textGroup = createdSection.locator(
-    '.schedule-created-group[data-content-group="text"]',
+    '.schedule-created-group[data-content-group="file"]',
   );
   await expect(textGroup).toBeVisible();
   await expect(textGroup.locator(".schedule-created-group-head")).toContainText(
-    "文本",
+    "文件",
   );
   await expect(textGroup.locator(".schedule-created-group-count")).toHaveText(
     "2",
@@ -1352,7 +1370,7 @@ test("standalone schedule auto-generates daily created content grouped by type a
   ]);
   await newTab.waitForLoadState("domcontentloaded");
   await expect(
-    newTab.locator(".card.card-text.selected", { hasText: "子画布笔记" }),
+    newTab.locator(".card.card-file.selected", { hasText: "子画布笔记" }),
   ).toBeVisible();
   await expect(newTab).toHaveURL(/\?canvas=/);
   await expect.poll(() => newTab.url()).not.toContain("card=");
@@ -1381,7 +1399,7 @@ test("standalone schedule auto-generates daily created content grouped by type a
 
   // 7. Deleting root text card on canvas live-updates the schedule group and persists across reload
   await closeSchedule(page);
-  const rootTextCard = page.locator(".card-text", { hasText: "根画布日报" });
+  const rootTextCard = page.locator(".card-file", { hasText: "根画布日报" });
   await rootTextCard.click();
   await expect(rootTextCard).toHaveClass(/selected/);
   await page.keyboard.press("Delete");
@@ -1403,7 +1421,7 @@ test("standalone schedule auto-generates daily created content grouped by type a
   await page.reload();
   const reloadedSchedule = page.locator(".schedule-page");
   const reloadedTextGroup = reloadedSchedule.locator(
-    '.schedule-month-cell[data-date="2026-12-03"] .schedule-created-group[data-content-group="text"]',
+    '.schedule-month-cell[data-date="2026-12-03"] .schedule-created-group[data-content-group="file"]',
   );
   await expect(
     reloadedTextGroup.locator(".schedule-created-group-count"),
@@ -1834,7 +1852,9 @@ test("legacy workspace JSON with calendar/schedule cards auto-migrates items int
   await expect(page.locator(".card-calendar")).toHaveCount(0);
   await expect(page.locator(".card-schedule")).toHaveCount(0);
   await expect(page.getByTestId("card")).toHaveCount(1);
-  await expect(page.locator(".card-text")).toHaveText("保留的普通文本");
+  await expect(
+    page.locator(".card-file .file-content-thumbnail"),
+  ).toHaveText("保留的普通文本");
   await expect(page.locator(".connection")).toHaveCount(0);
   await expect(page.getByTestId("schedule-entry")).toContainText("1个重要日程");
 

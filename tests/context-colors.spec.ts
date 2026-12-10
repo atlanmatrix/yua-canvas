@@ -136,7 +136,7 @@ test("text menus copy and export the clicked text, while attachments export orig
   await menu(page, note);
   await expect(
     page.getByRole("menuitem", { name: "打开", exact: true }),
-  ).toHaveCount(0);
+  ).toHaveCount(1);
   await expect(
     page.getByRole("menuitem", { name: "下载", exact: true }),
   ).toHaveCount(0);
@@ -150,7 +150,7 @@ test("text menus copy and export the clicked text, while attachments export orig
     "HTML 网页",
   ]);
   const text = await bytes(page, "文件", true);
-  expect(text.name).toMatch(/^\d{4}-\d{2}-\d{2}_.*\.txt$/);
+  expect(text.name).toBe("普通文本.txt");
   expect(text.data.toString()).toBe("普通文本");
   await menu(page, card(page, "配置.env"));
   await page.getByRole("menuitem", { name: "导出", exact: true }).click();
@@ -165,7 +165,7 @@ test("text menus copy and export the clicked text, while attachments export orig
   await menu(page, card(page, "链接"));
   await expect(
     page.getByRole("menuitem", { name: "打开", exact: true }),
-  ).toHaveCount(0);
+  ).toHaveCount(1);
 });
 
 test("seven horizontal pastel choices color every card type, preserve edges, undo and round-trip through JSON and ZIP", async ({

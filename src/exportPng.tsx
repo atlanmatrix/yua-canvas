@@ -1,4 +1,3 @@
-import { noteCardHref } from "./noteLinks";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { type Board, type Card, groupDepth } from "./storage";
@@ -315,12 +314,11 @@ export async function withExportScene(
                 layer="back"
               />
               {cards.map((c) => {
-                const r = cardRect(c),
-                  address = noteCardHref(c);
+                const r = cardRect(c);
                 return (
                   <div
                     key={c.id}
-                    className={`card card-${c.kind}${address ? " is-link-note" : ""}`}
+                    className={`card card-${c.kind}`}
                     data-custom-color={customColor(c.color)}
                     style={{
                       position: "absolute",
@@ -331,10 +329,7 @@ export async function withExportScene(
                       background:
                         c.kind === "miniature"
                           ? "transparent"
-                          : surfaceColor(
-                              c.color,
-                              address ? "var(--address-surface)" : undefined,
-                            ),
+                          : surfaceColor(c.color),
                       ...diagramFrameStyle(c),
                       transform: "none",
                     }}

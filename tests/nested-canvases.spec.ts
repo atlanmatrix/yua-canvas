@@ -60,7 +60,7 @@ async function background(page: Page, action: string) {
 }
 async function text(page: Page, value: string) {
   await page.keyboard.press("n");
-  await page.getByRole("textbox", { name: "文本内容" }).fill(value);
+  await page.getByRole("textbox", { name: "文件内容" }).fill(value);
   await page.keyboard.press("ControlOrMeta+Enter");
 }
 async function rename(page: Page, card: Locator, name: string) {
@@ -131,23 +131,33 @@ test("canvas URLs support nested direct entry, reload and browser history ahead 
   await saved(page);
   await page.goBack();
   await expect(page).toHaveURL(childUrl);
-  await expect(page.locator(".card-text")).toHaveText("子画布内容");
+  await expect(page.locator(".card-file .file-content-thumbnail")).toHaveText(
+    "子画布内容",
+  );
   expect(await view(page)).toEqual(childView);
   await page.goForward();
   await expect(page).toHaveURL(grandchildUrl);
-  await expect(page.locator(".card-text")).toHaveText("孙画布内容");
+  await expect(page.locator(".card-file .file-content-thumbnail")).toHaveText(
+    "孙画布内容",
+  );
   await saved(page);
   await page.goto("/?keep=1");
-  await expect(page.locator(".card-text")).toHaveText("孙画布内容");
+  await expect(page.locator(".card-file .file-content-thumbnail")).toHaveText(
+    "孙画布内容",
+  );
   await expect(page).toHaveURL(grandchildUrl);
   await page.goto(rootUrl);
   await expect(page.locator(".canvas-navigation")).toHaveCount(0);
   await expect(page.locator(".card-canvas")).toHaveCount(1);
   await saved(page);
   await page.goto(grandchildUrl);
-  await expect(page.locator(".card-text")).toHaveText("孙画布内容");
+  await expect(page.locator(".card-file .file-content-thumbnail")).toHaveText(
+    "孙画布内容",
+  );
   await page.reload();
-  await expect(page.locator(".card-text")).toHaveText("孙画布内容");
+  await expect(page.locator(".card-file .file-content-thumbnail")).toHaveText(
+    "孙画布内容",
+  );
   await page.getByRole("button", { name: "返回父画布" }).click();
   await expect(page).toHaveURL(childUrl);
   expect(await view(page)).toEqual(childView);
@@ -182,11 +192,15 @@ test("invalid canvas URLs fall back to the closest existing parent and escape im
   );
   await saved(page);
   await page.reload();
-  await expect(page.locator(".card-text")).toHaveText("内部内容");
+  await expect(page.locator(".card-file .file-content-thumbnail")).toHaveText(
+    "内部内容",
+  );
   const invalid = new URL(childUrl);
   invalid.searchParams.set("canvas", encodeURIComponent(id) + "/missing");
   await page.goto(invalid.href);
-  await expect(page.locator(".card-text")).toHaveText("内部内容");
+  await expect(page.locator(".card-file .file-content-thumbnail")).toHaveText(
+    "内部内容",
+  );
   await expect(page).toHaveURL(childUrl);
   invalid.searchParams.set("canvas", "missing");
   await page.goto(invalid.href);
@@ -248,7 +262,9 @@ test("canvas titles can be renamed inline with save, cancel, undo and persistenc
   await saved(page);
   await page.reload();
   await expect(heading).toHaveText("内部重命名");
-  await expect(page.locator(".card-text")).toHaveText("保留画布内容");
+  await expect(page.locator(".card-file .file-content-thumbnail")).toHaveText(
+    "保留画布内容",
+  );
   await page.getByRole("button", { name: "返回父画布" }).click();
   await expect(title).toHaveText("内部重命名");
 });
@@ -462,9 +478,9 @@ test("canvas duplication and ZIP restore independent complete subtrees, original
     .last()
     .getByRole("button", { name: "进入子画布 项目" })
     .click();
-  const edited = page.locator(".card-text");
+  const edited = page.locator(".card-file").filter({ hasNotText: "data.env" }).first();
   await edited.dblclick();
-  await page.getByRole("textbox", { name: "文本内容" }).fill("只修改副本");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("只修改副本");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.getByRole("button", { name: "返回父画布" }).click();
   await page
@@ -488,7 +504,9 @@ test("canvas duplication and ZIP restore independent complete subtrees, original
     ).toString(),
   ).toBe("HELLO\r\n");
   expect(
-    metadata.cards[0].canvas.cards.find((c: any) => c.kind === "file").blob,
+    metadata.cards[0].canvas.cards.find(
+      (c: any) => (c.name || c.title) === "data.env",
+    ).blob,
   ).toBeUndefined();
   await page.getByTestId("files").setInputFiles({
     name: "nested.zip",
@@ -501,8 +519,8 @@ test("canvas duplication and ZIP restore independent complete subtrees, original
   expect(
     restored.cards.every(
       (c: any) =>
-        c.canvas.cards.find((f: any) => f.kind === "file").blob ===
-        first.cards.find((f: any) => f.kind === "file").blob,
+        c.canvas.cards.find((f: any) => f.title === "data.env").blob ===
+        first.cards.find((f: any) => f.title === "data.env").blob,
     ),
   ).toBe(true);
   expect(
@@ -523,11 +541,23 @@ test("canvas duplication and ZIP restore independent complete subtrees, original
   await page.getByRole("button", { name: "确认替换" }).click();
   await expect(page.locator(".card-canvas")).toHaveCount(6);
   const final = (await snapshot(page)).board;
+  const textOf = (c: any) =>
+    Buffer.from(String(c?.blob || "").split(",")[1] || "", "base64").toString(
+      "utf8",
+    );
   expect(
-    final.cards[0].canvas.cards.find((c: any) => c.kind === "text").text,
+    textOf(
+      final.cards[0].canvas.cards.find(
+        (c: any) => c.kind === "file" && c.title !== "data.env",
+      ),
+    ),
   ).toBe("text");
   expect(
-    final.cards[1].canvas.cards.find((c: any) => c.kind === "text").text,
+    textOf(
+      final.cards[1].canvas.cards.find(
+        (c: any) => c.kind === "file" && c.title !== "data.env",
+      ),
+    ),
   ).toBe("只修改副本");
 });
 
@@ -547,11 +577,11 @@ test("deleting inside a child prunes its own links and deletion of an active can
   await page.getByRole("button", { name: "进入子画布 子画布" }).click();
   await expect(page).toHaveURL(childUrl);
   await text(page, "内部元素");
-  await page.locator(".card-text").click();
+  await page.locator(".card-file").click();
   await page.keyboard.press("Delete");
   await expect(page.getByTestId("card")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(page.locator(".card-text")).toContainText("内部元素");
+  await expect(page.locator(".card-file")).toContainText("内部元素");
   await page.getByRole("button", { name: "返回父画布" }).click();
   await expect(page.locator(".card-canvas")).toHaveCount(1);
 });

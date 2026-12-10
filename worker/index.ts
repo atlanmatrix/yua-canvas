@@ -181,7 +181,7 @@ function validateSnapshot(data: any): string[] {
         if (
           !validEnvelope(c.lock) ||
           c.locked !== true ||
-          c.kind !== "text" ||
+          (c.kind !== "file" && c.kind !== "text") ||
           c.text !== "" ||
           c.title !== "已锁定组件" ||
           c.canvas !== undefined ||

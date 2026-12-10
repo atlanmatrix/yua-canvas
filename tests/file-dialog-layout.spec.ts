@@ -4,7 +4,7 @@ for (const viewport of [
   { width: 1280, height: 900 },
   { width: 390, height: 844 },
 ]) {
-  test(`file dialog keeps its frame and chrome fixed while only content scrolls at ${viewport.width}px`, async ({
+  test(`inline file editor and list-group detail modal keep chrome fixed while only content scrolls at ${viewport.width}px`, async ({
     page,
   }) => {
     await page.setViewportSize(viewport);
@@ -17,47 +17,36 @@ for (const viewport of [
       mimeType: "text/markdown",
       buffer: Buffer.from("# 文档\n\n" + "正文内容\n\n".repeat(200)),
     });
-    await page.getByTestId("card").dblclick();
-    const dialog = page.getByRole("dialog");
-    const header = dialog.locator(".modal-heading");
-    const footer = dialog.locator(".modal-bottom");
-    const content = dialog.locator(".detail-content");
-    await expect(
-      dialog.getByRole("heading", { name: "文档", exact: true }),
-    ).toBeVisible();
-    const frame = await dialog.boundingBox();
-    const headerFrame = await header.boundingBox();
-    const footerFrame = await footer.boundingBox();
-    await content.evaluate((el) => (el.scrollTop = el.scrollHeight));
-    expect(await content.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-    expect(
-      await dialog.evaluate((el) => el.scrollHeight - el.clientHeight),
-    ).toBeLessThanOrEqual(1);
-    expect(await header.boundingBox()).toEqual(headerFrame);
-    expect(await footer.boundingBox()).toEqual(footerFrame);
-    expect(headerFrame!.y).toBeGreaterThan(frame!.y + 10);
-    expect(footerFrame!.y + footerFrame!.height).toBeLessThan(
-      frame!.y + frame!.height - 10,
-    );
-    await page.getByRole("button", { name: "编辑文件", exact: true }).click();
+    const card = page.getByTestId("card");
+    await card.dblclick();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
+    await expect(toolbar).toBeVisible();
     const editor = page.getByRole("textbox", { name: "文件内容", exact: true });
     await expect(editor).toBeFocused();
-    expect(await dialog.boundingBox()).toEqual(frame);
+    const expectFixedVerticalChrome = (
+      a: NonNullable<typeof toolbarBefore>,
+      b: NonNullable<typeof toolbarBefore>,
+    ) => {
+      expect(Math.abs(a.y - b.y)).toBeLessThan(1.5);
+      expect(Math.abs(a.height - b.height)).toBeLessThan(1.5);
+    };
+    const toolbarBefore = (await toolbar.boundingBox())!;
     await editor.evaluate((el) => (el.scrollTop = el.scrollHeight));
     expect(await editor.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-    expect(
-      await content.evaluate((el) => el.scrollHeight - el.clientHeight),
-    ).toBeLessThanOrEqual(1);
-    await expect(editor).toHaveCSS("outline-style", "solid");
-    await expect(editor).toHaveCSS("border-top-color", "rgb(37, 99, 235)");
+    const toolbarAfterEditorScroll = (await toolbar.boundingBox())!;
+    expectFixedVerticalChrome(toolbarAfterEditorScroll, toolbarBefore);
+    expect(Math.abs(toolbarAfterEditorScroll.x - toolbarBefore.x)).toBeLessThan(1.5);
+    expect(Math.abs(toolbarAfterEditorScroll.width - toolbarBefore.width)).toBeLessThan(1.5);
+    await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
+    const preview = card.locator(".inline-file-preview .markdown-file-preview");
     await expect(
-      page.getByRole("button", { name: "编辑文件", exact: true }),
-    ).toHaveCSS("border-top-color", "rgb(37, 99, 235)");
-    await editor.fill("短文档");
-    await page.getByRole("button", { name: "预览文件", exact: true }).click();
-    expect(await dialog.boundingBox()).toEqual(frame);
-    expect(await header.boundingBox()).toEqual(headerFrame);
-    expect(await footer.boundingBox()).toEqual(footerFrame);
+      preview.getByRole("heading", { name: "文档", exact: true }),
+    ).toBeVisible();
+    await preview.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    expect(await preview.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    expectFixedVerticalChrome((await toolbar.boundingBox())!, toolbarBefore);
+    await toolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
   });
 }
 
@@ -73,18 +62,20 @@ test("filename edits on click and file types jump to typed names or extensions a
     mimeType: "text/plain",
     buffer: Buffer.from("# 标题"),
   });
-  await page.getByTestId("card").dblclick();
+  const card = page.getByTestId("card");
+  await card.dblclick();
+  const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
   await expect(
-    page.getByRole("textbox", { name: "文件名", exact: true }),
+    toolbar.getByRole("textbox", { name: "文件名", exact: true }),
   ).toHaveCount(0);
-  const filename = page.getByRole("button", { name: "文件名", exact: true });
+  const filename = toolbar.getByRole("button", { name: "文件名", exact: true });
   await filename.click();
-  await page
+  await toolbar
     .getByRole("textbox", { name: "文件名", exact: true })
     .fill("新名.txt");
   await page.keyboard.press("Enter");
   await expect(filename).toHaveText("新名.txt");
-  const type = page.getByRole("combobox", { name: "文件类型" });
+  const type = toolbar.getByRole("combobox", { name: "文件类型" });
   await type.click();
   await page.keyboard.type("yaml");
   const active = page.getByRole("listbox").locator('[data-active="true"]');
@@ -101,19 +92,17 @@ test("filename edits on click and file types jump to typed names or extensions a
   await page.keyboard.type("md");
   await page.keyboard.press("Enter");
   await expect(filename).toHaveText("新名.md");
-  await page.getByRole("button", { name: "保存文件", exact: true }).click();
-  await page.getByRole("button", { name: "关闭详情" }).click();
+  await toolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
   await expect(
     page.locator('.save-indicator[data-state="已保存至本地"]'),
   ).toBeVisible();
   await page.reload();
-  await page.getByTestId("card").dblclick();
+  await card.dblclick();
   await expect(filename).toHaveText("新名.md");
-  await expect(type).toContainText("markdown (.md)");
+  await expect(type).toContainText(".md");
+  await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
   await expect(
-    page
-      .getByRole("dialog")
-      .getByRole("heading", { name: "标题", exact: true }),
+    card.getByRole("heading", { name: "标题", exact: true }),
   ).toBeVisible();
 });
 

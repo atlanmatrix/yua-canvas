@@ -11,8 +11,6 @@ import {
   MoreHorizontal,
   PanelsTopLeft,
   Plus,
-  WrapText,
-  ArrowLeftRight,
   Download,
   Copy,
   Play,
@@ -23,8 +21,9 @@ import { cardContentBox, supportsCardPaint } from "./cardPaint";
 import { CardStrokeLayer } from "./CardPaintOverlay";
 import type { Card, Task } from "./storage";
 import { replaceBoard, type useCanvasWorkspace } from "./workspace";
-import { cardRect, textSize, TEXT_MAX_WIDTH } from "./geometry";
+import { cardRect } from "./geometry";
 import { isTextFile, isMarkdownFile, isPdfFile } from "./clipboard";
+import { isXlsxFile, officeKind } from "./files";
 import { sameEndpoint, type Endpoint } from "./connections";
 import { isApplicationKind } from "./appAssociations";
 import { ApplicationCard } from "./ApplicationCard";
@@ -32,9 +31,7 @@ import { Attachment } from "./Attachment";
 import { Diagram } from "./Markdown";
 import { Miniature } from "./Miniature";
 import { miniatureViewUrl } from "./miniatureScene";
-import { NoteText } from "./NoteText";
-import { noteCardHref } from "./noteLinks";
-import { TextEditor } from "./TextEditor";
+import { InlineFileEditor, type FileEditorPatch } from "./TextFileEditor";
 import { TodoEditor } from "./TodoEditor";
 import { GroupNameEditor } from "./GroupNameEditor";
 import {
@@ -47,7 +44,6 @@ import {
   Remark,
 } from "./CardPresentation";
 
-import type { TextRun } from "./presentation";
 import { todoFocusAt } from "./todoCaret";
 import { previewMetrics } from "./previewCache";
 import { ToolCard } from "./ToolCard";
@@ -63,7 +59,6 @@ export type CanvasCardActions = {
       y: number;
       id: string;
       kind: "card" | "group" | "canvas";
-      noteLinkIcon?: boolean;
       anchorId?: string;
       fromMoreButton?: boolean;
     } | null,
@@ -90,7 +85,12 @@ export type CanvasCardActions = {
   updateToolText: (card: Card, text: string) => void;
   updateCards: (fn: (cards: Card[]) => Card[]) => void;
   navigateCanvas: (path: string[]) => void;
-  changeText: (id: string, text: string, runs: TextRun[]) => void;
+  changeFile: (
+    id: string,
+    patch: FileEditorPatch,
+    meta: { changed: boolean; hasContent: boolean },
+  ) => void;
+  registerEditorFlush: (fn: (() => void) | null) => void;
   changeTodo: (id: string, tasks: Task[]) => void;
   finishEditing: (id: string, cancelled?: boolean) => void;
   downloadCard: (card: Card) => void;
@@ -170,7 +170,6 @@ export const CanvasCard = memo(function CanvasCard({
     setSelectedGroup,
     setSelectedConnection,
     setSelection,
-    setDetail,
     setActiveMiniature,
     setRenamingCard,
     pointerDown,
@@ -181,12 +180,22 @@ export const CanvasCard = memo(function CanvasCard({
     openCard,
     updateCards,
     navigateCanvas,
-    changeText,
+    changeFile,
     changeTodo,
     finishEditing,
     downloadCard,
   } = actions;
   const workspace = { updateRoot: actions.updateRoot };
+  const [fileToolbarHost, setFileToolbarHost] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const editingFile =
+    editing &&
+    c.kind === "file" &&
+    isTextFile(c) &&
+    !isXlsxFile(c) &&
+    !officeKind(c) &&
+    !isPdfFile(c);
   const updateAspect = (width: number, height: number) => {
     const ratio = width / height;
     if (
@@ -232,8 +241,7 @@ export const CanvasCard = memo(function CanvasCard({
       }}
     />
   );
-  const address = !editing && noteCardHref(c);
-  const rect = cardRect(editing ? { ...c, linkDisabled: true } : c);
+  const rect = cardRect(c);
   return (
     <article
       key={c.id}
@@ -257,7 +265,6 @@ export const CanvasCard = memo(function CanvasCard({
           y: e.clientY,
           id: c.id,
           kind: "card",
-          noteLinkIcon: !!(e.target as Element).closest(".note-link-icon"),
           anchorId: (e.target as Element).closest<HTMLElement>(
             "[data-port-anchor]",
           )?.dataset.portAnchor,
@@ -273,8 +280,7 @@ export const CanvasCard = memo(function CanvasCard({
         (isMarkdownFile(c) ? " markdown-file-card" : "") +
         " " +
         (selected ? "selected" : "") +
-        (editing || renaming ? " canvas-editing" : "") +
-        (address ? " is-link-note" : "")
+        (editing || renaming ? " canvas-editing" : "")
       }
       tabIndex={-1}
       title={
@@ -287,12 +293,10 @@ export const CanvasCard = memo(function CanvasCard({
           ? tr("已遮罩组件")
           : c.displayMode === "small"
             ? c.title || tr("{0} 组件", c.kind)
-            : c.kind === "text"
-              ? c.text.slice(0, 80)
-              : c.kind === "mermaid"
-                ? tr("Mermaid 图表")
-                : c.title ||
-                  (c.kind === "matter" ? tr("事项") : tr("任务"))
+            : c.kind === "mermaid"
+              ? tr("Mermaid 图表")
+              : c.title ||
+                (c.kind === "matter" ? tr("事项") : tr("任务"))
       }
       data-group-name={groupName || ""}
       data-flowchart-source={flowchartSource ? "true" : undefined}
@@ -302,12 +306,7 @@ export const CanvasCard = memo(function CanvasCard({
         width: rect.width,
         height: rect.height,
         background:
-          c.kind === "miniature"
-            ? "transparent"
-            : surfaceColor(
-                c.color,
-                address ? "var(--address-surface)" : undefined,
-              ),
+          c.kind === "miniature" ? "transparent" : surfaceColor(c.color),
         ...diagramFrame,
       }}
       onPointerDown={(e) => {
@@ -319,18 +318,6 @@ export const CanvasCard = memo(function CanvasCard({
         )
           return;
         pointerDown(e, c.id);
-      }}
-      onClick={(e) => {
-        if (
-          !c.masked &&
-          c.displayMode !== "small" &&
-          c.editableFile &&
-          !lastPointerMoved.current &&
-          !(e.target as Element).closest("button,a,input,textarea") &&
-          !e.ctrlKey &&
-          !e.metaKey
-        )
-          setDetail(c.id);
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
@@ -578,38 +565,16 @@ export const CanvasCard = memo(function CanvasCard({
                 }}
               />
             </div>
-          ) : c.kind === "text" ? (
-            editing ? (
-              <TextEditor
-                text={c.text}
-                mode={c.textMode}
-                textStyle={c.textStyle}
-                textRuns={c.textRuns}
-                onChange={(text, runs) => changeText(c.id, text, runs)}
-                onFinish={(cancelled) => finishEditing(c.id, cancelled)}
-              />
-            ) : (
-              <NoteText
-                text={c.text}
-                linkDisabled={c.linkDisabled}
-                onLinkMenu={(button) => {
-                  const rect = button.getBoundingClientRect();
-                  setSelectedGroup(undefined);
-                  setSelectedConnection(undefined);
-                  setSelection([c.id]);
-                  setMenu({
-                    id: c.id,
-                    kind: "card",
-                    x: rect.left,
-                    y: rect.bottom + 4,
-                    noteLinkIcon: true,
-                  });
-                }}
-                mode={c.textMode}
-                textStyle={c.textStyle}
-                textRuns={c.textRuns}
-              />
-            )
+          ) : editingFile ? (
+            <InlineFileEditor
+              key={c.id}
+              card={c}
+              toolbarHost={fileToolbarHost}
+              onRegisterFlush={actions.registerEditorFlush}
+              onChange={(patch, meta) => changeFile(c.id, patch, meta)}
+              onFinish={(cancelled) => finishEditing(c.id, cancelled)}
+              onDownload={() => void downloadCard(c)}
+            />
           ) : c.kind === "todo" ? (
             editing ? (
               <TodoEditor
@@ -821,170 +786,146 @@ export const CanvasCard = memo(function CanvasCard({
         });
       })()}
       <div
-        className="card-toolbar"
+        ref={setFileToolbarHost}
+        className={
+          "card-toolbar" +
+          (editingFile ? " file-edit-toolbar canvas-editor" : "")
+        }
         role="toolbar"
-        aria-label={tr("组件操作")}
+        aria-label={tr(editingFile ? "文件编辑工具" : "组件操作")}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-      >
-        {!c.masked &&
-          !c.locked &&
-          c.displayMode !== "small" &&
-          isApplicationKind(c.kind) && (
-            <>
-              {c.kind === "iterm2" && (
-                <CopyCommandButton copy={() => copyCommands(c.text)} />
-              )}
-              <button
-                type="button"
-                aria-label={tr(
-                  c.kind === "vscode" ? "在 VS Code 中打开" : "执行命令",
-                )}
-                data-tooltip={tr(
-                  c.kind === "vscode"
-                    ? "在 VS Code 中打开"
-                    : "在 iTerm2 中执行",
-                )}
-                onClick={(e) => {
-                  if (e.detail < 2 && !e.ctrlKey && !e.metaKey && !e.shiftKey)
-                    runApplication(c);
-                }}
-              >
-                {c.kind === "vscode" ? (
-                  <ArrowUpRight size={17} />
-                ) : (
-                  <Play size={17} />
-                )}
-              </button>
-            </>
-          )}
-        {!c.masked &&
-          !c.locked &&
-          c.displayMode !== "small" &&
-          c.kind === "text" && (
-            <button
-              className="text-display-toggle"
-              aria-label={
-                c.textMode === "scroll"
-                  ? tr("切换为换行模式")
-                  : tr("切换为滚动模式")
+        onKeyDown={
+          editingFile
+            ? (e) => {
+                if (e.key !== "Escape") e.stopPropagation();
               }
-              data-tooltip={c.textMode === "scroll" ? tr("换行") : tr("滚动")}
-              aria-pressed={c.textMode === "scroll"}
-              onClick={() => {
-                const textMode = c.textMode === "scroll" ? "wrap" : "scroll";
-                updateCards((cards) =>
-                  cards.map((card) =>
-                    card.id === c.id
-                      ? {
-                          ...card,
-                          textMode,
-                          textAutoHeight: true,
-                          ...textSize(
-                            card.text,
-                            textMode,
-                            card.width || TEXT_MAX_WIDTH,
-                            card.textStyle,
-                            card.textRuns,
-                          ),
-                        }
-                      : card,
-                  ),
-                );
-              }}
-            >
-              {c.textMode === "scroll" ? (
-                <WrapText size={17} />
-              ) : (
-                <ArrowLeftRight size={17} />
+            : undefined
+        }
+      >
+        {!editingFile && (
+          <>
+            {!c.masked &&
+              !c.locked &&
+              c.displayMode !== "small" &&
+              isApplicationKind(c.kind) && (
+                <>
+                  {c.kind === "iterm2" && (
+                    <CopyCommandButton copy={() => copyCommands(c.text)} />
+                  )}
+                  <button
+                    type="button"
+                    aria-label={tr(
+                      c.kind === "vscode" ? "在 VS Code 中打开" : "执行命令",
+                    )}
+                    data-tooltip={tr(
+                      c.kind === "vscode"
+                        ? "在 VS Code 中打开"
+                        : "在 iTerm2 中执行",
+                    )}
+                    onClick={(e) => {
+                      if (
+                        e.detail < 2 &&
+                        !e.ctrlKey &&
+                        !e.metaKey &&
+                        !e.shiftKey
+                      )
+                        runApplication(c);
+                    }}
+                  >
+                    {c.kind === "vscode" ? (
+                      <ArrowUpRight size={17} />
+                    ) : (
+                      <Play size={17} />
+                    )}
+                  </button>
+                </>
               )}
-            </button>
-          )}
-        {!c.masked &&
-          !c.locked &&
-          c.displayMode !== "small" &&
-          supportsCardPaint(c) && (
+            {!c.masked &&
+              !c.locked &&
+              c.displayMode !== "small" &&
+              supportsCardPaint(c) && (
+                <button
+                  type="button"
+                  className="card-paint-toggle"
+                  aria-label={tr("控件画笔")}
+                  data-tooltip={tr("画笔标注")}
+                  aria-pressed={painting}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    actions.toggleCardPaint(c.id);
+                  }}
+                >
+                  <Paintbrush size={17} />
+                </button>
+              )}
+            {!c.masked &&
+              c.displayMode !== "small" &&
+              !isApplicationKind(c.kind) && (
+                <button
+                  className="card-download"
+                  aria-label={tr(
+                    "下载 {0}",
+                    c.title ||
+                      (c.kind === "todo"
+                        ? tr("任务")
+                        : c.kind === "matter"
+                          ? tr("事项")
+                          : c.kind === "mermaid"
+                            ? "Mermaid"
+                            : tr("文件")),
+                  )}
+                  data-tooltip={tr("下载")}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                  }}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void Promise.resolve(downloadCard(c)).catch(() => {});
+                  }}
+                >
+                  <Download size={17} />
+                </button>
+              )}
             <button
-              type="button"
-              className="card-paint-toggle"
-              aria-label={tr("控件画笔")}
-              data-tooltip={tr("画笔标注")}
-              aria-pressed={painting}
-              onPointerDown={(e) => e.stopPropagation()}
-              onDoubleClick={(e) => e.stopPropagation()}
+              className="card-more"
+              aria-label={tr("更多组件操作")}
+              data-tooltip={tr("更多")}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
               onClick={(e) => {
                 e.stopPropagation();
-                actions.toggleCardPaint(c.id);
+                if (menuOpen) {
+                  setMenu(null);
+                  return;
+                }
+                const bounds = e.currentTarget.getBoundingClientRect();
+                setSelectedGroup(undefined);
+                setSelectedConnection(undefined);
+                if (!selected) setSelection([c.id]);
+                setMenu({
+                  x: bounds.left,
+                  y: bounds.bottom + 8,
+                  id: c.id,
+                  kind: "card",
+                  fromMoreButton: true,
+                });
               }}
             >
-              <Paintbrush size={17} />
+              <MoreHorizontal size={17} />
             </button>
-          )}
-        {!c.masked &&
-          c.displayMode !== "small" &&
-          !isApplicationKind(c.kind) && (
-            <button
-              className="card-download"
-              aria-label={tr(
-                "下载 {0}",
-                c.title ||
-                  (c.kind === "todo"
-                    ? tr("任务")
-                    : c.kind === "matter"
-                      ? tr("事项")
-                      : c.kind === "mermaid"
-                        ? "Mermaid"
-                        : tr("文本")),
-              )}
-              data-tooltip={tr("下载")}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-              }}
-              onDoubleClick={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                void Promise.resolve(downloadCard(c)).catch(() => {});
-              }}
-            >
-              <Download size={17} />
-            </button>
-          )}
-        <button
-          className="card-more"
-          aria-label={tr("更多组件操作")}
-          data-tooltip={tr("更多")}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (menuOpen) {
-              setMenu(null);
-              return;
-            }
-            const bounds = e.currentTarget.getBoundingClientRect();
-            setSelectedGroup(undefined);
-            setSelectedConnection(undefined);
-            if (!selected) setSelection([c.id]);
-            setMenu({
-              x: bounds.left,
-              y: bounds.bottom + 8,
-              id: c.id,
-              kind: "card",
-              fromMoreButton: true,
-            });
-          }}
-        >
-          <MoreHorizontal size={17} />
-        </button>
+          </>
+        )}
       </div>
       {c.displayMode !== "small" &&
         selected &&
         (touchMode
           ? ["ne", "nw", "se", "sw"]
-          : address ||
-              (c.kind === "text" && c.textAutoHeight) ||
-              c.kind === "vscode"
+          : c.kind === "vscode"
             ? ["e", "w"]
             : ["n", "s", "e", "w", "ne", "nw", "se", "sw"]
         ).map((edge) => (

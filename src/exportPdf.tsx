@@ -19,9 +19,8 @@ import {
 import { ExportMarks, waitForExportContent } from "./exportPng";
 import { cardRect, documentLayout, documentReadingPreset } from "./geometry";
 import { t as tr } from "./i18n";
-import { StyledNoteText } from "./NoteText";
 import { readPreviewText } from "./previewCache";
-import { strokeBounds, textCss } from "./presentation";
+import { strokeBounds } from "./presentation";
 import type { Board, Card, Rect } from "./storage";
 import { TextFilePreview } from "./TextFilePreview";
 import "./styles/export-pdf.css";
@@ -88,12 +87,6 @@ async function content(
       <img className="pdf-export-image" src={url(imageBlob)} alt={card.title} />
     );
   }
-  if (card.kind === "text")
-    return (
-      <p className="pdf-export-note" style={textCss(card.textStyle)}>
-        <StyledNoteText {...card} />
-      </p>
-    );
   if (card.kind === "iterm2" || card.kind === "vscode")
     return <pre>{card.text}</pre>;
   if (card.kind === "file" || card.kind === "canvas") return card.title;
@@ -300,7 +293,6 @@ export async function exportPdf(input: Board): Promise<Blob> {
           displayMode: "custom",
           customSize: { width, height },
           linkDisabled: true,
-          textAutoHeight: false,
         });
     });
     render();

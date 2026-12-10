@@ -9,11 +9,11 @@ test("notes, multi-selection, persistence, attachments and portable backup", asy
     page.locator('.save-indicator[data-state="已保存至本地"]'),
   ).toBeVisible();
   await openTextEditor(page);
-  await page.getByRole("textbox", { name: "文本内容" }).fill("周末去山里走走");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("周末去山里走走");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.getByTestId("card")).toHaveCount(1);
   await openTextEditor(page);
-  await page.getByRole("textbox", { name: "文本内容" }).fill("相机、地图、水");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("相机、地图、水");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.locator(".canvas").click({ position: { x: 20, y: 20 } });
   await page.keyboard.press("ControlOrMeta+a");
@@ -82,12 +82,12 @@ test("notes, multi-selection, persistence, attachments and portable backup", asy
       hasText: "周末去山里走走",
     })
     .dispatchEvent("dblclick");
-  await expect(page.getByRole("textbox", { name: "文本内容" })).toHaveText(
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(
     "周末去山里走走",
   );
   await expect(page.getByRole("textbox", { name: "文本标题" })).toHaveCount(0);
   await page
-    .getByRole("textbox", { name: "文本内容" })
+    .getByRole("textbox", { name: "文件内容" })
     .fill("更新后的旅行计划");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(
@@ -103,7 +103,7 @@ test("moving cards, zooming and rejecting invalid imports", async ({
   await page.goto("/");
   for (const title of ["第一张", "第二张"]) {
     await openTextEditor(page);
-    await page.getByRole("textbox", { name: "文本内容" }).fill(title);
+    await page.getByRole("textbox", { name: "文件内容" }).fill(title);
     await page.keyboard.press("ControlOrMeta+Enter");
   }
   await page.getByRole("button", { name: "适应所有内容" }).click();
@@ -142,7 +142,7 @@ test("mobile canvas remains usable", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await openTextEditor(page);
-  await page.getByRole("textbox", { name: "文本内容" }).fill("移动灵感");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("移动灵感");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.getByTestId("card")).toHaveCount(1);
   await page.screenshot({ path: "/tmp/yua-canvas-mobile.png", fullPage: true });
@@ -230,12 +230,12 @@ test("pasted files support batches, preserve editable fields and ignore modal pa
   ).toHaveText("second attachment");
   await openTextEditor(page);
   await page.evaluate(() => navigator.clipboard.writeText("正常粘贴文字"));
-  await page.getByRole("textbox", { name: "文本内容" }).focus();
+  await page.getByRole("textbox", { name: "文件内容" }).focus();
   await page.keyboard.press("ControlOrMeta+v");
-  await expect(page.getByRole("textbox", { name: "文本内容" })).toHaveText(
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(
     "正常粘贴文字",
   );
-  await page.getByRole("textbox", { name: "文本内容" }).evaluate((el) => {
+  await page.getByRole("textbox", { name: "文件内容" }).evaluate((el) => {
     const clipboardData = new DataTransfer();
     clipboardData.items.add(
       new File(["ignored"], "ignored.txt", { type: "text/plain" }),
@@ -292,7 +292,7 @@ test("full-height canvas and keyboard editing shortcuts", async ({ page }) => {
   ).toHaveCount(0);
   await page.keyboard.press("n");
   await page
-    .getByRole("textbox", { name: "文本内容" })
+    .getByRole("textbox", { name: "文件内容" })
     .fill("v h n 应当保持输入");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.getByTestId("card")).toHaveCount(1);
@@ -342,22 +342,25 @@ test("Markdown files open only on double-click and render safe GFM", async ({
   const card = page.getByTestId("card");
   await card.click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".inline-file-editor")).toHaveCount(0);
   await card.dblclick();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: "项目记录" })).toBeVisible();
-  await expect(dialog.locator("strong")).toHaveText("重点");
-  await expect(dialog.locator("table")).toContainText("正常");
-  await expect(dialog.getByRole("checkbox")).toBeChecked();
-  await expect(dialog.locator("pre code")).toContainText("const ready = true;");
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(md);
+  await page.getByRole("button", { name: "预览文件", exact: true }).click();
+  const preview = card.locator(".inline-file-preview .markdown-file-preview");
+  await expect(preview.getByRole("heading", { name: "项目记录" })).toBeVisible();
+  await expect(preview.locator("strong")).toHaveText("重点");
+  await expect(preview.locator("table")).toContainText("正常");
+  await expect(preview.getByRole("checkbox")).toBeChecked();
+  await expect(preview.locator("pre code")).toContainText("const ready = true;");
   expect(await page.evaluate(() => Object.hasOwn(window, "__mdUnsafe"))).toBe(
     false,
   );
-  await expect(dialog.getByRole("link", { name: "危险" })).not.toHaveAttribute(
+  await expect(preview.getByRole("link", { name: "危险" })).not.toHaveAttribute(
     "href",
     /javascript:/,
   );
   await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
+  await expect(card.locator(".inline-file-editor")).toHaveCount(0);
   await page.getByTestId("images").setInputFiles({
     name: "pixel.png",
     mimeType: "image/png",
@@ -467,15 +470,15 @@ test("legacy notes open directly as content-only editors and preserve stored dat
   await page.getByRole("button", { name: "确认替换" }).click();
   const card = page.getByTestId("card");
   await expect(card.locator("h2")).toHaveCount(0);
-  await expect(card).not.toContainText("旧标题");
+  await expect(card.locator(".attachment-title")).toHaveText("旧标题.txt");
   await card.dblclick();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  const content = page.getByRole("textbox", { name: "文本内容" });
-  await expect(content).toHaveText("旧内容");
+  const content = page.getByRole("textbox", { name: "文件内容" });
+  await expect(content).toHaveValue("旧内容");
   await expect(content).toBeFocused();
   await expect(page.getByRole("textbox", { name: "文本标题" })).toHaveCount(0);
   await content.fill("   ");
-  await expect(content).toHaveText("   ");
+  await expect(content).toHaveValue("   ");
   await content.fill("编辑后的内容\n第二行");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(card).toContainText("编辑后的内容");
@@ -487,7 +490,7 @@ test("legacy notes open directly as content-only editors and preserve stored dat
   await card.click();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("textbox", { name: "文本内容" })).toHaveText(
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(
     "编辑后的内容\n第二行",
   );
 });

@@ -44,28 +44,6 @@ const MATTER_JSON = JSON.stringify({
 });
 
 const CARD_FIXTURES: Record<string, FixtureFactory> = {
-  text: (id, x, y) => ({
-    id,
-    kind: "text",
-    title: "",
-    text: "普通文本内容",
-    x,
-    y,
-    width: 220,
-    height: 120,
-    color: "#ffffff",
-  }),
-  "text-link": (id, x, y) => ({
-    id,
-    kind: "text",
-    title: "",
-    text: "https://example.com/docs",
-    x,
-    y,
-    width: 240,
-    height: 42,
-    color: "#ffffff",
-  }),
   image: (id, x, y) => ({
     id,
     kind: "image",
@@ -310,19 +288,8 @@ async function importCards(page: Page, cards: FixtureCard[]) {
 }
 
 async function selectCardSafe(card: Locator, kind: string) {
-  const isAddress = await card.evaluate(
-    (el) => !!el.querySelector(".note-link-icon"),
-  );
   if (kind === "canvas") {
     await card.click({ position: { x: 14, y: 14 } });
-  } else if (isAddress) {
-    const box = (await card.boundingBox())!;
-    await card.click({
-      position: {
-        x: Math.floor(box.width * 0.6),
-        y: Math.floor(box.height / 2),
-      },
-    });
   } else {
     await card.click({ position: { x: 16, y: 16 } });
   }
@@ -384,23 +351,7 @@ async function assertChromeHitTestable(
   expectedSidePorts: string[],
   checkResizeHandles: boolean,
 ) {
-  // Hover card cleanly (avoiding left icon button on address pills) to activate ports & floating toolbar
-  const hoverMeta = await card.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return {
-      isAddress: !!el.querySelector(".note-link-icon"),
-      width: r.width,
-      height: r.height,
-    };
-  });
-  await card.hover({
-    position: hoverMeta.isAddress
-      ? {
-          x: Math.floor(hoverMeta.width * 0.6),
-          y: Math.floor(hoverMeta.height / 2),
-        }
-      : { x: 16, y: 16 },
-  });
+  await card.hover({ position: { x: 16, y: 16 } });
 
   // 1. Floating toolbar sits above the card and .card-more receives clicks cleanly
   const toolbar = card.locator(":scope > .card-toolbar");
@@ -569,12 +520,11 @@ test("every card kind preserves visible overflow, isolated viewport, selection o
 }) => {
   test.setTimeout(90_000);
   const batches: string[][] = [
-    ["text", "text-link", "image", "file"],
-    ["todo", "canvas", "miniature", "mindmap"],
-    ["mermaid", "flowchart", "vscode", "iterm2"],
-    ["agent", "matter", "calculator", "weather"],
-    ["distance", "temperature", "currency", "minesweeper"],
-    ["snake", "2048"],
+    ["image", "file", "todo", "canvas"],
+    ["miniature", "mindmap", "mermaid", "flowchart"],
+    ["vscode", "iterm2", "agent", "matter"],
+    ["calculator", "weather", "distance", "temperature"],
+    ["currency", "minesweeper", "snake", "2048"],
   ];
 
   const slots = [
@@ -620,7 +570,7 @@ test("every card kind preserves visible overflow, isolated viewport, selection o
 test("hostile inner z-index: 99999 elements inside .component-viewport cannot occlude ports, toolbar, or resize handles", async ({
   page,
 }) => {
-  const variants = ["matter", "agent", "calculator", "text", "weather"];
+  const variants = ["matter", "agent", "calculator", "file", "weather"];
   const slots = [
     { x: 0, y: 0 },
     { x: 340, y: 0 },
@@ -667,7 +617,7 @@ test("dark mode, remarks, small icon mode, and masked states keep chrome unclipp
       displayMode: "small",
     },
     {
-      ...CARD_FIXTURES.text("state-text-masked", 640, 280),
+      ...CARD_FIXTURES.file("state-file-masked", 640, 280),
       masked: true,
     },
   ];
@@ -702,8 +652,8 @@ test("dark mode, remarks, small icon mode, and masked states keep chrome unclipp
   await assertChromeHitTestable(page, smallCard, ["n", "s", "e", "w"], false);
 
   // 3. Masked card (ports + toolbar + selection outline + resize handle)
-  const maskedCard = page.locator('.card[data-card-id="state-text-masked"]');
-  await selectCardSafe(maskedCard, "text");
+  const maskedCard = page.locator('.card[data-card-id="state-file-masked"]');
+  await selectCardSafe(maskedCard, "file");
   await assertHostAndViewportContract(maskedCard);
   await assertChromeHitTestable(page, maskedCard, ["n", "s", "e", "w"], true);
 });

@@ -214,13 +214,10 @@ test("long Markdown virtualizes blocks without reparsing on scroll and preserves
   expect((await metrics(page)).markdownParses).toBe(before.markdownParses);
   expect(await card.locator("h2").count()).toBeLessThan(40);
   await card.dblclick({ position: { x: 20, y: 20 } });
-  const dialog = page.getByRole("dialog", { name: "内容详情" });
-  await dialog.getByRole("button", { name: "编辑文件", exact: true }).click();
-  await dialog
+  await card
     .getByRole("textbox", { name: "文件内容" })
     .fill("# Replacement\n\nFresh content");
-  await dialog.getByRole("button", { name: "保存文件", exact: true }).click();
-  await dialog.getByRole("button", { name: "关闭详情" }).click();
+  await page.getByRole("button", { name: "完成编辑", exact: true }).click();
   await expect(
     card.getByRole("heading", { name: "Replacement", exact: true }),
   ).toBeVisible();

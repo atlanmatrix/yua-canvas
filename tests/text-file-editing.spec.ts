@@ -49,37 +49,47 @@ test("changing file types synchronizes extensions, draft and saved highlighting,
     buffer: original,
   });
   const card = page.getByTestId("card");
+  await card.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await card.dblclick();
-  const filename = page.getByRole("button", { name: "文件名", exact: true });
-  await page.getByRole("combobox", { name: "文件类型", exact: true }).click();
+  const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
+  await expect(toolbar).toBeVisible();
+  const filename = toolbar.getByRole("button", { name: "文件名", exact: true });
+  await toolbar.getByRole("combobox", { name: "文件类型", exact: true }).click();
   await page
     .getByRole("option", { name: "javascript (.js)", exact: true })
     .click();
   await expect(filename).toHaveText("sample.js");
-  const preview = page
-    .getByRole("dialog")
-    .locator('[data-code-language="javascript"]');
-  await expect(preview).toHaveAttribute("data-code-state", "ready");
+  await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
+  const preview = card.locator('[data-code-language="javascript"]');
+  await expect(preview).toHaveAttribute("data-code-state", "ready", {
+    timeout: 10000,
+  });
   await expect(preview.locator(".hljs-keyword")).toHaveText("const");
-  expect((await download(page)).name).toBe("sample.txt");
-  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await toolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
   await saved(page);
-  const renamed = await download(page);
-  expect(renamed.name).toBe("sample.js");
-  expect(renamed.bytes).toEqual(original);
-  await page.getByRole("button", { name: "关闭详情" }).click();
-  await expect(
-    card.locator('[data-code-language="javascript"]'),
-  ).toHaveAttribute("data-code-state", "ready");
+  await card.hover();
+  const pendingHoverDl = page.waitForEvent("download");
+  await card.getByRole("button", { name: /下载/ }).click();
+  expect((await pendingHoverDl).suggestedFilename()).toBe("sample.js");
+  await expect(card.locator('[data-code-language="javascript"]')).toHaveAttribute(
+    "data-code-state",
+    "ready",
+  );
   await page.keyboard.press("ControlOrMeta+z");
   await expect(card.locator(".attachment-title")).toHaveText("sample.txt");
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await saved(page);
   await page.reload();
   await expect(card.locator(".attachment-title")).toHaveText("sample.js");
-  await expect(
-    card.locator('[data-code-language="javascript"]'),
-  ).toHaveAttribute("data-code-state", "ready");
+  await expect(card.locator('[data-code-language="javascript"]')).toHaveAttribute(
+    "data-code-state",
+    "ready",
+  );
+  await card.dblclick();
+  const downloaded = await download(page);
+  expect(downloaded.name).toBe("sample.js");
+  expect(downloaded.bytes).toEqual(original);
 });
 
 test("file type and filename choose Markdown, Mermaid and code renderers before and after saving", async ({
@@ -92,56 +102,63 @@ test("file type and filename choose Markdown, Mermaid and code renderers before 
     mimeType: "text/plain",
     buffer: Buffer.from("# 文档标题\n\n正文"),
   });
-  await page.getByTestId("card").dblclick();
-  const dialog = page.getByRole("dialog");
-  const filename = page.getByRole("button", { name: "文件名", exact: true });
-  await page.getByRole("combobox", { name: "文件类型", exact: true }).click();
+  const card = page.getByTestId("card");
+  await card.dblclick();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
+  const filename = toolbar.getByRole("button", { name: "文件名", exact: true });
+  await toolbar.getByRole("combobox", { name: "文件类型", exact: true }).click();
   await page
     .getByRole("option", { name: "markdown (.md)", exact: true })
     .click();
-  await expect(dialog.getByRole("heading", { name: "文档标题" })).toBeVisible();
-  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
+  await expect(card.getByRole("heading", { name: "文档标题" })).toBeVisible();
+  await toolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
   await saved(page);
-  await page.getByRole("button", { name: "编辑文件", exact: true }).click();
+
+  await card.dblclick();
+  await toolbar.getByRole("button", { name: "编辑文件", exact: true }).click();
   const input = page.getByRole("textbox", { name: "文件内容" });
   await input.fill("def greet():\n    return 42\n");
   await filename.click();
-  await page
-    .getByRole("textbox", { name: "文件名", exact: true })
-    .fill("draft.py");
+  const nameInput = toolbar.getByRole("textbox", { name: "文件名", exact: true });
+  await nameInput.fill("draft.py");
   await expect(
-    page.getByRole("combobox", { name: "文件类型", exact: true }),
-  ).toContainText("python (.py)");
-  await page.getByRole("button", { name: "预览文件", exact: true }).click();
-  await expect(dialog.locator('[data-code-language="python"]')).toHaveAttribute(
+    toolbar.getByRole("combobox", { name: "文件类型", exact: true }),
+  ).toContainText(".py");
+  await nameInput.press("Enter");
+  await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
+  await expect(card.locator('[data-code-language="python"]')).toHaveAttribute(
     "data-code-state",
     "ready",
   );
-  await expect(dialog.locator(".hljs-keyword").first()).toHaveText("def");
-  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await expect(card.locator(".hljs-keyword").first()).toHaveText("def");
+  await toolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
   await saved(page);
-  await page.getByRole("button", { name: "编辑文件", exact: true }).click();
+
+  await card.dblclick();
+  await toolbar.getByRole("button", { name: "编辑文件", exact: true }).click();
   await input.fill("flowchart LR\n  A[开始] --> B[完成]");
-  await page.getByRole("combobox", { name: "文件类型", exact: true }).click();
+  await toolbar.getByRole("combobox", { name: "文件类型", exact: true }).click();
   await page
     .getByRole("option", { name: "mermaid (.mmd)", exact: true })
     .click();
   await expect(filename).toHaveText("draft.mmd");
-  await page.getByRole("button", { name: "预览文件", exact: true }).click();
+  await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
   await expect(
-    dialog.locator('.markdown-diagram[data-diagram-state="ready"] svg'),
+    card.locator('.markdown-diagram[data-diagram-state="ready"] svg'),
   ).toHaveCount(1, { timeout: 20000 });
-  await page.getByRole("button", { name: "保存文件", exact: true }).click();
+  await toolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
   await saved(page);
-  await page.getByRole("button", { name: "关闭详情" }).click();
   await expect(
     page.locator(
       '.card-file .markdown-diagram[data-diagram-state="ready"] svg',
     ),
   ).toHaveCount(1, { timeout: 20000 });
 });
+
 for (const format of formats)
-  test(`${format.name} text files edit in the detail dialog, preserve filename, BOM and CRLF, and undo without changing original bytes`, async ({
+  test(`${format.name} text files edit inline on canvas, preserve filename, BOM and CRLF, and undo without changing original bytes`, async ({
     page,
   }) => {
     await page.goto("/");
@@ -155,33 +172,32 @@ for (const format of formats)
     });
     const card = page.getByTestId("card");
     await card.dblclick();
-    await expect(page.getByRole("dialog", { name: "内容详情" })).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "保存文件", exact: true }),
-    ).toBeDisabled();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
+    await expect(toolbar).toBeVisible();
     const initial = await download(page);
     expect(initial.name).toBe(filename);
     expect(initial.bytes).toEqual(original);
-    await page.getByRole("button", { name: "编辑文件", exact: true }).click();
     const input = page.getByRole("textbox", { name: "文件内容" });
     await expect(input).toHaveValue("原始文件\n第二行 😀\n");
     await input.fill("修改后的文件\n新的一行 😀\n");
-    await page.getByRole("button", { name: "保存文件", exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+Enter");
     await saved(page);
+    await expect(card.locator(".file-content-thumbnail")).toContainText(
+      "修改后的文件",
+    );
+    await card.dblclick();
     const edited = await download(page);
     expect(edited.name).toBe(filename);
     expect(edited.bytes).toEqual(
       format.encode("修改后的文件\r\n新的一行 😀\r\n"),
     );
-    await page.getByRole("button", { name: "关闭详情" }).click();
-    await expect(card.locator(".file-content-thumbnail")).toContainText(
-      "修改后的文件",
-    );
+    await page.keyboard.press("Escape");
     await page.keyboard.press("ControlOrMeta+z");
     await saved(page);
     await card.dblclick();
     expect((await download(page)).bytes).toEqual(original);
-    await page.getByRole("button", { name: "关闭详情" }).click();
+    await page.keyboard.press("Escape");
     await page.keyboard.press("ControlOrMeta+Shift+z");
     await saved(page);
     await page.reload();
@@ -200,32 +216,25 @@ test("Markdown keeps rendered preview, previews unsaved edits, cancels without s
     mimeType: "text/markdown",
     buffer: original,
   });
-  await page.getByTestId("card").dblclick();
-  await expect(
-    page.getByRole("dialog").getByRole("heading", { name: "原始标题" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "编辑文件", exact: true }).click();
+  const card = page.getByTestId("card");
+  await card.dblclick();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
   await page
     .getByRole("textbox", { name: "文件内容" })
     .fill("# 修改标题\n\n**加粗正文**\n");
-  await page.getByRole("button", { name: "预览文件", exact: true }).click();
-  await expect(
-    page.getByRole("dialog").getByRole("heading", { name: "修改标题" }),
-  ).toBeVisible();
-  await expect(page.locator(".markdown strong")).toHaveText("加粗正文");
-  expect((await download(page)).bytes).toEqual(original);
+  await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
+  await expect(card.getByRole("heading", { name: "修改标题" })).toBeVisible();
+  await expect(card.locator(".markdown strong")).toHaveText("加粗正文");
   await page.keyboard.press("Escape");
-  await page.getByTestId("card").dblclick();
-  await expect(
-    page.getByRole("dialog").getByRole("heading", { name: "原始标题" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "编辑文件", exact: true }).click();
+  await expect(card.getByRole("heading", { name: "原始标题" })).toBeVisible();
+
+  await card.dblclick();
   await page.getByRole("textbox", { name: "文件内容" }).fill("");
   await page.keyboard.press("ControlOrMeta+Enter");
   await saved(page);
+  await card.dblclick();
   expect((await download(page)).bytes).toHaveLength(0);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: "/tmp/yua-text-file-editor-mobile.png" });
 });
 
 test("text file editing loads the complete attachment beyond the 1 MB preview limit and saves its full tail", async ({
@@ -240,8 +249,8 @@ test("text file editing loads the complete attachment beyond the 1 MB preview li
     mimeType: "text/plain",
     buffer: Buffer.from(original),
   });
-  await page.getByTestId("card").dblclick();
-  await page.getByRole("button", { name: "编辑文件", exact: true }).click();
+  const card = page.getByTestId("card");
+  await card.dblclick();
   const input = page.getByRole("textbox", { name: "文件内容" });
   expect(
     await input.evaluate((el: HTMLTextAreaElement) => el.value.length),
@@ -249,5 +258,6 @@ test("text file editing loads the complete attachment beyond the 1 MB preview li
   await input.fill(original + "\n完整结尾");
   await page.keyboard.press("ControlOrMeta+Enter");
   await saved(page);
+  await card.dblclick();
   expect((await download(page)).bytes.toString()).toBe(original + "\n完整结尾");
 });

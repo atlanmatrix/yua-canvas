@@ -48,7 +48,7 @@ export function normalizeServerConflicts(raw: unknown): CanvasConflict[] {
       entityType: String(item.entity_type || item.entityType || "card") as ConflictEntityType,
       entityId: String(item.entity_id || item.entityId || ""),
       entityTitle: String(item.entity_title || item.entityTitle || ""),
-      entityKind: String(item.entity_kind || item.entityKind || "text"),
+      entityKind: String(item.entity_kind || item.entityKind || "file"),
       boardPath: Array.isArray(item.board_path || item.boardPath)
         ? ((item.board_path || item.boardPath) as unknown[]).map(String)
         : [],

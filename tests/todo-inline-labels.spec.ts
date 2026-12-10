@@ -284,11 +284,11 @@ test("Todo creation is inline, cancels empty drafts, keeps focused rows visible 
     .getByRole("textbox", { name: "任务内容 1", exact: true })
     .fill("切换前保存");
   await page.locator(".canvas").dblclick({ position: { x: 80, y: 500 } });
-  await expect(page.getByRole("textbox", { name: "文本内容" })).toBeFocused();
-  await page.getByRole("textbox", { name: "文本内容" }).fill("新的文本");
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toBeFocused();
+  await page.getByRole("textbox", { name: "文件内容" }).fill("新的文本");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(page.locator(".card-text")).toHaveCount(0);
+  await expect(page.locator(".card-file")).toHaveCount(0);
   await expect(todo.getByRole("checkbox", { name: "切换前保存" })).toHaveCount(
     1,
   );

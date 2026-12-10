@@ -1,6 +1,5 @@
 import { FlowchartPreview } from "./Flowchart";
 import { MindMap } from "./MindMap";
-import { StyledNoteText } from "./NoteText";
 import { AgentCard } from "./AgentCard";
 import { MatterCard } from "./MatterCard";
 import { LockedContent } from "./ComponentLock";
@@ -18,7 +17,6 @@ import {
   groupFrame,
   groupCards,
 } from "./CardPresentation";
-import { textCss } from "./presentation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
@@ -56,7 +54,6 @@ import "./styles/features/canvas3d.css";
 const initialCamera = () => ({ pitch: 48, yaw: -18, zoom: 1, x: 0, y: 0 });
 const clampZoom = (zoom: number) => Math.max(0.15, Math.min(5, zoom));
 const icons = {
-  text: FileText,
   image: ImageIcon,
   file: FileText,
   todo: ListTodo,
@@ -112,18 +109,6 @@ function ComponentPreview({
   if (isToolKind(card.kind)) return <ToolCard card={card} />;
   if ((card.kind === "image" || card.kind === "miniature") && image)
     return <img src={image} alt={card.title} draggable={false} />;
-  if (card.kind === "text")
-    return (
-      <pre style={textCss(card.textStyle)}>
-        {
-          <StyledNoteText
-            text={card.text.slice(0, 3000)}
-            textStyle={card.textStyle}
-            textRuns={card.textRuns?.filter((run) => run.from < 3000)}
-          />
-        }
-      </pre>
-    );
   if (isApplicationKind(card.kind)) return <ApplicationCard card={card} />;
   if (card.kind === "mindmap")
     return (
@@ -418,13 +403,11 @@ export function Canvas3D({
                     : card.displayMode === "small"
                       ? tr("{0} 组件", card.kind)
                       : card.title ||
-                        (card.kind === "text"
-                          ? card.text.slice(0, 60)
-                          : card.kind === "todo"
-                            ? tr("任务")
-                            : card.kind === "matter"
-                              ? tr("事项")
-                              : tr("组件"));
+                        (card.kind === "todo"
+                          ? tr("任务")
+                          : card.kind === "matter"
+                            ? tr("事项")
+                            : tr("组件"));
                   return (
                     <div
                       key={card.id}

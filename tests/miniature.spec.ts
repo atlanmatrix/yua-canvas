@@ -205,7 +205,11 @@ test("copy, JSON and ZIP retain miniature type, source, title and dimensions; in
   await page.getByRole("button", { name: "确认替换" }).click();
   await expect(page.locator(".card-miniature")).toHaveCount(4);
   const restored = JSON.parse((await download(page, "导出画布")).toString());
-  expect(restored.cards).toEqual(JSON.parse(json.toString()).cards);
+  const stripUpdatedAt = (cards: any[]) =>
+    cards.map(({ updatedAt: _, ...rest }) => rest);
+  expect(stripUpdatedAt(restored.cards)).toEqual(
+    stripUpdatedAt(JSON.parse(json.toString()).cards),
+  );
   for (const card of restored.cards)
     expect(card).toMatchObject({
       kind: "miniature",
@@ -256,7 +260,7 @@ test("background submenu and toolbar drag create miniature at chosen positions",
   await page.getByRole("button", { name: "保存场景" }).click();
   await expect(page.locator(".card-miniature")).toHaveCount(2);
   await page.keyboard.press("n");
-  await page.getByRole("textbox", { name: "文本内容" }).fill("普通文本");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("普通文本");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.getByTestId("card")).toHaveCount(3);
 });

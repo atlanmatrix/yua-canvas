@@ -78,10 +78,8 @@ test("Markdown renders on the canvas; hovered downloads preserve originals", asy
   const note = page.getByTestId("card").filter({ hasText: "纯文本导出" });
   await expect(note).toHaveCount(1);
   await page.getByRole("button", { name: "适应所有内容" }).click();
-  const plain = await download(page, note, "下载 文本");
-  expect(plain.name).toMatch(
-    /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{3}\.txt$/,
-  );
+  const plain = await download(page, note, "下载 pasted.txt");
+  expect(plain.name).toBe("pasted.txt");
   expect(plain.bytes.toString()).toBe("纯文本导出\n保留换行");
 });
 test("right-button drag pans without modifying elements, while a stationary right-click opens menus", async ({

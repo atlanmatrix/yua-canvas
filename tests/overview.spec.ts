@@ -33,9 +33,22 @@ test("autosave waits 600ms after the last interaction and persists only the late
       return put.call(this, value, key!);
     };
   });
-  const writes = () => page.evaluate(() => (window as any).__writes);
+  const writes = () =>
+    page.evaluate(async () =>
+      Promise.all(
+        (window as any).__writes.map(async (board: any) => ({
+          ...board,
+          cards: await Promise.all(
+            board.cards.map(async (c: any) => ({
+              ...c,
+              _text: c.blob ? await c.blob.text() : c.text,
+            })),
+          ),
+        })),
+      ),
+    );
   await openTextEditor(page);
-  await page.getByRole("textbox", { name: "文本内容" }).fill("自动保存内容");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("自动保存内容");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.locator(".save-indicator")).toHaveAttribute(
     "data-state",
@@ -54,7 +67,7 @@ test("autosave waits 600ms after the last interaction and persists only the late
   await saved(page);
   const result = await writes();
   expect(result).toHaveLength(1);
-  expect(result[0].cards[0].text).toBe("自动保存内容");
+  expect(result[0].cards[0]._text).toBe("自动保存内容");
   const x = await page
     .getByTestId("card")
     .evaluate((el) => parseFloat((el as HTMLElement).style.left));

@@ -11,7 +11,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Type,
   Bot,
   CalendarCheck,
   Image,
@@ -32,7 +31,6 @@ import {
   documentLayout,
   pdfGeometry,
 } from "./geometry";
-import { NoteText } from "./NoteText";
 import { Diagram } from "./Markdown";
 import { Attachment } from "./Attachment";
 import { Miniature } from "./Miniature";
@@ -40,7 +38,7 @@ import { ApplicationCard } from "./ApplicationCard";
 import { ToolCard, TOOL_ICONS } from "./ToolCard";
 import { isToolKind } from "./tools";
 import { surfaceColor, customColor } from "./presentation";
-import { isTextFile } from "./clipboard";
+import { isMarkdownFile, isTextFile } from "./clipboard";
 import { LockedContent } from "./ComponentLock";
 
 export function isDiagramKind(kind: Card["kind"]) {
@@ -91,7 +89,6 @@ export function TypeIcon({
 }) {
   if (card.locked) return <LockedContent />;
   const Icon = {
-    text: Type,
     image: Image,
     file: FileText,
     todo: ListTodo,
@@ -144,7 +141,8 @@ export function PreviewFrame({
 }) {
   const r = cardRect(card),
     natural = contentCardSize(card),
-    document = documentLayout(card);
+    document = documentLayout(card),
+    compactDocument = !!document && !isMarkdownFile(card) && r.height <= 120;
   // Mind maps measure their content directly. Other cards include two frame edges.
   const edges = card.kind === "mindmap" ? 0 : 2;
   const width = Math.max(1, natural.width - edges),
@@ -183,11 +181,14 @@ export function PreviewFrame({
       style={
         document
           ? ({
-              "--document-padding": `${document.insetY}px ${document.insetX}px`,
+              "--document-padding": compactDocument
+                ? "8px 12px"
+                : `${document.insetY}px ${document.insetX}px`,
             } as CSSProperties)
           : undefined
       }
       data-document={document ? true : undefined}
+      data-compact={compactDocument || undefined}
       className={`component-viewport ${editing ? "component-editing" : ""}`}
     >
       <div
@@ -264,16 +265,6 @@ export function StaticContent({
       <ToolCard
         card={card}
         onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
-      />
-    );
-  if (card.kind === "text")
-    return (
-      <NoteText
-        text={card.text}
-        mode={card.textMode}
-        textStyle={card.textStyle}
-        textRuns={card.textRuns}
-        linkDisabled={card.linkDisabled}
       />
     );
   if (card.kind === "mindmap") return <MindMap text={card.text} />;

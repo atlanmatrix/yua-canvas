@@ -112,7 +112,8 @@ test("connecting with different local and cloud content pauses, preserves recove
   const saved = await page.evaluate(async () => {
     // @ts-expect-error Vite serves source modules to the browser test.
     const { readRecovery } = await import("/src/storage.ts");
-    return (await readRecovery()).cards[0].text;
+    const c = (await readRecovery()).cards[0];
+    return c.blob ? await c.blob.text() : c.text;
   });
   expect(saved).toBe("本机未上传内容");
 });
@@ -464,7 +465,8 @@ test("manual pull works with automatic sync off, preserves a recovery copy, and 
   const saved = await page.evaluate(async () => {
     // @ts-expect-error Vite serves source modules to browser tests.
     const { readRecovery } = await import("/src/storage.ts");
-    return (await readRecovery()).cards[0].text;
+    const card = (await readRecovery()).cards[0];
+    return card.blob ? await card.blob.text() : card.text;
   });
   expect(saved).toBe("手动同步前的本地内容");
   expect(writes).toBe(0);
@@ -480,13 +482,19 @@ test("manual pull works with automatic sync off, preserves a recovery copy, and 
 test("manual upload confirms replacement, handles concurrent cloud edits, and never starts automatic sync", async ({
   page,
 }) => {
-  const writes: any[] = [];
+  const writes: any[] = [],
+    assets = new Map<string, string>();
   let revision = 7,
     canvasReads = 0;
   await page.route("**/api/session", (r) =>
     r.fulfill({ json: { user: { owner_id: "owner", name: "tester" } } }),
   );
   await page.route("**/api/shares", (r) => r.fulfill({ json: { shares: [] } }));
+  await page.route("**/api/assets/**", (r) => {
+    const id = r.request().url().split("/api/assets/")[1];
+    assets.set(id, r.request().postDataBuffer()?.toString("utf8") || "");
+    return r.fulfill({ json: { ok: true } });
+  });
   await page.route("**/api/canvas", (r) => {
     if (r.request().method() === "PUT") {
       writes.push(r.request().postDataJSON());
@@ -517,7 +525,10 @@ test("manual upload confirms replacement, handles concurrent cloud edits, and ne
   await expect(page.getByRole("status")).toContainText("已上传至云端");
   expect(writes).toHaveLength(2);
   expect(writes[1].baseRevision).toBe(8);
-  expect(writes[1].snapshot.cards[0].text).toBe("手动同步前的本地内容");
+  const uploadedCard = writes[1].snapshot.cards[0];
+  expect(uploadedCard.kind).toBe("file");
+  expect(uploadedCard.title).toBe("未命名.txt");
+  expect(assets.get(uploadedCard.archiveFile)).toBe("手动同步前的本地内容");
   await expect(
     page.getByRole("switch", { name: "自动同步", exact: true }),
   ).not.toBeChecked();

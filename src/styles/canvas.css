@@ -1089,7 +1089,8 @@
     :is(
       .agent-messages,
       .agent-settings,
-      .note-body,
+      .inline-file-textarea,
+      .inline-file-preview,
       .todo-list,
       .file-content-thumbnail,
       .markdown-file-preview,

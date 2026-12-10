@@ -22,31 +22,33 @@ test("Markdown renders Mermaid and both flowchart syntaxes, with readable invali
     page.locator('.card-file .markdown-diagram[data-diagram-state="ready"]'),
   ).toHaveCount(3, { timeout: 20000 });
   await page.getByTestId("card").dblclick();
-  const dialog = page.getByRole("dialog");
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toBeVisible();
+  await page.getByRole("button", { name: "预览文件", exact: true }).click();
+  const preview = page.locator(".inline-file-preview .markdown-file-preview");
   await expect(
-    dialog.locator('.markdown-diagram[data-diagram-state="ready"]'),
+    preview.locator('.markdown-diagram[data-diagram-state="ready"]'),
   ).toHaveCount(3, { timeout: 20000 });
   await expect(
-    dialog.locator('.markdown-diagram[data-diagram-state="error"]'),
+    preview.locator('.markdown-diagram[data-diagram-state="error"]'),
   ).toHaveCount(1);
-  await expect(dialog.locator(".markdown-diagram svg")).toHaveCount(3);
-  await expect(dialog.locator(".markdown-diagram").first()).toContainText(
+  await expect(preview.locator(".markdown-diagram svg")).toHaveCount(3);
+  await expect(preview.locator(".markdown-diagram").first()).toContainText(
     "开始",
   );
-  await expect(dialog.locator(".markdown-diagram").nth(1)).toContainText(
+  await expect(preview.locator(".markdown-diagram").nth(1)).toContainText(
     "处理",
   );
-  await expect(dialog.locator(".markdown-diagram").nth(2)).toContainText(
+  await expect(preview.locator(".markdown-diagram").nth(2)).toContainText(
     "输入",
   );
   await expect(
-    dialog.locator('.markdown-diagram[data-diagram-state="error"] pre'),
+    preview.locator('.markdown-diagram[data-diagram-state="error"] pre'),
   ).toHaveText("this is not a valid diagram");
-  await expect(dialog.locator("pre code.language-js")).toContainText(
+  await expect(preview.locator("pre code.language-js")).toContainText(
     "const ready = true",
   );
   await expect(
-    dialog.locator(
+    preview.locator(
       "svg script,svg [onload],svg [onclick],svg [href^='javascript:']",
     ),
   ).toHaveCount(0);
@@ -57,7 +59,8 @@ test("Markdown renders Mermaid and both flowchart syntaxes, with readable invali
   await page.screenshot({ path: "/tmp/yua-diagrams.png" });
   await page.keyboard.press("Escape");
   await page.getByTestId("card").dblclick();
+  await page.getByRole("button", { name: "预览文件", exact: true }).click();
   await expect(
-    dialog.locator('.markdown-diagram[data-diagram-state="ready"]'),
+    preview.locator('.markdown-diagram[data-diagram-state="ready"]'),
   ).toHaveCount(3);
 });

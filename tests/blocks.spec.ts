@@ -46,7 +46,7 @@ test("plain text pastes as a title-free 80-character block with persistent borde
   await page.keyboard.press("ControlOrMeta+v");
   const card = page.getByTestId("card");
   await expect(card).toHaveCount(1);
-  await expect(card.locator(".note-body")).toHaveText(text);
+  await expect(card.locator(".file-content-thumbnail")).toHaveText(text);
   await expect(card.locator(".card-top,footer")).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const size = await card.evaluate((el) => ({
@@ -74,7 +74,7 @@ test("plain text pastes as a title-free 80-character block with persistent borde
   expect(
     await card.evaluate((el) => parseFloat((el as HTMLElement).style.width)),
   ).toBeCloseTo(width);
-  await expect(card.locator(".note-body")).toHaveText(text);
+  await expect(card.locator(".file-content-thumbnail")).toHaveText(text);
 });
 test("pasted images retain aspect ratio without chrome and new copies may overlap without displacing originals", async ({
   page,

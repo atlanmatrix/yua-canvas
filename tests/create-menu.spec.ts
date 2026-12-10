@@ -69,9 +69,8 @@ test("hover and click open all component types; text is created at zoomed right-
   await trigger.hover();
   const submenu = page.getByRole("menu", { name: "新建组件", exact: true });
   await expect(submenu.getByRole("menuitem")).toHaveText([
-    /^文本N$/,
+    /^文件N$/,
     /^图片I$/,
-    "文件",
     "Excel 表格",
     "Word 文档",
     "PPT 演示文稿",
@@ -80,10 +79,10 @@ test("hover and click open all component types; text is created at zoomed right-
   ]);
   await trigger.click();
   await expect(submenu).toBeVisible();
-  await submenu.getByRole("menuitem", { name: "文本", exact: true }).click();
-  await page.getByRole("textbox", { name: "文本内容" }).fill("右键创建的文本");
+  await submenu.getByRole("menuitem", { name: "文件", exact: true }).click();
+  await page.getByRole("textbox", { name: "文件内容" }).fill("右键创建的文件");
   await page.keyboard.press("ControlOrMeta+Enter");
-  await checkPosition(page, "text", point);
+  await checkPosition(page, "file", point);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.getByTestId("card")).toHaveCount(0);
 });
@@ -190,7 +189,7 @@ test("submenu stays in viewport near edges and supports keyboard navigation and 
   await trigger.press("ArrowRight");
   const submenu = page.getByRole("menu", { name: "新建组件" });
   await expect(
-    submenu.getByRole("menuitem", { name: "文本", exact: true }),
+    submenu.getByRole("menuitem", { name: "文件", exact: true }),
   ).toBeFocused();
   const bounds = await submenu.boundingBox();
   expect(bounds!.x).toBeGreaterThanOrEqual(8);

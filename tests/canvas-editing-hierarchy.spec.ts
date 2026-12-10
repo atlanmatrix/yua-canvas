@@ -41,37 +41,34 @@ test("text preserves preview width and formats only selected characters across r
 }) => {
   await page.goto("/");
   await openTextEditor(page);
-  const editor = page.getByRole("textbox", { name: "文本内容" });
-  const card = page.locator(".card-text");
+  const editor = page.getByRole("textbox", { name: "文件内容" });
+  const card = page.locator(".card-file");
+  const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
   const width = (await card.boundingBox())!.width;
-  await editor.pressSequentially("abcdef");
-  await editor.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
-  for (let i = 0; i < 3; i++) await editor.press("Shift+ArrowRight");
-  await page.getByRole("button", { name: "加粗", exact: true }).click();
-  await page.getByRole("button", { name: "倾斜", exact: true }).click();
-  await page.getByLabel("文本背景色").fill("#fef9c3");
-  await expect(editor.locator("span").first()).toHaveText("abc");
-  await expect(editor.locator("span").first()).toHaveCSS("font-weight", "700");
-  await editor.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+  await toolbar.getByRole("combobox", { name: "文件类型" }).click();
+  await page.getByRole("option", { name: "markdown (.md)", exact: true }).click();
+  await editor.fill("abcdef");
+  await editor.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 3));
+  await toolbar.getByRole("button", { name: "加粗", exact: true }).click();
+  await expect(editor).toHaveValue("**abc**def");
+  await editor.evaluate((el: HTMLTextAreaElement) => {
+    const end = el.value.length;
+    el.setSelectionRange(end, end);
+  });
   for (let i = 0; i < 18; i++) await editor.press("Enter");
   expect((await card.boundingBox())!.width).toBeCloseTo(width);
   await card.hover();
-  await expect(card.locator(".card-toolbar")).toBeHidden();
+  await expect(card.locator('[aria-label="更多组件操作"]')).toHaveCount(0);
   await editor.press("Control+Enter");
-  const spans = card.locator(".note-body span");
-  await expect(spans.first()).toHaveCSS("font-style", "italic");
-  await expect(spans.nth(1)).toHaveCSS("font-weight", "400");
-  await expect(spans.first()).toHaveCSS(
-    "background-color",
-    "rgb(254, 249, 195)",
-  );
-  await expect(spans.nth(1)).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const strong = card.locator(".markdown-file-preview strong");
+  await expect(strong).toHaveText("abc");
+  await expect(card.locator(".markdown-file-preview p")).toContainText("def");
   await expect(
     page.locator('.save-indicator[data-state="已保存至本地"]'),
   ).toBeVisible();
   await page.reload();
-  await expect(spans.first()).toHaveText("abc");
-  await expect(spans.nth(1)).toContainText("def");
+  await expect(strong).toHaveText("abc");
+  await expect(card.locator(".markdown-file-preview p")).toContainText("def");
 });
 test("todo input accommodates its line and hides hover controls until editing finishes", async ({
   page,
@@ -278,20 +275,43 @@ test("moving a selection together preserves spacing, remaps conflicting IDs and 
   await expect(
     page.locator('.save-indicator[data-state="已保存至本地"]'),
   ).toBeVisible();
-  const board = await page.evaluate(async () =>
-    (await import("/src/storage.ts")).readBoard(),
-  );
-  expect(board!.connections).toMatchObject([
+  const info = await page.evaluate(async () => {
+    const board = (await import("/src/storage.ts")).readBoard();
+    const b = await board;
+    const textOf = async (c: any) =>
+      c?.blob ? await c.blob.text() : String(c?.text || "");
+    const child = b!.cards.find((c) => c.id === "target")!.canvas!;
+    const a = (
+      await Promise.all(
+        child.cards.map(async (c) => ((await textOf(c)) === "a" ? c : null)),
+      )
+    ).find(Boolean)!;
+    const second = (
+      await Promise.all(
+        child.cards.map(async (c) => ((await textOf(c)) === "b" ? c : null)),
+      )
+    ).find(Boolean)!;
+    const existing = child.cards.find((c) => c.id === "a");
+    return {
+      connections: b!.connections,
+      aId: a.id,
+      aX: a.x,
+      aY: a.y,
+      bId: second.id,
+      bX: second.x,
+      bY: second.y,
+      existingText: existing ? await textOf(existing) : undefined,
+      childConnections: child.connections,
+    };
+  });
+  expect(info.connections).toMatchObject([
     { id: "external", from: { card: "target" }, to: { card: "outside" } },
   ]);
-  const child = board!.cards.find((c) => c.id === "target")!.canvas!;
-  const a = child.cards.find((c) => c.text === "a")!,
-    b = child.cards.find((c) => c.text === "b")!;
-  expect(a.id).not.toBe("a");
-  expect(child.cards.find((c) => c.id === "a")?.text).toBe("existing");
-  expect(b.x - a.x).toBeCloseTo(210);
-  expect(b.y - a.y).toBeCloseTo(20);
-  expect(child.connections).toMatchObject([
-    { id: "local", from: { card: a.id }, to: { card: b.id } },
+  expect(info.aId).not.toBe("a");
+  expect(info.existingText).toBe("existing");
+  expect(info.bX - info.aX).toBeCloseTo(210);
+  expect(info.bY - info.aY).toBeCloseTo(20);
+  expect(info.childConnections).toMatchObject([
+    { id: "local", from: { card: info.aId }, to: { card: info.bId } },
   ]);
 });

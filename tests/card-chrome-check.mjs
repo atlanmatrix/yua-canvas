@@ -12,7 +12,7 @@ test("live codebase passes card chrome CSS contract check", () => {
   const result = runCardChromeCheck(process.cwd());
   assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
   assert.ok(result.cardKinds.includes("matter"));
-  assert.ok(result.cardKinds.includes("text"));
+  assert.ok(result.cardKinds.includes("file"));
   assert.ok(result.cardKinds.includes("calculator"));
 });
 
@@ -30,7 +30,7 @@ test("auditCardChromeCss flags host overflow clipping, clip-path, contain, paddi
     ],
     [
       "host clip-path",
-      "@layer features { .card-text { clip-path: inset(0 round 16px); } }",
+      "@layer features { .card-file { clip-path: inset(0 round 16px); } }",
       "clip-path",
     ],
     [
@@ -55,7 +55,7 @@ test("auditCardChromeCss flags host overflow clipping, clip-path, contain, paddi
     ],
     [
       "unlayered rule",
-      ".card-text { color: red; }",
+      ".card-file { color: red; }",
       "@layer",
     ],
     [

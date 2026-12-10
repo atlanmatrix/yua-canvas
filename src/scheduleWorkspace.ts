@@ -12,7 +12,6 @@ import {
   Network,
   PanelsTopLeft,
   Play,
-  Type,
   Workflow,
 } from "./icons";
 import { isPdfFile } from "./clipboard";
@@ -34,7 +33,6 @@ import {
 import type { Board, Card } from "./storage";
 
 export const CONTENT_GROUP_ORDER = [
-  "text",
   "todo",
   "image",
   "pdf",
@@ -56,7 +54,6 @@ export const CONTENT_GROUP_ORDER = [
 export type ContentGroupKey = (typeof CONTENT_GROUP_ORDER)[number];
 
 export const CONTENT_GROUP_LABELS: Record<ContentGroupKey, string> = {
-  text: "文本",
   todo: "任务",
   image: "图片",
   pdf: "PDF 文档",
@@ -79,7 +76,6 @@ export const CONTENT_GROUP_ICONS: Record<
   ContentGroupKey,
   ComponentType<{ size?: number }>
 > = {
-  text: Type,
   todo: ListTodo,
   image: Image,
   pdf: FileText,
@@ -144,7 +140,6 @@ export function classifyCardGroup(card: Card): ContentGroupKey {
   if (isGameKind(card.kind)) return "relax";
   if (isToolKind(card.kind)) return "tool";
   switch (card.kind) {
-    case "text":
     case "todo":
     case "image":
     case "canvas":
@@ -176,11 +171,6 @@ export function cardLinkLabel(card: Card): string {
   if (card.masked) return tr("已遮罩");
   const title = card.title.trim();
   switch (card.kind) {
-    case "text": {
-      const line = firstNonEmptyLine(card.text);
-      if (line) return truncateLabel(line);
-      return title || tr("未命名文本");
-    }
     case "todo": {
       if (title) return truncateLabel(title);
       const firstTask = card.tasks?.find((t) => t.text.trim())?.text.trim();

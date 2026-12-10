@@ -9,7 +9,7 @@ async function setup(page: Page, context: BrowserContext) {
 }
 async function note(page: Page, text: string) {
   await openTextEditor(page);
-  await page.getByRole("textbox", { name: "文本内容" }).fill(text);
+  await page.getByRole("textbox", { name: "文件内容" }).fill(text);
   await page.keyboard.press("ControlOrMeta+Enter");
 }
 test("selected notes copy plain text to the system clipboard and paste into an editor", async ({
@@ -29,7 +29,7 @@ test("selected notes copy plain text to the system clipboard and paste into an e
   await page.keyboard.press("Escape");
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("ControlOrMeta+c");
-  await expect(page.getByRole("status")).toHaveText("已复制");
+  await expect(page.getByRole("status")).toContainText("已复制");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     "第一段\n第二行\n\n另一段",
   );

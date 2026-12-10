@@ -34,8 +34,9 @@
     z-index: var(--z-editing) !important;
   }
 
-  .card.canvas-editing > :is(.card-toolbar, .connection-port, .card-resize),
-  .card:has(
+  .card.canvas-editing
+    > :is(.card-toolbar:not(.file-edit-toolbar), .connection-port, .card-resize),
+  .card:not(.canvas-editing):has(
       .component-content
         :is(
           textarea,
@@ -312,121 +313,324 @@
     z-index: var(--z-card-handle);
   }
 
-  /* Text Notes & Inline Editor */
-  .card-text,
   .card-image {
     border-radius: var(--element-radius);
     overflow: visible;
   }
 
-  .note-body {
-    padding: 12px 18px 5px;
-    flex: 1;
-    overflow: hidden;
+  /* Inline File Editor & Active Card Toolbar */
+  .card.canvas-editing > .card-toolbar.file-edit-toolbar {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+    left: 0;
+    right: auto;
+    transform-origin: bottom left;
+    width: max-content;
+    max-width: min(760px, 92vw);
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 4px 6px;
+    z-index: calc(var(--z-editing) + 10);
   }
 
-  .note-body h2 {
-    font-size: 15px;
-    font-weight: 550;
-    line-height: 1.7;
-    margin: 4px 0 10px;
+  .file-edit-toolbar-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    border: 1px solid var(--card-outline);
+    border-radius: var(--radius-md);
+    background: var(--surface-muted);
+  }
+
+  .file-toolbar-name-wrap {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 190px;
+  }
+
+  .file-toolbar-name,
+  .file-toolbar-name-input {
+    height: 28px;
+    padding: 0 8px;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-base);
+    color: var(--ink);
+  }
+
+  .file-toolbar-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: text;
+    white-space: nowrap;
+  }
+
+  .file-toolbar-name:is(:hover, :focus-visible) {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
+  }
+
+  .file-toolbar-name > svg {
+    flex-shrink: 0;
+    color: var(--muted);
+  }
+
+  .file-toolbar-name > span {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .note-body p {
-    font-size: var(--text-base);
-    line-height: 1.85;
-    color: inherit;
-    white-space: pre-wrap;
-    margin: 0;
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 8;
-    -webkit-box-orient: vertical;
+  .file-toolbar-name-input {
+    width: 160px;
+    min-width: 96px;
+    border: 1px solid var(--accent);
+    background: var(--surface);
+    outline: none;
   }
 
-  .card-text .note-body {
-    border-radius: calc(var(--element-radius) - 1px);
-    padding: 12px;
-    height: 100%;
-    width: 100%;
-    overflow: auto;
+  .file-toolbar-type {
+    width: auto;
+    min-width: 92px;
+    flex-shrink: 0;
   }
 
-  .card-text .note-body p {
-    font: var(--text-base) / 24px var(--font-mono);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    word-break: break-all;
-    tab-size: 4;
-    margin: 0;
-    display: block;
-    overflow: visible;
-    -webkit-line-clamp: unset;
-    color: inherit;
+  .file-toolbar-type > button.app-select-trigger {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 8px;
+    font-size: var(--text-xs);
+    border-radius: var(--radius-sm);
   }
 
-  .card-text .note-body.text-scroll p {
-    white-space: pre;
-    overflow-wrap: normal;
-    word-break: normal;
+  .app-select-floating.canvas-editor {
+    z-index: calc(var(--z-editing) + 40);
+    min-width: 210px;
   }
 
-  .card-text .note-body .note-link {
-    color: inherit;
-    text-decoration: none;
-    text-underline-offset: 3px;
-    cursor: inherit;
+  .file-toolbar-sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 2px;
+    background: var(--border);
+    flex-shrink: 0;
   }
 
-  .app.link-modifier .card-text .note-body .note-link {
+  .card-toolbar > button.file-toolbar-btn,
+  .file-edit-toolbar-inline > button.file-toolbar-btn {
+    position: static;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    flex-shrink: 0;
+    transition:
+      background-color 140ms ease-out,
+      color 140ms ease-out;
+  }
+
+  .card-toolbar > button.file-toolbar-btn:is(:enabled:hover, :focus-visible),
+  .file-edit-toolbar-inline
+    > button.file-toolbar-btn:is(:enabled:hover, :focus-visible) {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
+  }
+
+  .card-toolbar > button.file-toolbar-btn.active,
+  .file-edit-toolbar-inline > button.file-toolbar-btn.active,
+  .card-toolbar > button.file-toolbar-btn[aria-pressed="true"],
+  .file-edit-toolbar-inline > button.file-toolbar-btn[aria-pressed="true"] {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+  }
+
+  .card-toolbar > button.file-toolbar-btn.file-toolbar-done,
+  .file-edit-toolbar-inline > button.file-toolbar-btn.file-toolbar-done {
     color: var(--accent);
-    text-decoration: underline;
-    cursor: pointer;
   }
 
-  .card-text .text-editor {
-    display: block;
+  .card-toolbar > button.file-toolbar-btn[data-copied],
+  .file-edit-toolbar-inline > button.file-toolbar-btn[data-copied] {
+    background: var(--success-surface);
+    color: var(--success-ink);
+  }
+
+  .inline-file-editor {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
     width: 100%;
     height: 100%;
+    min-height: 0;
+  }
+
+  .inline-file-textarea {
+    display: block;
+    flex: 1;
+    width: 100%;
+    min-height: 0;
     margin: 0;
-    padding: 12px;
+    padding: 14px;
     border: 0;
     border-radius: calc(var(--element-radius) - 1px);
     outline: none;
     resize: none;
     background: transparent;
     color: inherit;
-    font: var(--text-base) / 24px var(--font-mono);
+    font: var(--text-font-size) / 24px var(--font-mono);
     tab-size: 4;
     overflow: auto;
-    overflow-wrap: anywhere;
+    white-space: pre;
+    overflow-wrap: normal;
+    word-break: normal;
+    user-select: text;
     cursor: text;
   }
 
-  .component-editing .text-editor {
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-    flex: 1;
+  .component-viewport[data-document] .inline-file-textarea {
+    padding: var(--document-padding);
   }
 
-  .note-editor-host {
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-  }
-
-  .note-editor-host .text-editor {
+  .inline-file-textarea.is-wrap {
     white-space: pre-wrap;
-    user-select: text;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
-  .note-editor-host.text-scroll .text-editor {
-    white-space: pre;
-    overflow-wrap: normal;
+  .inline-file-preview {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+
+  .inline-file-error {
+    margin: 8px 12px 0;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--danger-surface);
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+    text-align: left;
+  }
+
+  .inline-file-status {
+    flex: none;
+    padding: 4px 12px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: var(--text-2xs);
+    color: var(--muted);
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .inline-file-status.is-valid {
+    color: var(--success-ink);
+  }
+
+  .inline-file-status.is-error {
+    background: var(--danger-surface);
+    color: var(--danger-ink);
+  }
+
+  .file-detail-modal .inline-file-textarea {
+    border: 1px solid var(--float-edge);
+    border-radius: var(--radius-lg);
+    background: var(--surface-muted);
+  }
+
+  .file-autocomplete-menu {
+    position: fixed;
+    z-index: calc(var(--z-editing) + 40);
+    width: 268px;
+    max-width: calc(100vw - 16px);
+    max-height: 240px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: 4px;
+    border: 1px solid var(--float-edge);
+    border-radius: var(--radius-menu);
+    background: var(--glass-surface);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    box-shadow: var(--panel-shadow);
+    display: grid;
+    gap: 2px;
+  }
+
+  .file-autocomplete-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--text-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .file-autocomplete-item:is(:hover, [data-active="true"]) {
+    background: var(--accent-tint);
+    color: var(--accent-strong);
+  }
+
+  .file-autocomplete-badge {
+    flex-shrink: 0;
+    min-width: 30px;
+    padding: 1px 4px;
+    border-radius: var(--radius-xs);
+    background: var(--surface-muted);
+    color: var(--muted);
+    font: 600 10px / 1.4 var(--font-mono);
+    text-align: center;
+  }
+
+  .file-autocomplete-item:is(:hover, [data-active="true"])
+    .file-autocomplete-badge {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+  }
+
+  .file-autocomplete-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+  }
+
+  .file-autocomplete-detail {
+    flex-shrink: 0;
+    max-width: 100px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: var(--text-2xs);
   }
 
   .card[data-drop-target="true"] {
@@ -576,6 +780,10 @@
     color: var(--muted);
   }
 
+  .component-viewport[data-compact] .attachment-title {
+    padding: 6px 12px;
+  }
+
   .attachment-title svg {
     width: 16px;
     height: 16px;
@@ -632,7 +840,7 @@
     min-height: 0;
     margin: 0;
     padding: 14px;
-    pointer-events: none;
+    user-select: none;
   }
 
   .file-text {
@@ -640,6 +848,14 @@
     background: var(--surface-muted);
     padding: 20px;
     border-radius: var(--radius-sm);
+  }
+
+  .file-content-thumbnail.file-text-wrap,
+  .file-text.file-text-wrap,
+  .file-text-wrap code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .file-content-thumbnail code,

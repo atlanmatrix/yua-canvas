@@ -287,11 +287,11 @@ for (const id of ["深层文本", "todo", "file", "image", "miniature", "nested"
       id === "nested" ? "下一层" : "项目",
     );
     if (id === "深层文本") {
-      await expect(page.getByRole("textbox", { name: "文本内容" })).toHaveText(
+      await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(
         "深层文本内容",
       );
       await expect(
-        page.getByRole("textbox", { name: "文本内容" }),
+        page.getByRole("textbox", { name: "文件内容" }),
       ).toBeInViewport();
     } else if (id === "todo")
       await expect(
@@ -303,9 +303,11 @@ for (const id of ["深层文本", "todo", "file", "image", "miniature", "nested"
       ).toBeVisible();
     else if (id === "nested")
       await expect(page.locator('[data-card-id="孙级文本"]')).toBeVisible();
+    else if (id === "file")
+      await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(
+        "Hello 3D",
+      );
     else await expect(page.getByRole("dialog")).toBeVisible();
-    if (id === "file")
-      await expect(page.locator(".detail-content")).toContainText("Hello 3D");
     if (id === "image")
       await expect(
         page
@@ -331,7 +333,7 @@ test("direct route reloads from local storage, browser Back and keyboard compone
   await component.focus();
   await component.press("Enter");
   await expect(page.locator(".canvas-navigation")).toHaveText("另一个项目");
-  await expect(page.getByRole("textbox", { name: "文本内容" })).toHaveText(
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(
     "同级内容",
   );
 });
@@ -355,7 +357,7 @@ test("empty mobile preview supports keyboard rotation and leaves native canvas e
   );
   await page.keyboard.press("Escape");
   await page.keyboard.press("n");
-  await expect(page.getByRole("textbox", { name: "文本内容" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toBeVisible();
 });
 
 test("two-finger zoom and pan, cancellation and suspended scene iframes work", async ({

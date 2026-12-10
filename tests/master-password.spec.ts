@@ -8,7 +8,7 @@ async function note(page: Page, text: string) {
   ).toBeEnabled();
   await page.locator(".canvas").click({ position: { x: 800, y: 500 } });
   await page.keyboard.press("n");
-  await page.getByRole("textbox", { name: "文本内容", exact: true }).fill(text);
+  await page.getByRole("textbox", { name: "文件内容", exact: true }).fill(text);
   await page.keyboard.press("ControlOrMeta+Enter");
 }
 async function menu(page: Page, name: string, index = 0) {
@@ -85,7 +85,7 @@ test("settings configures and verifies a session, encrypts directly, and revokes
   await noDialog(page);
   await menu(page, "密码解锁");
   await submit(page, { 主密码: password });
-  await expect(page.locator(".note-body")).toHaveText("会话秘密");
+  await expect(page.locator(".file-content-thumbnail")).toContainText("会话秘密");
   await action(page, "清除会话授权");
   await expect(page.locator(".component-locked")).toHaveCount(2);
   await openManagement(page);
@@ -110,9 +110,9 @@ test("changing the password checks both inputs, preserves latest open edits, and
   await noDialog(page);
   await menu(page, "密码解锁");
   await submit(page, { 主密码: password });
-  await page.locator(".note-body").dblclick();
+  await page.locator(".card-file").dblclick();
   await page
-    .getByRole("textbox", { name: "文本内容", exact: true })
+    .getByRole("textbox", { name: "文件内容", exact: true })
     .fill("未丢失的最新编辑");
   await page.keyboard.press("ControlOrMeta+Enter");
   const before = await persisted(page);
@@ -143,7 +143,7 @@ test("changing the password checks both inputs, preserves latest open edits, and
   await submit(page, { 主密码: password });
   await expect(page.getByRole("alert")).toHaveText("密码错误或加密数据已损坏");
   await submit(page, { 主密码: nextPassword });
-  await expect(page.locator(".note-body")).toHaveText("未丢失的最新编辑");
+  await expect(page.locator(".file-content-thumbnail")).toContainText("未丢失的最新编辑");
 });
 
 test("password rotation migrates hidden nested locks and attachments, preserves old backups, and rejects mixed-password or damaged data atomically", async ({
@@ -165,9 +165,12 @@ test("password rotation migrates hidden nested locks and attachments, preserves 
       const profile = await createLockProfile(password);
       const base = {
         id: "a",
-        kind: "text" as const,
-        title: "name",
-        text: "nested secret",
+        kind: "file" as const,
+        title: "name.txt",
+        text: "",
+        mime: "text/plain",
+        editableFile: true,
+        blob: new Blob(["nested secret"], { type: "text/plain" }),
         x: 1,
         y: 2,
         color: "#fff",
@@ -184,9 +187,13 @@ test("password rotation migrates hidden nested locks and attachments, preserves 
       );
       const parent = await lockCard(
         {
-          ...base,
           id: "parent",
           kind: "canvas",
+          title: "parent",
+          text: "",
+          x: 1,
+          y: 2,
+          color: "#fff",
           canvas: { version: 1, cards: [file], groups: [] },
         },
         profile,
@@ -285,7 +292,7 @@ test("a failed IndexedDB commit leaves the original password and open edits usab
   await noDialog(page);
   await menu(page, "密码解锁");
   await submit(page, { 主密码: password });
-  await expect(page.locator(".note-body")).toHaveText("保存失败仍保留的内容");
+  await expect(page.locator(".file-content-thumbnail")).toContainText("保存失败仍保留的内容");
   const originalProfile = JSON.parse(await persisted(page)).lockProfile;
   await action(page, "修改主密码");
   await page.evaluate(() => {
@@ -308,9 +315,9 @@ test("a failed IndexedDB commit leaves the original password and open edits usab
     originalProfile,
   );
   await page.keyboard.press("Escape");
-  await expect(page.locator(".note-body")).toHaveText("保存失败仍保留的内容");
+  await expect(page.locator(".file-content-thumbnail")).toContainText("保存失败仍保留的内容");
   await page.reload();
   await menu(page, "密码解锁");
   await submit(page, { 主密码: password });
-  await expect(page.locator(".note-body")).toHaveText("保存失败仍保留的内容");
+  await expect(page.locator(".file-content-thumbnail")).toContainText("保存失败仍保留的内容");
 });

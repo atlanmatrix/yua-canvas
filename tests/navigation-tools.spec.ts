@@ -3,13 +3,18 @@ import { downloadSelectionMenu } from "./helpers";
 import { test, expect, type Page } from "@playwright/test";
 const note = (id: string, x = 80, y = 120) => ({
   id,
-  kind: "text",
-  title: "",
-  text: id,
+  kind: "file",
+  title: id,
+  text: "",
+  mime: "text/plain",
+  editableFile: true,
+  blob: "data:text/plain;base64," + Buffer.from(id).toString("base64"),
   x,
   y,
   width: 180,
   height: 80,
+  displayMode: "custom",
+  customSize: { width: 180, height: 80 },
   color: "#ffffff",
 });
 const child = {
@@ -263,7 +268,7 @@ test("parent and child shortcuts require one selected canvas and preserve native
   await expect(page.locator('[data-card-id="子级内容"]')).toHaveCount(1);
   await page.getByRole("button", { name: "适应所有内容", exact: true }).click();
   await page.locator('[data-card-id="子级内容"]').dblclick();
-  const editor = page.getByRole("textbox", { name: "文本内容" });
+  const editor = page.getByRole("textbox", { name: "文件内容" });
   await expect(editor).toBeFocused();
   await page.keyboard.press("Meta+ArrowUp");
   await expect(editor).toBeVisible();
@@ -357,11 +362,11 @@ test("JSON and ZIP preserve pin labels and colors, duplicate pins locate indepen
     rail.getByRole("button", { name: "根级内容", exact: true }),
   ).toHaveCount(2);
   await page
-    .locator(".card-text")
+    .locator(".card-file")
     .first()
     .click({ position: { x: 20, y: 20 } });
   await page
-    .locator(".card-text")
+    .locator(".card-file")
     .last()
     .click({ modifiers: ["ControlOrMeta"] });
   const zipPromise = page.waitForEvent("download");

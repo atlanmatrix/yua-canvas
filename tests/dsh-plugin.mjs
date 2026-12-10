@@ -183,7 +183,7 @@ test("production canvas works in an offset iframe: text, PDF worker, backup, rel
   );
   await frame.locator(".canvas").dblclick({ position: { x: 500, y: 350 } });
   await frame
-    .getByRole("textbox", { name: "文本内容" })
+    .getByRole("textbox", { name: "文件内容" })
     .fill("迁移到 DeepSeek Harness");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(frame.getByTestId("card")).toHaveCount(1);

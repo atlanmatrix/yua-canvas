@@ -7,7 +7,7 @@ const saved = (page: Page) =>
 async function note(page: Page, value: string) {
   await page.keyboard.press("n");
   await page
-    .getByRole("textbox", { name: "文本内容", exact: true })
+    .getByRole("textbox", { name: "文件内容", exact: true })
     .fill(value);
   await page.keyboard.press("ControlOrMeta+Enter");
 }
@@ -37,6 +37,13 @@ async function stored(page: Page) {
     return { raw: await exportBoard(root), root };
   });
 }
+function exportedFileText(raw: string, index = 0) {
+  const card = JSON.parse(raw).cards[index];
+  return Buffer.from(
+    String(card?.blob || "").split(",")[1] || "",
+    "base64",
+  ).toString("utf8");
+}
 
 test("remove encryption authenticates locked components and persists plaintext after reload and export", async ({
   page,
@@ -60,13 +67,17 @@ test("remove encryption authenticates locked components and persists plaintext a
   await menu(page, "取消加密");
   await submit(page);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.locator(".note-body")).toHaveText("永久取消加密的文本");
+  await expect(page.locator(".file-content-thumbnail")).toHaveText(
+    "永久取消加密的文本",
+  );
   const plain = await stored(page);
   expect(plain.root.cards[0].lock).toBeUndefined();
   expect(plain.root.cards[0].locked).toBeUndefined();
-  expect(plain.raw).toContain("永久取消加密的文本");
+  expect(exportedFileText(plain.raw)).toBe("永久取消加密的文本");
   await page.reload();
-  await expect(page.locator(".note-body")).toHaveText("永久取消加密的文本");
+  await expect(page.locator(".file-content-thumbnail")).toHaveText(
+    "永久取消加密的文本",
+  );
   await page
     .getByTestId("card")
     .dispatchEvent("contextmenu", { clientX: 400, clientY: 200 });
@@ -99,10 +110,12 @@ test("removing encryption from an open component verifies the password and keeps
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await menu(page, "密码解锁");
   await submit(page);
-  await expect(page.locator(".note-body")).toHaveText("加密前的文本");
-  await page.locator(".note-body").dblclick();
+  await expect(page.locator(".file-content-thumbnail")).toHaveText(
+    "加密前的文本",
+  );
+  await page.locator(".file-content-thumbnail").dblclick();
   await page
-    .getByRole("textbox", { name: "文本内容", exact: true })
+    .getByRole("textbox", { name: "文件内容", exact: true })
     .fill("解锁后最新的修改");
   await page.keyboard.press("ControlOrMeta+Enter");
   await menu(page, "取消加密");
@@ -110,10 +123,14 @@ test("removing encryption from an open component verifies the password and keeps
   await expect(page.getByRole("alert")).toHaveText("密码错误或加密数据已损坏");
   await submit(page);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.locator(".note-body")).toHaveText("解锁后最新的修改");
-  expect((await stored(page)).root.cards[0].text).toBe("解锁后最新的修改");
+  await expect(page.locator(".file-content-thumbnail")).toHaveText(
+    "解锁后最新的修改",
+  );
+  expect(exportedFileText((await stored(page)).raw)).toBe("解锁后最新的修改");
   await page.reload();
-  await expect(page.locator(".note-body")).toHaveText("解锁后最新的修改");
+  await expect(page.locator(".file-content-thumbnail")).toHaveText(
+    "解锁后最新的修改",
+  );
 });
 
 test("removing a canvas lock preserves independently encrypted descendants, sibling locks and parent protection", async ({
@@ -206,6 +223,7 @@ test("removing a canvas lock preserves independently encrypted descendants, sibl
     });
     return {
       raw,
+      plainBlob: standalone.cards[0].canvas.cards[0].blob as string,
       scopedExport,
       parentLock: removed.lock,
       scope: removed.canvas!.protection,
@@ -214,9 +232,17 @@ test("removing a canvas lock preserves independently encrypted descendants, sibl
       sibling: standalone.cards[1].locked,
     };
   }, password);
-  expect(result.raw).toContain("取消后的普通内容");
+  expect(
+    Buffer.from(result.plainBlob.split(",")[1], "base64").toString("utf8"),
+  ).toBe("取消后的普通内容");
   expect(result.raw).not.toContain("独立子组件秘密");
   expect(result.raw).not.toContain("兄弟组件秘密");
+  expect(result.raw).not.toContain(
+    Buffer.from("独立子组件秘密").toString("base64"),
+  );
+  expect(result.raw).not.toContain(
+    Buffer.from("兄弟组件秘密").toString("base64"),
+  );
   expect(result.parentLock).toBeUndefined();
   expect(result.scope).toBeUndefined();
   expect(result.childInheritance).toBeUndefined();
@@ -260,12 +286,12 @@ test("password locks are encrypted at rest, reject a wrong password, edit only i
   await expect(page.getByRole("alert")).toHaveText("密码错误或加密数据已损坏");
   await expect(page.locator(".component-locked")).toBeVisible();
   await submit(page);
-  await expect(page.locator(".note-body")).toHaveText(
+  await expect(page.locator(".file-content-thumbnail")).toHaveText(
     "私密文本-绝不能保存明文",
   );
-  await page.locator(".note-body").dblclick();
+  await page.locator(".file-content-thumbnail").dblclick();
   await page
-    .getByRole("textbox", { name: "文本内容", exact: true })
+    .getByRole("textbox", { name: "文件内容", exact: true })
     .fill("解锁后修改的秘密");
   await page.keyboard.press("ControlOrMeta+Enter");
   const edited = await stored(page);
@@ -275,7 +301,9 @@ test("password locks are encrypted at rest, reject a wrong password, edit only i
   await expect(page.locator(".component-locked")).toBeVisible();
   await menu(page, "密码解锁");
   await submit(page);
-  await expect(page.locator(".note-body")).toHaveText("解锁后修改的秘密");
+  await expect(page.locator(".file-content-thumbnail")).toHaveText(
+    "解锁后修改的秘密",
+  );
   await menu(page, "重新锁定");
   await expect(page.locator(".component-locked")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+z");
@@ -311,7 +339,7 @@ test("one master password wraps independent component keys; cloning requires aut
     .dispatchEvent("contextmenu", { clientX: 400, clientY: 200 });
   await page.getByRole("menuitem", { name: "密码解锁", exact: true }).click();
   await submit(page);
-  await expect(page.locator(".note-body")).toHaveText("第一个秘密");
+  await expect(page.locator(".file-content-thumbnail")).toHaveText("第一个秘密");
   await note(page, "第二个秘密");
   await stored(page);
   await page.reload();
@@ -345,9 +373,12 @@ test("a read-only encrypted share asks for the password and its downloaded snaps
     const card = await lockCard(
       {
         id: "shared",
-        kind: "text",
-        title: "",
-        text: "只读分享秘密",
+        kind: "file",
+        title: "shared.txt",
+        text: "",
+        mime: "text/plain",
+        editableFile: true,
+        blob: new Blob(["只读分享秘密"], { type: "text/plain" }),
         x: 80,
         y: 100,
         color: "#ffffff",
@@ -383,7 +414,7 @@ test("a read-only encrypted share asks for the password and its downloaded snaps
   await expect(page.locator(".component-locked")).toBeVisible();
   await page.getByRole("button", { name: "密码解锁", exact: true }).click();
   await submit(page);
-  await expect(page.locator(".share-card .note-body")).toHaveText(
+  await expect(page.locator(".share-card .file-content-thumbnail")).toHaveText(
     "只读分享秘密",
   );
   const pending = page.waitForEvent("download");
@@ -618,14 +649,16 @@ test("new and imported content inside an unlocked encrypted canvas inherits prot
       ),
     });
   await page.getByRole("button", { name: "确认替换" }).click();
-  await expect(page.locator(".note-body")).toHaveText("导入后仍受保护");
+  await expect(page.locator(".file-content-thumbnail")).toHaveText(
+    "导入后仍受保护",
+  );
   const imported = await download();
   expect(imported).not.toContain("导入后仍受保护");
   expect(JSON.parse(imported).cards[0].locked).toBe(true);
   await saved(page);
   await page.reload();
   await expect(page.locator(".component-locked")).toBeVisible();
-  await expect(page.locator(".note-body")).toHaveCount(0);
+  await expect(page.locator(".file-content-thumbnail")).toHaveCount(0);
 });
 
 test("encrypted Todo edits update public task references and deleted tasks prune links before encrypted backups", async ({
@@ -885,7 +918,7 @@ test("protected child-canvas exports and selections remain encrypted and a deep 
       selection: JSON.stringify(selection),
       cloud: JSON.stringify(cloud.snapshot),
       single,
-      restoredText: revealed.canvas?.cards[0].canvas?.cards[0].text,
+      restoredText: await revealed.canvas?.cards[0].canvas?.cards[0].blob?.text(),
       restoredGroup: revealed.canvas?.cards[0].title,
     };
   }, password);
@@ -928,7 +961,13 @@ test("every editable component kind encrypts and restores; malformed envelopes a
       pin: "秘密Pin",
     };
     const specs: any[] = [
-      { kind: "text" },
+      {
+        kind: "file",
+        text: "",
+        mime: "text/plain",
+        editableFile: true,
+        blob: new Blob(["秘密文本"], { type: "text/plain" }),
+      },
       { kind: "todo", tasks: [{ id: "task", text: "秘密任务", done: true }] },
       { kind: "file", blob: new Blob(["秘密文件"], { type: "text/plain" }) },
       {
@@ -977,7 +1016,14 @@ test("every editable component kind encrypts and restores; malformed envelopes a
       ids.push(locked.lock!.id);
     }
     const example = await lockCard(
-      { ...base, kind: "text" } as any,
+      {
+        ...base,
+        kind: "file",
+        text: "",
+        mime: "text/plain",
+        editableFile: true,
+        blob: new Blob(["秘密文本"], { type: "text/plain" }),
+      } as any,
       profile,
       password,
     );

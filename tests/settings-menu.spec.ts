@@ -9,7 +9,7 @@ test("settings keeps canvas commands isolated while open, dismisses with Escape 
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
   await page.keyboard.press("n");
-  await page.getByRole("textbox", { name: "文本内容" }).fill("保留选中的节点");
+  await page.getByRole("textbox", { name: "文件内容" }).fill("保留选中的节点");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.getByTestId("card").click();
   const trigger = page.getByRole("button", { name: "设置", exact: true });
@@ -86,9 +86,12 @@ test("settings imports and exports the workspace, closes for the cloud dialog, a
   const stream = await (await downloading).createReadStream(),
     chunks: Buffer[] = [];
   for await (const chunk of stream!) chunks.push(chunk);
+  const exported = JSON.parse(Buffer.concat(chunks).toString());
   expect(
-    JSON.stringify(JSON.parse(Buffer.concat(chunks).toString())),
-  ).toContain("从设置导入的文本");
+    Buffer.from(exported.cards[0].blob.split(",")[1], "base64").toString(
+      "utf8",
+    ),
+  ).toBe("从设置导入的文本");
   await expect(page.locator(".settings-popover")).not.toBeVisible();
   await openSettings(page);
   await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
