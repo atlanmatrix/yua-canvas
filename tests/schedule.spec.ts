@@ -2334,7 +2334,7 @@ test("right-click 2D drag shows distinct sheet boundaries, navigates smoothly ac
   await expect(monthLabel).toHaveText("2028年1月");
 });
 
-test("top year/month nav buttons transition with nonlinear shrink → travel → enlarge zoom animation whose month gaps widen then close", async ({
+test("top year/month nav buttons transition with a gentler overlapped nonlinear zoom and glide animation with tighter (1/3) month gaps", async ({
   page,
 }) => {
   await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) });
@@ -2529,13 +2529,14 @@ test("top year/month nav buttons transition with nonlinear shrink → travel →
     });
     const minScale = samples[minIdx].scale;
     const maxGap = samples[maxGapIdx].gap;
-    // 1) Shrinks noticeably, and month gaps widen well past the 20px default
-    expect(minScale).toBeLessThan(0.75);
-    expect(minScale).toBeGreaterThan(0.4);
-    expect(maxGap).toBeGreaterThan(60);
+    // 1) Gentle pull-back zoom and tighter (1/3) zoomed-out month gap
+    expect(minScale).toBeLessThan(0.82);
+    expect(minScale).toBeGreaterThan(0.65);
+    expect(maxGap).toBeGreaterThan(26);
+    expect(maxGap).toBeLessThanOrEqual(34);
 
     // Scale never grows before reaching the minimum and never shrinks after
-    // the travel; gaps mirror it (widen while shrinking, close while growing).
+    // enlarging begins; gaps mirror it (widen while shrinking, close while growing).
     const firstMin = samples.findIndex((s) => s.scale <= minScale + 1e-3);
     const lastMin =
       samples.length -
@@ -2555,35 +2556,55 @@ test("top year/month nav buttons transition with nonlinear shrink → travel →
       expect(norm(cur)).toBeLessThanOrEqual(norm(prev) + 0.02);
     }
 
-    // 2) While shrinking the camera holds position (shrink happens before move)
+    // 2) Early shrink eases out softly before glide ramps up, then overlaps smoothly into travel
     const startNorm = norm(samples[0]);
     expect(startNorm).toBeGreaterThan(0.8);
-    const shrinking = samples.filter(
-      (s, i) => i < firstMin && s.scale < 0.95 && s.scale > minScale + 0.02,
-    );
-    expect(shrinking.length).toBeGreaterThan(0);
-    for (const s of shrinking) {
-      expect(Math.abs(norm(s) - startNorm)).toBeLessThan(0.03);
+    const earlyShrink = samples.filter((s, i) => i < firstMin && s.scale > 0.93);
+    expect(earlyShrink.length).toBeGreaterThan(0);
+    for (const s of earlyShrink) {
+      expect(Math.abs(norm(s) - startNorm)).toBeLessThan(0.02);
     }
-    // 3) Travel happens fully zoomed out, with nonlinear (eased) pacing
+    expect(norm(samples[firstMin])).toBeLessThan(startNorm - 0.1);
+    expect(norm(samples[firstMin])).toBeGreaterThan(0.15);
+
+    // 3) Zoomed-out glide cruises smoothly with nonlinear ease-in and ease-out pacing
     const travelling = samples.filter(
-      (s) => s.scale <= minScale + 1e-3 && norm(s) > 0.05 && norm(s) < startNorm - 0.05,
+      (s) =>
+        s.scale <= minScale + 1e-3 &&
+        norm(s) > 0.05 &&
+        norm(s) < startNorm - 0.05,
     );
     expect(travelling.length).toBeGreaterThan(1);
-    const t0 = samples[firstMin].ts;
-    const t1 = samples[lastMin].ts;
-    const steps = samples
-      .slice(firstMin, lastMin + 1)
-      .map((s, i, arr) => (i ? norm(arr[i - 1]) - norm(s) : 0))
+    const firstMoving = samples.findIndex((s) => norm(s) < startNorm - 0.005);
+    const lastMoving =
+      samples.length -
+      1 -
+      [...samples].reverse().findIndex((s) => norm(s) > 0.005);
+    const moveStart = Math.max(0, firstMoving - 1);
+    const moveEnd = Math.min(samples.length - 1, lastMoving + 1);
+    const moveSlice = samples.slice(moveStart, moveEnd + 1);
+    const speeds = moveSlice
+      .map((s, i, arr) => {
+        if (i === 0) return 0;
+        const dn = Math.max(0, norm(arr[i - 1]) - norm(s));
+        const dt = s.ts - arr[i - 1].ts;
+        return dt > 0 ? dn / dt : dn;
+      })
       .slice(1);
-    if (steps.length >= 4 && t1 > t0) {
-      const peak = Math.max(...steps);
-      expect(peak).toBeGreaterThan(steps[0] * 1.3);
+    if (speeds.length >= 6) {
+      const peak = Math.max(...speeds);
+      expect(peak).toBeGreaterThan(speeds[0] * 1.3);
+      expect(peak).toBeGreaterThan(speeds[speeds.length - 1] * 1.3);
     }
-    // 4) Enlarging only begins once the camera has arrived
-    const growing = samples.filter((s, i) => i > lastMin && s.scale < 0.98);
-    expect(growing.length).toBeGreaterThan(0);
-    for (const s of growing) {
+
+    // 4) Enlarging overlaps the gentle tail of travel, then finishes settling in place
+    expect(norm(samples[lastMin])).toBeGreaterThan(0.05);
+    expect(norm(samples[lastMin])).toBeLessThan(startNorm - 0.3);
+    const lateGrowing = samples.filter(
+      (s, i) => i > lastMin && s.scale > 0.9 && s.scale < 0.99,
+    );
+    expect(lateGrowing.length).toBeGreaterThan(0);
+    for (const s of lateGrowing) {
       expect(norm(s)).toBeLessThan(0.02);
     }
   };

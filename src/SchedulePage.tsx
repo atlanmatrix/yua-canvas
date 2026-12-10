@@ -95,12 +95,14 @@ const SPAN_LAYER_TOP = 31;
 const CELL_BOTTOM_PAD = 8;
 const COLLAPSED_BAR_RESERVE = 24;
 const CELL_STACK_GAP = 4;
-// Year/month nav: zoom out -> travel -> zoom in.
-const NAV_ZOOM_SCALE = 0.62;
-const NAV_ZOOM_GAP = 96;
-const NAV_SHRINK_MS = 230;
-const NAV_TRAVEL_MS = 330;
-const NAV_GROW_MS = 270;
+// Year/month nav: gentle, smoothly overlapped zoom-out -> glide -> settle-in.
+const NAV_ZOOM_SCALE = 0.74;
+const NAV_ZOOM_GAP = 32;
+const NAV_SHRINK_MS = 360;
+const NAV_TRAVEL_MS = 540;
+const NAV_GROW_MS = 440;
+const NAV_TRAVEL_LEAD_RATIO = 0.42;
+const NAV_GROW_OVERLAP_RATIO = 0.44;
 
 type AnchorRect = {
   left: number;
@@ -145,8 +147,9 @@ function toAnchorRect(el: Element): AnchorRect {
   };
 }
 
-function easeInOutCubic(t: number): number {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+function easeInOutSine(t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  return 0.5 - 0.5 * Math.cos(Math.PI * clamped);
 }
 
 /**
@@ -2372,8 +2375,8 @@ export function SchedulePage({
     const startScale = pending?.currentScale ?? 1;
     const startGap = pending?.currentGap ?? PAN_PANE_GAP;
 
-    // Phase 1: shrink while gaps widen. Phase 2: travel at the zoomed-out
-    // scale. Phase 3: grow back while gaps close again.
+    // Gently pull back, begin gliding before shrink finishes, and ease back in
+    // before the glide stops so scale, gap, and position move as one fluid arc.
     const shrinkRatio = Math.max(
       0,
       Math.min(1, (startScale - NAV_ZOOM_SCALE) / (1 - NAV_ZOOM_SCALE)),
@@ -2381,35 +2384,45 @@ export function SchedulePage({
     const shrinkMs = NAV_SHRINK_MS * shrinkRatio;
     const dist = Math.hypot(startNX, startNY);
     const travelMs = NAV_TRAVEL_MS * (0.8 + 0.2 * Math.min(2.5, dist));
-    const totalMs = shrinkMs + travelMs + NAV_GROW_MS;
+    const travelStart = shrinkMs * NAV_TRAVEL_LEAD_RATIO;
+    const travelEnd = travelStart + travelMs;
+    const growStart = Math.max(
+      shrinkMs,
+      travelEnd - NAV_GROW_MS * NAV_GROW_OVERLAP_RATIO,
+    );
+    const totalMs = Math.max(travelEnd, growStart + NAV_GROW_MS);
     const lerp = (a: number, b: number, p: number) => a + (b - a) * p;
 
     const frameAt = (elapsed: number) => {
       let scale: number;
       let gap: number;
-      let nx: number;
-      let ny: number;
-      if (elapsed < shrinkMs) {
-        const p = easeInOutCubic(elapsed / shrinkMs);
+      if (shrinkMs > 0 && elapsed < shrinkMs) {
+        const p = easeInOutSine(elapsed / shrinkMs);
         scale = lerp(startScale, NAV_ZOOM_SCALE, p);
         gap = lerp(startGap, NAV_ZOOM_GAP, p);
-        nx = startNX;
-        ny = startNY;
-      } else if (elapsed < shrinkMs + travelMs) {
-        const p = easeInOutCubic((elapsed - shrinkMs) / travelMs);
+      } else if (elapsed < growStart) {
         scale = NAV_ZOOM_SCALE;
-        gap = shrinkMs > 0 ? NAV_ZOOM_GAP : lerp(startGap, NAV_ZOOM_GAP, p);
-        nx = startNX * (1 - p);
-        ny = startNY * (1 - p);
+        gap =
+          shrinkMs > 0
+            ? NAV_ZOOM_GAP
+            : lerp(
+                startGap,
+                NAV_ZOOM_GAP,
+                easeInOutSine(growStart > 0 ? elapsed / growStart : 1),
+              );
       } else {
-        const p = easeInOutCubic(
-          Math.min(1, (elapsed - shrinkMs - travelMs) / NAV_GROW_MS),
-        );
+        const p = easeInOutSine((elapsed - growStart) / NAV_GROW_MS);
         scale = lerp(NAV_ZOOM_SCALE, 1, p);
         gap = lerp(NAV_ZOOM_GAP, PAN_PANE_GAP, p);
-        nx = 0;
-        ny = 0;
       }
+      const travelP =
+        elapsed <= travelStart
+          ? 0
+          : elapsed >= travelEnd
+            ? 1
+            : easeInOutSine((elapsed - travelStart) / travelMs);
+      const nx = startNX * (1 - travelP);
+      const ny = startNY * (1 - travelP);
       return {
         scale,
         gap,
