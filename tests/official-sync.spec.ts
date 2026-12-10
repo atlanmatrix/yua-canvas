@@ -186,7 +186,7 @@ test("Official panel shows avatar, email, sync timestamps, and Yua data page lin
               revision: 4,
               updated_at: syncedAt,
             },
-            data_url: "/services/canvas",
+            data_url: "/connected-services/canvas",
           },
         },
       });
@@ -246,7 +246,7 @@ test("Official panel shows avatar, email, sync timestamps, and Yua data page lin
   await expect(panel.locator(".cloud-sync-meta")).toContainText("最近同步");
   await expect(panel.locator(".cloud-sync-meta")).toContainText("r4");
   const link = panel.getByRole("link", { name: "在 Yua 查看画布数据" });
-  await expect(link).toHaveAttribute("href", "https://yua.im/services/canvas");
+  await expect(link).toHaveAttribute("href", "https://yua.im/connected-services/canvas");
   await expect(link).toHaveAttribute("target", "_blank");
 });
 
@@ -326,7 +326,7 @@ test("Official auto-sync sends baseRevision for server 3-way auto-merge and appl
           data: {
             user: { owner_id: "u1", name: "Merge User" },
             workspace: { revision: 2, updated_at: "2026-12-09T10:00:00Z" },
-            data_url: "/services/canvas",
+            data_url: "/connected-services/canvas",
           },
         },
       });
@@ -479,7 +479,7 @@ test("unmergeable 409 opens split-screen ConflictResolver for root and nested su
           data: {
             user: { owner_id: "u1", name: "Conflict User" },
             workspace: { revision: 2, updated_at: "2026-12-09T09:30:00Z" },
-            data_url: "/services/canvas",
+            data_url: "/connected-services/canvas",
           },
         },
       });

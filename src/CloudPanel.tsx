@@ -760,7 +760,7 @@ export function CloudPanel({
     : null;
   const dataPageHref =
     official || dataUrl
-      ? resolveOriginUrl(server.origin, dataUrl || "/services/canvas")
+      ? resolveOriginUrl(server.origin, dataUrl || "/connected-services/canvas")
       : null;
   const connectionLabel = tr(
     connection === "checking"
