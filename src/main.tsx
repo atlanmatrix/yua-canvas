@@ -1576,8 +1576,12 @@ function App({
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
   const scheduleRevealRef = useRef<ScheduleRevealOrigin | null>(null);
+  const scheduleRevealElRef = useRef<Element | null>(null);
+  const [scheduleClosing, setScheduleClosing] = useState(false);
   const openSchedulePage = (originEl?: Element | null) => {
     if (location.hash === "#/schedule") return;
+    scheduleRevealElRef.current = originEl ?? null;
+    setScheduleClosing(false);
     scheduleRevealRef.current = captureScheduleRevealOrigin(originEl);
     history.pushState(null, "", "#/schedule");
     window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -1587,8 +1591,18 @@ function App({
     history.replaceState(null, "", location.pathname + location.search);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
+  const resolveScheduleCloseOrigin = () => {
+    const el = scheduleRevealElRef.current?.isConnected
+      ? scheduleRevealElRef.current
+      : document.querySelector(".schedule-entry-button");
+    return captureScheduleRevealOrigin(el) ?? scheduleRevealRef.current;
+  };
   useEffect(() => {
-    if (!scheduleOpen) scheduleRevealRef.current = null;
+    if (!scheduleOpen) {
+      scheduleRevealRef.current = null;
+      scheduleRevealElRef.current = null;
+      setScheduleClosing(false);
+    }
   }, [scheduleOpen]);
   useEffect(() => {
     if (
@@ -3491,7 +3505,7 @@ function App({
         "app " +
         (touchMode ? "touch-input " : "") +
         (preview3D ? "previewing-3d " : "") +
-        (scheduleOpen ? "viewing-schedule " : "") +
+        (scheduleOpen && !scheduleClosing ? "viewing-schedule " : "") +
         (linkModifier ? "link-modifier " : "") +
         (linkDraft || flowMode.isConnecting ? "connecting " : "") +
         (dragCursor || flowMode.dragCursor ? "is-grabbing" : "")
@@ -5544,6 +5558,8 @@ function App({
             );
           }}
           onClose={closeSchedulePage}
+          onCloseStart={() => setScheduleClosing(true)}
+          resolveCloseOrigin={resolveScheduleCloseOrigin}
           saveStatus={saveStatus}
           notificationPermission={notificationPermission}
           onRequestReminderPermission={requestSchedulePermission}

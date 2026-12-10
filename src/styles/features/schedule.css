@@ -2229,7 +2229,7 @@
     white-space: nowrap;
   }
 
-  /* Current-time rail pinned to the left screen edge */
+  /* Current-time rail: faded across non-today cells to the left, solid red through today */
   .schedule-now-rail {
     position: absolute;
     left: 0;
@@ -2239,11 +2239,20 @@
     user-select: none;
   }
 
-  .schedule-now-rail .schedule-now-bar {
+  .schedule-now-rail .schedule-now-lead {
     position: absolute;
     left: 0;
     top: -1px;
-    width: var(--now-rail-end);
+    width: var(--now-rail-start);
+    height: 2px;
+    background: color-mix(in srgb, var(--sch-now-red) 28%, transparent);
+  }
+
+  .schedule-now-rail .schedule-now-bar {
+    position: absolute;
+    left: var(--now-rail-start);
+    top: -1px;
+    width: calc(var(--now-rail-end) - var(--now-rail-start));
     height: 2px;
     background: var(--sch-now-red);
     box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--sch-now-red) 40%, transparent);
@@ -2251,7 +2260,7 @@
 
   .schedule-now-rail .schedule-now-dot {
     position: absolute;
-    left: calc(var(--now-rail-end) - 4px);
+    left: calc(var(--now-rail-start) - 4px);
     top: -4px;
     width: 8px;
     height: 8px;
@@ -2263,6 +2272,7 @@
   .schedule-now-rail .schedule-now-pill {
     position: absolute;
     left: 0;
+    z-index: 1;
     width: 18px;
     height: 44px;
     padding: 0;
@@ -2292,7 +2302,12 @@
     pointer-events: none;
   }
 
-  .schedule-page[data-revealing="true"] {
+  .schedule-page[data-revealing="true"],
+  .schedule-page[data-closing="true"] {
     will-change: clip-path;
+  }
+
+  .schedule-page[data-closing="true"] {
+    pointer-events: none;
   }
 }

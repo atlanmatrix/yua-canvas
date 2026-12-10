@@ -13,7 +13,6 @@ import {
 import { createPortal } from "react-dom";
 import { ChevronsLeft, ChevronsRight, Clock, Repeat } from "lucide-react";
 import {
-  ArrowLeft,
   ArrowUpRight,
   Bell,
   BellOff,
@@ -169,6 +168,12 @@ function prefersReducedMotion(): boolean {
   );
 }
 
+function monthDiff(fromMonth: string, toMonth: string): number {
+  const [fy, fm] = fromMonth.split("-").map(Number);
+  const [ty, tm] = toMonth.split("-").map(Number);
+  return (ty - fy) * 12 + (tm - fm);
+}
+
 /** Pane index range visible for a camera offset at the given zoom scale. */
 function zoomedPanAxisRange(
   offset: number,
@@ -180,8 +185,8 @@ function zoomedPanAxisRange(
   const half = size / (2 * Math.max(0.05, scale));
   const lo = (center - half - size / 2) / step;
   const hi = (center + half + size / 2) / step;
-  const min = Math.max(-2, Math.floor(lo + 1e-6) + 1);
-  const max = Math.min(2, Math.ceil(hi - 1e-6) - 1);
+  const min = Math.max(-3, Math.floor(lo + 1e-6) + 1);
+  const max = Math.min(3, Math.ceil(hi - 1e-6) - 1);
   return [Math.min(min, 0), Math.max(max, 0)];
 }
 
@@ -238,6 +243,7 @@ type PanSessionState = {
   targetCol: number;
   targetRow: number;
   targetMonth: string;
+  originOverride?: { col: number; row: number; monthIso: string };
 };
 
 type PendingSettleState = {
@@ -1596,6 +1602,8 @@ export function SchedulePage({
   state,
   onChange,
   onClose,
+  onCloseStart,
+  resolveCloseOrigin,
   saveStatus,
   notificationPermission,
   onRequestReminderPermission,
@@ -1613,6 +1621,8 @@ export function SchedulePage({
     options?: { navigationOnly?: boolean },
   ) => void;
   onClose: () => void;
+  onCloseStart?: () => void;
+  resolveCloseOrigin?: () => ScheduleRevealOrigin | null;
   saveStatus?: string;
   notificationPermission?: ReminderPermission;
   onRequestReminderPermission?: (
@@ -1701,11 +1711,19 @@ export function SchedulePage({
   const [revealing, setRevealing] = useState(
     () => !!revealFrom && !prefersReducedMotion(),
   );
+  const [closingOrigin, setClosingOrigin] =
+    useState<ScheduleRevealOrigin | null>(null);
+  const closingRef = useRef(false);
+  const revealAnimsRef = useRef<Animation[]>([]);
+  const closeFromClipRef = useRef("inset(0px 0px 0px 0px round 0px)");
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [nowRail, setNowRail] = useState<{
     top: number;
     rowTop: number;
     rowBottom: number;
-    end: number;
+    todayLeft: number;
+    todayRight: number;
   } | null>(null);
   const [, setRailTick] = useState(0);
 
@@ -1755,20 +1773,23 @@ export function SchedulePage({
   });
   latestNavRef.current = { state, activeMonth, editable, commit };
 
-  const commitNavMonth = (nextMonth: string) => {
+  const commitNavMonth = (nextMonth: string, nextSelectedDate?: string) => {
     const nav = latestNavRef.current;
+    const nextState: ScheduleState = {
+      ...nav.state,
+      month: nextMonth,
+      ...(nextSelectedDate ? { selectedDate: nextSelectedDate } : {}),
+    };
     latestNavRef.current = {
       ...nav,
       activeMonth: nextMonth,
-      state: { ...nav.state, month: nextMonth },
+      state: nextState,
     };
     if (nav.editable) {
-      nav.commit(
-        { ...nav.state, month: nextMonth },
-        { navigationOnly: true },
-      );
+      nav.commit(nextState, { navigationOnly: true });
     } else {
       setReadonlyMonth(nextMonth);
+      if (nextSelectedDate) setReadonlySelected(nextSelectedDate);
     }
   };
 
@@ -2139,12 +2160,56 @@ export function SchedulePage({
     window.addEventListener("keydown", onKeyDownCapture, true);
   };
 
+  const requestClose = () => {
+    if (closingRef.current) return;
+    cancelActivePan();
+    setDetailPopover(null);
+    setCollapsedPopover(null);
+    const origin =
+      resolveCloseOrigin?.() ??
+      captureScheduleRevealOrigin(
+        document.querySelector(".schedule-entry-button"),
+      ) ??
+      revealFrom ??
+      null;
+    const page = pageRef.current;
+    const currentClip =
+      revealing && page ? window.getComputedStyle(page).clipPath : "";
+    closeFromClipRef.current =
+      currentClip && currentClip.startsWith("inset(")
+        ? currentClip
+        : "inset(0px 0px 0px 0px round 0px)";
+    if (
+      !origin ||
+      !page ||
+      typeof page.animate !== "function" ||
+      prefersReducedMotion()
+    ) {
+      closingRef.current = true;
+      onCloseRef.current();
+      return;
+    }
+    closingRef.current = true;
+    for (const anim of revealAnimsRef.current) {
+      anim.onfinish = null;
+      anim.oncancel = null;
+      anim.cancel();
+    }
+    revealAnimsRef.current = [];
+    setRevealing(false);
+    onCloseStart?.();
+    setClosingOrigin(origin);
+  };
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
+
   // Escape closes standalone schedule page when no drag, pan, inner modal/popover, or external dialog is open
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (e.key !== "Escape") return;
       if (
+        closingRef.current ||
         dragRange?.active ||
         panSession ||
         panGestureRef.current?.moved ||
@@ -2156,7 +2221,7 @@ export function SchedulePage({
         return;
       if (document.querySelector('[role="dialog"]')) return;
       e.preventDefault();
-      onClose();
+      requestCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -2167,7 +2232,6 @@ export function SchedulePage({
     collapsedPopover,
     dayModalDate,
     editorDraft,
-    onClose,
   ]);
 
   // Dismiss item detail popover on outside click or Escape
@@ -2255,10 +2319,14 @@ export function SchedulePage({
       ],
       { duration, easing: "cubic-bezier(0.33, 0, 0.2, 1)", fill: "forwards" },
     );
+    const anims: Animation[] = [clip];
+    if (veil) anims.push(veil);
+    revealAnimsRef.current = anims;
     let done = false;
     const finish = () => {
       if (done) return;
       done = true;
+      if (revealAnimsRef.current === anims) revealAnimsRef.current = [];
       setRevealing(false);
     };
     clip.onfinish = finish;
@@ -2268,10 +2336,54 @@ export function SchedulePage({
       clip.oncancel = null;
       clip.cancel();
       veil?.cancel();
+      if (revealAnimsRef.current === anims) revealAnimsRef.current = [];
     };
     // Mount-only: the reveal runs once per page open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Exit mask: shrink back into the schedule entry button (exact reverse of reveal).
+  useLayoutEffect(() => {
+    if (!closingOrigin) return;
+    const page = pageRef.current;
+    if (!page || typeof page.animate !== "function" || prefersReducedMotion()) {
+      onCloseRef.current();
+      return;
+    }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const r = closingOrigin.rect;
+    const from = closeFromClipRef.current;
+    const to = `inset(${Math.max(0, r.top)}px ${Math.max(0, vw - r.right)}px ${Math.max(0, vh - r.bottom)}px ${Math.max(0, r.left)}px round ${closingOrigin.radius}px)`;
+    const duration = 620;
+    const clip = page.animate([{ clipPath: from }, { clipPath: to }], {
+      duration,
+      easing: "cubic-bezier(0.76, 0, 0.24, 1)",
+      fill: "forwards",
+    });
+    const veil = revealMaskRef.current?.animate(
+      [
+        { opacity: 0, offset: 0 },
+        { opacity: 1, offset: 0.72 },
+        { opacity: 1, offset: 1 },
+      ],
+      { duration, easing: "cubic-bezier(0.8, 0, 0.67, 1)", fill: "forwards" },
+    );
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      onCloseRef.current();
+    };
+    clip.onfinish = finish;
+    clip.oncancel = finish;
+    return () => {
+      clip.onfinish = null;
+      clip.oncancel = null;
+      clip.cancel();
+      veil?.cancel();
+    };
+  }, [closingOrigin]);
 
   useEffect(() => {
     const onResize = () => setRailTick((t) => t + 1);
@@ -2279,8 +2391,8 @@ export function SchedulePage({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Current-time rail: pinned to the left screen edge at today's row, with
-  // the vertical position mapped to the time of day.
+  // Current-time rail: starts from the left screen edge (dimmed across non-today
+  // cells) and crosses all the way through today's cell.
   useLayoutEffect(() => {
     const page = pageRef.current;
     const grid = gridRef.current;
@@ -2295,11 +2407,14 @@ export function SchedulePage({
         const rr = row.getBoundingClientRect();
         const cr = cell.getBoundingClientRect();
         const ratio = Math.min(1, Math.max(0, currentMinutes / (24 * 60)));
+        const todayLeft = Math.max(0, Math.round(cr.left - pr.left));
+        const todayRight = Math.max(todayLeft, Math.round(cr.right - pr.left));
         next = {
           top: Math.round(rr.top - pr.top + rr.height * ratio),
           rowTop: Math.round(rr.top - pr.top),
           rowBottom: Math.round(rr.bottom - pr.top),
-          end: Math.max(0, Math.round(cr.left - pr.left)),
+          todayLeft,
+          todayRight,
         };
       }
     }
@@ -2310,21 +2425,23 @@ export function SchedulePage({
         prev.top === next.top &&
         prev.rowTop === next.rowTop &&
         prev.rowBottom === next.rowBottom &&
-        prev.end === next.end)
+        prev.todayLeft === next.todayLeft &&
+        prev.todayRight === next.todayRight)
         ? prev
         : next,
     );
   });
-  const shiftMonth = (deltaCol: number, deltaRow: number) => {
-    const deltaMonths = schedulePanDeltaMonths(deltaCol, deltaRow);
-    if (deltaMonths === 0) return;
+  const startNavTransition = (
+    nextMonth: string,
+    deltaCol: number,
+    deltaRow: number,
+    options?: {
+      selectedDate?: string;
+      originOverride?: { col: number; row: number; monthIso: string };
+      clampStart?: boolean;
+    },
+  ) => {
     const pending = pendingSettleRef.current;
-    const fromMonth = pending
-      ? pending.targetMonth
-      : latestNavRef.current.activeMonth;
-    const nextMonth = shiftIsoMonthChecked(fromMonth, deltaMonths);
-    if (!nextMonth || nextMonth === fromMonth) return;
-
     if (panGestureRef.current) {
       panCleanupRef.current?.();
       panCleanupRef.current = null;
@@ -2344,7 +2461,7 @@ export function SchedulePage({
       resetScrollAfterCommitRef.current = true;
       resetStageStyle();
       setPanSession(null);
-      commitNavMonth(nextMonth);
+      commitNavMonth(nextMonth, options?.selectedDate);
     };
     if (
       !rect ||
@@ -2366,8 +2483,14 @@ export function SchedulePage({
       pending && pending.stepX > 0 ? pending.currentX / pending.stepX : 0;
     const prevNormY =
       pending && pending.stepY > 0 ? pending.currentY / pending.stepY : 0;
-    const startNX = prevNormX + (pending ? pending.targetCol : 0) + deltaCol;
-    const startNY = prevNormY + (pending ? pending.targetRow : 0) + deltaRow;
+    const rawStartNX = prevNormX + (pending ? pending.targetCol : 0) + deltaCol;
+    const rawStartNY = prevNormY + (pending ? pending.targetRow : 0) + deltaRow;
+    const startNX = options?.clampStart
+      ? Math.max(-2, Math.min(2, rawStartNX))
+      : rawStartNX;
+    const startNY = options?.clampStart
+      ? Math.max(-2, Math.min(2, rawStartNY))
+      : rawStartNY;
     if (Math.hypot(startNX, startNY) < 1e-3) {
       commitInstantly();
       return;
@@ -2485,7 +2608,7 @@ export function SchedulePage({
       `${startFrame.gap}px`,
     );
     resetScrollAfterCommitRef.current = true;
-    commitNavMonth(nextMonth);
+    commitNavMonth(nextMonth, options?.selectedDate);
     setPanSession({
       phase: "settling",
       baseMonth: nextMonth,
@@ -2496,6 +2619,9 @@ export function SchedulePage({
       targetCol: 0,
       targetRow: 0,
       targetMonth: nextMonth,
+      ...(options?.originOverride
+        ? { originOverride: options.originOverride }
+        : {}),
     });
 
     // Advance a virtual clock with a per-frame cap: the first frames are
@@ -2527,27 +2653,50 @@ export function SchedulePage({
     settleRafRef.current = requestAnimationFrame(step);
   };
 
+  const shiftMonth = (deltaCol: number, deltaRow: number) => {
+    const deltaMonths = schedulePanDeltaMonths(deltaCol, deltaRow);
+    if (deltaMonths === 0) return;
+    const pending = pendingSettleRef.current;
+    const fromMonth = pending
+      ? pending.targetMonth
+      : latestNavRef.current.activeMonth;
+    const nextMonth = shiftIsoMonthChecked(fromMonth, deltaMonths);
+    if (!nextMonth || nextMonth === fromMonth) return;
+    startNavTransition(nextMonth, deltaCol, deltaRow);
+  };
+
   const jumpToday = () => {
-    cancelActivePan();
-    setDetailPopover(null);
-    setCollapsedPopover(null);
-    if (gridWrapRef.current) {
-      gridWrapRef.current.scrollTop = 0;
-      gridWrapRef.current.scrollLeft = 0;
+    const pending = pendingSettleRef.current;
+    const fromMonth = pending
+      ? pending.targetMonth
+      : latestNavRef.current.activeMonth;
+    const diff = monthDiff(fromMonth, todayMonth);
+    if (diff === 0) {
+      setDetailPopover(null);
+      setCollapsedPopover(null);
+      if (!pending) {
+        cancelActivePan();
+        if (gridWrapRef.current) {
+          gridWrapRef.current.scrollTop = 0;
+          gridWrapRef.current.scrollLeft = 0;
+        }
+      }
+      commitNavMonth(todayMonth, todayIso);
+      return;
     }
-    if (editable) {
-      commit(
-        {
-          ...state,
-          month: todayMonth,
-          selectedDate: todayIso,
-        },
-        { navigationOnly: true },
-      );
-    } else {
-      setReadonlyMonth(todayMonth);
-      setReadonlySelected(todayIso);
-    }
+    const rawCol = Math.round(diff / 12);
+    const rawRow = diff - rawCol * 12;
+    const visCol = Math.max(-2, Math.min(2, rawCol));
+    const visRow = Math.max(-2, Math.min(2, rawRow));
+    const clamped = visCol !== rawCol || visRow !== rawRow;
+    startNavTransition(todayMonth, visCol, visRow, {
+      selectedDate: todayIso,
+      clampStart: clamped,
+      originOverride:
+        clamped && !pending
+          ? { col: -visCol, row: -visRow, monthIso: fromMonth }
+          : undefined,
+    });
   };
 
   const selectDay = (dateIso: string) => {
@@ -2893,6 +3042,7 @@ export function SchedulePage({
 
   const neighborPanes = useMemo(() => {
     if (!panSession) return [];
+    const override = panSession.originOverride;
     const panes: {
       col: number;
       row: number;
@@ -2902,11 +3052,16 @@ export function SchedulePage({
     for (let col = panSession.colMin; col <= panSession.colMax; col++) {
       for (let row = panSession.rowMin; row <= panSession.rowMax; row++) {
         if (col === 0 && row === 0) continue;
-        const monthIso = shiftIsoMonthChecked(
-          panSession.baseMonth,
-          schedulePanDeltaMonths(col, row),
-        );
+        const isOverride =
+          override && override.col === col && override.row === row;
+        const monthIso = isOverride
+          ? override.monthIso
+          : shiftIsoMonthChecked(
+              panSession.baseMonth,
+              schedulePanDeltaMonths(col, row),
+            );
         if (!monthIso) continue;
+        if (!isOverride && override && monthIso === override.monthIso) continue;
         panes.push({
           col,
           row,
@@ -3519,6 +3674,7 @@ export function SchedulePage({
         data-dragging-range={dragSelection ? "true" : undefined}
         data-panning={panSession?.phase === "dragging" ? "true" : undefined}
         data-revealing={revealing ? "true" : undefined}
+        data-closing={closingOrigin ? "true" : undefined}
         onDoubleClick={(e) => e.stopPropagation()}
       >
         <header className="schedule-header schedule-page-header">
@@ -3532,12 +3688,12 @@ export function SchedulePage({
             <button
               type="button"
               className="schedule-nav-side-btn schedule-back-btn"
-              aria-label={tr("返回画布")}
-              title={tr("返回画布")}
-              onClick={onClose}
+              aria-label={tr("关闭日程")}
+              title={tr("关闭日程")}
+              onClick={requestClose}
             >
-              <ArrowLeft size={14} aria-hidden="true" />
-              <span className="schedule-nav-side-label">{tr("返回画布")}</span>
+              <X size={14} aria-hidden="true" />
+              <span className="schedule-nav-side-label">{tr("关闭日程")}</span>
             </button>
             <div
               className="schedule-week-nav"
@@ -3704,10 +3860,12 @@ export function SchedulePage({
             style={
               {
                 top: nowRail.top,
-                "--now-rail-end": `${nowRail.end}px`,
+                "--now-rail-start": `${nowRail.todayLeft}px`,
+                "--now-rail-end": `${nowRail.todayRight}px`,
               } as CSSProperties
             }
           >
+            <span className="schedule-now-lead" aria-hidden="true" />
             <span className="schedule-now-bar" aria-hidden="true" />
             <span className="schedule-now-dot" aria-hidden="true" />
             <span
@@ -3723,16 +3881,20 @@ export function SchedulePage({
             </span>
           </div>
         )}
-        {revealing && (
+        {(revealing || closingOrigin) && (
           <div
             ref={revealMaskRef}
             className="schedule-reveal-veil"
             aria-hidden="true"
-            style={
-              revealFrom?.background
-                ? { background: revealFrom.background }
-                : undefined
-            }
+            style={(() => {
+              const veilBg =
+                closingOrigin?.background || revealFrom?.background;
+              if (!closingOrigin && !veilBg) return undefined;
+              return {
+                ...(closingOrigin ? { opacity: 0 } : {}),
+                ...(veilBg ? { background: veilBg } : {}),
+              };
+            })()}
           />
         )}
       </section>

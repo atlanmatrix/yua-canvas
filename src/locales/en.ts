@@ -1206,6 +1206,7 @@ export const english: Record<string, string> = {
   工具: "Tool",
   "日程：{0}": "Schedule: {0}",
   返回画布: "Back to canvas",
+  关闭日程: "Close schedule",
   开启提醒权限: "Enable reminders",
   本日无日程: "No events today",
   今日日程已完成: "Today's schedule done",
