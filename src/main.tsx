@@ -1900,11 +1900,7 @@ function App({
   const galleryMode = useGalleryMode({
     board,
     surface,
-    view,
-    setView,
-    animateToView,
-    cancelViewAnimation,
-    zoom,
+    mainView: view,
     previewOpen: Boolean(galleryPreview),
     manageOpen: Boolean(
       detail &&
@@ -3513,16 +3509,21 @@ function App({
     (board.id || "") + JSON.stringify(path),
   );
   const focusModeActive = flowMode.isActive || galleryMode.isActive;
+  const activeZoomView = galleryMode.isActive ? galleryMode.view : view;
+  const activeZoom = galleryMode.isActive ? galleryMode.zoom : zoom;
   const touch = useCanvasTouch({
-    scope: (board.id || "") + JSON.stringify(path),
+    scope:
+      (board.id || "") +
+      JSON.stringify(path) +
+      (galleryMode.isActive ? ":gallery" : ""),
     surface,
-    view,
+    view: activeZoomView,
     tapsEnabled: flowMode.isActive
       ? flowMode.touchTapsEnabled
       : galleryMode.isActive
         ? galleryMode.touchTapsEnabled
         : tool !== "draw" && !paintingCard,
-    onViewChange: setView,
+    onViewChange: galleryMode.isActive ? galleryMode.setView : setView,
     onCancel: () =>
       flowMode.isActive
         ? flowMode.cancelGesture()
@@ -3601,6 +3602,7 @@ function App({
             ".mind-edge-editor,.mind-label-editor,.todo-title .group-name-editor",
           )
         ) focused.blur();
+        if (galleryMode.isActive) galleryMode.cancelViewAnimation();
         cancelViewAnimation();
         setLinkModifier(e.metaKey || e.ctrlKey);
         if (
@@ -3609,7 +3611,10 @@ function App({
         )
           finishEditing(editSession.current.id);
       }}
-      onWheelCapture={cancelViewAnimation}
+      onWheelCapture={() => {
+        if (galleryMode.isActive) galleryMode.cancelViewAnimation();
+        cancelViewAnimation();
+      }}
       className={
         "app " +
         (touchMode ? "touch-input " : "") +
@@ -3876,6 +3881,9 @@ function App({
           }}
           onWheel={(e) => {
             if (!surface.current?.contains(e.target as Node)) return;
+            const applyActiveView = galleryMode.isActive
+              ? galleryMode.setView
+              : setView;
             const flowRightPan = flowMode.isActive
               ? flowMode.getRightPanGesture()
               : galleryMode.isActive
@@ -3889,7 +3897,7 @@ function App({
               const r = surface.current!.getBoundingClientRect(),
                 px = e.clientX - r.left,
                 py = e.clientY - r.top;
-              setView((v) => {
+              applyActiveView((v) => {
                 const z = Math.min(
                   MAX_CANVAS_ZOOM,
                   Math.max(MIN_CANVAS_ZOOM, v.z * Math.exp(-e.deltaY * 0.006)),
@@ -3915,7 +3923,7 @@ function App({
                 return next;
               });
             } else
-              setView((v) => ({
+              applyActiveView((v) => ({
                 ...v,
                 x: v.x - e.deltaX,
                 y: v.y - e.deltaY,
@@ -4185,7 +4193,6 @@ function App({
               />
             )}
             <FlowchartWorldStage flow={flowMode} />
-            <GalleryWorldStage gallery={galleryMode} />
           </div>
           <PaintLayer
             key={path.join("/")}
@@ -4205,6 +4212,7 @@ function App({
             }}
             onCommit={paint.append}
           />
+          <GalleryWorldStage gallery={galleryMode} />
           {paintingCard && (
             <CardPaintCanvas
               key={`${paintingCard.id}:${paintingPdfPage}`}
@@ -4481,23 +4489,23 @@ function App({
           <button
             data-tooltip={tr("缩小 (-)")}
             aria-label={tr("缩小")}
-            disabled={view.z <= MIN_CANVAS_ZOOM}
-            onClick={() => zoom(-0.2)}
+            disabled={activeZoomView.z <= MIN_CANVAS_ZOOM}
+            onClick={() => activeZoom(-0.2)}
           >
             <Minus size={16} />
           </button>
           <button
             className="zoom-percentage"
             data-tooltip={tr("重置缩放 (1)")}
-            onClick={() => zoom("reset")}
+            onClick={() => activeZoom("reset")}
           >
-            {Math.round(view.z * 100)}%
+            {Math.round(activeZoomView.z * 100)}%
           </button>
           <button
             data-tooltip={tr("放大 (+)")}
             aria-label={tr("放大")}
-            disabled={view.z >= MAX_CANVAS_ZOOM}
-            onClick={() => zoom(0.2)}
+            disabled={activeZoomView.z >= MAX_CANVAS_ZOOM}
+            onClick={() => activeZoom(0.2)}
           >
             <Plus size={16} />
           </button>

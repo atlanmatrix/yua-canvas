@@ -575,6 +575,17 @@ test("gallery spread mode expands all images on canvas at distinct angles, suppo
   const sourceCard = page.locator('[data-card-id="gallery-spread"]');
   const companion = page.locator('[data-card-id="companion-card"]');
 
+  // Adjust main canvas zoom away from default so gallery mode zoom is clearly independent
+  await page.locator(".zoom-controls").getByRole("button", { name: "缩小" }).click();
+  await page.locator(".zoom-controls").getByRole("button", { name: "缩小" }).click();
+  const mainZoomTextBefore = await page
+    .locator(".zoom-controls .zoom-percentage")
+    .innerText();
+  const worldTransformBefore = await page
+    .locator(".world")
+    .evaluate((el) => (el as HTMLElement).style.transform);
+  const companionBoxBefore = (await companion.boundingBox())!;
+
   await sourceCard.click({ button: "right" });
   await page.getByRole("menuitem", { name: "展开模式" }).click();
 
@@ -587,6 +598,85 @@ test("gallery spread mode expands all images on canvas at distinct angles, suppo
 
   const spreadItems = editor.locator(".gallery-spread-item");
   await expect(spreadItems).toHaveCount(4);
+
+  // Wait for spread enter transition to finish so bounding boxes reflect resting full-canvas layout
+  const canvasBox = (await page.locator(".canvas").boundingBox())!;
+  const itemBoxes = await spreadItems.evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    }),
+  );
+  const minX = Math.min(...itemBoxes.map((b) => b.x));
+  const minY = Math.min(...itemBoxes.map((b) => b.y));
+  const maxX = Math.max(...itemBoxes.map((b) => b.x + b.width));
+  const maxY = Math.max(...itemBoxes.map((b) => b.y + b.height));
+  expect((maxX - minX) / canvasBox.width).toBeGreaterThanOrEqual(0.72);
+  expect((maxY - minY) / canvasBox.height).toBeGreaterThanOrEqual(0.68);
+  expect(minX).toBeGreaterThanOrEqual(canvasBox.x - 1);
+  expect(maxX).toBeLessThanOrEqual(canvasBox.x + canvasBox.width + 1);
+  expect(minY).toBeGreaterThanOrEqual(canvasBox.y - 1);
+  expect(maxY).toBeLessThanOrEqual(canvasBox.y + canvasBox.height + 1);
+
+  // Main canvas world transform & dimmed companion geometry stay untouched
+  expect(
+    await page
+      .locator(".world")
+      .evaluate((el) => (el as HTMLElement).style.transform),
+  ).toBe(worldTransformBefore);
+  const companionBoxDuring = (await companion.boundingBox())!;
+  expect(Math.abs(companionBoxDuring.x - companionBoxBefore.x)).toBeLessThan(0.5);
+  expect(Math.abs(companionBoxDuring.y - companionBoxBefore.y)).toBeLessThan(0.5);
+  expect(
+    Math.abs(companionBoxDuring.width - companionBoxBefore.width),
+  ).toBeLessThan(0.5);
+  expect(
+    Math.abs(companionBoxDuring.height - companionBoxBefore.height),
+  ).toBeLessThan(0.5);
+
+  const galleryZoomFitted = await page
+    .locator(".zoom-controls .zoom-percentage")
+    .innerText();
+  expect(galleryZoomFitted).not.toBe(mainZoomTextBefore);
+
+  // Zooming in gallery mode scales only .gallery-inline-stage, leaving .world frozen
+  const stageTransformBefore = await page
+    .locator(".gallery-inline-stage")
+    .evaluate((el) => (el as HTMLElement).style.transform);
+  await page.locator(".zoom-controls").getByRole("button", { name: "放大" }).click();
+  const galleryZoomAfterIn = await page
+    .locator(".zoom-controls .zoom-percentage")
+    .innerText();
+  expect(parseInt(galleryZoomAfterIn, 10)).toBeGreaterThan(
+    parseInt(galleryZoomFitted, 10),
+  );
+  expect(
+    await page
+      .locator(".gallery-inline-stage")
+      .evaluate((el) => (el as HTMLElement).style.transform),
+  ).not.toBe(stageTransformBefore);
+  expect(
+    await page
+      .locator(".world")
+      .evaluate((el) => (el as HTMLElement).style.transform),
+  ).toBe(worldTransformBefore);
+  const companionBoxAfterZoom = (await companion.boundingBox())!;
+  expect(Math.abs(companionBoxAfterZoom.x - companionBoxBefore.x)).toBeLessThan(0.5);
+  expect(Math.abs(companionBoxAfterZoom.y - companionBoxBefore.y)).toBeLessThan(0.5);
+
+  // Fit content restores gallery spread zoom while keeping main world untouched
+  await page
+    .locator(".zoom-controls")
+    .getByRole("button", { name: "适应所有内容" })
+    .click();
+  await expect(page.locator(".zoom-controls .zoom-percentage")).toHaveText(
+    galleryZoomFitted,
+  );
+  expect(
+    await page
+      .locator(".world")
+      .evaluate((el) => (el as HTMLElement).style.transform),
+  ).toBe(worldTransformBefore);
 
   const angles = await spreadItems.evaluateAll((els) =>
     els.map((el) => Number(el.getAttribute("data-angle"))),
@@ -640,7 +730,7 @@ test("gallery spread mode expands all images on canvas at distinct angles, suppo
   await page.getByRole("menuitem", { name: "删除图片" }).click();
   await expect(spreadItems).toHaveCount(3);
 
-  // Exit back to normal canvas
+  // Exit back to normal canvas and verify main canvas camera/zoom were preserved
   await editor.getByRole("button", { name: "退出" }).click();
   await expect(page.locator("main[data-gallery-mode]")).toHaveCount(0);
   await expect(sourceCard.locator(".gallery-card")).toHaveAttribute(
@@ -648,6 +738,14 @@ test("gallery spread mode expands all images on canvas at distinct angles, suppo
     "3",
   );
   await expect(companion).toHaveCSS("opacity", "1");
+  expect(
+    await page
+      .locator(".world")
+      .evaluate((el) => (el as HTMLElement).style.transform),
+  ).toBe(worldTransformBefore);
+  await expect(page.locator(".zoom-controls .zoom-percentage")).toHaveText(
+    mainZoomTextBefore,
+  );
 });
 
 test("gallery survives JSON and ZIP archive round-trips without creating duplicate loose cards", async ({

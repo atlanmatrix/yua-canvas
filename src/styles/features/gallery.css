@@ -516,13 +516,13 @@
     --glass-field-filter: blur(8px);
   }
 
-  main[data-gallery-mode] .world > :not(.gallery-inline-stage) {
+  main[data-gallery-mode] .world > * {
     transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  main[data-gallery-mode="entering"] .world > :not(.gallery-inline-stage),
-  main[data-gallery-mode="active"] .world > :not(.gallery-inline-stage),
-  main[data-gallery-mode="exiting-start"] .world > :not(.gallery-inline-stage) {
+  main[data-gallery-mode="entering"] .world > *,
+  main[data-gallery-mode="active"] .world > *,
+  main[data-gallery-mode="exiting-start"] .world > * {
     opacity: 0.14;
     pointer-events: none;
   }
@@ -561,10 +561,14 @@
 
   .gallery-inline-stage {
     position: absolute;
+    left: 0;
+    top: 0;
     width: 1px;
     height: 1px;
     overflow: visible;
+    transform-origin: 0 0;
     font-family: var(--font-sans);
+    pointer-events: none;
     z-index: calc(var(--z-card-elevated) + 1);
   }
 
@@ -574,6 +578,7 @@
     top: 0;
     transform-origin: center center;
     cursor: grab;
+    pointer-events: auto;
     user-select: none;
     touch-action: none;
     will-change: transform, opacity;
@@ -880,7 +885,7 @@
     .gallery-spread-caption,
     .gallery-header-actions,
     .gallery-dock-slot,
-    main[data-gallery-mode] .world > :not(.gallery-inline-stage),
+    main[data-gallery-mode] .world > *,
     main[data-gallery-mode] :is(.canvas-overview, .pin-bar, .paint-layer) {
       transition: none;
     }

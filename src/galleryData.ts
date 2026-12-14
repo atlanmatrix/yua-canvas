@@ -129,7 +129,55 @@ function hashSeed(input: string): number {
   return h >>> 0;
 }
 
-export function computeGallerySpreadLayout(images: GalleryImage[]): {
+export type GalleryViewport = { width: number; height: number };
+
+export function galleryUsableViewport(viewport?: GalleryViewport) {
+  const width = viewport?.width || 1280;
+  const height = viewport?.height || 720;
+  const topInset = 64;
+  const bottomInset = 76;
+  const sideMargin = Math.max(20, Math.min(36, Math.round(width * 0.025)));
+  const availW = Math.max(240, width - sideMargin * 2);
+  const availH = Math.max(200, height - topInset - bottomInset);
+  return { width, height, topInset, bottomInset, sideMargin, availW, availH };
+}
+
+export function computeGalleryItemsBounds(
+  items: GallerySpreadItem[],
+  pad = 12,
+): Rect {
+  if (!items.length) {
+    return { x: -160, y: -120, width: 320, height: 240 };
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const item of items) {
+    const rad = (Math.abs(item.angle) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const hw = (item.width * cos + item.height * sin) / 2;
+    const hh = (item.width * sin + item.height * cos) / 2;
+    const cx = item.x + item.width / 2;
+    const cy = item.y + item.height / 2;
+    minX = Math.min(minX, cx - hw);
+    maxX = Math.max(maxX, cx + hw);
+    minY = Math.min(minY, cy - hh);
+    maxY = Math.max(maxY, cy + hh);
+  }
+  return {
+    x: minX - pad,
+    y: minY - pad,
+    width: maxX - minX + pad * 2,
+    height: maxY - minY + pad * 2,
+  };
+}
+
+export function computeGallerySpreadLayout(
+  images: GalleryImage[],
+  viewport?: GalleryViewport,
+): {
   items: GallerySpreadItem[];
   bounds: Rect;
 } {
@@ -140,30 +188,11 @@ export function computeGallerySpreadLayout(images: GalleryImage[]): {
       bounds: { x: -160, y: -120, width: 320, height: 240 },
     };
   }
-  const cols =
-    n <= 1
-      ? 1
-      : n <= 3
-        ? n
-        : n === 4
-          ? 2
-          : n <= 9
-            ? 3
-            : n <= 16
-              ? 4
-              : Math.min(6, Math.ceil(Math.sqrt(n * 1.2)));
-  const rows = Math.ceil(n / cols);
-  const cellW = 310;
-  const cellH = 285;
-  const longestSide = 260;
 
-  const items: GallerySpreadItem[] = images.map((img, index) => {
+  const specs = images.map((img, index) => {
     const rawAspect =
       img.width && img.height && img.height > 0 ? img.width / img.height : 4 / 3;
     const aspect = Math.min(1.85, Math.max(0.55, rawAspect));
-    const width = aspect >= 1 ? longestSide : Math.round(longestSide * aspect);
-    const height = aspect >= 1 ? Math.round(longestSide / aspect) : longestSide;
-
     const seed = hashSeed(`${img.id}:${index}`);
     const tweak = ((seed % 31) - 15) / 10;
     let angle = Number(
@@ -172,38 +201,95 @@ export function computeGallerySpreadLayout(images: GalleryImage[]): {
     if (Math.abs(angle) < 3.5) {
       angle = angle >= 0 ? 4.2 : -4.2;
     }
-
-    const row = Math.floor(index / cols);
-    const col = index % cols;
-    const rowCount = row === rows - 1 ? n - row * cols : cols;
-    const dx = n === 1 ? 0 : ((seed >>> 5) % 33) - 16;
-    const dy = n === 1 ? 0 : ((seed >>> 11) % 29) - 14;
-    const cx = (col - (rowCount - 1) / 2) * cellW + dx;
-    const cy = (row - (rows - 1) / 2) * cellH + dy;
-
+    const rad = (Math.abs(angle) * Math.PI) / 180;
     return {
       id: img.id,
+      aspect,
+      seed,
+      angle,
+      cos: Math.cos(rad),
+      sin: Math.sin(rad),
+    };
+  });
+
+  const { availW, availH } = galleryUsableViewport(viewport);
+  const fill = n === 1 ? 0.88 : 0.94;
+
+  let bestCols = 1;
+  let bestScore = -1;
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols);
+    const slotW = availW / cols;
+    const slotH = availH / rows;
+    let totalArea = 0;
+    for (const s of specs) {
+      const h = Math.min(
+        (slotW * fill) / (s.aspect * s.cos + s.sin),
+        (slotH * fill) / (s.aspect * s.sin + s.cos),
+      );
+      const w = h * s.aspect;
+      totalArea += w * h;
+    }
+    const emptyFrac = (cols * rows - n) / (cols * rows);
+    const score = totalArea * (1 - emptyFrac * 0.04);
+    if (score > bestScore) {
+      bestScore = score;
+      bestCols = cols;
+    }
+  }
+
+  const rows = Math.ceil(n / bestCols);
+  const MIN_CELL_W = 160;
+  const MIN_CELL_H = 130;
+  const rawSlotW = availW / bestCols;
+  const rawSlotH = availH / rows;
+  const worldScale = Math.max(1, MIN_CELL_W / rawSlotW, MIN_CELL_H / rawSlotH);
+  const slotW = rawSlotW * worldScale;
+  const slotH = rawSlotH * worldScale;
+
+  const items: GallerySpreadItem[] = specs.map((s, index) => {
+    const h = Math.min(
+      (slotW * fill) / (s.aspect * s.cos + s.sin),
+      (slotH * fill) / (s.aspect * s.sin + s.cos),
+    );
+    const height = Math.max(24, Math.round(h));
+    const width = Math.max(24, Math.round(h * s.aspect));
+
+    const rotW = width * s.cos + height * s.sin;
+    const rotH = width * s.sin + height * s.cos;
+    const maxOffsetX = Math.max(0, (slotW - rotW) / 2 - 4);
+    const maxOffsetY = Math.max(0, (slotH - rotH) / 2 - 4);
+
+    const row = Math.floor(index / bestCols);
+    const col = index % bestCols;
+    const rowCount = row === rows - 1 ? n - row * bestCols : bestCols;
+
+    const baseCx = (col - (rowCount - 1) / 2) * slotW;
+    const baseCy = (row - (rows - 1) / 2) * slotH;
+    const rowStagger =
+      rows >= 2 && rowCount === bestCols
+        ? (row % 2 === 0 ? -1 : 1) * Math.min(maxOffsetX * 0.55, slotW * 0.14)
+        : 0;
+    const jitterRangeX = Math.min(maxOffsetX * 0.35, 28);
+    const jitterRangeY = Math.min(maxOffsetY * 0.65, 18);
+    const dx = n === 1 ? 0 : (((s.seed >>> 5) % 201) / 100 - 1) * jitterRangeX;
+    const dy = n === 1 ? 0 : (((s.seed >>> 11) % 201) / 100 - 1) * jitterRangeY;
+    const cx = baseCx + rowStagger + dx;
+    const cy = baseCy + dy;
+
+    return {
+      id: s.id,
       x: Math.round(cx - width / 2),
       y: Math.round(cy - height / 2),
       width,
       height,
-      angle,
+      angle: s.angle,
       zIndex: index + 1,
     };
   });
 
-  const pad = 32;
-  const minX = Math.min(...items.map((item) => item.x)) - pad;
-  const minY = Math.min(...items.map((item) => item.y)) - pad;
-  const maxX = Math.max(...items.map((item) => item.x + item.width)) + pad;
-  const maxY = Math.max(...items.map((item) => item.y + item.height)) + pad;
   return {
     items,
-    bounds: {
-      x: minX,
-      y: minY,
-      width: maxX - minX,
-      height: maxY - minY,
-    },
+    bounds: computeGalleryItemsBounds(items, 12),
   };
 }

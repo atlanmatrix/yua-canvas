@@ -32,14 +32,25 @@ export function GalleryWorldStage({
     session.phase === "preparing" || session.phase === "exiting";
   const imageMap = new Map(gallery.images.map((img, i) => [img.id, { img, i }]));
 
+  const safeZ = Math.max(0.05, gallery.view.z);
+  const anchorLocalX =
+    (session.sourceScreenRect.x +
+      session.sourceScreenRect.width / 2 -
+      gallery.view.x) /
+    safeZ;
+  const anchorLocalY =
+    (session.sourceScreenRect.y +
+      session.sourceScreenRect.height / 2 -
+      gallery.view.y) /
+    safeZ;
+
   return (
     <div
       className="gallery-inline-stage"
       data-gallery-phase={session.phase}
       aria-label={tr("图库画布")}
       style={{
-        left: session.origin.x,
-        top: session.origin.y,
+        transform: `translate(${gallery.view.x}px, ${gallery.view.y}px) scale(${gallery.view.z})`,
       }}
     >
       {gallery.items.map((item) => {
@@ -49,8 +60,18 @@ export function GalleryWorldStage({
         const selected = gallery.selectedId === item.id;
         const dragging = gallery.draggingId === item.id;
         const stackAngle = STACK_IDLE_ANGLES[Math.min(i, 3)];
+        const collapsedScale = Math.min(
+          0.92,
+          Math.max(
+            0.18,
+            Math.min(
+              session.sourceScreenRect.width / Math.max(1, item.width * safeZ),
+              session.sourceScreenRect.height / Math.max(1, item.height * safeZ),
+            ) * 0.88,
+          ),
+        );
         const transform = isCollapsed
-          ? `translate3d(${-item.width / 2}px, ${-item.height / 2}px, 0) rotate(${stackAngle}deg) scale(0.62)`
+          ? `translate3d(${anchorLocalX - item.width / 2}px, ${anchorLocalY - item.height / 2}px, 0) rotate(${stackAngle}deg) scale(${collapsedScale})`
           : `translate3d(${item.x}px, ${item.y}px, 0) rotate(${item.angle}deg) scale(1)`;
 
         return (

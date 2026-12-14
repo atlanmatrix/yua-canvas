@@ -3,17 +3,18 @@ import {
   useMemo,
   useRef,
   useState,
-  type Dispatch,
   type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
-  type SetStateAction,
 } from "react";
 import {
+  computeGalleryItemsBounds,
   computeGallerySpreadLayout,
+  galleryUsableViewport,
   isImageFile,
   type GallerySpreadItem,
+  type GalleryViewport,
 } from "./galleryData";
 import { cardRect } from "./geometry";
 import { t as tr } from "./i18n";
@@ -26,7 +27,7 @@ import {
   type Rect,
   type View,
 } from "./storage";
-import { easeOutNonlinear } from "./useAnimatedView";
+import { useAnimatedView } from "./useAnimatedView";
 
 export type GalleryModePhase =
   | "preparing"
@@ -38,8 +39,8 @@ export type GalleryModePhase =
 export type GallerySession = {
   cardId: string;
   phase: GalleryModePhase;
-  origin: { x: number; y: number };
-  previousView: View;
+  sourceScreenRect: Rect;
+  stageViewport: GalleryViewport;
 };
 
 export type GalleryTool = "select" | "hand";
@@ -101,43 +102,50 @@ function viewportRect(surface: RefObject<HTMLDivElement | null>) {
   };
 }
 
-function fitBoundsToView(
+function cardScreenRect(card: Card, mainView: View): Rect {
+  const rect = cardRect(card);
+  return {
+    x: rect.x * mainView.z + mainView.x,
+    y: rect.y * mainView.z + mainView.y,
+    width: rect.width * mainView.z,
+    height: rect.height * mainView.z,
+  };
+}
+
+function fitGalleryBoundsToView(
   bounds: Rect,
-  origin: { x: number; y: number },
-  viewport: { width: number; height: number },
+  viewport: GalleryViewport,
+  itemCount: number,
 ): View {
-  const topInset = 84;
-  const bottomInset = 108;
-  const sideMargin = Math.min(72, viewport.width * 0.1);
-  const availW = Math.max(160, viewport.width - sideMargin * 2);
-  const availH = Math.max(160, viewport.height - topInset - bottomInset);
+  const { topInset, availW, availH } = galleryUsableViewport(viewport);
+  if (itemCount === 0) {
+    return {
+      z: 1,
+      x: viewport.width / 2,
+      y: topInset + availH / 2,
+    };
+  }
   const z = clamp(
     Math.min(
       availW / Math.max(1, bounds.width),
       availH / Math.max(1, bounds.height),
     ),
     MIN_CANVAS_ZOOM,
-    1.25,
+    MAX_CANVAS_ZOOM,
   );
-  const worldCx = origin.x + bounds.x + bounds.width / 2;
-  const worldCy = origin.y + bounds.y + bounds.height / 2;
-  const screenCx = viewport.width / 2;
-  const screenCy = topInset + availH / 2;
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
   return {
     z,
-    x: screenCx - worldCx * z,
-    y: screenCy - worldCy * z,
+    x: viewport.width / 2 - cx * z,
+    y: topInset + availH / 2 - cy * z,
   };
 }
 
 export function useGalleryMode({
   board,
   surface,
-  view,
-  setView,
-  animateToView,
-  cancelViewAnimation,
-  zoom,
+  mainView,
   previewOpen,
   manageOpen,
   onOpenPreview,
@@ -149,19 +157,7 @@ export function useGalleryMode({
 }: {
   board: Board;
   surface: RefObject<HTMLDivElement | null>;
-  view: View;
-  setView: Dispatch<SetStateAction<View>>;
-  animateToView: (
-    target: View,
-    options: {
-      viewport: { width: number; height: number };
-      duration?: number;
-      easing?: (t: number) => number;
-      onComplete?: () => void;
-    },
-  ) => void;
-  cancelViewAnimation: () => void;
-  zoom: (delta: number | "reset") => void;
+  mainView: View;
   previewOpen: boolean;
   manageOpen: boolean;
   onOpenPreview: (cardId: string, imageId?: string) => void;
@@ -172,6 +168,11 @@ export function useGalleryMode({
   onDownloadImage: (image: GalleryImage) => void;
 }) {
   const [session, setSession] = useState<GallerySession | null>(null);
+  const [galleryView, setGalleryViewRaw] = useState<View>({
+    x: 0,
+    y: 0,
+    z: 1,
+  });
   const [tool, setTool] = useState<GalleryTool>("select");
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [selectedId, setSelectedId] = useState<string | undefined>();
@@ -180,10 +181,17 @@ export function useGalleryMode({
   const [menu, setMenu] = useState<GalleryContextMenuState | null>(null);
   const [overrides, setOverrides] = useState<Record<string, ItemOverride>>({});
 
+  const {
+    setView: setGalleryView,
+    cancelViewAnimation: cancelGalleryViewAnimation,
+  } = useAnimatedView(galleryView, setGalleryViewRaw, session?.cardId || "");
+
   const latestBoard = useRef(board);
   latestBoard.current = board;
-  const latestView = useRef(view);
-  latestView.current = view;
+  const latestMainView = useRef(mainView);
+  latestMainView.current = mainView;
+  const latestGalleryView = useRef(galleryView);
+  latestGalleryView.current = galleryView;
   const latestSession = useRef(session);
   latestSession.current = session;
   const previewOpenRef = useRef(previewOpen);
@@ -237,8 +245,8 @@ export function useGalleryMode({
   const images = activeCard?.gallery || [];
 
   const baseSpread = useMemo(
-    () => computeGallerySpreadLayout(images),
-    [images],
+    () => computeGallerySpreadLayout(images, session?.stageViewport),
+    [images, session?.stageViewport],
   );
 
   const items = useMemo<GallerySpreadItem[]>(
@@ -269,56 +277,92 @@ export function useGalleryMode({
     };
   }, []);
 
+  const prevImagesStateRef = useRef<{ cardId?: string; count: number }>({
+    count: 0,
+  });
+  useEffect(() => {
+    const curCardId = session?.cardId;
+    const prev = prevImagesStateRef.current;
+    prevImagesStateRef.current = { cardId: curCardId, count: images.length };
+    if (
+      curCardId &&
+      prev.cardId === curCardId &&
+      prev.count === 0 &&
+      images.length > 0
+    ) {
+      const vp = viewportRect(surface);
+      const nextViewport = { width: vp.width, height: vp.height };
+      const spread = computeGallerySpreadLayout(images, nextViewport);
+      const nextView = fitGalleryBoundsToView(
+        spread.bounds,
+        nextViewport,
+        spread.items.length,
+      );
+      latestGalleryView.current = nextView;
+      setGalleryView(nextView);
+      setSession((cur) =>
+        cur && cur.cardId === curCardId
+          ? { ...cur, stageViewport: nextViewport }
+          : cur,
+      );
+    }
+  }, [images, session?.cardId, setGalleryView, surface]);
+
+  const zoomGallery = (delta: number | "reset") => {
+    if (!latestSession.current) return;
+    const vp = viewportRect(surface);
+    setGalleryView((v) => {
+      const z =
+        delta === "reset"
+          ? 1
+          : clamp(
+              Math.round((v.z + delta) * 100) / 100,
+              MIN_CANVAS_ZOOM,
+              MAX_CANVAS_ZOOM,
+            );
+      return {
+        z,
+        x: vp.width / 2 - ((vp.width / 2 - v.x) * z) / v.z,
+        y: vp.height / 2 - ((vp.height / 2 - v.y) * z) / v.z,
+      };
+    });
+  };
+
   const fitGallery = (targetItems: GallerySpreadItem[] = latestItems.current) => {
     const active = latestSession.current;
     if (!active) return;
     const vp = viewportRect(surface);
     if (!vp.width || !vp.height) return;
-    const pad = 32;
-    const bounds: Rect =
-      targetItems.length > 0
-        ? (() => {
-            const minX = Math.min(...targetItems.map((i) => i.x)) - pad;
-            const minY = Math.min(...targetItems.map((i) => i.y)) - pad;
-            const maxX =
-              Math.max(...targetItems.map((i) => i.x + i.width)) + pad;
-            const maxY =
-              Math.max(...targetItems.map((i) => i.y + i.height)) + pad;
-            return {
-              x: minX,
-              y: minY,
-              width: maxX - minX,
-              height: maxY - minY,
-            };
-          })()
-        : { x: -160, y: -120, width: 320, height: 240 };
-    cancelViewAnimation();
-    setView(
-      fitBoundsToView(bounds, active.origin, {
-        width: vp.width,
-        height: vp.height,
-      }),
+    const bounds = computeGalleryItemsBounds(targetItems, 12);
+    cancelGalleryViewAnimation();
+    const nextView = fitGalleryBoundsToView(
+      bounds,
+      { width: vp.width, height: vp.height },
+      targetItems.length,
     );
+    latestGalleryView.current = nextView;
+    setGalleryView(nextView);
   };
 
   const enter = (card: Card) => {
     if (card.kind !== "gallery" || card.masked || card.locked) return;
     if (latestSession.current) return;
     clearTransitionTimers();
-    cancelViewAnimation();
+    cancelGalleryViewAnimation();
     exitingRef.current = false;
 
-    const rect = cardRect(card);
-    const origin = {
-      x: rect.x + rect.width / 2,
-      y: rect.y + rect.height / 2,
-    };
-    const spread = computeGallerySpreadLayout(card.gallery || []);
     const vp = viewportRect(surface);
-    const targetView = fitBoundsToView(spread.bounds, origin, {
+    const stageViewport: GalleryViewport = {
       width: vp.width,
       height: vp.height,
-    });
+    };
+    const sourceScreenRect = cardScreenRect(card, latestMainView.current);
+    const spread = computeGallerySpreadLayout(card.gallery || [], stageViewport);
+    const targetGalleryView = fitGalleryBoundsToView(
+      spread.bounds,
+      stageViewport,
+      spread.items.length,
+    );
     const reduced = prefersReducedMotion();
 
     gestureRef.current = null;
@@ -334,17 +378,19 @@ export function useGalleryMode({
     setMenu(null);
     setOverrides({});
 
+    latestGalleryView.current = targetGalleryView;
+    setGalleryView(targetGalleryView);
+
     const nextSession: GallerySession = {
       cardId: card.id,
       phase: reduced ? "active" : "preparing",
-      origin,
-      previousView: { ...latestView.current },
+      sourceScreenRect,
+      stageViewport,
     };
     latestSession.current = nextSession;
     setSession(nextSession);
 
     if (reduced) {
-      setView(targetView);
       surface.current?.focus({ preventScroll: true });
       return;
     }
@@ -352,11 +398,6 @@ export function useGalleryMode({
     const r1 = requestAnimationFrame(() => {
       const r2 = requestAnimationFrame(() => {
         setSession((cur) => (cur ? { ...cur, phase: "entering" } : cur));
-        animateToView(targetView, {
-          viewport: { width: vp.width, height: vp.height },
-          duration: ENTER_DURATION_MS,
-          easing: easeOutNonlinear,
-        });
         const done = window.setTimeout(() => {
           setSession((cur) => (cur ? { ...cur, phase: "active" } : cur));
           surface.current?.focus({ preventScroll: true });
@@ -380,7 +421,7 @@ export function useGalleryMode({
     }
     exitingRef.current = true;
     clearTransitionTimers();
-    cancelViewAnimation();
+    cancelGalleryViewAnimation();
 
     gestureRef.current = null;
     rightPanRef.current = null;
@@ -397,7 +438,6 @@ export function useGalleryMode({
     );
     const reduced = prefersReducedMotion();
     if (!card || reduced) {
-      setView(active.previousView);
       latestSession.current = null;
       setSession(null);
       exitingRef.current = false;
@@ -405,16 +445,19 @@ export function useGalleryMode({
       return;
     }
 
-    const vp = viewportRect(surface);
-    setSession((cur) => (cur ? { ...cur, phase: "exiting-start" } : cur));
+    const nextSourceRect = cardScreenRect(card, latestMainView.current);
+    setSession((cur) =>
+      cur
+        ? {
+            ...cur,
+            phase: "exiting-start",
+            sourceScreenRect: nextSourceRect,
+          }
+        : cur,
+    );
 
     const r1 = requestAnimationFrame(() => {
       setSession((cur) => (cur ? { ...cur, phase: "exiting" } : cur));
-      animateToView(active.previousView, {
-        viewport: { width: vp.width, height: vp.height },
-        duration: EXIT_DURATION_MS,
-        easing: easeOutNonlinear,
-      });
       const done = window.setTimeout(() => {
         latestSession.current = null;
         setSession(null);
@@ -430,7 +473,7 @@ export function useGalleryMode({
     const active = latestSession.current;
     if (!active) return;
     clearTransitionTimers();
-    cancelViewAnimation();
+    cancelGalleryViewAnimation();
     exitingRef.current = false;
     gestureRef.current = null;
     rightPanRef.current = null;
@@ -452,8 +495,22 @@ export function useGalleryMode({
   }, [session, activeCard]);
 
   const resetLayout = () => {
+    const vp = viewportRect(surface);
+    const nextViewport: GalleryViewport = {
+      width: vp.width,
+      height: vp.height,
+    };
     setOverrides({});
-    fitGallery(baseSpread.items);
+    setSession((cur) => (cur ? { ...cur, stageViewport: nextViewport } : cur));
+    const spread = computeGallerySpreadLayout(images, nextViewport);
+    cancelGalleryViewAnimation();
+    const nextView = fitGalleryBoundsToView(
+      spread.bounds,
+      nextViewport,
+      spread.items.length,
+    );
+    latestGalleryView.current = nextView;
+    setGalleryView(nextView);
   };
 
   const openPreview = (imageId?: string) => {
@@ -547,7 +604,7 @@ export function useGalleryMode({
         button: e.button,
         x: e.clientX,
         y: e.clientY,
-        view: latestView.current,
+        view: latestGalleryView.current,
         moved: false,
       };
       if (e.button !== 2) setDragCursor(true);
@@ -590,7 +647,7 @@ export function useGalleryMode({
       pointerId: e.pointerId,
       x: e.clientX,
       y: e.clientY,
-      view: latestView.current,
+      view: latestGalleryView.current,
       moved: false,
       imageId,
       startItemX: currentItem.x,
@@ -615,11 +672,13 @@ export function useGalleryMode({
         setDragCursor(true);
       }
       if (g.moved) {
-        setView({
+        const nextView = {
           z: g.view.z,
           x: g.view.x + dx,
           y: g.view.y + dy,
-        });
+        };
+        latestGalleryView.current = nextView;
+        setGalleryView(nextView);
       }
       return;
     }
@@ -682,6 +741,7 @@ export function useGalleryMode({
       : null;
 
   const syncRightPanView = (next: View, clientX: number, clientY: number) => {
+    latestGalleryView.current = next;
     const g = gestureRef.current;
     if (g && g.kind === "pan" && g.button === 2) {
       g.view = next;
@@ -832,13 +892,13 @@ export function useGalleryMode({
       fitGallery();
     } else if (e.key === "1") {
       e.preventDefault();
-      zoom("reset");
+      zoomGallery("reset");
     } else if (e.key === "=" || e.key === "+") {
       e.preventDefault();
-      zoom(0.2);
+      zoomGallery(0.2);
     } else if (e.key === "-") {
       e.preventDefault();
-      zoom(-0.2);
+      zoomGallery(-0.2);
     }
   };
 
@@ -869,6 +929,10 @@ export function useGalleryMode({
 
   return {
     session,
+    view: galleryView,
+    setView: setGalleryView,
+    zoom: zoomGallery,
+    cancelViewAnimation: cancelGalleryViewAnimation,
     cardId: session?.cardId,
     phase: session?.phase,
     isActive,
