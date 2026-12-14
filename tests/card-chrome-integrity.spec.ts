@@ -27,6 +27,14 @@ type FixtureCard = {
   editableFile?: boolean;
   tasks?: { id: string; text: string; done: boolean }[];
   canvas?: { version: number; cards: unknown[]; groups: unknown[] };
+  gallery?: {
+    id: string;
+    title: string;
+    mime?: string;
+    blob: string;
+    width?: number;
+    height?: number;
+  }[];
   remark?: string;
   masked?: boolean;
 };
@@ -56,6 +64,43 @@ const CARD_FIXTURES: Record<string, FixtureFactory> = {
     width: 200,
     height: 140,
     color: "#ffffff",
+  }),
+  gallery: (id, x, y) => ({
+    id,
+    kind: "gallery",
+    title: "设计图库",
+    text: "",
+    x,
+    y,
+    width: 300,
+    height: 260,
+    color: "#ffffff",
+    gallery: [
+      {
+        id: `${id}-img-1`,
+        title: "cover.png",
+        mime: "image/png",
+        blob: TINY_PNG_DATA_URL,
+        width: 1,
+        height: 1,
+      },
+      {
+        id: `${id}-img-2`,
+        title: "second.png",
+        mime: "image/png",
+        blob: TINY_PNG_DATA_URL,
+        width: 1,
+        height: 1,
+      },
+      {
+        id: `${id}-img-3`,
+        title: "third.png",
+        mime: "image/png",
+        blob: TINY_PNG_DATA_URL,
+        width: 1,
+        height: 1,
+      },
+    ],
   }),
   file: (id, x, y) => ({
     id,
@@ -525,6 +570,7 @@ test("every card kind preserves visible overflow, isolated viewport, selection o
     ["vscode", "iterm2", "agent", "matter"],
     ["calculator", "weather", "distance", "temperature"],
     ["currency", "minesweeper", "snake", "2048"],
+    ["gallery"],
   ];
 
   const slots = [

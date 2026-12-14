@@ -7,6 +7,7 @@ import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
 import { AgentCard } from "./AgentCard";
 import { MatterCard } from "./MatterCard";
 import { Attachment } from "./Attachment";
+import { GalleryCard } from "./GalleryCard";
 import { ToolCard } from "./ToolCard";
 import { isToolKind } from "./tools";
 import { t as tr } from "./i18n";
@@ -495,6 +496,8 @@ export function ReadOnlyBoardSurface({
                           ))}
                         </ul>
                       </>
+                    ) : c.kind === "gallery" ? (
+                      <GalleryCard card={c} readOnly />
                     ) : (
                       <>
                         <Asset card={c} />

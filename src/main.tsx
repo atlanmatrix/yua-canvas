@@ -286,6 +286,9 @@ void registerPwa();
 import { ShareViewer } from "./ShareViewer";
 import { MiniatureDialog } from "./Miniature";
 import { miniatureViewUrl } from "./miniatureScene";
+import { GalleryDialog } from "./GalleryDialog";
+import { createGalleryCard, galleryImagesFromFiles } from "./galleryData";
+import { galleryDownload } from "./downloads";
 const uid = () => crypto.randomUUID();
 const colors = ["#ffffff"];
 function App({
@@ -389,6 +392,10 @@ function App({
     [selection, setSelection] = useState<string[]>([]),
     [tool, setTool] = useState<"select" | "hand" | "draw">("select"),
     [detail, setDetail] = useState<string>(),
+    [galleryPreview, setGalleryPreview] = useState<{
+      cardId: string;
+      imageId: string;
+    }>(),
     [miniatureDraft, setMiniatureDraft] = useState<Card>(),
     [activeMiniature, setActiveMiniature] = useState<string>(),
     [renamingCard, setRenamingCard] = useState<string>(),
@@ -757,6 +764,7 @@ function App({
     nodes: ImportNode[],
     point?: { x: number; y: number },
     pastedImages = false,
+    groupMultipleImages = false,
   ) => {
     if (!nodes.length) throw Error("浏览器未提供目录内容，请使用导入目录");
     const p = point || center();
@@ -774,6 +782,7 @@ function App({
         incoming.filter((f) => !isZip(f)),
         p,
         pastedImages,
+        groupMultipleImages,
       );
       const fragments = await Promise.all(
         archives.map((file) => readArchive(file, p)),
@@ -866,9 +875,10 @@ function App({
     nodes: Promise<ImportNode[]>,
     point?: { x: number; y: number },
     pastedImages = false,
+    groupMultipleImages = false,
   ) => {
     try {
-      await addNodes(await nodes, point, pastedImages);
+      await addNodes(await nodes, point, pastedImages, groupMultipleImages);
     } catch (error) {
       notify(error instanceof Error ? error.message : "目录读取失败");
     }
@@ -1182,6 +1192,7 @@ function App({
     setSelectedConnection(undefined);
     setMenu(null);
     setDetail(undefined);
+    setGalleryPreview(undefined);
     setMiniatureDraft(undefined);
     setApplicationDraft(undefined);
     setLauncherSetup(undefined);
@@ -1236,6 +1247,28 @@ function App({
     setSelection([card.id]);
     setSelectedGroup(undefined);
     setMenu(null);
+  };
+  const addGallery = (point = center()) => {
+    const card = createGalleryCard([], point);
+    setBoard((b) => ({
+      ...b,
+      cards: [...b.cards, { ...card, group: containingGroup(card, b.groups) }],
+    }));
+    setSelection([card.id]);
+    setSelectedGroup(undefined);
+    setMenu(null);
+    setDetail(card.id);
+  };
+  const addGalleryFiles = async (cardId: string, files: File[]) => {
+    const incoming = await galleryImagesFromFiles(files);
+    if (!incoming.length) return;
+    updateCards((cards) =>
+      cards.map((card) =>
+        card.id === cardId && card.kind === "gallery"
+          ? { ...card, gallery: [...(card.gallery || []), ...incoming] }
+          : card,
+      ),
+    );
   };
   const createFromMenu = (kind: Card["kind"] | "xlsx" | OfficeKind) => {
     if (!menu || !ready || !surface.current) return;
@@ -1341,6 +1374,7 @@ function App({
       setSelectedGroup(undefined);
     } else if (kind === "canvas") addCanvas(point);
     else if (kind === "miniature") addMiniature(point);
+    else if (kind === "gallery") addGallery(point);
     else {
       pendingUpload.current = point;
       (kind === "image" ? imageInput : fileInput).current?.click();
@@ -1455,7 +1489,10 @@ function App({
       return;
     } else if (card.kind === "todo" || isInlineEditableFile(card))
       editCard(card, false, task, offset, appendTask);
-    else setDetail(card.id);
+    else {
+      setGalleryPreview(undefined);
+      setDetail(card.id);
+    }
   };
   const saveApplication = (text: string) => {
     if (!applicationDraft) return;
@@ -2360,6 +2397,7 @@ function App({
         if (g.createKind === "canvas") addCanvas(point);
         else if (g.createKind === "todo") addTodo(point);
         else if (g.createKind === "miniature") addMiniature(point);
+        else if (g.createKind === "gallery") addGallery(point);
         else {
           pendingUpload.current = point;
           (g.createKind === "image" ? imageInput : fileInput).current?.click();
@@ -2404,6 +2442,12 @@ function App({
         }),
         `${card.title || tr("子画布")}.canvas.json`,
       );
+      return;
+    }
+    if (card.kind === "gallery") {
+      const archive = await galleryDownload(card);
+      if (!archive) return;
+      download(archive.blob, archive.name);
       return;
     }
     const file = await exportCardFile(card);
@@ -2683,6 +2727,10 @@ function App({
           target?.focus({ preventScroll: true });
           return;
         }
+        if (galleryPreview) {
+          setGalleryPreview(undefined);
+          return;
+        }
         if (tool === "draw") setTool("select");
         if (editSession.current)
           finishEditing(editSession.current.id, true);
@@ -2884,9 +2932,24 @@ function App({
       !c.locked &&
       (c.kind === "todo" ||
         c.kind === "image" ||
+        c.kind === "gallery" ||
         c.kind === "file" ||
         isDiagramKind(c.kind)),
   );
+  const galleryPreviewCard = galleryPreview
+    ? board.cards.find(
+        (c) =>
+          c.id === galleryPreview.cardId &&
+          c.kind === "gallery" &&
+          !c.masked &&
+          !c.locked,
+      )
+    : undefined;
+  const galleryPreviewImages = galleryPreviewCard?.gallery || [];
+  const galleryPreviewCurrent = galleryPreview
+    ? galleryPreviewImages.find((img) => img.id === galleryPreview.imageId) ||
+      galleryPreviewImages[0]
+    : undefined;
   const currentOfficeKind = current?.kind === "file" ? officeKind(current) : undefined;
   const saveOfficeFile = (blob: Blob, source: Blob) => {
     if (!current) return;
@@ -3371,6 +3434,14 @@ function App({
         setPaintingCardId((prev) => (prev === id ? undefined : id));
       },
       openMatterEditor,
+      openGalleryPreview: (cardId: string, imageId?: string) => {
+        const target = board.cards.find((c) => c.id === cardId);
+        const id = imageId || target?.gallery?.[0]?.id;
+        if (!id) return;
+        setGalleryPreview({ cardId, imageId: id });
+      },
+      addGalleryFiles: (cardId: string, files: File[]) =>
+        addGalleryFiles(cardId, files),
     },
     (board.id || "") + JSON.stringify(path),
   );
@@ -3754,10 +3825,15 @@ function App({
             const r = surface.current!.getBoundingClientRect();
             const transfer = captureTransfer(e.dataTransfer);
             if (!transfer.hasFiles) return;
-            void addTransfer(transfer.nodes, {
-              x: (e.clientX - r.left - view.x) / view.z,
-              y: (e.clientY - r.top - view.y) / view.z,
-            });
+            void addTransfer(
+              transfer.nodes,
+              {
+                x: (e.clientX - r.left - view.x) / view.z,
+                y: (e.clientY - r.top - view.y) / view.z,
+              },
+              false,
+              true,
+            );
           }}
         >
           <div
@@ -4509,6 +4585,14 @@ function App({
                   <button
                     role="menuitem"
                     disabled={!ready}
+                    onClick={() => createFromMenu("gallery")}
+                  >
+                    <LayoutGrid size={14} />
+                    {tr("图库")}
+                  </button>
+                  <button
+                    role="menuitem"
+                    disabled={!ready}
                     onClick={() => createFromMenu("xlsx")}
                   >
                     <LayoutGrid size={14} />
@@ -4679,6 +4763,7 @@ function App({
                 <MenuSection label={tr("内容操作")}>
                   {(menuCard.kind === "canvas" ||
                     menuCard.kind === "miniature" ||
+                    menuCard.kind === "gallery" ||
                     isDiagramKind(menuCard.kind) ||
                     menuCard.kind === "file" ||
                     isApplicationKind(menuCard.kind)) && (
@@ -4698,9 +4783,33 @@ function App({
                       <ArrowUpRight size={14} />
                       {isApplicationKind(menuCard.kind)
                         ? tr("配置关联")
-                        : tr("打开")}
+                        : menuCard.kind === "gallery"
+                          ? tr("管理图库")
+                          : tr("打开")}
                     </MenuButton>
                   )}
+                  {menuCard.kind === "gallery" &&
+                    !menuCard.masked &&
+                    !menuCard.locked &&
+                    (menuCard.gallery?.length || 0) > 0 &&
+                    menuCardIds.length === 1 && (
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          const cover = menuCard.gallery?.[0];
+                          setMenu(null);
+                          if (cover) {
+                            setGalleryPreview({
+                              cardId: menuCard.id,
+                              imageId: cover.id,
+                            });
+                          }
+                        }}
+                      >
+                        <Maximize size={14} />
+                        {tr("放大查看")}
+                      </button>
+                    )}
                   {menuCard.kind === "image" &&
                     !menuCard.masked &&
                     !menuCard.locked &&
@@ -5143,6 +5252,44 @@ function App({
           onDownload={(card) => void downloadCard(card)}
         />
       )}
+      {current?.kind === "gallery" && (
+        <GalleryDialog
+          card={current}
+          previewOpen={Boolean(galleryPreviewCurrent)}
+          onUpdate={(patch) =>
+            updateCards((cards) =>
+              cards.map((card) =>
+                card.id === current.id ? { ...card, ...patch } : card,
+              ),
+            )
+          }
+          onAddFiles={(files) => addGalleryFiles(current.id, files)}
+          onOpenPreview={(imageId) =>
+            setGalleryPreview({ cardId: current.id, imageId })
+          }
+          onDownloadAll={() => void downloadCard(current)}
+          onDownloadImage={(image) =>
+            download(image.blob, image.title || "image.png")
+          }
+          onClose={() => setDetail(undefined)}
+        />
+      )}
+      {galleryPreviewCurrent && (
+        <ImagePreview
+          images={galleryPreviewImages}
+          current={galleryPreviewCurrent}
+          navigationLabel={tr("当前图库图片")}
+          onChange={(imageId) =>
+            setGalleryPreview((prev) =>
+              prev ? { cardId: prev.cardId, imageId } : undefined,
+            )
+          }
+          onClose={() => setGalleryPreview(undefined)}
+          onDownload={(image) =>
+            download(image.blob, image.title || "image.png")
+          }
+        />
+      )}
       {current && DiagramEditor && (
         <DiagramEditor
           key={current.id}
@@ -5167,7 +5314,10 @@ function App({
           }}
         />
       )}
-      {current && current.kind !== "image" && !DiagramEditor && (
+      {current &&
+        current.kind !== "image" &&
+        current.kind !== "gallery" &&
+        !DiagramEditor && (
         <ModalBackdrop>
           <div
             className={`modal detail-modal${current.kind === "file" ? " file-detail-modal" : ""}`}

@@ -23,19 +23,21 @@ const MiniCard = memo(function MiniCard({
 }) {
   const [image, setImage] = useState("");
   useEffect(() => {
+    const previewBlob =
+      card.kind === "gallery" ? card.gallery?.[0]?.blob : card.blob;
     if (
       card.masked ||
       card.displayMode === "small" ||
-      !["image", "miniature"].includes(card.kind) ||
-      !card.blob
+      !["image", "miniature", "gallery"].includes(card.kind) ||
+      !previewBlob
     ) {
       setImage("");
       return;
     }
-    const url = URL.createObjectURL(card.blob);
+    const url = URL.createObjectURL(previewBlob);
     setImage(url);
     return () => URL.revokeObjectURL(url);
-  }, [card.kind, card.blob, card.masked, card.displayMode]);
+  }, [card.kind, card.blob, card.gallery, card.masked, card.displayMode]);
   const b = cardRect(card);
   const lines =
     card.masked || card.displayMode === "small"

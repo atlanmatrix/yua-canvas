@@ -6,8 +6,9 @@ import {
   isDrawioFileName,
   parseDrawioFlowchart,
 } from "./flowchartDrawio";
+import { createGalleryCard } from "./galleryData";
 import { t as tr } from "./i18n";
-import { type Card } from "./storage";
+import { type Card, type GalleryImage } from "./storage";
 import { isTextFile } from "./clipboard";
 export const xlsxMime =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -92,7 +93,9 @@ export async function cardsFromFiles(
   files: File[],
   point: { x: number; y: number },
   pastedImages = false,
+  groupMultipleImages = false,
 ): Promise<Card[]> {
+  const naturalSizes = new Map<string, { width: number; height: number }>();
   const cards = await Promise.all(
     files.map(async (file): Promise<Card> => {
       const info = { title: file.name, mime: file.type };
@@ -129,6 +132,7 @@ export async function cardsFromFiles(
           ? xlsxMime
           : file.type || fileMime(file.name);
       const kind = mime.startsWith("image/") ? "image" : "file";
+      const id = crypto.randomUUID();
       let size = isTextFile({ title: file.name, mime } as Card)
         ? { width: 320, height: 240 }
         : { width: 240, height: 250 };
@@ -141,6 +145,12 @@ export async function cardsFromFiles(
           const image = new Image();
           image.src = url;
           await image.decode();
+          if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+            naturalSizes.set(id, {
+              width: image.naturalWidth,
+              height: image.naturalHeight,
+            });
+          }
           const scale = pastedImages
             ? image.naturalWidth > 2560 || image.naturalHeight > 1440
               ? 0.5
@@ -164,7 +174,7 @@ export async function cardsFromFiles(
         }
       }
       return {
-        id: crypto.randomUUID(),
+        id,
         kind,
         displayMode:
           pastedImages && kind === "image"
@@ -181,5 +191,28 @@ export async function cardsFromFiles(
       };
     }),
   );
+  const imageCards = cards.filter(
+    (card) => card.kind === "image" && Boolean(card.blob),
+  );
+  if (groupMultipleImages && imageCards.length >= 2) {
+    const galleryImages: GalleryImage[] = imageCards.map((card, index) => {
+      const natural = naturalSizes.get(card.id);
+      return {
+        id: card.id,
+        title: card.title,
+        mime: card.mime,
+        blob: card.blob!,
+        width: natural?.width ?? (card.width ? Math.round(card.width) : undefined),
+        height:
+          natural?.height ?? (card.height ? Math.round(card.height) : undefined),
+        createdAt: (card.createdAt ?? Date.now()) + index,
+      };
+    });
+    const galleryCard = createGalleryCard(galleryImages, point);
+    const otherCards = cards.filter(
+      (card) => !(card.kind === "image" && Boolean(card.blob)),
+    );
+    return placeFileRows([galleryCard, ...otherCards], point, 4);
+  }
   return placeFileRows(cards, point, 4);
 }

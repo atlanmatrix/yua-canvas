@@ -39,6 +39,15 @@ import {
   type ScheduleState,
 } from "./scheduleData";
 export type PinColor = "info" | "warn" | "danger" | "normal";
+export type GalleryImage = {
+  id: string;
+  title: string;
+  mime?: string;
+  blob: Blob;
+  width?: number;
+  height?: number;
+  createdAt?: number;
+};
 export type Card = {
   inheritedLock?: Envelope;
   lock?: Envelope;
@@ -48,6 +57,7 @@ export type Card = {
   pinColor?: PinColor;
   kind:
     | "image"
+    | "gallery"
     | "file"
     | "todo"
     | "canvas"
@@ -84,6 +94,7 @@ export type Card = {
   mime?: string;
   group?: string;
   tasks?: Task[];
+  gallery?: GalleryImage[];
   canvas?: Board;
   miniatureView?: string;
   pdfPage?: number;
@@ -540,6 +551,14 @@ export async function readNavigation(): Promise<Navigation | undefined> {
     r.onerror = () => reject(r.error);
   });
 }
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as string);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
 export async function serializeBoard(board: Board): Promise<object> {
   board = await sealBoard(board);
   return {
@@ -555,14 +574,30 @@ export async function serializeBoard(board: Board): Promise<object> {
           card.kind === "canvas" && card.canvas
             ? await serializeBoard(card.canvas)
             : undefined,
-        blob: card.blob
-          ? await new Promise<string>((resolve, reject) => {
-              const r = new FileReader();
-              r.onload = () => resolve(r.result as string);
-              r.onerror = () => reject(r.error);
-              r.readAsDataURL(card.blob!);
-            })
-          : undefined,
+        gallery:
+          card.kind === "gallery" && card.gallery
+            ? await Promise.all(
+                card.gallery.map(async (item) => ({
+                  id: item.id,
+                  title: item.title,
+                  mime: item.mime,
+                  ...(item.width !== undefined ? { width: item.width } : {}),
+                  ...(item.height !== undefined ? { height: item.height } : {}),
+                  ...(item.createdAt !== undefined
+                    ? { createdAt: item.createdAt }
+                    : {}),
+                  blobType: item.blob.type,
+                  blobName:
+                    item.blob instanceof File ? item.blob.name : undefined,
+                  blobLastModified:
+                    item.blob instanceof File
+                      ? item.blob.lastModified
+                      : undefined,
+                  blob: await blobToDataUrl(item.blob),
+                })),
+              )
+            : undefined,
+        blob: card.blob ? await blobToDataUrl(card.blob) : undefined,
       })),
     ),
   };
@@ -671,6 +706,7 @@ export async function importBoard(
               !isLegacyText &&
               ![
                 "image",
+                "gallery",
                 "file",
                 "todo",
                 "canvas",
@@ -718,6 +754,7 @@ export async function importBoard(
               c.title !== "已锁定组件" ||
               c.canvas !== undefined ||
               c.tasks !== undefined ||
+              c.gallery !== undefined ||
               c.anchors !== undefined ||
               c.remark !== undefined ||
               c.pin !== undefined ||
@@ -797,6 +834,56 @@ export async function importBoard(
           typeof c.textAutoHeight !== "boolean")
       )
         throw Error("文本显示设置无效");
+      const decodeAttachmentBlob = (item: Record<string, unknown>): Blob | undefined => {
+        if (item.mime !== undefined && typeof item.mime !== "string")
+          throw Error("附件 MIME 类型无效");
+        if (item.blobType !== undefined && typeof item.blobType !== "string")
+          throw Error("附件类型无效");
+        let resolved: Blob | undefined =
+          attachment && typeof item.archiveFile === "string"
+            ? attachment(
+                item.archiveFile,
+                typeof item.mime === "string"
+                  ? item.mime
+                  : "application/octet-stream",
+              )
+            : undefined;
+        if (item.blob !== undefined) {
+          if (
+            typeof item.blob !== "string" ||
+            !/^data:[^,]*;base64,/.test(item.blob)
+          )
+            throw new Error("附件数据无效");
+          const [header, body] = item.blob.split(",");
+          const bytes = Uint8Array.from(atob(body), (ch) => ch.charCodeAt(0));
+          resolved = new Blob([bytes], {
+            type:
+              typeof item.blobType === "string"
+                ? item.blobType
+                : header.slice(5, -7),
+          });
+        }
+        if (
+          resolved &&
+          typeof item.blobType === "string" &&
+          resolved.type !== item.blobType
+        )
+          resolved = resolved.slice(0, resolved.size, item.blobType);
+        if (item.blobName !== undefined || item.blobLastModified !== undefined) {
+          if (
+            !resolved ||
+            typeof item.blobName !== "string" ||
+            typeof item.blobLastModified !== "number" ||
+            !Number.isFinite(item.blobLastModified)
+          )
+            throw Error("附件文件元数据无效");
+          resolved = new File([resolved], item.blobName, {
+            type: resolved.type,
+            lastModified: item.blobLastModified,
+          });
+        }
+        return resolved;
+      };
       let blob: Blob | undefined =
         attachment &&
         (c.kind === "file" ||
@@ -849,6 +936,68 @@ export async function importBoard(
           !miniatureViewUrl(c.text as string, c.miniatureView))
       )
         throw Error("3D 场景视图无效");
+      let gallery: GalleryImage[] | undefined;
+      if (c.kind === "gallery") {
+        if (c.gallery !== undefined && !Array.isArray(c.gallery))
+          throw new Error("图库数据无效");
+        const galleryIds = new Set<string>();
+        gallery = ((c.gallery as Record<string, unknown>[]) || []).map(
+          (item) => {
+            if (
+              !item ||
+              typeof item !== "object" ||
+              typeof item.id !== "string" ||
+              !item.id ||
+              galleryIds.has(item.id) ||
+              typeof item.title !== "string"
+            )
+              throw new Error("图库图片数据无效");
+            if (
+              (item.width !== undefined &&
+                (typeof item.width !== "number" ||
+                  !Number.isFinite(item.width) ||
+                  item.width <= 0 ||
+                  item.width > 1e7)) ||
+              (item.height !== undefined &&
+                (typeof item.height !== "number" ||
+                  !Number.isFinite(item.height) ||
+                  item.height <= 0 ||
+                  item.height > 1e7))
+            )
+              throw new Error("图库图片数据无效");
+            if (
+              item.createdAt !== undefined &&
+              (typeof item.createdAt !== "number" ||
+                !Number.isFinite(item.createdAt) ||
+                item.createdAt <= 0)
+            )
+              throw new Error("图库图片数据无效");
+            galleryIds.add(item.id);
+            const itemBlob = decodeAttachmentBlob(item);
+            if (!itemBlob) throw new Error("图库缺少图片附件");
+            return {
+              id: item.id,
+              title: item.title,
+              mime:
+                typeof item.mime === "string"
+                  ? item.mime
+                  : item.blobType === undefined
+                    ? itemBlob.type
+                    : undefined,
+              blob: itemBlob,
+              ...(item.width !== undefined
+                ? { width: item.width as number }
+                : {}),
+              ...(item.height !== undefined
+                ? { height: item.height as number }
+                : {}),
+              ...(item.createdAt !== undefined
+                ? { createdAt: item.createdAt as number }
+                : {}),
+            };
+          },
+        );
+      }
       let tasks: Task[] | undefined;
       if (c.kind === "todo") {
         if (!Array.isArray(c.tasks)) throw new Error("任务数据无效");
@@ -927,6 +1076,7 @@ export async function importBoard(
         textRuns: c.textRuns as Card["textRuns"],
         canvas,
         tasks,
+        ...(gallery ? { gallery } : {}),
         ...(anchors ? { anchors } : {}),
         textMode: c.textMode as Card["textMode"],
         markdownMode: c.markdownMode as Card["markdownMode"],

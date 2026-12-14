@@ -74,6 +74,13 @@ export async function hashBoardBlobs(
     if (card.blob && !hashes.has(card.blob)) {
       hashes.set(card.blob, await digest(await card.blob.arrayBuffer()));
     }
+    if (card.gallery?.length) {
+      for (const item of card.gallery) {
+        if (item.blob && !hashes.has(item.blob)) {
+          hashes.set(item.blob, await digest(await item.blob.arrayBuffer()));
+        }
+      }
+    }
     if (card.canvas) await hashBoardBlobs(card.canvas, hashes);
   }
   return hashes;
@@ -111,14 +118,15 @@ const CARD_GROUPS: [string, string[]][] = [
   ],
 ];
 const CARD_SCALARS = ["title", "color", "remark", "masked", "pin", "pinColor", "group", "strokesHidden"];
-const CARD_SUBITEMS = ["tasks", "anchors", "strokes"] as const;
+const CARD_SUBITEMS = ["tasks", "anchors", "strokes", "gallery"] as const;
 
 function cardPreview(card: Card | undefined): Record<string, unknown> | null {
   if (!card) return null;
-  const { canvas, blob, ...rest } = card;
+  const { canvas, blob, gallery, ...rest } = card;
   return {
     ...rest,
     ...(blob ? { blobSize: blob.size, blobType: blob.type } : {}),
+    ...(gallery ? { galleryCount: gallery.length } : {}),
     ...(canvas ? { canvasCardCount: canvas.cards.length } : {}),
   };
 }

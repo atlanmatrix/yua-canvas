@@ -80,6 +80,8 @@ export function clipboardCopy(cards: Card[]): ClipboardCopy {
         return (c.tasks || [])
           .map((t) => `- [${t.done ? "x" : " "}] ${t.text}`)
           .join("\n");
+      if (c.kind === "gallery")
+        return `${c.title || "图库"} (${(c.gallery || []).length})`;
       return c.kind === "canvas"
         ? c.title || "子画布"
         : c.kind === "miniature"

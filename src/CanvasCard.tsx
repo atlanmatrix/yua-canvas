@@ -28,6 +28,7 @@ import { sameEndpoint, type Endpoint } from "./connections";
 import { isApplicationKind } from "./appAssociations";
 import { ApplicationCard } from "./ApplicationCard";
 import { Attachment } from "./Attachment";
+import { GalleryCard } from "./GalleryCard";
 import { Diagram } from "./Markdown";
 import { Miniature } from "./Miniature";
 import { miniatureViewUrl } from "./miniatureScene";
@@ -102,6 +103,8 @@ export type CanvasCardActions = {
   downloadCard: (card: Card) => void;
   toggleCardPaint: (id: string) => void;
   openMatterEditor: (cardId: string, path: string[]) => void;
+  openGalleryPreview: (cardId: string, imageId?: string) => void;
+  addGalleryFiles: (cardId: string, files: File[]) => Promise<void>;
 };
 function CopyCommandButton({ copy }: { copy: () => Promise<boolean> }) {
   const [copiedAt, setCopiedAt] = useState(0);
@@ -331,8 +334,10 @@ export const CanvasCard = memo(function CanvasCard({
             ? c.title || tr("{0} 组件", c.kind)
             : c.kind === "mermaid"
               ? tr("Mermaid 图表")
-              : c.title ||
-                (c.kind === "matter" ? tr("事项") : tr("任务"))
+              : c.kind === "gallery"
+                ? c.title || tr("图库")
+                : c.title ||
+                  (c.kind === "matter" ? tr("事项") : tr("任务"))
       }
       data-group-name={groupName || ""}
       data-flowchart-source={flowchartSource ? "true" : undefined}
@@ -668,6 +673,15 @@ export const CanvasCard = memo(function CanvasCard({
             )
           ) : c.kind === "image" ? (
             <Attachment card={c} />
+          ) : c.kind === "gallery" ? (
+            <GalleryCard
+              card={c}
+              onOpenManage={() => actions.openCard(c)}
+              onOpenPreview={(imageId) =>
+                actions.openGalleryPreview(c.id, imageId)
+              }
+              onAddFiles={(files) => actions.addGalleryFiles(c.id, files)}
+            />
           ) : isPdfFile(c) || isMarkdownFile(c) ? (
             <Attachment
               card={c}
@@ -911,7 +925,8 @@ export const CanvasCard = memo(function CanvasCard({
               )}
             {!c.masked &&
               c.displayMode !== "small" &&
-              !isApplicationKind(c.kind) && (
+              !isApplicationKind(c.kind) &&
+              (c.kind !== "gallery" || Boolean(c.gallery?.length)) && (
                 <button
                   className="card-download"
                   aria-label={tr(

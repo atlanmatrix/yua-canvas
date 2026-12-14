@@ -11,6 +11,13 @@ import { t as tr } from "./i18n";
 import type { Board, Card } from "./storage";
 import "./styles/features/image-preview.css";
 
+export type PreviewableImage = Pick<
+  Card,
+  "id" | "title" | "blob" | "mime" | "strokes" | "strokesHidden"
+> & {
+  kind?: Card["kind"];
+};
+
 export function canvasImages(board: Board) {
   return board.cards.filter((card) => {
     if (card.kind !== "image" || card.masked || card.locked) return false;
@@ -33,13 +40,16 @@ function PreviewImage({
   thumbnail = false,
   onDimensions,
 }: {
-  card: Card;
+  card: PreviewableImage;
   thumbnail?: boolean;
   onDimensions?: (width: number, height: number) => void;
 }) {
   const [asset, setAsset] = useState<{ key: string; url: string }>();
   const [failed, setFailed] = useState(false);
-  const annotated = hasExportableCardStrokes(card);
+  const annotated =
+    Boolean(card.strokes?.length) &&
+    card.kind === "image" &&
+    hasExportableCardStrokes(card as Card);
   const strokesKey = annotated
     ? (card.strokes || []).map((s) => s.id).join(",")
     : "";
@@ -50,7 +60,7 @@ function PreviewImage({
     let active = true;
     let url = "";
     if (annotated) {
-      void exportAnnotatedImage(card)
+      void exportAnnotatedImage(card as Card)
         .then(({ blob }) => {
           if (!active) return;
           url = URL.createObjectURL(blob);
@@ -90,18 +100,20 @@ function PreviewImage({
   );
 }
 
-export function ImagePreview({
+export function ImagePreview<T extends PreviewableImage>({
   images,
   current,
+  navigationLabel,
   onChange,
   onClose,
   onDownload,
 }: {
-  images: Card[];
-  current: Card;
+  images: T[];
+  current: T;
+  navigationLabel?: string;
   onChange: (id: string) => void;
   onClose: () => void;
-  onDownload: (card: Card) => void;
+  onDownload: (card: T) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const thumbnails = useRef<HTMLElement>(null);
@@ -111,7 +123,10 @@ export function ImagePreview({
     width: number;
     height: number;
   }>();
-  const index = images.findIndex((card) => card.id === current.id);
+  const index = Math.max(
+    0,
+    images.findIndex((card) => card.id === current.id),
+  );
   const change = (offset: number) => {
     if (images.length > 1)
       onChange(images[(index + offset + images.length) % images.length].id);
@@ -262,7 +277,7 @@ export function ImagePreview({
       <nav
         ref={thumbnails}
         className="image-preview-thumbnails"
-        aria-label={tr("当前画布图片")}
+        aria-label={navigationLabel || tr("当前画布图片")}
       >
         {images.map((card) => (
           <button

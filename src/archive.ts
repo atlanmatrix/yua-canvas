@@ -80,6 +80,71 @@ export async function createArchive(fragment: Fragment): Promise<Blob> {
             },
           };
         }
+        if (card.kind === "gallery") {
+          let directory = prefix + safeName(card.title || "图库"),
+            dirIndex = 2;
+          while (used.has(directory.toLowerCase()))
+            directory =
+              prefix + safeName(card.title || "图库") + ` (${dirIndex++})`;
+          used.add(directory.toLowerCase());
+          const galleryMeta = await Promise.all(
+            (card.gallery || []).map(async (item, idx) => {
+              const rawName = safeName(item.title || `image-${idx + 1}.png`),
+                dot = rawName.lastIndexOf("."),
+                stem = dot > 0 ? rawName.slice(0, dot) : rawName,
+                suffix = dot > 0 ? rawName.slice(dot) : "";
+              let imgPath = `${directory}/${rawName}`,
+                dupIndex = 2;
+              while (used.has(imgPath.toLowerCase()))
+                imgPath = `${directory}/${stem} (${dupIndex++})${suffix}`;
+              used.add(imgPath.toLowerCase());
+              entries[imgPath] = new Uint8Array(await item.blob.arrayBuffer());
+              return {
+                id: item.id,
+                title: item.title,
+                mime: item.mime,
+                ...(item.width !== undefined ? { width: item.width } : {}),
+                ...(item.height !== undefined ? { height: item.height } : {}),
+                ...(item.createdAt !== undefined
+                  ? { createdAt: item.createdAt }
+                  : {}),
+                blobType: item.blob.type,
+                blobName: item.blob instanceof File ? item.blob.name : undefined,
+                blobLastModified:
+                  item.blob instanceof File
+                    ? item.blob.lastModified
+                    : undefined,
+                file: imgPath,
+              };
+            }),
+          );
+          return {
+            lock: card.lock,
+            locked: card.locked,
+            id: card.id,
+            kind: card.kind,
+            displayMode: card.displayMode,
+            customSize: card.customSize,
+            previewWidth: card.previewWidth,
+            previewHeight: card.previewHeight,
+            contentAspectRatio: card.contentAspectRatio,
+            masked: card.masked,
+            remark: card.remark,
+            name: card.title,
+            x: card.x,
+            y: card.y,
+            width: card.width,
+            height: card.height,
+            color: card.color,
+            group: card.group,
+            pin: card.pin,
+            pinColor: card.pinColor,
+            createdAt: card.createdAt,
+            strokes: card.strokes,
+            strokesHidden: card.strokesHidden,
+            gallery: galleryMeta,
+          };
+        }
         const downloaded = cardDownload(card);
         const original =
           card.kind === "todo"
@@ -250,6 +315,31 @@ export async function readArchive(
             text: "",
             title: typeof meta.name === "string" ? meta.name : "子画布",
             canvas: { ...meta.canvas, cards: restoreCards(meta.canvas.cards) },
+          };
+        }
+        if (meta.kind === "gallery") {
+          if (meta.gallery !== undefined && !Array.isArray(meta.gallery))
+            throw Error("图库元数据无效");
+          const gallery = ((meta.gallery as Record<string, any>[]) || []).map(
+            (item) => {
+              if (!item || typeof item.file !== "string")
+                throw Error("ZIP 中缺少元数据引用的文件");
+              const itemPath = prefix + item.file;
+              if (!entries.get(itemPath))
+                throw Error("ZIP 中缺少元数据引用的文件");
+              used.add(itemPath);
+              return {
+                ...item,
+                blob: undefined,
+                archiveFile: itemPath,
+              };
+            },
+          );
+          return {
+            ...meta,
+            text: "",
+            title: typeof meta.name === "string" ? meta.name : "图库",
+            gallery,
           };
         }
         const filePath = prefix + meta.file,

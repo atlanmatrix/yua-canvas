@@ -91,6 +91,14 @@ export function duplicateFragment(
         }
       : undefined,
     tasks: c.tasks?.map((t) => ({ ...t, id: taskIds.get(`${c.id}:${t.id}`)! })),
+    ...(c.gallery
+      ? {
+          gallery: c.gallery.map((item) => ({
+            ...item,
+            id: crypto.randomUUID(),
+          })),
+        }
+      : {}),
     ...(c.anchors
       ? {
           anchors: c.anchors.map((a) => ({

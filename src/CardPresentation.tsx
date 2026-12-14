@@ -90,6 +90,7 @@ export function TypeIcon({
   if (card.locked) return <LockedContent />;
   const Icon = {
     image: Image,
+    gallery: Image,
     file: FileText,
     todo: ListTodo,
     canvas: PanelsTopLeft,
@@ -323,6 +324,15 @@ export function StaticContent({
       />
     );
   if (card.kind === "miniature" && !card.blob) return <TypeIcon card={card} />;
+  if (card.kind === "gallery") {
+    const cover = card.gallery?.[0];
+    if (!cover?.blob) return <TypeIcon card={card} />;
+    return (
+      <Attachment
+        card={{ ...card, kind: "image", blob: cover.blob, mime: cover.mime }}
+      />
+    );
+  }
   return (
     <Attachment
       onPdfPageChange={onPdfPageChange}

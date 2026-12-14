@@ -1330,4 +1330,26 @@ export const english: Record<string, string> = {
   切换待办状态: "Toggle task status",
   "开始输入 Markdown，支持 # 标题、- [ ] 待办...":
     "Write Markdown (# Heading, - [ ] Task)...",
+  图库: "Gallery",
+  管理图库: "Manage gallery",
+  图库名称: "Gallery name",
+  拖入多张图片或点击上传: "Drop multiple images here or click to upload",
+  放大查看: "Fullscreen preview",
+  "{0} 张": "{0} images",
+  添加图片: "Add images",
+  全部下载: "Download all",
+  "支持拖拽上传多张图片，点击缩略图可全屏查看":
+    "Drag multiple images here to upload, or click a thumbnail to preview fullscreen",
+  "图库暂无图片，可拖拽或点击选择多张图片上传":
+    "No images yet. Drag images here or click to select multiple files.",
+  选择多张图片: "Choose images",
+  图库图片列表: "Gallery images",
+  "放大查看 {0}": "Preview {0} fullscreen",
+  封面: "Cover",
+  设为封面: "Set as cover",
+  前移: "Move earlier",
+  后移: "Move later",
+  下载图片: "Download image",
+  删除图片: "Delete image",
+  当前图库图片: "Current gallery images",
 };

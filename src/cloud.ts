@@ -103,6 +103,18 @@ export function cloudClient(
             throw Error("附件引用无效");
           refs.set(c.archiveFile, c.mime || "application/octet-stream");
         }
+        if (c.kind === "gallery" && Array.isArray(c.gallery)) {
+          for (const item of c.gallery) {
+            if (item?.archiveFile) {
+              if (!/^[a-f0-9]{64}$/.test(item.archiveFile))
+                throw Error("附件引用无效");
+              refs.set(
+                item.archiveFile,
+                item.mime || "application/octet-stream",
+              );
+            }
+          }
+        }
         if (c.canvas) scan(c.canvas, depth + 1);
       }
     }
@@ -141,6 +153,25 @@ export async function packCloud(board: Board) {
         archiveFile = await digest(await c.blob.arrayBuffer());
         assets.set(archiveFile, c.blob);
       }
+      let gallery: any[] | undefined;
+      if (c.kind === "gallery" && c.gallery) {
+        gallery = [];
+        for (const item of c.gallery) {
+          if (item.blob.size > 25 * 1024 * 1024)
+            throw Error("单个附件不能超过 25 MB");
+          const itemHash = await digest(await item.blob.arrayBuffer());
+          assets.set(itemHash, item.blob);
+          gallery.push({
+            ...item,
+            blobType: item.blob.type,
+            blobName: item.blob instanceof File ? item.blob.name : undefined,
+            blobLastModified:
+              item.blob instanceof File ? item.blob.lastModified : undefined,
+            blob: undefined,
+            archiveFile: itemHash,
+          });
+        }
+      }
       cards.push({
         ...c,
         blobType: c.blob?.type,
@@ -149,6 +180,7 @@ export async function packCloud(board: Board) {
           c.blob instanceof File ? c.blob.lastModified : undefined,
         blob: undefined,
         archiveFile,
+        ...(gallery ? { gallery } : {}),
         canvas: c.canvas ? await pack(c.canvas) : undefined,
       });
     }
