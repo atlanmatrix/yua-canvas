@@ -95,6 +95,7 @@ export type Card = {
   group?: string;
   tasks?: Task[];
   gallery?: GalleryImage[];
+  galleryViewMode?: "stack" | "icon";
   canvas?: Board;
   miniatureView?: string;
   pdfPage?: number;
@@ -755,6 +756,7 @@ export async function importBoard(
               c.canvas !== undefined ||
               c.tasks !== undefined ||
               c.gallery !== undefined ||
+              c.galleryViewMode !== undefined ||
               c.anchors !== undefined ||
               c.remark !== undefined ||
               c.pin !== undefined ||
@@ -834,6 +836,12 @@ export async function importBoard(
           typeof c.textAutoHeight !== "boolean")
       )
         throw Error("文本显示设置无效");
+      if (
+        c.galleryViewMode !== undefined &&
+        (c.kind !== "gallery" ||
+          !["stack", "icon"].includes(c.galleryViewMode as string))
+      )
+        throw Error("图库显示模式无效");
       const decodeAttachmentBlob = (item: Record<string, unknown>): Blob | undefined => {
         if (item.mime !== undefined && typeof item.mime !== "string")
           throw Error("附件 MIME 类型无效");
@@ -1077,6 +1085,9 @@ export async function importBoard(
         canvas,
         tasks,
         ...(gallery ? { gallery } : {}),
+        ...(c.galleryViewMode
+          ? { galleryViewMode: c.galleryViewMode as Card["galleryViewMode"] }
+          : {}),
         ...(anchors ? { anchors } : {}),
         textMode: c.textMode as Card["textMode"],
         markdownMode: c.markdownMode as Card["markdownMode"],

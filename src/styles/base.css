@@ -256,7 +256,8 @@
     .text-format-toolbar,
     .connection-target-dialog,
     .canvas-navigation,
-    .flow-editor
+    .flow-editor,
+    .gallery-editor
   )
     :is(button, select, input, textarea):focus-visible,
   :is(

@@ -142,6 +142,7 @@ export async function createArchive(fragment: Fragment): Promise<Blob> {
             createdAt: card.createdAt,
             strokes: card.strokes,
             strokesHidden: card.strokesHidden,
+            galleryViewMode: card.galleryViewMode,
             gallery: galleryMeta,
           };
         }

@@ -53,7 +53,7 @@ export function HelpDialog() {
         !e.altKey &&
         !target?.closest("input,textarea,[contenteditable]") &&
         !document.querySelector('[role="dialog"]') &&
-        !document.querySelector(".schedule-page, main[data-flowchart-mode]")
+        !document.querySelector(".schedule-page, main[data-flowchart-mode], main[data-gallery-mode]")
       ) {
         e.preventDefault();
         setOpen(true);

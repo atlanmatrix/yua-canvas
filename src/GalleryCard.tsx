@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { ImagePlus, LayoutGrid, Maximize } from "./icons";
-import { isImageFile } from "./galleryData";
+import { ImagePlus } from "./icons";
+import { galleryIconGridLayout, isImageFile } from "./galleryData";
 import { t as tr } from "./i18n";
 import type { Card, GalleryImage } from "./storage";
 import "./styles/features/gallery.css";
 
-function StackLayerImage({ image }: { image: GalleryImage }) {
+export function GalleryBlobImage({
+  image,
+  draggable = false,
+}: {
+  image: GalleryImage;
+  draggable?: boolean;
+}) {
   const [url, setUrl] = useState("");
   useEffect(() => {
     const objectUrl = URL.createObjectURL(image.blob);
@@ -13,7 +19,7 @@ function StackLayerImage({ image }: { image: GalleryImage }) {
     return () => URL.revokeObjectURL(objectUrl);
   }, [image.blob]);
   if (!url) return null;
-  return <img src={url} alt={image.title} draggable={false} />;
+  return <img src={url} alt={image.title} draggable={draggable} />;
 }
 
 function hasTransferFiles(dataTransfer: DataTransfer | null): boolean {
@@ -30,13 +36,11 @@ function hasTransferFiles(dataTransfer: DataTransfer | null): boolean {
 export function GalleryCard({
   card,
   readOnly = false,
-  onOpenManage,
   onOpenPreview,
   onAddFiles,
 }: {
   card: Card;
   readOnly?: boolean;
-  onOpenManage?: () => void;
   onOpenPreview?: (imageId?: string) => void;
   onAddFiles?: (files: File[]) => void | Promise<void>;
 }) {
@@ -44,16 +48,20 @@ export function GalleryCard({
   const visibleLayers = images.slice(0, 4);
   const uploadInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
-  const title = card.title || tr("图库");
   const isSmall = card.displayMode === "small";
+  const viewMode = card.galleryViewMode === "icon" ? "icon" : "stack";
+  const isIconMode = viewMode === "icon" && images.length > 0;
+  const iconCols = galleryIconGridLayout(images.length, card.displayMode).cols;
 
   const canDrop = !readOnly && !card.locked && Boolean(onAddFiles);
 
   return (
     <div
       className={`gallery-card${isSmall ? " gallery-card--small" : ""}${
-        dragging ? " gallery-card--drag" : ""
-      }`}
+        isIconMode ? " gallery-card--icon" : ""
+      }${dragging ? " gallery-card--drag" : ""}`}
+      data-gallery-view={viewMode}
+      data-gallery-count={images.length}
       onDragOver={(event) => {
         if (!canDrop || !hasTransferFiles(event.dataTransfer)) return;
         event.preventDefault();
@@ -96,30 +104,62 @@ export function GalleryCard({
         />
       )}
 
-      {visibleLayers.length > 0 ? (
-        <div
-          className="gallery-stack"
-          onDoubleClick={(event) => {
-            if (!readOnly && onOpenManage) return;
-            if (images[0] && onOpenPreview) {
-              event.stopPropagation();
-              onOpenPreview(images[0].id);
-            }
-          }}
-        >
-          {[...visibleLayers].reverse().map((image, reversedIndex) => {
-            const depth = visibleLayers.length - 1 - reversedIndex;
-            return (
+      {images.length > 0 ? (
+        isIconMode ? (
+          <div
+            className="gallery-icon-grid"
+            style={{ "--gallery-icon-cols": iconCols } as React.CSSProperties}
+            onWheel={(event) => {
+              if (
+                !event.ctrlKey &&
+                !event.metaKey &&
+                event.currentTarget.scrollHeight >
+                  event.currentTarget.clientHeight + 1
+              ) {
+                event.stopPropagation();
+              }
+            }}
+          >
+            {images.map((image) => (
               <div
                 key={image.id}
-                className="gallery-stack-layer"
-                data-depth={depth}
+                className="gallery-icon-tile"
+                data-gallery-image-id={image.id}
+                title={image.title}
+                onDoubleClick={(event) => {
+                  if (!onOpenPreview) return;
+                  event.stopPropagation();
+                  onOpenPreview(image.id);
+                }}
               >
-                <StackLayerImage image={image} />
+                <GalleryBlobImage image={image} />
               </div>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <div
+            className="gallery-stack"
+            onDoubleClick={(event) => {
+              if (images[0] && onOpenPreview) {
+                event.stopPropagation();
+                onOpenPreview(images[0].id);
+              }
+            }}
+          >
+            {[...visibleLayers].reverse().map((image, reversedIndex) => {
+              const depth = visibleLayers.length - 1 - reversedIndex;
+              return (
+                <div
+                  key={image.id}
+                  className="gallery-stack-layer"
+                  data-depth={depth}
+                >
+                  <GalleryBlobImage image={image} />
+                </div>
+              );
+            })}
+          </div>
+        )
       ) : (
         <div className="gallery-empty">
           <ImagePlus size={isSmall ? 18 : 26} />
@@ -142,50 +182,6 @@ export function GalleryCard({
               )}
             </>
           )}
-        </div>
-      )}
-
-      {!isSmall ? (
-        <div className="gallery-footer">
-          <span className="gallery-title">{title}</span>
-          <span className="gallery-count">{tr("{0} 张", images.length)}</span>
-          <div className="gallery-quick-actions">
-            {images.length > 0 && onOpenPreview && (
-              <button
-                type="button"
-                className="gallery-icon-btn"
-                title={tr("放大查看")}
-                aria-label={tr("放大查看")}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onOpenPreview(images[0].id);
-                }}
-              >
-                <Maximize size={14} />
-              </button>
-            )}
-            {!readOnly && onOpenManage && (
-              <button
-                type="button"
-                className="gallery-icon-btn"
-                title={tr("管理图库")}
-                aria-label={tr("管理图库")}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onOpenManage();
-                }}
-              >
-                <LayoutGrid size={14} />
-              </button>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="gallery-footer">
-          <span className="gallery-title">{title}</span>
-          <span className="gallery-count">{images.length}</span>
         </div>
       )}
     </div>

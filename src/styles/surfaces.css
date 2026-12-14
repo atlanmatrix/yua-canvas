@@ -120,7 +120,7 @@
   }
 
   /* 3. Card Surfaces: unified elevation without moving anchor geometry. */
-  .card:not(:is(.card-canvas, .card-miniature, .card-vscode, .card-iterm2)) {
+  .card:not(:is(.card-canvas, .card-miniature, .card-vscode, .card-iterm2, .card-gallery)) {
     --element-radius: var(--radius-card);
     border: 1px solid var(--card-outline);
     box-shadow: var(--card-rest-shadow);
@@ -130,7 +130,7 @@
       opacity 160ms ease;
   }
 
-  .card:not(:is(.card-canvas, .card-miniature, .card-vscode, .card-iterm2)):is(
+  .card:not(:is(.card-canvas, .card-miniature, .card-vscode, .card-iterm2, .card-gallery)):is(
     :hover,
     :focus-within,
     [data-menu-open]

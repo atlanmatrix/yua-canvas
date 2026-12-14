@@ -139,6 +139,7 @@ export const CanvasCard = memo(function CanvasCard({
   renaming,
   miniatureActive,
   flowchartSource = false,
+  gallerySource = false,
   groupName,
   path,
   connectionTarget,
@@ -160,6 +161,7 @@ export const CanvasCard = memo(function CanvasCard({
   renaming: boolean;
   miniatureActive: boolean;
   flowchartSource?: boolean;
+  gallerySource?: boolean;
   groupName: string;
   path: string[];
   connectionTarget?: Endpoint & { pullX: number; pullY: number };
@@ -341,13 +343,23 @@ export const CanvasCard = memo(function CanvasCard({
       }
       data-group-name={groupName || ""}
       data-flowchart-source={flowchartSource ? "true" : undefined}
+      data-gallery-source={gallerySource ? "true" : undefined}
+      data-gallery-view={
+        c.kind === "gallery" ? c.galleryViewMode || "stack" : undefined
+      }
       style={{
         left: c.x,
         top: c.y,
         width: rect.width,
         height: rect.height,
         background:
-          c.kind === "miniature" ? "transparent" : surfaceColor(c.color),
+          c.kind === "miniature" ||
+          (c.kind === "gallery" &&
+            !c.masked &&
+            !c.locked &&
+            c.displayMode !== "small")
+            ? "transparent"
+            : surfaceColor(c.color),
         ...diagramFrame,
       }}
       onPointerDown={(e) => {
@@ -403,6 +415,20 @@ export const CanvasCard = memo(function CanvasCard({
           const focus = todoFocusAt(e, e.target as Element);
           openCard(c, focus.task, focus.offset, !focus.task);
           return;
+        }
+        if (c.kind === "gallery" && !e.ctrlKey && !e.metaKey) {
+          const imageId =
+            (e.target as Element).closest<HTMLElement>(
+              "[data-gallery-image-id]",
+            )?.dataset.galleryImageId ??
+            document
+              .elementFromPoint(e.clientX, e.clientY)
+              ?.closest<HTMLElement>("[data-gallery-image-id]")
+              ?.dataset.galleryImageId;
+          if (imageId) {
+            actions.openGalleryPreview(c.id, imageId);
+            return;
+          }
         }
         if (!e.ctrlKey && !e.metaKey)
           openCard(
@@ -676,7 +702,6 @@ export const CanvasCard = memo(function CanvasCard({
           ) : c.kind === "gallery" ? (
             <GalleryCard
               card={c}
-              onOpenManage={() => actions.openCard(c)}
               onOpenPreview={(imageId) =>
                 actions.openGalleryPreview(c.id, imageId)
               }

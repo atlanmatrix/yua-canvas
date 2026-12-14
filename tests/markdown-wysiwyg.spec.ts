@@ -253,4 +253,116 @@ test.describe("Markdown - [ ] task lists and WYSIWYG mode", () => {
       card.getByRole("textbox", { name: "文件内容", exact: true }),
     ).toBeVisible();
   });
+
+  test("WYSIWYG mode keeps compact list vertical spacing and minimal level-1 indentation", async ({
+    page,
+  }) => {
+    await ready(page);
+
+    const sample = [
+      "引言段落",
+      "",
+      "- 第一项",
+      "- 第二项",
+      "  - 嵌套子项",
+      "",
+      "1. 有序一",
+      "2. 有序二",
+      "",
+      "- [ ] 待办一",
+      "- [x] 待办二",
+      "  - [ ] 子待办",
+      "",
+    ].join("\n");
+
+    await page.getByTestId("files").setInputFiles({
+      name: "list-spacing.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from(sample, "utf8"),
+    });
+
+    const card = page.getByTestId("card").first();
+    await card.dblclick();
+    const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
+    await toolbar.getByRole("button", { name: "所见即所得", exact: true }).click();
+
+    const wysiwyg = card.getByRole("textbox", {
+      name: "所见即所得编辑器",
+      exact: true,
+    });
+    await expect(wysiwyg).toBeVisible();
+
+    const metrics = await wysiwyg.evaluate((el) => {
+      const introP = el.querySelector<HTMLElement>(":scope > p");
+      const bulletUl = el.querySelector<HTMLElement>(":scope > ul:not(.contains-task-list)");
+      const orderedOl = el.querySelector<HTMLElement>(":scope > ol");
+      const taskUl = el.querySelector<HTMLElement>(":scope > ul.contains-task-list");
+      const nestedTaskUl = taskUl?.querySelector<HTMLElement>(
+        "li.task-list-item ul.contains-task-list",
+      );
+
+      const bulletLis = bulletUl
+        ? Array.from(bulletUl.querySelectorAll<HTMLElement>(":scope > li"))
+        : [];
+      const orderedLis = orderedOl
+        ? Array.from(orderedOl.querySelectorAll<HTMLElement>(":scope > li"))
+        : [];
+      const taskLis = taskUl
+        ? Array.from(taskUl.querySelectorAll<HTMLElement>(":scope > li.task-list-item"))
+        : [];
+
+      const bulletP0 = bulletLis[0]?.querySelector<HTMLElement>(":scope > p");
+      const bulletP1 = bulletLis[1]?.querySelector<HTMLElement>(":scope > p");
+      const orderedP0 = orderedLis[0]?.querySelector<HTMLElement>(":scope > p");
+      const orderedP1 = orderedLis[1]?.querySelector<HTMLElement>(":scope > p");
+      const taskP0 = taskLis[0]?.querySelector<HTMLElement>(".md-wysiwyg-task-content > p");
+      const taskP1 = taskLis[1]?.querySelector<HTMLElement>(".md-wysiwyg-task-content > p");
+      const childTaskP = nestedTaskUl?.querySelector<HTMLElement>(
+        ".md-wysiwyg-task-content > p",
+      );
+
+      const box = (node: HTMLElement | null | undefined) =>
+        node ? node.getBoundingClientRect() : null;
+      const cs = (node: HTMLElement | null | undefined) =>
+        node ? getComputedStyle(node) : null;
+
+      return {
+        bulletPaddingLeft: parseFloat(cs(bulletUl)?.paddingLeft || "999"),
+        orderedPaddingLeft: parseFloat(cs(orderedOl)?.paddingLeft || "999"),
+        taskPaddingLeft: parseFloat(cs(taskUl)?.paddingLeft || "999"),
+        nestedTaskPaddingLeft: parseFloat(cs(nestedTaskUl)?.paddingLeft || "999"),
+        bulletPMarginTop: cs(bulletP0)?.marginTop,
+        bulletPMarginBottom: cs(bulletP0)?.marginBottom,
+        taskPMarginTop: cs(taskP0)?.marginTop,
+        taskPMarginBottom: cs(taskP0)?.marginBottom,
+        bulletStepY: (box(bulletP1)?.y ?? 0) - (box(bulletP0)?.y ?? 0),
+        orderedStepY: (box(orderedP1)?.y ?? 0) - (box(orderedP0)?.y ?? 0),
+        taskStepY: (box(taskP1)?.y ?? 0) - (box(taskP0)?.y ?? 0),
+        bulletIndentDx: (box(bulletP0)?.x ?? 0) - (box(introP)?.x ?? 0),
+        orderedIndentDx: (box(orderedP0)?.x ?? 0) - (box(introP)?.x ?? 0),
+        taskIndentDx: (box(taskP0)?.x ?? 0) - (box(introP)?.x ?? 0),
+        nestedTaskStepDx: (box(childTaskP)?.x ?? 0) - (box(taskP1)?.x ?? 0),
+      };
+    });
+
+    expect(metrics.bulletPaddingLeft).toBeLessThanOrEqual(18);
+    expect(metrics.orderedPaddingLeft).toBeLessThanOrEqual(22);
+    expect(metrics.taskPaddingLeft).toBe(0);
+    expect(metrics.nestedTaskPaddingLeft).toBe(0);
+    expect(metrics.bulletPMarginTop).toBe("0px");
+    expect(metrics.bulletPMarginBottom).toBe("0px");
+    expect(metrics.taskPMarginTop).toBe("0px");
+    expect(metrics.taskPMarginBottom).toBe("0px");
+    expect(metrics.bulletStepY).toBeGreaterThan(14);
+    expect(metrics.bulletStepY).toBeLessThan(32);
+    expect(metrics.orderedStepY).toBeGreaterThan(14);
+    expect(metrics.orderedStepY).toBeLessThan(32);
+    expect(metrics.taskStepY).toBeGreaterThan(14);
+    expect(metrics.taskStepY).toBeLessThan(32);
+    expect(metrics.bulletIndentDx).toBeLessThanOrEqual(18);
+    expect(metrics.orderedIndentDx).toBeLessThanOrEqual(22);
+    expect(metrics.taskIndentDx).toBeLessThanOrEqual(26);
+    expect(metrics.nestedTaskStepDx).toBeGreaterThan(14);
+    expect(metrics.nestedTaskStepDx).toBeLessThanOrEqual(26);
+  });
 });

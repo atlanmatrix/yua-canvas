@@ -117,7 +117,7 @@ const CARD_GROUPS: [string, string[]][] = [
     ["blob", "mime", "blobType", "blobName", "blobLastModified", "editableFile", "miniatureView", "pdfPage", "slidePage"],
   ],
 ];
-const CARD_SCALARS = ["title", "color", "remark", "masked", "pin", "pinColor", "group", "strokesHidden"];
+const CARD_SCALARS = ["title", "color", "remark", "masked", "pin", "pinColor", "group", "strokesHidden", "galleryViewMode"];
 const CARD_SUBITEMS = ["tasks", "anchors", "strokes", "gallery"] as const;
 
 function cardPreview(card: Card | undefined): Record<string, unknown> | null {

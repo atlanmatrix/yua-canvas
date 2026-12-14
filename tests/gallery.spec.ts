@@ -125,6 +125,7 @@ async function importBoardJson(
     buffer: Buffer.from(JSON.stringify(board)),
   });
   await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(page.getByRole("dialog", { name: "确认导入" })).toHaveCount(0);
 }
 
 test("creates a gallery, uploads multiple images, manages order/cover/title, renders stacked layers, and persists across reloads", async ({
@@ -179,14 +180,43 @@ test("creates a gallery, uploads multiple images, manages order/cover/title, ren
   await expect(manageDialog).toHaveCount(0);
 
   const galleryCard = page.locator(".card-gallery").first();
-  await expect(galleryCard.locator(".gallery-title")).toHaveText("摄影精选");
-  await expect(galleryCard.locator(".gallery-count")).toHaveText("2 张");
+  await expect(galleryCard.locator(".gallery-footer")).toHaveCount(0);
+  await expect(galleryCard.locator(".gallery-title")).toHaveCount(0);
+  await expect(galleryCard).toHaveAttribute("aria-label", "摄影精选");
+  await expect(galleryCard.locator(".gallery-card")).toHaveAttribute(
+    "data-gallery-count",
+    "2",
+  );
   await expect(galleryCard.locator(".gallery-stack-layer")).toHaveCount(2);
+
+  // Deselect to inspect resting frameless card styling
+  await page.locator(".canvas").click({ position: { x: 100, y: 500 } });
+  await expect(galleryCard).not.toHaveClass(/\bselected\b/);
+
+  // Frameless card host, unclipped viewport, and smooth gentle hover transition
+  await expect(galleryCard).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(galleryCard).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  await expect(galleryCard).toHaveCSS("box-shadow", "none");
+  const visualStyle = await galleryCard.evaluate((el) => {
+    const vp = el.querySelector<HTMLElement>(":scope > .component-viewport")!;
+    const layer = el.querySelector<HTMLElement>(".gallery-stack-layer")!;
+    return {
+      vpOverflow: getComputedStyle(vp).overflow,
+      layerTransitionDuration: parseFloat(
+        getComputedStyle(layer).transitionDuration,
+      ),
+    };
+  });
+  expect(visualStyle.vpOverflow).toBe("visible");
+  expect(visualStyle.layerTransitionDuration).toBeGreaterThanOrEqual(0.4);
 
   // Undo deletion of alpha.png -> restores to 3 images
   await page.locator(".canvas").focus();
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(galleryCard.locator(".gallery-count")).toHaveText("3 张");
+  await expect(galleryCard.locator(".gallery-card")).toHaveAttribute(
+    "data-gallery-count",
+    "3",
+  );
   await expect(galleryCard.locator(".gallery-stack-layer")).toHaveCount(3);
 
   // Wait for autosave then reload and verify persistence
@@ -197,8 +227,11 @@ test("creates a gallery, uploads multiple images, manages order/cover/title, ren
   await waitReady(page);
 
   const reloadedCard = page.locator(".card-gallery").first();
-  await expect(reloadedCard.locator(".gallery-title")).toHaveText("摄影精选");
-  await expect(reloadedCard.locator(".gallery-count")).toHaveText("3 张");
+  await expect(reloadedCard).toHaveAttribute("aria-label", "摄影精选");
+  await expect(reloadedCard.locator(".gallery-card")).toHaveAttribute(
+    "data-gallery-count",
+    "3",
+  );
   await expect(reloadedCard.locator(".gallery-stack-layer")).toHaveCount(3);
 });
 
@@ -223,7 +256,10 @@ test("multi-image canvas drop creates a gallery by default, single-image drop cr
   const galleryCard = page.locator(".card-gallery");
   await expect(galleryCard).toHaveCount(1);
   await expect(page.locator(".card-image")).toHaveCount(0);
-  await expect(galleryCard.locator(".gallery-count")).toHaveText("3 张");
+  await expect(galleryCard.locator(".gallery-card")).toHaveAttribute(
+    "data-gallery-count",
+    "3",
+  );
   await expect(galleryCard.locator(".gallery-stack-layer")).toHaveCount(3);
 
   // Single image dropped onto canvas creates a standalone image card
@@ -243,11 +279,14 @@ test("multi-image canvas drop creates a gallery by default, single-image drop cr
   ]);
   await expect(galleryCard).toHaveCount(1);
   await expect(page.locator(".card-image")).toHaveCount(1);
-  await expect(galleryCard.locator(".gallery-count")).toHaveText("5 张");
+  await expect(galleryCard.locator(".gallery-card")).toHaveAttribute(
+    "data-gallery-count",
+    "5",
+  );
   await expect(galleryCard.locator(".gallery-stack-layer")).toHaveCount(4);
 });
 
-test("fullscreen preview isolates gallery navigation inside the gallery and isolates non-gallery canvas images outside", async ({
+test("double-click opens fullscreen preview directly, and fullscreen preview isolates gallery vs canvas images", async ({
   page,
 }) => {
   await page.goto("/");
@@ -353,7 +392,7 @@ test("fullscreen preview isolates gallery navigation inside the gallery and isol
   });
 
   const galleryA = page.locator('[data-card-id="gallery-a"]');
-  await galleryA.getByRole("button", { name: "放大查看" }).click();
+  await galleryA.dblclick();
 
   const preview = page.locator("dialog.image-preview");
   await expect(preview).toBeVisible();
@@ -378,8 +417,9 @@ test("fullscreen preview isolates gallery navigation inside the gallery and isol
   await page.keyboard.press("Escape");
   await expect(preview).toHaveCount(0);
 
-  // Opening preview from inside Manage Gallery keeps Manage Gallery open when preview closes via Escape
-  await galleryA.getByRole("button", { name: "管理图库" }).click();
+  // Opening preview from inside Manage Gallery (via context menu) keeps Manage Gallery open when preview closes via Escape
+  await galleryA.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "管理图库" }).click();
   const manageDialog = page.getByRole("dialog", { name: "管理图库" });
   await expect(manageDialog).toBeVisible();
   await manageDialog.getByRole("button", { name: "放大查看 gA-2.png" }).click();
@@ -414,6 +454,200 @@ test("fullscreen preview isolates gallery navigation inside the gallery and isol
 
   await page.keyboard.press("Escape");
   await expect(preview).toHaveCount(0);
+});
+
+test("gallery icon mode shows all thumbnails, previews clicked image on double-click, persists across reloads, and switches back to stack mode", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await waitReady(page);
+
+  await importBoardJson(page, {
+    version: 1,
+    groups: [],
+    cards: [
+      {
+        id: "gallery-icon",
+        kind: "gallery",
+        title: "图标图库",
+        text: "",
+        x: 120,
+        y: 120,
+        width: 300,
+        height: 260,
+        color: "#ffffff",
+        gallery: [1, 2, 3, 4, 5].map((n) => ({
+          id: `ic-${n}`,
+          title: `img-${n}.png`,
+          mime: "image/png",
+          blob: makePngDataUrl(12, 12, [n * 40, 120, 255 - n * 35]),
+          width: 12,
+          height: 12,
+        })),
+      },
+    ],
+  });
+
+  const galleryCard = page.locator('[data-card-id="gallery-icon"]');
+  await expect(galleryCard.locator(".gallery-stack-layer")).toHaveCount(4);
+
+  // Switch to icon mode via right-click menu
+  await galleryCard.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "图标模式" }).click();
+
+  await expect(galleryCard).toHaveAttribute("data-gallery-view", "icon");
+  await expect(galleryCard.locator(".gallery-footer")).toHaveCount(0);
+  await expect(galleryCard.locator(".gallery-title")).toHaveCount(0);
+  const tiles = galleryCard.locator(".gallery-icon-tile");
+  await expect(tiles).toHaveCount(5);
+
+  // Double-clicking the 3rd thumbnail opens fullscreen preview directly at img-3.png
+  await tiles.nth(2).dblclick();
+  const preview = page.locator("dialog.image-preview");
+  await expect(preview).toBeVisible();
+  await preview.getByRole("button", { name: "图片信息" }).click();
+  await expect(preview.locator("#image-preview-info")).toContainText("img-3.png");
+  await page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
+
+  // Reload and verify icon mode persists
+  await expect(
+    page.locator('.save-indicator[data-state="已保存至本地"]'),
+  ).toHaveAttribute("data-state", "已保存至本地");
+  await page.reload();
+  await waitReady(page);
+
+  const reloaded = page.locator('[data-card-id="gallery-icon"]');
+  await expect(reloaded).toHaveAttribute("data-gallery-view", "icon");
+  await expect(reloaded.locator(".gallery-icon-tile")).toHaveCount(5);
+
+  // Switch back to stack mode
+  await reloaded.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "堆叠模式" }).click();
+  await expect(reloaded).toHaveAttribute("data-gallery-view", "stack");
+  await expect(reloaded.locator(".gallery-stack-layer")).toHaveCount(4);
+});
+
+test("gallery spread mode expands all images on canvas at distinct angles, supports drag/preview/context actions, and exits cleanly", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await waitReady(page);
+
+  await importBoardJson(page, {
+    version: 1,
+    groups: [],
+    cards: [
+      {
+        id: "gallery-spread",
+        kind: "gallery",
+        title: "摄影展",
+        text: "",
+        x: 160,
+        y: 140,
+        width: 300,
+        height: 260,
+        color: "#ffffff",
+        gallery: [1, 2, 3, 4].map((n) => ({
+          id: `sp-${n}`,
+          title: `s-${n}.png`,
+          mime: "image/png",
+          blob: makePngDataUrl(24, 18, [n * 50, 90, 220 - n * 30]),
+          width: 24,
+          height: 18,
+        })),
+      },
+      {
+        id: "companion-card",
+        kind: "todo",
+        title: "邻近清单",
+        text: "",
+        x: 540,
+        y: 160,
+        width: 220,
+        height: 160,
+        color: "#ffffff",
+        tasks: [{ id: "t1", text: "保持低调", done: false }],
+      },
+    ],
+  });
+
+  const sourceCard = page.locator('[data-card-id="gallery-spread"]');
+  const companion = page.locator('[data-card-id="companion-card"]');
+
+  await sourceCard.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "展开模式" }).click();
+
+  const editor = page.locator('main[data-gallery-mode="active"]');
+  await expect(editor).toBeVisible();
+  await expect
+    .poll(() => companion.evaluate((el) => parseFloat(getComputedStyle(el).opacity)))
+    .toBeLessThan(0.3);
+  await expect(sourceCard).toHaveCSS("opacity", "0");
+
+  const spreadItems = editor.locator(".gallery-spread-item");
+  await expect(spreadItems).toHaveCount(4);
+
+  const angles = await spreadItems.evaluateAll((els) =>
+    els.map((el) => Number(el.getAttribute("data-angle"))),
+  );
+  expect(angles.every((a) => Number.isFinite(a) && Math.abs(a) >= 3.5)).toBe(
+    true,
+  );
+  expect(new Set(angles).size).toBeGreaterThanOrEqual(3);
+
+  // Drag first spread item to reposition it on the canvas
+  const firstItem = spreadItems.nth(0);
+  const beforeDrag = (await firstItem.boundingBox())!;
+  await page.mouse.move(
+    beforeDrag.x + beforeDrag.width / 2,
+    beforeDrag.y + beforeDrag.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    beforeDrag.x + beforeDrag.width / 2 + 80,
+    beforeDrag.y + beforeDrag.height / 2 + 45,
+    { steps: 6 },
+  );
+  await page.mouse.up();
+  const afterDrag = (await firstItem.boundingBox())!;
+  expect(afterDrag.x - beforeDrag.x).toBeGreaterThan(40);
+  expect(afterDrag.y - beforeDrag.y).toBeGreaterThan(20);
+
+  // Double-clicking a spread item opens fullscreen preview and Escape closes only the preview
+  await spreadItems.nth(1).dblclick();
+  const preview = page.locator("dialog.image-preview");
+  await expect(preview).toBeVisible();
+  await preview.getByRole("button", { name: "图片信息" }).click();
+  await expect(preview.locator("#image-preview-info")).toContainText("s-2.png");
+  await page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
+  await expect(editor).toBeVisible();
+
+  // Right-click 2nd item -> set as cover
+  await spreadItems.nth(1).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "设为封面" }).click();
+  await expect(spreadItems.nth(0)).toHaveAttribute(
+    "data-gallery-spread-item",
+    "sp-2",
+  );
+  await expect(
+    spreadItems.nth(0).locator(".gallery-cover-badge"),
+  ).toHaveText("封面");
+
+  // Right-click 4th item -> delete image
+  await spreadItems.nth(3).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "删除图片" }).click();
+  await expect(spreadItems).toHaveCount(3);
+
+  // Exit back to normal canvas
+  await editor.getByRole("button", { name: "退出" }).click();
+  await expect(page.locator("main[data-gallery-mode]")).toHaveCount(0);
+  await expect(sourceCard.locator(".gallery-card")).toHaveAttribute(
+    "data-gallery-count",
+    "3",
+  );
+  await expect(companion).toHaveCSS("opacity", "1");
 });
 
 test("gallery survives JSON and ZIP archive round-trips without creating duplicate loose cards", async ({
@@ -502,12 +736,17 @@ test("gallery survives JSON and ZIP archive round-trips without creating duplica
     buffer: exportedJson,
   });
   await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(page.getByRole("dialog", { name: "确认导入" })).toHaveCount(0);
   await expect(page.locator(".card-gallery")).toHaveCount(1);
   await expect(page.locator(".card-image")).toHaveCount(0);
-  await expect(page.locator(".card-gallery .gallery-title")).toHaveText(
+  await expect(page.locator(".card-gallery")).toHaveAttribute(
+    "aria-label",
     "归档图库",
   );
-  await expect(page.locator(".card-gallery .gallery-count")).toHaveText("2 张");
+  await expect(page.locator(".card-gallery .gallery-card")).toHaveAttribute(
+    "data-gallery-count",
+    "2",
+  );
 
   // Re-import ZIP archive onto empty canvas and ensure gallery restores without loose image cards
   await importBoardJson(page, { version: 1, cards: [], groups: [] });
@@ -521,8 +760,12 @@ test("gallery survives JSON and ZIP archive round-trips without creating duplica
 
   await expect(page.locator(".card-gallery")).toHaveCount(1);
   await expect(page.locator(".card-image")).toHaveCount(0);
-  await expect(page.locator(".card-gallery .gallery-title")).toHaveText(
+  await expect(page.locator(".card-gallery")).toHaveAttribute(
+    "aria-label",
     "归档图库",
   );
-  await expect(page.locator(".card-gallery .gallery-count")).toHaveText("2 张");
+  await expect(page.locator(".card-gallery .gallery-card")).toHaveAttribute(
+    "data-gallery-count",
+    "2",
+  );
 });

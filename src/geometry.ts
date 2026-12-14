@@ -1,4 +1,5 @@
 import { isTextFile } from "./clipboard";
+import { galleryIconGridLayout } from "./galleryData";
 import { type Board, type Card, type Rect, attachParents } from "./storage";
 import { activeConversionModes, isCalculatorToolKind } from "./tools";
 const textContext = document.createElement("canvas").getContext("2d")!;
@@ -18,6 +19,8 @@ type CardGeometry = Pick<Card, "x" | "y" | "width" | "height"> &
       | "locked"
       | "masked"
       | "text"
+      | "gallery"
+      | "galleryViewMode"
     >
   >;
 export const pdfGeometry = (c: Pick<CardGeometry, "kind" | "mime" | "title">) =>
@@ -102,6 +105,22 @@ export const cardRect = (c: CardGeometry): Rect => {
   }
   if (c.kind === "matter" && c.displayMode === "medium" && !c.previewWidth && !c.previewHeight) {
     return { x: c.x, y: c.y, width: 300, height: 184 };
+  }
+  if (
+    c.kind === "gallery" &&
+    c.galleryViewMode === "icon" &&
+    (c.gallery?.length || 0) > 0 &&
+    c.displayMode !== "small" &&
+    c.displayMode !== "custom" &&
+    !(c.displayMode === "medium" && (c.previewWidth || c.previewHeight))
+  ) {
+    const iconLayout = galleryIconGridLayout(c.gallery!.length, c.displayMode);
+    return {
+      x: c.x,
+      y: c.y,
+      width: iconLayout.width,
+      height: iconLayout.height,
+    };
   }
   if (c.kind !== "canvas" && c.displayMode === "medium") {
     const mediumWidth = documentLayouts.medium.contentWidth;

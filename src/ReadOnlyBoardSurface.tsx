@@ -417,7 +417,13 @@ export function ReadOnlyBoardSurface({
               <article
                 className={
                   "share-card" +
-                  (c.kind === "miniature" ? " share-miniature" : "")
+                  (c.kind === "miniature" ? " share-miniature" : "") +
+                  (c.kind === "gallery" &&
+                  !c.masked &&
+                  !c.locked &&
+                  c.displayMode !== "small"
+                    ? " share-gallery"
+                    : "")
                 }
                 key={c.id}
                 data-card-id={c.id}
@@ -435,7 +441,11 @@ export function ReadOnlyBoardSurface({
                   minHeight: r.height,
                   height: r.height,
                   background:
-                    c.kind === "miniature"
+                    c.kind === "miniature" ||
+                    (c.kind === "gallery" &&
+                      !c.masked &&
+                      !c.locked &&
+                      c.displayMode !== "small")
                       ? "transparent"
                       : surfaceColor(c.color),
                   ...diagramFrameStyle(c),

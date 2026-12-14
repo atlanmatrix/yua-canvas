@@ -136,6 +136,7 @@ import {
   Unlink,
   CalendarCheck,
   CalendarDays,
+  Sparkles,
 } from "./icons";
 import {
   type Board,
@@ -287,6 +288,13 @@ import { ShareViewer } from "./ShareViewer";
 import { MiniatureDialog } from "./Miniature";
 import { miniatureViewUrl } from "./miniatureScene";
 import { GalleryDialog } from "./GalleryDialog";
+import {
+  GalleryBottomDock,
+  GalleryModeOverlays,
+  GalleryTopActions,
+  GalleryWorldStage,
+} from "./GalleryModeView";
+import { useGalleryMode, type GalleryModeController } from "./useGalleryMode";
 import { createGalleryCard, galleryImagesFromFiles } from "./galleryData";
 import { galleryDownload } from "./downloads";
 const uid = () => crypto.randomUUID();
@@ -424,6 +432,7 @@ function App({
     useState<ReminderPermission>(() => getNotificationPermission());
   const [scheduleNow, setScheduleNow] = useState(() => new Date());
   const latestFlowMode = useRef<FlowModeController | null>(null);
+  const latestGalleryMode = useRef<GalleryModeController | null>(null);
   useEffect(() => {
     const syncPermission = () =>
       setNotificationPermission(getNotificationPermission());
@@ -1023,6 +1032,7 @@ function App({
         !ready ||
         scheduleOpen ||
         Boolean(latestFlowMode.current?.isActive) ||
+        Boolean(latestGalleryMode.current?.isActive) ||
         document.querySelector(
           '[role="dialog"]:not(.settings-popover), .settings-popover:popover-open',
         ) ||
@@ -1183,6 +1193,7 @@ function App({
   };
   const clearCanvasUI = () => {
     latestFlowMode.current?.forceClose();
+    latestGalleryMode.current?.forceClose();
     setConnectionPicker(undefined);
     cancelViewAnimation();
     if (editSession.current) finishEditing(editSession.current.id);
@@ -1480,6 +1491,7 @@ function App({
     else if (card.kind === "flowchart") {
       if (tool === "draw") setTool("select");
       if (paintingCardId) setPaintingCardId(undefined);
+      latestGalleryMode.current?.forceClose();
       setDetail(undefined);
       setMenu(null);
       setSelection([]);
@@ -1487,12 +1499,34 @@ function App({
       setSelectedConnection(undefined);
       latestFlowMode.current?.enter(card);
       return;
+    } else if (card.kind === "gallery") {
+      if ((card.gallery?.length || 0) > 0) {
+        setDetail(undefined);
+        setGalleryPreview({ cardId: card.id, imageId: card.gallery![0].id });
+      } else {
+        setGalleryPreview(undefined);
+        setDetail(card.id);
+      }
+      return;
     } else if (card.kind === "todo" || isInlineEditableFile(card))
       editCard(card, false, task, offset, appendTask);
     else {
       setGalleryPreview(undefined);
       setDetail(card.id);
     }
+  };
+  const enterGalleryMode = (card: Card) => {
+    if (card.kind !== "gallery" || card.masked || card.locked) return;
+    if (tool === "draw") setTool("select");
+    if (paintingCardId) setPaintingCardId(undefined);
+    latestFlowMode.current?.forceClose();
+    setGalleryPreview(undefined);
+    setDetail(undefined);
+    setMenu(null);
+    setSelection([]);
+    setSelectedGroup(undefined);
+    setSelectedConnection(undefined);
+    latestGalleryMode.current?.enter(card);
   };
   const saveApplication = (text: string) => {
     if (!applicationDraft) return;
@@ -1863,6 +1897,38 @@ function App({
     onSyncCard: syncFlowchartCard,
   });
   latestFlowMode.current = flowMode;
+  const galleryMode = useGalleryMode({
+    board,
+    surface,
+    view,
+    setView,
+    animateToView,
+    cancelViewAnimation,
+    zoom,
+    previewOpen: Boolean(galleryPreview),
+    manageOpen: Boolean(
+      detail &&
+        board.cards.some((c) => c.id === detail && c.kind === "gallery"),
+    ),
+    onOpenPreview: (cardId, imageId) => {
+      const target = board.cards.find((c) => c.id === cardId);
+      const id = imageId || target?.gallery?.[0]?.id;
+      if (!id) return;
+      setGalleryPreview({ cardId, imageId: id });
+    },
+    onOpenManage: (cardId) => setDetail(cardId),
+    onAddFiles: addGalleryFiles,
+    onUpdateCard: (cardId, patch) =>
+      updateCards((cards) =>
+        cards.map((card) =>
+          card.id === cardId ? { ...card, ...patch } : card,
+        ),
+      ),
+    onDownloadAll: (card) => void downloadCard(card),
+    onDownloadImage: (image) =>
+      download(image.blob, image.title || "image.png"),
+  });
+  latestGalleryMode.current = galleryMode;
   const fit = (
     cards = board.cards,
     groups = board.groups,
@@ -2707,6 +2773,7 @@ function App({
         scheduleOpen ||
         importBusy ||
         flowMode.isActive ||
+        galleryMode.isActive ||
         document.querySelector(".settings-popover:popover-open")
       )
         return;
@@ -3445,16 +3512,23 @@ function App({
     },
     (board.id || "") + JSON.stringify(path),
   );
+  const focusModeActive = flowMode.isActive || galleryMode.isActive;
   const touch = useCanvasTouch({
     scope: (board.id || "") + JSON.stringify(path),
     surface,
     view,
     tapsEnabled: flowMode.isActive
       ? flowMode.touchTapsEnabled
-      : tool !== "draw" && !paintingCard,
+      : galleryMode.isActive
+        ? galleryMode.touchTapsEnabled
+        : tool !== "draw" && !paintingCard,
     onViewChange: setView,
     onCancel: () =>
-      flowMode.isActive ? flowMode.cancelGesture() : cancelGesture(),
+      flowMode.isActive
+        ? flowMode.cancelGesture()
+        : galleryMode.isActive
+          ? galleryMode.cancelGesture()
+          : cancelGesture(),
     onActivity: (moved) => {
       lastPointerMoved.current = moved;
       if (flowMode.isActive) flowMode.handleTouchActivity();
@@ -3462,6 +3536,10 @@ function App({
     onSelectCard: (id) => {
       if (flowMode.isActive) {
         flowMode.handleTouchSelect(id);
+        return;
+      }
+      if (galleryMode.isActive) {
+        galleryMode.handleTouchSelect(id);
         return;
       }
       setMenu(null);
@@ -3472,6 +3550,13 @@ function App({
     onMenu: (context) => {
       if (flowMode.isActive) {
         flowMode.handleTouchMenu(
+          { x: context.x, y: context.y },
+          context.kind === "card" ? context.id : undefined,
+        );
+        return;
+      }
+      if (galleryMode.isActive) {
+        galleryMode.handleTouchMenu(
           { x: context.x, y: context.y },
           context.kind === "card" ? context.id : undefined,
         );
@@ -3531,20 +3616,38 @@ function App({
         (scheduleOpen && !scheduleClosing ? "viewing-schedule " : "") +
         (linkModifier ? "link-modifier " : "") +
         (linkDraft || flowMode.isConnecting ? "connecting " : "") +
-        (dragCursor || flowMode.dragCursor ? "is-grabbing" : "")
+        (dragCursor || flowMode.dragCursor || galleryMode.dragCursor
+          ? "is-grabbing"
+          : "")
       }
       onPointerMove={(e) =>
-        flowMode.isActive ? flowMode.pointerMove(e) : pointerMove(e)
+        flowMode.isActive
+          ? flowMode.pointerMove(e)
+          : galleryMode.isActive
+            ? galleryMode.pointerMove(e)
+            : pointerMove(e)
       }
       onPointerUp={(e) =>
-        flowMode.isActive ? flowMode.pointerUp(e) : pointerUp(e)
+        flowMode.isActive
+          ? flowMode.pointerUp(e)
+          : galleryMode.isActive
+            ? galleryMode.pointerUp(e)
+            : pointerUp(e)
       }
       onPointerCancel={() =>
-        flowMode.isActive ? flowMode.cancelGesture() : cancelGesture()
+        flowMode.isActive
+          ? flowMode.cancelGesture()
+          : galleryMode.isActive
+            ? galleryMode.cancelGesture()
+            : cancelGesture()
       }
       onLostPointerCapture={() => {
         if (flowMode.isActive) {
           flowMode.cancelGesture();
+          return;
+        }
+        if (galleryMode.isActive) {
+          galleryMode.cancelGesture();
           return;
         }
         if (gesture.current) cancelGesture();
@@ -3553,14 +3656,17 @@ function App({
       <main
         inert={lockBusy}
         data-flowchart-mode={flowMode.phase}
+        data-gallery-mode={galleryMode.phase}
         className={
           flowMode.isActive
             ? `flow-editor${flowMode.isConnecting ? " connecting" : ""}${flowMode.dragCursor ? " is-grabbing" : ""}`
-            : undefined
+            : galleryMode.isActive
+              ? `gallery-editor${galleryMode.dragCursor ? " is-grabbing" : ""}`
+              : undefined
         }
       >
         <div className="floating-top">
-          {!flowMode.isActive && path.length > 0 && (
+          {!focusModeActive && path.length > 0 && (
             <nav className="canvas-navigation" aria-label={tr("画布路径")}>
               <button
                 className="canvas-back"
@@ -3614,8 +3720,8 @@ function App({
           <div className="floating-actions">
             <div
               className="canvas-top-actions"
-              inert={flowMode.isActive}
-              aria-hidden={flowMode.isActive}
+              inert={focusModeActive}
+              aria-hidden={focusModeActive}
             >
               <button
                 type="button"
@@ -3663,6 +3769,7 @@ function App({
               />
             </div>
             {flowMode.isActive && <FlowchartTopActions flow={flowMode} />}
+            {galleryMode.isActive && <GalleryTopActions gallery={galleryMode} />}
           </div>
         </div>
         <PinBar
@@ -3683,7 +3790,11 @@ function App({
         <div
           className={
             "canvas " +
-            ((flowMode.isActive ? flowMode.isHandTool : tool === "hand")
+            ((flowMode.isActive
+              ? flowMode.isHandTool
+              : galleryMode.isActive
+                ? galleryMode.isHandTool
+                : tool === "hand")
               ? "hand-tool"
               : "")
           }
@@ -3704,7 +3815,7 @@ function App({
           onClickCapture={touch.click}
           onDoubleClickCapture={touch.doubleClick}
           onPointerDownCapture={(e) => {
-            if (flowMode.isActive) {
+            if (flowMode.isActive || galleryMode.isActive) {
               touch.down(e);
               return;
             }
@@ -3724,7 +3835,7 @@ function App({
           }}
           onContextMenuCapture={(e) => {
             if (touch.context(e)) return;
-            if (flowMode.isActive) {
+            if (flowMode.isActive || galleryMode.isActive) {
               if (e.ctrlKey && e.button === 0) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -3745,11 +3856,19 @@ function App({
             }
           }}
           onPointerDown={(e) =>
-            flowMode.isActive ? flowMode.pointerDown(e) : pointerDown(e)
+            flowMode.isActive
+              ? flowMode.pointerDown(e)
+              : galleryMode.isActive
+                ? galleryMode.pointerDown(e)
+                : pointerDown(e)
           }
           onContextMenu={(e) => {
             if (flowMode.isActive) {
               flowMode.contextMenu(e);
+              return;
+            }
+            if (galleryMode.isActive) {
+              galleryMode.contextMenu(e);
               return;
             }
             e.preventDefault();
@@ -3759,7 +3878,9 @@ function App({
             if (!surface.current?.contains(e.target as Node)) return;
             const flowRightPan = flowMode.isActive
               ? flowMode.getRightPanGesture()
-              : null;
+              : galleryMode.isActive
+                ? galleryMode.getRightPanGesture()
+                : null;
             const rightPan =
               gesture.current?.kind === "pan" && gesture.current.button === 2
                 ? gesture.current
@@ -3785,7 +3906,11 @@ function App({
                   rightPan.moved = true;
                 }
                 if (flowRightPan) {
-                  flowMode.syncRightPanView(next, e.clientX, e.clientY);
+                  if (flowMode.isActive) {
+                    flowMode.syncRightPanView(next, e.clientX, e.clientY);
+                  } else {
+                    galleryMode.syncRightPanView(next, e.clientX, e.clientY);
+                  }
                 }
                 return next;
               });
@@ -3801,6 +3926,7 @@ function App({
               flowMode.canvasDoubleClick(e);
               return;
             }
+            if (galleryMode.isActive) return;
             if (e.target === surface.current && !e.ctrlKey && !e.metaKey) {
               const r = surface.current!.getBoundingClientRect();
               addFile({
@@ -3814,11 +3940,19 @@ function App({
               flowMode.dragOver(e);
               return;
             }
+            if (galleryMode.isActive) {
+              galleryMode.dragOver(e);
+              return;
+            }
             e.preventDefault();
           }}
           onDrop={(e) => {
             if (flowMode.isActive) {
               flowMode.dropFile(e);
+              return;
+            }
+            if (galleryMode.isActive) {
+              galleryMode.dropFile(e);
               return;
             }
             e.preventDefault();
@@ -3988,6 +4122,7 @@ function App({
                 renaming={renamingCard === c.id}
                 miniatureActive={activeMiniature === c.id}
                 flowchartSource={flowMode.cardId === c.id}
+                gallerySource={galleryMode.cardId === c.id}
                 groupName={
                   board.groups.find((g) => g.id === c.group)?.name || ""
                 }
@@ -4050,11 +4185,12 @@ function App({
               />
             )}
             <FlowchartWorldStage flow={flowMode} />
+            <GalleryWorldStage gallery={galleryMode} />
           </div>
           <PaintLayer
             key={path.join("/")}
             strokes={board.strokes}
-            active={tool === "draw" && !flowMode.isActive}
+            active={tool === "draw" && !focusModeActive}
             view={view}
             color={brushColor}
             width={brushWidth}
@@ -4166,13 +4302,14 @@ function App({
         />
         <div
           className="bottom-tools"
-          data-drawing={tool === "draw" && !flowMode.isActive}
+          data-drawing={tool === "draw" && !focusModeActive}
           data-flowchart={flowMode.isActive}
+          data-gallery={galleryMode.isActive}
         >
           <div
             className="paint-dock"
-            inert={flowMode.isActive}
-            aria-hidden={flowMode.isActive}
+            inert={focusModeActive}
+            aria-hidden={focusModeActive}
           >
             <button
               className="paint-tool-toggle"
@@ -4214,8 +4351,8 @@ function App({
           </div>
           <div
             className="toolbar-slot"
-            inert={flowMode.isActive}
-            aria-hidden={flowMode.isActive}
+            inert={focusModeActive}
+            aria-hidden={focusModeActive}
           >
             <div
               className="toolbar"
@@ -4338,6 +4475,7 @@ function App({
             </button>
           </div>
           <FlowchartBottomDock flow={flowMode} />
+          <GalleryBottomDock gallery={galleryMode} />
         </div>
         <div className="zoom-controls">
           <button
@@ -4367,12 +4505,19 @@ function App({
           <button
             data-tooltip={tr("适应内容 (0)")}
             aria-label={tr("适应所有内容")}
-            onClick={() => (flowMode.isActive ? flowMode.fitFlowchart() : fit())}
+            onClick={() =>
+              flowMode.isActive
+                ? flowMode.fitFlowchart()
+                : galleryMode.isActive
+                  ? galleryMode.fitGallery()
+                  : fit()
+            }
           >
             <Maximize size={16} />
           </button>
         </div>
         <FlowchartModeOverlays flow={flowMode} />
+        <GalleryModeOverlays gallery={galleryMode} />
         <HelpDialog />
       </main>
       <input
@@ -4763,7 +4908,6 @@ function App({
                 <MenuSection label={tr("内容操作")}>
                   {(menuCard.kind === "canvas" ||
                     menuCard.kind === "miniature" ||
-                    menuCard.kind === "gallery" ||
                     isDiagramKind(menuCard.kind) ||
                     menuCard.kind === "file" ||
                     isApplicationKind(menuCard.kind)) && (
@@ -4783,32 +4927,93 @@ function App({
                       <ArrowUpRight size={14} />
                       {isApplicationKind(menuCard.kind)
                         ? tr("配置关联")
-                        : menuCard.kind === "gallery"
-                          ? tr("管理图库")
-                          : tr("打开")}
+                        : tr("打开")}
                     </MenuButton>
                   )}
                   {menuCard.kind === "gallery" &&
                     !menuCard.masked &&
                     !menuCard.locked &&
-                    (menuCard.gallery?.length || 0) > 0 &&
                     menuCardIds.length === 1 && (
-                      <button
-                        role="menuitem"
-                        onClick={() => {
-                          const cover = menuCard.gallery?.[0];
-                          setMenu(null);
-                          if (cover) {
-                            setGalleryPreview({
-                              cardId: menuCard.id,
-                              imageId: cover.id,
-                            });
-                          }
-                        }}
-                      >
-                        <Maximize size={14} />
-                        {tr("放大查看")}
-                      </button>
+                      <>
+                        {(menuCard.gallery?.length || 0) > 0 && (
+                          <MenuButton
+                            shortcut="open"
+                            role="menuitem"
+                            onClick={() => {
+                              const cover = menuCard.gallery?.[0];
+                              setMenu(null);
+                              if (cover) {
+                                setGalleryPreview({
+                                  cardId: menuCard.id,
+                                  imageId: cover.id,
+                                });
+                              }
+                            }}
+                          >
+                            <Maximize size={14} />
+                            {tr("放大查看")}
+                          </MenuButton>
+                        )}
+                        <button
+                          role="menuitem"
+                          onClick={() => {
+                            setMenu(null);
+                            enterGalleryMode(menuCard);
+                          }}
+                        >
+                          <Sparkles size={14} />
+                          {tr("展开模式")}
+                        </button>
+                        <button
+                          role="menuitem"
+                          onClick={() => {
+                            const nextViewMode =
+                              menuCard.galleryViewMode === "icon"
+                                ? undefined
+                                : ("icon" as const);
+                            setBoard(
+                              (b) => ({
+                                ...b,
+                                cards: b.cards.map((card) =>
+                                  card.id === menuCard.id
+                                    ? {
+                                        ...card,
+                                        galleryViewMode: nextViewMode,
+                                        ...(card.displayMode === "small"
+                                          ? { displayMode: "medium" as const }
+                                          : {}),
+                                        previewWidth: undefined,
+                                        previewHeight: undefined,
+                                      }
+                                    : card,
+                                ),
+                              }),
+                              { preserveLayout: true },
+                            );
+                            setMenu(null);
+                          }}
+                        >
+                          {menuCard.galleryViewMode === "icon" ? (
+                            <PanelsTopLeft size={14} />
+                          ) : (
+                            <LayoutGrid size={14} />
+                          )}
+                          {menuCard.galleryViewMode === "icon"
+                            ? tr("堆叠模式")
+                            : tr("图标模式")}
+                        </button>
+                        <button
+                          role="menuitem"
+                          onClick={() => {
+                            setMenu(null);
+                            setGalleryPreview(undefined);
+                            setDetail(menuCard.id);
+                          }}
+                        >
+                          <ArrowUpRight size={14} />
+                          {tr("管理图库")}
+                        </button>
+                      </>
                     )}
                   {menuCard.kind === "image" &&
                     !menuCard.masked &&
