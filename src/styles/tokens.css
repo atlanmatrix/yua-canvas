@@ -113,11 +113,7 @@
     --syntax-builtin: #bc3747;
     --syntax-attr: #815c10;
 
-    /* Canvas 3D & Minimap */
-    --stage-3d-bg: #e7e9ec;
-    --layer-3d-surface: #e4e6ea60;
-    --layer-3d-border: #c5cad2;
-    --layer-3d-grid: #9ca3af1c;
+    /* Minimap */
     --minimap-surface: var(--glass-surface);
     --minimap-card-fill: var(--surface);
     --minimap-card-stroke: #aeb9c9;
@@ -271,11 +267,7 @@
     --syntax-builtin: #eb9a9a;
     --syntax-attr: #dfc479;
 
-    /* Canvas 3D & Minimap */
-    --stage-3d-bg: var(--canvas-bg);
-    --layer-3d-surface: #29344488;
-    --layer-3d-border: #495d75;
-    --layer-3d-grid: rgb(148 163 184 / 12%);
+    /* Minimap */
     --minimap-surface: #232832ee;
     --minimap-card-fill: #354050;
     --minimap-card-stroke: #475569;

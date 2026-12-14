@@ -1,5 +1,5 @@
 // Keep canvas routes in the query string so static hosting subpaths and the
-// existing share / 3D hash routes continue to work.
+// existing share / schedule hash routes continue to work.
 export function readCanvasPath(): string[] | undefined {
   const value = new URL(location.href).searchParams.get("canvas");
   if (value === null) return undefined;

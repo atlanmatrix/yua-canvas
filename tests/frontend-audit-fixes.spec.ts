@@ -445,7 +445,7 @@ test("dark mode, custom light cards, games, Mermaid, PinBar non-overlap, English
     await snap(page, vp.name);
   }
 
-  // English dark mode: 3D view uses translated labels & ? does not open HelpDialog behind 3D view
+  // English dark mode: layered view trigger is removed & ? opens English Help dialog
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() => {
     localStorage.setItem(
@@ -454,17 +454,14 @@ test("dark mode, custom light cards, games, Mermaid, PinBar non-overlap, English
     );
   });
   await page.reload();
-  await page.locator(".minimap-layer-view").click({ force: true });
-  const stage3d = page.getByTestId("canvas3d-stage");
-  await expect(stage3d).toBeVisible();
-  await expect(page.locator(".canvas3d-layer-title").first()).toContainText(
-    "Root canvas",
-  );
+  await expect(page.locator(".minimap-layer-view")).toHaveCount(0);
   await page.keyboard.press("?");
-  await expect(page.getByRole("dialog", { name: "Help" })).toHaveCount(0);
-  await snap(page, "dark-en-3d");
+  const helpDialog = page.getByRole("dialog", { name: "Help" });
+  await expect(helpDialog).toBeVisible();
+  await expect(helpDialog).not.toContainText("Layered view");
+  await snap(page, "dark-en-help");
   await page.keyboard.press("Escape");
-  await expect(stage3d).toHaveCount(0);
+  await expect(helpDialog).toHaveCount(0);
 
   // ShareViewer dark mode: connection label is light-colored, zoom steps +-20%, percentage button resets to 100%
   await page.route("**/api/shares/resolve", (r) =>

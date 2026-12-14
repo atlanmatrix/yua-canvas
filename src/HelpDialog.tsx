@@ -53,7 +53,7 @@ export function HelpDialog() {
         !e.altKey &&
         !target?.closest("input,textarea,[contenteditable]") &&
         !document.querySelector('[role="dialog"]') &&
-        !document.querySelector(".canvas3d-page, .schedule-page, main[data-flowchart-mode]")
+        !document.querySelector(".schedule-page, main[data-flowchart-mode]")
       ) {
         e.preventDefault();
         setOpen(true);
@@ -152,12 +152,6 @@ export function HelpDialog() {
               <p>
                 {tr(
                   "进入子画布后，可通过返回按钮或缩略图旁的层级短线切换。⌘/Ctrl + ↑ 返回父画布；选中一个子画布后，⌘/Ctrl + ↓ 进入该子画布。深灰短线表示当前画布，悬浮可预览对应画布。缩略图在闲置时淡出，悬浮、缩放或拖动时恢复。每个子画布只有一个直接父画布；已有父级或已创建父画布时不能重复创建父画布。",
-                )}
-              </p>
-              <h3>{tr("分层视图")}</h3>
-              <p>
-                {tr(
-                  "右键点击左下角缩略图，选择「分层视图」，或悬浮缩略图后点击右上角的分层图标，可在独立页面以 3D 方式按父子关系分层查看整个工作区。拖动旋转、滚轮缩放，按住 Shift 或右键拖动平移；触屏支持单指旋转、双指缩放和平移。父画布位于子画布上方，上下旋转限制在正负 90°。右上角可重置视角或退出预览。双击组件会进入其所属画布并立即执行原有的编辑或打开操作，Esc 也可返回画布。",
                 )}
               </p>
               <h3>{tr("保存与分享")}</h3>

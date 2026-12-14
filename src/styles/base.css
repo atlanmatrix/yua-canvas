@@ -63,8 +63,7 @@
   html,
   body,
   .canvas,
-  .share-surface,
-  .canvas3d-stage {
+  .share-surface {
     overscroll-behavior: none;
   }
 

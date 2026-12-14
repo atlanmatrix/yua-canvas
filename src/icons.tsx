@@ -47,7 +47,6 @@ import {
   ImagePlus as BaseImagePlus,
   Info as BaseInfo,
   Italic as BaseItalic,
-  Layers as BaseLayers,
   LayoutGrid as BaseLayoutGrid,
   Link2 as BaseLink2,
   List as BaseList,
@@ -171,7 +170,6 @@ export const Image = animatedIcon("Image", BaseImage);
 export const ImagePlus = animatedIcon("ImagePlus", BaseImagePlus);
 export const Info = animatedIcon("Info", BaseInfo);
 export const Italic = animatedIcon("Italic", BaseItalic);
-export const Layers = animatedIcon("Layers", BaseLayers);
 export const LayoutGrid = animatedIcon("LayoutGrid", BaseLayoutGrid);
 export const Link2 = animatedIcon("Link2", BaseLink2);
 export const List = animatedIcon("List", BaseList);

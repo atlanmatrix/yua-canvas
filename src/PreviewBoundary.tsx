@@ -29,14 +29,14 @@ export function markPreviewMoving() {
 function listenActivity() {
   const wheel = (e: WheelEvent) => {
     if (
-      (e.target as Element)?.closest?.(".canvas,.share-surface,.canvas3d-stage")
+      (e.target as Element)?.closest?.(".canvas,.share-surface")
     )
       markPreviewMoving();
   };
   const move = (e: PointerEvent) => {
     if (
       e.buttons &&
-      (e.target as Element)?.closest?.(".canvas,.share-surface,.canvas3d-stage")
+      (e.target as Element)?.closest?.(".canvas,.share-surface")
     )
       markPreviewMoving();
   };

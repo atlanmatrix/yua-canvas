@@ -602,8 +602,6 @@ export const english: Record<string, string> = {
   画布连线: "Canvas connections",
   画布层级与缩略图: "Canvas hierarchy and minimap",
   平移画布: "Pan canvas",
-  分层视图: "Layered view",
-  "3D 画布预览": "3D canvas preview",
   "3D 场景": "3D scene",
   "3D 场景 {0}": "3D scene {0}",
   "Miniature · 3D 场景": "Miniature · 3D scene",
@@ -621,12 +619,7 @@ export const english: Record<string, string> = {
     "Double-click to interact; click outside the model to finish",
   暂无静态预览: "No static preview yet",
   "正在生成预览…": "Generating preview…",
-  "重置 3D 视角": "Reset 3D view",
   重置: "Reset",
-  退出预览: "Exit preview",
-  "拖动旋转，滚轮缩放，Shift 或右键拖动平移":
-    "Drag to rotate, scroll to zoom; Shift or right-drag to pan",
-  双击进入画布并打开组件: "Double-click to open the component in its canvas",
   " 个组件": " components",
   " 层 · ": " layers · ",
   "{0} 组件": "{0} component",
@@ -1105,8 +1098,6 @@ export const english: Record<string, string> = {
   附件类型无效: "Invalid attachment type",
   "双击 TODO 事项可从点击处继续编辑，双击标题可重命名，双击空白处可新增事项。粘贴图片按原始像素尺寸展示；宽度超过 2560 或高度超过 1440 时默认按 50% 展示，保留原始文件。":
     "Double-click a TODO item to edit at the clicked position, double-click the title to rename the list, or double-click empty space to add an item. Pasted images use their original dimensions; images wider than 2560 or taller than 1440 pixels display at 50%, with the original file preserved.",
-  "右键点击左下角缩略图，选择「分层视图」，或悬浮缩略图后点击右上角的分层图标，可在独立页面以 3D 方式按父子关系分层查看整个工作区。拖动旋转、滚轮缩放，按住 Shift 或右键拖动平移；触屏支持单指旋转、双指缩放和平移。父画布位于子画布上方，上下旋转限制在正负 90°。右上角可重置视角或退出预览。双击组件会进入其所属画布并立即执行原有的编辑或打开操作，Esc 也可返回画布。":
-    "Right-click the minimap and choose Layered view, or use its layer icon, to explore the workspace hierarchy in 3D. Drag to rotate, scroll to zoom, and Shift or right-drag to pan. Touch supports rotation, pinch zoom and two-finger pan. Parent canvases appear above their children. Rotation is limited to ±90°. Use the top-right controls to reset or exit. Double-click a component to open it in its canvas; Esc returns to the canvas.",
   "在任意组件上右键选择 Pin。顶部纵向列表只显示当前画布的 Pin，点击定位，双击修改名称。右键列表项可通过圆形色板选择蓝色、浅橙、红色或默认颜色；右键原组件可取消 Pin。名称和颜色随本地保存、同步与导出保留。":
     "Right-click any component to add a Pin. The vertical list at the top shows Pins in the current canvas. Click to navigate; double-click to rename. Right-click a Pin for its color palette, or remove it from the original component menu. Pin names and colors are saved locally, synced and included in exports.",
   "工具栏的 Miniature 可嵌入 3D 场景：输入场景 URL 或 iframe 代码，也可使用示例城市。背景透明、无标题栏，平时只显示模型；悬浮或选中后显示虚线框和框下方的名称、链接。 双击模型激活交互，点击模型区域外 结束交互并保存视角和静态预览。 双击名称或链接可直接在画布编辑，Enter 或失焦保存、Esc 取消；⌘/Ctrl + 点击链接在新标签页打开。":

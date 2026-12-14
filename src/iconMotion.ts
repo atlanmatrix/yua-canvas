@@ -123,7 +123,7 @@ const interactive =
   "button,a[href],[role=button],label:has(input[type=color]),.preference-slider";
 const decorative =
   ".component-type-icon,.component-mask,.tool-heading,.agent-header,.attachment-title,.card-top,.pin-bar,.toast,[role=alert]";
-const cameraSurface = ".canvas,.share-surface,.canvas3d-stage";
+const cameraSurface = ".canvas,.share-surface";
 const recent = new WeakMap<
   SVGSVGElement,
   { phase: MotionPhase; time: number }
@@ -523,7 +523,7 @@ export function installIconMotion() {
       control.matches(".component-type-icon,.component-mask") ||
       (control.matches(iconSelector) &&
         !!control.closest(
-          ".card,.share-card,.group-list-card,.canvas3d-component,.miniature",
+          ".card,.share-card,.group-list-card,.miniature",
         )) ||
       (control.matches(
         ".tool-heading,.agent-header,.attachment-title,.card-top",

@@ -812,33 +812,6 @@
     pointer-events: none;
   }
 
-  .minimap-layer-view {
-    position: absolute;
-    right: 36px;
-    top: 6px;
-    z-index: var(--z-card-action);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    padding: 0;
-    border-radius: var(--radius-sm);
-    background: var(--glass-surface);
-    color: var(--muted);
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-    transition: opacity var(--motion-state) ease;
-  }
-
-  .canvas-overview:hover .minimap-layer-view,
-  .canvas-overview:focus-within .minimap-layer-view {
-    opacity: 1;
-    visibility: visible;
-    pointer-events: auto;
-  }
-
   .canvas-levels {
     position: absolute;
     left: 205px;
@@ -1296,10 +1269,6 @@
     .bottom-tools .paint-controls button {
       flex-shrink: 0;
     }
-    .minimap-layer-view {
-      width: 28px;
-      height: 28px;
-    }
   }
 
   @media (pointer: coarse) {
@@ -1359,11 +1328,6 @@
   }
 
   @media (hover: none), (pointer: coarse) {
-    .minimap-layer-view {
-      opacity: 1;
-      visibility: visible;
-      pointer-events: auto;
-    }
     .resize-handle:is(.resize-n, .resize-s) {
       height: 18px;
     }
@@ -1391,8 +1355,7 @@
       transition: none !important;
     }
     .canvas-overview,
-    .canvas-levels button span,
-    .minimap-layer-view {
+    .canvas-levels button span {
       transition: none;
     }
   }

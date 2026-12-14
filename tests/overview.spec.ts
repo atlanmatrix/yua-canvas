@@ -202,3 +202,24 @@ test("minimap fits all elements and migrated canvases at any spread and navigate
   expect(mobile!.x + mobile!.width).toBeLessThan(390);
   await page.screenshot({ path: "/tmp/yua-overview-mobile.png" });
 });
+
+test("3D layered view is fully removed", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("minimap")).toBeVisible();
+  await expect(page.locator(".minimap-layer-view")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "分层视图", exact: true }),
+  ).toHaveCount(0);
+
+  await page.getByTestId("minimap").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "分层视图" })).toHaveCount(0);
+
+  await page.goto("/#/3d");
+  await expect(page.locator(".canvas")).toBeVisible();
+  await expect(page.locator(".canvas3d-page, .canvas3d-stage")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "使用说明", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "使用说明", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).not.toContainText("分层视图");
+});

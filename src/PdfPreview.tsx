@@ -74,7 +74,7 @@ function PdfContent({
   // CSS transforms do not trigger ResizeObserver. Track the camera separately,
   // then render once movement settles; memoized cards never need camera props.
   useEffect(() => {
-    const camera = host.current!.closest(".world,.share-world,.canvas3d-scene");
+    const camera = host.current!.closest(".world,.share-world");
     const observer = new MutationObserver(() => markPreviewMoving());
     if (camera)
       observer.observe(camera, {

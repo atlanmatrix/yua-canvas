@@ -129,7 +129,6 @@ export const CanvasCard = memo(function CanvasCard({
   editingTaskOffset,
   renaming,
   miniatureActive,
-  preview3D,
   flowchartSource = false,
   groupName,
   path,
@@ -151,7 +150,6 @@ export const CanvasCard = memo(function CanvasCard({
   editingTaskOffset?: number;
   renaming: boolean;
   miniatureActive: boolean;
-  preview3D: boolean;
   flowchartSource?: boolean;
   groupName: string;
   path: string[];
@@ -429,7 +427,6 @@ export const CanvasCard = memo(function CanvasCard({
           ) : isApplicationKind(c.kind) ? (
             <ApplicationCard card={c} />
           ) : c.kind === "miniature" ? (
-            preview3D ? null : (
               <Miniature
                 card={c}
                 active={miniatureActive}
@@ -495,7 +492,6 @@ export const CanvasCard = memo(function CanvasCard({
                   );
                 }}
               />
-            )
           ) : c.kind === "canvas" ? (
             <>
               <svg

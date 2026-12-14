@@ -230,17 +230,3 @@ test("read-only shared canvas installs the guard after asynchronous loading", as
     .poll(async () => (await camera(page, ".share-world")).z)
     .toBeGreaterThan(before.z);
 });
-
-test("3D canvas also cancels horizontal and vertical browser gestures", async ({
-  page,
-}) => {
-  await page.goto("/#/3d");
-  await expect(page.locator(".canvas3d-stage")).toBeVisible();
-  for (const [dx, dy] of directions)
-    expect(await wheel(page, ".canvas3d-stage", dx, dy)).toBe(true);
-  await expect(page.locator(".canvas3d-stage")).toHaveCSS(
-    "overscroll-behavior",
-    "none",
-  );
-  await expect(page).toHaveURL(/#\/3d$/);
-});

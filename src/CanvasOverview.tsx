@@ -1,8 +1,5 @@
 import { t as tr } from "./i18n";
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Layers } from "./icons";
-import { CanvasContextMenu, MenuSection } from "./CanvasContextMenu";
+import { useEffect, useState } from "react";
 import { Minimap } from "./Minimap";
 import { projectMinimap, type MinimapProjection } from "./minimapGeometry";
 import { DEFAULT_VIEW } from "./workspace";
@@ -30,7 +27,6 @@ export function CanvasOverview({
   onDragChange,
   onSwitch,
   dragging,
-  onPreview3D,
 }: {
   root: Board;
   path: string[];
@@ -45,34 +41,9 @@ export function CanvasOverview({
   onDragChange: (dragging: boolean) => void;
   onSwitch: (path: string[]) => void;
   dragging: boolean;
-  onPreview3D: () => void;
 }) {
   const [preview, setPreview] = useState<Level>(),
     [active, setActive] = useState(true);
-  const [menu, setMenu] = useState<{ x: number; y: number }>();
-  const overview = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const close = (e: PointerEvent) => {
-      if (!(e.target as Element).closest(".context-menu")) setMenu(undefined);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setMenu(undefined);
-        overview.current?.querySelector<HTMLButtonElement>(".minimap")?.focus();
-      }
-    };
-    const dismiss = () => setMenu(undefined);
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", key);
-    window.addEventListener("blur", dismiss);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", key);
-      window.removeEventListener("blur", dismiss);
-    };
-  }, [menu]);
   useEffect(() => {
     setActive(true);
     const timer = setTimeout(() => setActive(false), 1200);
@@ -121,23 +92,8 @@ export function CanvasOverview({
     : viewport;
   return (
     <div
-      ref={overview}
       className={"canvas-overview " + (active || dragging ? "active" : "idle")}
       onPointerLeave={() => setPreview(undefined)}
-      onContextMenu={(e) => {
-        if (!(e.target as Element).closest(".minimap")) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setMenu({ x: e.clientX, y: e.clientY });
-      }}
-      onKeyDown={(e) => {
-        if (!(e.target as Element).closest(".minimap")) return;
-        if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const rect = e.currentTarget.getBoundingClientRect();
-        setMenu({ x: rect.left + 20, y: rect.top + 20 });
-      }}
     >
       <Minimap
         board={showingOther ? target.board : board}
@@ -155,17 +111,6 @@ export function CanvasOverview({
           onNavigate(point);
         }}
       />
-      <button
-        className="minimap-layer-view"
-        aria-label={tr("分层视图")}
-        data-tooltip={tr("分层视图")}
-        onClick={() => {
-          setMenu(undefined);
-          onPreview3D();
-        }}
-      >
-        <Layers size={16} aria-hidden="true" />
-      </button>
       <nav className="canvas-levels" aria-label={tr("画布层级")}>
         {all.map((level) => {
           const key = JSON.stringify(level.path),
@@ -197,25 +142,6 @@ export function CanvasOverview({
           {target.name}
         </span>
       )}
-      {menu &&
-        createPortal(
-          <CanvasContextMenu x={menu.x} y={menu.y}>
-            <MenuSection label={tr("视图")}>
-              <button
-                role="menuitem"
-                autoFocus
-                onClick={() => {
-                  setMenu(undefined);
-                  onPreview3D();
-                }}
-              >
-                <Layers size={15} />
-                {tr("分层视图")}
-              </button>
-            </MenuSection>
-          </CanvasContextMenu>,
-          document.body,
-        )}
     </div>
   );
 }

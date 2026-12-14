@@ -13,8 +13,6 @@
     .share-zoom,
     .share-viewer > header,
     .minimap,
-    .canvas3d-actions > button,
-    .canvas3d-layer-title,
     .level-caption,
     .connection-label,
     .connection-label-editor,
@@ -38,15 +36,13 @@
     .zoom-controls,
     .floating-button,
     .schedule-entry-button,
-    .canvas3d-actions > button,
     .minimap,
     .canvas-navigation,
     .share-zoom,
     .text-format-toolbar,
     .connection-label,
     .connection-label-editor,
-    .level-caption,
-    .canvas3d-layer-title
+    .level-caption
   ) {
     border: 1px solid var(--float-edge);
     box-shadow: var(--control-shadow);
@@ -59,8 +55,7 @@
     .share-zoom,
     .connection-label,
     .connection-label-editor,
-    .level-caption,
-    .canvas3d-layer-title
+    .level-caption
   ) {
     border-radius: var(--radius-pill);
   }
@@ -211,15 +206,14 @@
     color: var(--accent-strong);
   }
 
-  :is(.floating-button, .schedule-entry-button, .canvas3d-actions > button, .minimap-layer-view):where(:enabled:hover) {
+  :is(.floating-button, .schedule-entry-button):where(:enabled:hover) {
     background: var(--accent-tint);
     color: var(--accent-strong);
   }
 
   :is(
     .paint-tool-toggle[aria-pressed="true"],
-    .settings-trigger[aria-expanded="true"],
-    .canvas3d-layer.current > .canvas3d-layer-title
+    .settings-trigger[aria-expanded="true"]
   ) {
     background: var(--accent);
     color: var(--primary-ink);
@@ -230,8 +224,7 @@
     .floating-button,
     .schedule-entry-button,
     .paint-tool-toggle,
-    .zoom-controls button,
-    .canvas3d-actions > button
+    .zoom-controls button
   ) {
     transition-property: color, background-color, scale;
     transition-duration: var(--motion-state), var(--motion-state), var(--motion-micro);
@@ -242,8 +235,7 @@
     .floating-button,
     .schedule-entry-button,
     .bottom-tools button,
-    .zoom-controls button,
-    .canvas3d-actions > button
+    .zoom-controls button
   ):enabled:active {
     scale: 0.94;
   }
@@ -266,7 +258,6 @@
     .modal {
       animation: surface-appear var(--motion-morph) var(--ease-morph);
     }
-    .canvas3d-page,
     .schedule-page {
       animation: surface-appear var(--motion-spatial) var(--ease-morph);
     }
@@ -283,8 +274,7 @@
     .schedule-entry-button,
     .paint-tool-toggle,
     .bottom-tools button,
-    .zoom-controls button,
-    .canvas3d-actions > button {
+    .zoom-controls button {
       transition: none;
     }
   }

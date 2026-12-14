@@ -273,7 +273,6 @@ import {
   type ImportNode,
 } from "./directories";
 import { CanvasOverview } from "./CanvasOverview";
-import { Canvas3D } from "./Canvas3D";
 import { PinBar } from "./PinBar";
 import { HelpDialog } from "./HelpDialog";
 import { type PinnedItem } from "./pins";
@@ -290,10 +289,8 @@ import { miniatureViewUrl } from "./miniatureScene";
 const uid = () => crypto.randomUUID();
 const colors = ["#ffffff"];
 function App({
-  preview3D = false,
   scheduleOpen = false,
 }: {
-  preview3D?: boolean;
   scheduleOpen?: boolean;
 }) {
   usePreferences();
@@ -317,7 +314,7 @@ function App({
     useAnimatedView(
       view,
       workspace.setView,
-      preview3D ? "3d" : board.id || "",
+      board.id || "",
     );
   const latestWorkspace = useRef({ root, view, navigation });
   latestWorkspace.current = { root, view, navigation };
@@ -341,10 +338,6 @@ function App({
   );
   const [linkModifier, setLinkModifier] = useState(false);
   const [archiveBusy, setArchiveBusy] = useState(false);
-  const [pending3DOpen, setPending3DOpen] = useState<{
-    path: string[];
-    card: string;
-  }>();
   const [pendingCardJump, setPendingCardJump] = useState<{
     path: string[];
     cardId: string;
@@ -1018,7 +1011,6 @@ function App({
       const target = event.target;
       if (
         !ready ||
-        preview3D ||
         scheduleOpen ||
         Boolean(latestFlowMode.current?.isActive) ||
         document.querySelector(
@@ -1036,7 +1028,7 @@ function App({
     };
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
-  }, [ready, addFiles, board, preview3D, scheduleOpen]);
+  }, [ready, addFiles, board, scheduleOpen]);
   const finishEditing = (id: string, cancelled = false) => {
     const session = editSession.current;
     if (!session || session.id !== id) return;
@@ -1570,10 +1562,6 @@ function App({
       true,
     );
   };
-  const closePreview3D = () => {
-    history.replaceState(null, "", location.pathname + location.search);
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-  };
   const scheduleRevealRef = useRef<ScheduleRevealOrigin | null>(null);
   const scheduleRevealElRef = useRef<Element | null>(null);
   const [scheduleClosing, setScheduleClosing] = useState(false);
@@ -1605,39 +1593,6 @@ function App({
   }, [scheduleOpen]);
   useEffect(() => {
     if (
-      preview3D ||
-      scheduleOpen ||
-      !ready ||
-      !pending3DOpen ||
-      JSON.stringify(path) !== JSON.stringify(pending3DOpen.path)
-    )
-      return;
-    setPending3DOpen(undefined);
-    const card = board.cards.find((c) => c.id === pending3DOpen.card);
-    if (!card) return;
-    const r = cardRect(card),
-      viewport = surface.current?.getBoundingClientRect();
-    if (viewport) {
-      const z = Math.max(
-        0.2,
-        Math.min(
-          1,
-          (viewport.width - 120) / r.width,
-          (viewport.height - 170) / r.height,
-        ),
-      );
-      setView({
-        z,
-        x: viewport.width / 2 - (r.x + r.width / 2) * z,
-        y: viewport.height / 2 - (r.y + r.height / 2) * z,
-      });
-    }
-    setSelection([card.id]);
-    openCard(card);
-  }, [preview3D, scheduleOpen, ready, pending3DOpen, board, JSON.stringify(path)]);
-  useEffect(() => {
-    if (
-      preview3D ||
       scheduleOpen ||
       !ready ||
       !pendingCardJump ||
@@ -1668,7 +1623,7 @@ function App({
     setSelection([card.id]);
     setSelectedGroup(undefined);
     setSelectedConnection(undefined);
-  }, [preview3D, scheduleOpen, ready, pendingCardJump, board, JSON.stringify(path)]);
+  }, [scheduleOpen, ready, pendingCardJump, board, JSON.stringify(path)]);
   const flushSave = () => {
     void saveBoard(
       latestWorkspace.current.root,
@@ -2705,7 +2660,6 @@ function App({
     const down = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (
-        preview3D ||
         scheduleOpen ||
         importBusy ||
         flowMode.isActive ||
@@ -3111,7 +3065,7 @@ function App({
   const jumpToScheduleReminderRef = useRef(jumpToScheduleReminder);
   jumpToScheduleReminderRef.current = jumpToScheduleReminder;
   useEffect(() => {
-    if (preview3D || notificationPermission !== "granted") return;
+    if (notificationPermission !== "granted") return;
     let timer = 0;
     const run = () => {
       const now = new Date();
@@ -3149,7 +3103,7 @@ function App({
       window.removeEventListener("focus", run);
       document.removeEventListener("visibilitychange", onWake);
     };
-  }, [preview3D, root, notificationPermission, scheduleNow]);
+  }, [root, notificationPermission, scheduleNow]);
   const menuCard =
     menu?.kind === "card"
       ? board.cards.find((card) => card.id === menu.id)
@@ -3470,7 +3424,7 @@ function App({
   return [
     <div
       key="canvas"
-      inert={preview3D || scheduleOpen}
+      inert={scheduleOpen}
       onPointerMoveCapture={(e) => {
         pointer.current = { x: e.clientX, y: e.clientY };
         setLinkModifier(e.metaKey || e.ctrlKey);
@@ -3503,7 +3457,6 @@ function App({
       className={
         "app " +
         (touchMode ? "touch-input " : "") +
-        (preview3D ? "previewing-3d " : "") +
         (scheduleOpen && !scheduleClosing ? "viewing-schedule " : "") +
         (linkModifier ? "link-modifier " : "") +
         (linkDraft || flowMode.isConnecting ? "connecting " : "") +
@@ -3958,7 +3911,6 @@ function App({
                 }
                 renaming={renamingCard === c.id}
                 miniatureActive={activeMiniature === c.id}
-                preview3D={preview3D}
                 flowchartSource={flowMode.cardId === c.id}
                 groupName={
                   board.groups.find((g) => g.id === c.group)?.name || ""
@@ -4115,10 +4067,6 @@ function App({
           />
         )}
         <CanvasOverview
-          onPreview3D={() => {
-            clearCanvasUI();
-            location.hash = "/3d";
-          }}
           dragging={dragCursor}
           root={root}
           path={path}
@@ -5420,7 +5368,6 @@ function App({
                         snapshot.navigation,
                       );
                       clearCanvasUI();
-                      setPending3DOpen(undefined);
                       workspace.importSnapshot(snapshot);
                       notify("工作区已完整还原");
                     } else {
@@ -5521,24 +5468,6 @@ function App({
         </div>
       )}
     </div>,
-    preview3D &&
-      (ready ? (
-        <Canvas3D
-          key="preview3d"
-          root={root}
-          path={path}
-          onClose={closePreview3D}
-          onOpen={(nextPath, card) => {
-            navigateCanvas(nextPath);
-            if (card) setPending3DOpen({ path: nextPath, card });
-            closePreview3D();
-          }}
-        />
-      ) : (
-        <section key="loading3d" className="canvas3d-page" role="status">
-          {tr("正在读取工作区…")}
-        </section>
-      )),
     scheduleOpen &&
       (ready ? (
         <SchedulePage
@@ -5644,7 +5573,7 @@ function Router() {
   return hash.startsWith("#/s/") ? (
     <ShareViewer key={hash} token={hash.slice(4)} />
   ) : (
-    <App preview3D={hash === "#/3d"} scheduleOpen={hash === "#/schedule"} />
+    <App scheduleOpen={hash === "#/schedule"} />
   );
 }
 createRoot(document.getElementById("root")!).render(<Router />);

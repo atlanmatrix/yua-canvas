@@ -74,7 +74,7 @@ for (const [family, names] of Object.entries({
   drawing: "Paintbrush Pencil Palette Highlighter",
   typography: "Type Bold Italic Underline Strikethrough",
   layout:
-    "Layers PanelsTopLeft PanelsLeftBottom LayoutGrid List AlignStartHorizontal AlignCenterHorizontal AlignEndHorizontal AlignStartVertical AlignCenterVertical AlignEndVertical",
+    "PanelsTopLeft PanelsLeftBottom LayoutGrid List AlignStartHorizontal AlignCenterHorizontal AlignEndHorizontal AlignStartVertical AlignCenterVertical AlignEndVertical",
   tasks: "ListTodo Check MoreHorizontal WrapText ArrowLeftRight",
   assistance: "Pin MessageSquare Mail CircleHelp Info Search",
   agent: "Bot Send Play Terminal Code2 VSCodeIcon",
@@ -738,9 +738,6 @@ export function iconMotionRecipe(
       break;
     case "Type":
       draw(shapes, "letter");
-      break;
-    case "Layers":
-      stagger(paths, "layer");
       break;
     case "PanelsTopLeft":
     case "PanelsLeftBottom":
