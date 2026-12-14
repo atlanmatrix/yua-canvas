@@ -11,6 +11,7 @@ export function TextFilePreview({
   thumbnail = false,
   loading = false,
   wrap = false,
+  onToggleTask,
 }: {
   source: string;
   name: string;
@@ -18,6 +19,7 @@ export function TextFilePreview({
   thumbnail?: boolean;
   loading?: boolean;
   wrap?: boolean;
+  onToggleTask?: (line: number, checked: boolean) => void;
 }) {
   const language = languageForFile(name);
   if (language === "markdown" || (!language && mime === "text/markdown"))
@@ -34,7 +36,7 @@ export function TextFilePreview({
             e.stopPropagation();
         }}
       >
-        <Markdown>{source}</Markdown>
+        <Markdown onToggleTask={onToggleTask}>{source}</Markdown>
       </div>
     );
   if (language === "mermaid")

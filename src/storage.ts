@@ -77,6 +77,7 @@ export type Card = {
   textStyle?: TextStyle;
   textRuns?: TextRun[];
   textMode?: "wrap" | "scroll";
+  markdownMode?: "source" | "wysiwyg";
   linkDisabled?: boolean;
   textAutoHeight?: boolean;
   blob?: Blob;
@@ -321,6 +322,9 @@ export function convertLegacyTextCard(
     ...(typeof c.updatedAt === "number" ? { updatedAt: c.updatedAt } : {}),
     ...(c.textMode === "wrap" || c.textMode === "scroll"
       ? { textMode: c.textMode }
+      : {}),
+    ...(c.markdownMode === "source" || c.markdownMode === "wysiwyg"
+      ? { markdownMode: c.markdownMode }
       : {}),
     ...(c.inheritedLock !== undefined
       ? { inheritedLock: c.inheritedLock as Envelope }
@@ -785,6 +789,8 @@ export async function importBoard(
       if (
         (c.textMode !== undefined &&
           !["wrap", "scroll"].includes(c.textMode as string)) ||
+        (c.markdownMode !== undefined &&
+          !["source", "wysiwyg"].includes(c.markdownMode as string)) ||
         (c.linkDisabled !== undefined &&
           (!isLegacyText || typeof c.linkDisabled !== "boolean")) ||
         (c.textAutoHeight !== undefined &&
@@ -923,6 +929,7 @@ export async function importBoard(
         tasks,
         ...(anchors ? { anchors } : {}),
         textMode: c.textMode as Card["textMode"],
+        markdownMode: c.markdownMode as Card["markdownMode"],
         width: c.width as number | undefined,
         height: c.height as number | undefined,
         id: c.id,

@@ -18,12 +18,14 @@ const AttachmentContent = memo(function AttachmentContent({
   onPdfPageChange,
   onPdfAspectChange,
   onSlideChange,
+  onToggleMarkdownTask,
 }: {
   card: Card;
   large?: boolean;
   onSlideChange?: (page: number) => void;
   onPdfPageChange?: (page: number) => void;
   onPdfAspectChange?: (width: number, height: number) => void;
+  onToggleMarkdownTask?: (line: number, checked: boolean) => void;
 }) {
   usePreferences();
   const [asset, setAsset] = useState<{
@@ -123,6 +125,7 @@ const AttachmentContent = memo(function AttachmentContent({
         thumbnail={!large}
         loading={decoded?.source !== card.blob}
         wrap={wrap}
+        onToggleTask={isMarkdownFile(card) ? onToggleMarkdownTask : undefined}
       />
     );
   }
@@ -155,16 +158,23 @@ export function Attachment({
   onPdfPageChange,
   onPdfAspectChange,
   onSlideChange,
+  onToggleMarkdownTask,
 }: {
   card: Card;
   large?: boolean;
   onSlideChange?: (page: number) => void;
   onPdfPageChange?: (page: number) => void;
   onPdfAspectChange?: (width: number, height: number) => void;
+  onToggleMarkdownTask?: (line: number, checked: boolean) => void;
 }) {
   const change = useRef(onPdfPageChange || onSlideChange);
   change.current = onPdfPageChange || onSlideChange;
   const handler = useRef((page: number) => change.current?.(page)).current;
+  const toggleTask = useRef(onToggleMarkdownTask);
+  toggleTask.current = onToggleMarkdownTask;
+  const toggleTaskHandler = useRef((line: number, checked: boolean) =>
+    toggleTask.current?.(line, checked),
+  ).current;
   const content = (
     <AttachmentContent
       card={card}
@@ -173,6 +183,9 @@ export function Attachment({
       onPdfAspectChange={onPdfAspectChange}
       onSlideChange={
         onSlideChange && officeKind(card) === "pptx" ? handler : undefined
+      }
+      onToggleMarkdownTask={
+        onToggleMarkdownTask ? toggleTaskHandler : undefined
       }
     />
   );

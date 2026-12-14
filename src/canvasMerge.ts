@@ -93,7 +93,18 @@ const CARD_GROUPS: [string, string[]][] = [
       "contentAspectRatio",
     ],
   ],
-  ["text", ["text", "textRuns", "textStyle", "textMode", "linkDisabled", "textAutoHeight"]],
+  [
+    "text",
+    [
+      "text",
+      "textRuns",
+      "textStyle",
+      "textMode",
+      "markdownMode",
+      "linkDisabled",
+      "textAutoHeight",
+    ],
+  ],
   [
     "attachment",
     ["blob", "mime", "blobType", "blobName", "blobLastModified", "editableFile", "miniatureView", "pdfPage", "slidePage"],

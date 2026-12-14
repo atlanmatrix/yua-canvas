@@ -24,12 +24,22 @@ import {
   ListTodo,
   Pencil,
   Sparkles,
+  Type,
   WrapText,
 } from "./icons";
 import type { Card } from "./storage";
 import { fileMime } from "./files";
 import { TextFilePreview } from "./TextFilePreview";
 import { SelectField } from "./SelectField";
+import { toggleMarkdownTaskLine } from "./markdownTasks";
+import {
+  MarkdownWysiwygEditor,
+  type MarkdownWysiwygHandle,
+} from "./MarkdownWysiwygEditor";
+import {
+  type ActiveMarkdownState,
+  type MarkdownCommand,
+} from "./markdownWysiwyg";
 import {
   fileExtension,
   languageForFile,
@@ -59,7 +69,13 @@ export type TextFormat = {
 export type FileEditorPatch = Partial<
   Pick<
     Card,
-    "blob" | "mime" | "title" | "editableFile" | "textMode" | "contentAspectRatio"
+    | "blob"
+    | "mime"
+    | "title"
+    | "editableFile"
+    | "textMode"
+    | "markdownMode"
+    | "contentAspectRatio"
   >
 >;
 
@@ -238,7 +254,26 @@ export function InlineFileEditor({
   onDownload: () => void;
 }) {
   const emptyInitial = !!card.blob && card.blob.size === 0;
-  const [previewing, setPreviewing] = useState(false);
+  type EditorMode = "source" | "wysiwyg" | "preview";
+  const initialLang = languageForFile(card.title || "") || "plaintext";
+  const [markdownMode, setMarkdownMode] = useState<Card["markdownMode"]>(
+    card.markdownMode,
+  );
+  const [mode, setMode] = useState<EditorMode>(() =>
+    initialLang === "markdown" && card.markdownMode === "wysiwyg"
+      ? "wysiwyg"
+      : "source",
+  );
+  const previewing = mode === "preview";
+  const [wysiwygActive, setWysiwygActive] = useState<ActiveMarkdownState>({
+    bold: false,
+    italic: false,
+    code: false,
+    strike: false,
+    list: false,
+    todo: false,
+    link: false,
+  });
   const [name, setName] = useState(card.title || "未命名.txt");
   const [nameDraft, setNameDraft] = useState("");
   const [renaming, setRenaming] = useState(false);
@@ -266,6 +301,7 @@ export function InlineFileEditor({
   const [editTick, setEditTick] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const wysiwygRef = useRef<MarkdownWysiwygHandle>(null);
   const completionListRef = useRef<HTMLDivElement>(null);
   const nameButtonRef = useRef<HTMLButtonElement>(null);
   const previousNameRef = useRef(name);
@@ -278,6 +314,9 @@ export function InlineFileEditor({
   const originalTextRef = useRef("");
   const originalTitleRef = useRef(card.title || "未命名.txt");
   const originalTextModeRef = useRef<Card["textMode"]>(card.textMode);
+  const originalMarkdownModeRef = useRef<Card["markdownMode"]>(
+    card.markdownMode,
+  );
   const originalSetRef = useRef(emptyInitial);
   const decodedBlobRef = useRef<Blob | undefined>(
     emptyInitial ? card.blob : undefined,
@@ -291,7 +330,13 @@ export function InlineFileEditor({
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
   const emitNowRef = useRef<
-    ((nextText: string, nextName: string, nextWrap: boolean) => void) | undefined
+    | ((
+        nextText: string,
+        nextName: string,
+        nextWrap: boolean,
+        nextMarkdownMode?: Card["markdownMode"],
+      ) => void)
+    | undefined
   >(undefined);
 
   const effectiveName = renaming
@@ -306,8 +351,14 @@ export function InlineFileEditor({
     text: "",
     name: card.title || "未命名.txt",
     wrap: defaultWrapFor(card.textMode, card.title, card.mime),
+    markdownMode: card.markdownMode as Card["markdownMode"],
   });
-  latestDraftRef.current = { text, name: effectiveName, wrap };
+  latestDraftRef.current = {
+    text,
+    name: effectiveName,
+    wrap,
+    markdownMode,
+  };
 
   const pendingSelectionRef = useRef<{
     start: number;
@@ -342,6 +393,7 @@ export function InlineFileEditor({
             result.text,
             latestDraftRef.current.name,
             latestDraftRef.current.wrap,
+            latestDraftRef.current.markdownMode,
           );
         }
         if (!initialFocusAppliedRef.current) {
@@ -381,7 +433,13 @@ export function InlineFileEditor({
   }, []);
 
   const emitNow = useCallback(
-    (nextText: string, nextName: string, nextWrap: boolean) => {
+    (
+      nextText: string,
+      nextName: string,
+      nextWrap: boolean,
+      nextMarkdownMode: Card["markdownMode"] = latestDraftRef.current
+        .markdownMode,
+    ) => {
       if (pendingEmitTimerRef.current !== undefined) {
         window.clearTimeout(pendingEmitTimerRef.current);
         pendingEmitTimerRef.current = undefined;
@@ -410,7 +468,8 @@ export function InlineFileEditor({
       const changed =
         !textUnchanged ||
         renamed ||
-        nextMode !== originalTextModeRef.current;
+        nextMode !== originalTextModeRef.current ||
+        nextMarkdownMode !== originalMarkdownModeRef.current;
       const hasContent = nextText.trim().length > 0 || renamed;
       onChangeRef.current(
         {
@@ -418,6 +477,7 @@ export function InlineFileEditor({
           mime,
           title: trimmedName,
           textMode: nextMode,
+          markdownMode: nextMarkdownMode,
           contentAspectRatio: undefined,
           ...(renamed && declaredMime === "application/octet-stream"
             ? { editableFile: true }
@@ -431,17 +491,23 @@ export function InlineFileEditor({
   emitNowRef.current = emitNow;
 
   const scheduleEmit = useCallback(
-    (nextText: string, nextName: string, nextWrap: boolean) => {
+    (
+      nextText: string,
+      nextName: string,
+      nextWrap: boolean,
+      nextMarkdownMode: Card["markdownMode"] = latestDraftRef.current
+        .markdownMode,
+    ) => {
       if (pendingEmitTimerRef.current !== undefined) {
         window.clearTimeout(pendingEmitTimerRef.current);
         pendingEmitTimerRef.current = undefined;
       }
       if (nextText.length > LARGE_TEXT_THRESHOLD) {
         pendingEmitTimerRef.current = window.setTimeout(() => {
-          emitNow(nextText, nextName, nextWrap);
+          emitNow(nextText, nextName, nextWrap, nextMarkdownMode);
         }, 150);
       } else {
-        emitNow(nextText, nextName, nextWrap);
+        emitNow(nextText, nextName, nextWrap, nextMarkdownMode);
       }
     },
     [emitNow],
@@ -452,9 +518,14 @@ export function InlineFileEditor({
 
   const flushEmit = useCallback(() => {
     if (pendingEmitTimerRef.current !== undefined || latestDraftRef.current) {
-      const { text: t, name: n, wrap: w } = latestDraftRef.current;
+      const {
+        text: t,
+        name: n,
+        wrap: w,
+        markdownMode: mm,
+      } = latestDraftRef.current;
       if (formatRef.current && originalBlobRef.current) {
-        emitNow(t, n, w);
+        emitNow(t, n, w, mm);
       }
     }
   }, [emitNow]);
@@ -572,7 +643,7 @@ export function InlineFileEditor({
         false,
       );
     }
-  }, [text, format, previewing, language, editTick, refreshCompletions]);
+  }, [text, format, mode, language, editTick, refreshCompletions]);
 
   useEffect(() => {
     if (!completions.length) return;
@@ -618,7 +689,12 @@ export function InlineFileEditor({
   );
 
   const runMarkdownCmd = useCallback(
-    (cmd: "bold" | "italic" | "code" | "list" | "todo" | "link") => {
+    (cmd: MarkdownCommand) => {
+      if (mode === "wysiwyg" && language === "markdown") {
+        wysiwygRef.current?.runCommand(cmd);
+        return;
+      }
+      if (cmd === "strike") return;
       const el = textareaRef.current;
       if (!el) return;
       const start = el.selectionStart ?? text.length;
@@ -626,7 +702,38 @@ export function InlineFileEditor({
       const res = applyMarkdownCommand(text, start, end, cmd);
       applyEdit(res, false);
     },
-    [text, applyEdit],
+    [mode, language, text, applyEdit],
+  );
+
+  const handlePreviewTaskToggle = useCallback(
+    (line: number, checked: boolean) => {
+      const currentText = latestDraftRef.current.text;
+      const nextText = toggleMarkdownTaskLine(currentText, line, checked);
+      if (nextText === currentText) return;
+      latestDraftRef.current = { ...latestDraftRef.current, text: nextText };
+      setText(nextText);
+      emitNow(
+        nextText,
+        latestDraftRef.current.name,
+        latestDraftRef.current.wrap,
+        latestDraftRef.current.markdownMode,
+      );
+    },
+    [emitNow],
+  );
+
+  const handleWysiwygChange = useCallback(
+    (nextText: string) => {
+      latestDraftRef.current = { ...latestDraftRef.current, text: nextText };
+      setText(nextText);
+      scheduleEmit(
+        nextText,
+        latestDraftRef.current.name,
+        latestDraftRef.current.wrap,
+        latestDraftRef.current.markdownMode,
+      );
+    },
+    [scheduleEmit],
   );
 
   const formatJson = useCallback(() => {
@@ -675,6 +782,16 @@ export function InlineFileEditor({
     setRenaming(true);
   };
 
+  const focusActiveEditor = () => {
+    if (mode === "wysiwyg" && language === "markdown") {
+      requestAnimationFrame(() => wysiwygRef.current?.focus());
+    } else if (mode === "source") {
+      requestAnimationFrame(() =>
+        textareaRef.current?.focus({ preventScroll: true }),
+      );
+    }
+  };
+
   const handleRenameCommit = (candidate: string, refocusTextarea: boolean) => {
     if (!renamingRef.current) return;
     renamingRef.current = false;
@@ -690,9 +807,7 @@ export function InlineFileEditor({
     setRenameWidths(undefined);
     emitNow(latestDraftRef.current.text, next, latestDraftRef.current.wrap);
     if (refocusTextarea && !previewing) {
-      requestAnimationFrame(() =>
-        textareaRef.current?.focus({ preventScroll: true }),
-      );
+      focusActiveEditor();
     }
   };
 
@@ -708,9 +823,7 @@ export function InlineFileEditor({
     setRenaming(false);
     setRenameWidths(undefined);
     if (!previewing) {
-      requestAnimationFrame(() =>
-        textareaRef.current?.focus({ preventScroll: true }),
-      );
+      focusActiveEditor();
     }
   };
 
@@ -719,7 +832,25 @@ export function InlineFileEditor({
       latestDraftRef.current.name,
       nextExtension,
     );
-    latestDraftRef.current = { ...latestDraftRef.current, name: nextName };
+    const nextLang = languageForFile(nextName.trim()) || "plaintext";
+    let nextEditorMode = mode;
+    let nextMarkdownMode = latestDraftRef.current.markdownMode;
+    if (nextLang !== "markdown" && mode === "wysiwyg") {
+      nextEditorMode = "source";
+      setMode("source");
+    } else if (
+      nextLang === "markdown" &&
+      mode === "source" &&
+      nextMarkdownMode === "wysiwyg"
+    ) {
+      nextEditorMode = "wysiwyg";
+      setMode("wysiwyg");
+    }
+    latestDraftRef.current = {
+      ...latestDraftRef.current,
+      name: nextName,
+      markdownMode: nextMarkdownMode,
+    };
     if (renamingRef.current) {
       renameSuffixRef.current = nextExtension ? "." + nextExtension : "";
       previousNameRef.current = nextName;
@@ -732,8 +863,10 @@ export function InlineFileEditor({
         ? wrap
         : defaultWrapFor(undefined, nextName, fileMime(nextName));
     setWrap(nextWrap);
-    emitNow(latestDraftRef.current.text, nextName, nextWrap);
-    if (!previewing) {
+    emitNow(latestDraftRef.current.text, nextName, nextWrap, nextMarkdownMode);
+    if (nextEditorMode === "wysiwyg" && nextLang === "markdown") {
+      requestAnimationFrame(() => wysiwygRef.current?.focus());
+    } else if (nextEditorMode === "source") {
       requestAnimationFrame(() =>
         textareaRef.current?.focus({ preventScroll: true }),
       );
@@ -813,14 +946,29 @@ export function InlineFileEditor({
       <span className="file-toolbar-sep" aria-hidden="true" />
       <button
         type="button"
-        className={"file-toolbar-btn" + (!previewing ? " active" : "")}
+        className={"file-toolbar-btn" + (mode === "source" ? " active" : "")}
         aria-label={tr("编辑文件")}
-        data-tooltip={tr("编辑")}
-        aria-pressed={!previewing}
+        data-tooltip={language === "markdown" ? tr("源码编辑") : tr("编辑")}
+        aria-pressed={mode === "source"}
         disabled={!format}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
-          setPreviewing(false);
+          setCompletions([]);
+          setPopupPos(undefined);
+          setMode("source");
+          if (language === "markdown" && markdownMode !== undefined) {
+            setMarkdownMode("source");
+            latestDraftRef.current = {
+              ...latestDraftRef.current,
+              markdownMode: "source",
+            };
+            emitNow(
+              latestDraftRef.current.text,
+              latestDraftRef.current.name,
+              latestDraftRef.current.wrap,
+              "source",
+            );
+          }
           requestAnimationFrame(() =>
             textareaRef.current?.focus({ preventScroll: true }),
           );
@@ -828,19 +976,52 @@ export function InlineFileEditor({
       >
         <Pencil size={15} />
       </button>
+      {language === "markdown" && (
+        <button
+          type="button"
+          className={
+            "file-toolbar-btn" + (mode === "wysiwyg" ? " active" : "")
+          }
+          aria-label={tr("所见即所得")}
+          data-tooltip={tr("所见即所得")}
+          aria-pressed={mode === "wysiwyg"}
+          disabled={!format}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            flushEmit();
+            setCompletions([]);
+            setPopupPos(undefined);
+            setMarkdownMode("wysiwyg");
+            latestDraftRef.current = {
+              ...latestDraftRef.current,
+              markdownMode: "wysiwyg",
+            };
+            setMode("wysiwyg");
+            emitNow(
+              latestDraftRef.current.text,
+              latestDraftRef.current.name,
+              latestDraftRef.current.wrap,
+              "wysiwyg",
+            );
+            requestAnimationFrame(() => wysiwygRef.current?.focus());
+          }}
+        >
+          <Type size={15} />
+        </button>
+      )}
       <button
         type="button"
-        className={"file-toolbar-btn" + (previewing ? " active" : "")}
+        className={"file-toolbar-btn" + (mode === "preview" ? " active" : "")}
         aria-label={tr("预览文件")}
         data-tooltip={tr("预览")}
-        aria-pressed={previewing}
+        aria-pressed={mode === "preview"}
         disabled={!format}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           flushEmit();
           setCompletions([]);
           setPopupPos(undefined);
-          setPreviewing(true);
+          setMode("preview");
         }}
       >
         <Eye size={15} />
@@ -850,9 +1031,13 @@ export function InlineFileEditor({
           <span className="file-toolbar-sep" aria-hidden="true" />
           <button
             type="button"
-            className="file-toolbar-btn"
+            className={
+              "file-toolbar-btn" +
+              (mode === "wysiwyg" && wysiwygActive.bold ? " active" : "")
+            }
             aria-label={tr("加粗")}
             data-tooltip={tr("加粗 (⌘/Ctrl + B)")}
+            aria-pressed={mode === "wysiwyg" ? wysiwygActive.bold : undefined}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => runMarkdownCmd("bold")}
           >
@@ -860,9 +1045,13 @@ export function InlineFileEditor({
           </button>
           <button
             type="button"
-            className="file-toolbar-btn"
+            className={
+              "file-toolbar-btn" +
+              (mode === "wysiwyg" && wysiwygActive.italic ? " active" : "")
+            }
             aria-label={tr("倾斜")}
             data-tooltip={tr("倾斜 (⌘/Ctrl + I)")}
+            aria-pressed={mode === "wysiwyg" ? wysiwygActive.italic : undefined}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => runMarkdownCmd("italic")}
           >
@@ -870,9 +1059,13 @@ export function InlineFileEditor({
           </button>
           <button
             type="button"
-            className="file-toolbar-btn"
+            className={
+              "file-toolbar-btn" +
+              (mode === "wysiwyg" && wysiwygActive.code ? " active" : "")
+            }
             aria-label={tr("行内代码")}
             data-tooltip={tr("行内代码 (⌘/Ctrl + E)")}
+            aria-pressed={mode === "wysiwyg" ? wysiwygActive.code : undefined}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => runMarkdownCmd("code")}
           >
@@ -880,9 +1073,13 @@ export function InlineFileEditor({
           </button>
           <button
             type="button"
-            className="file-toolbar-btn"
+            className={
+              "file-toolbar-btn" +
+              (mode === "wysiwyg" && wysiwygActive.list ? " active" : "")
+            }
             aria-label={tr("无序列表")}
             data-tooltip={tr("无序列表")}
+            aria-pressed={mode === "wysiwyg" ? wysiwygActive.list : undefined}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => runMarkdownCmd("list")}
           >
@@ -890,9 +1087,13 @@ export function InlineFileEditor({
           </button>
           <button
             type="button"
-            className="file-toolbar-btn"
+            className={
+              "file-toolbar-btn" +
+              (mode === "wysiwyg" && wysiwygActive.todo ? " active" : "")
+            }
             aria-label={tr("待办列表")}
             data-tooltip={tr("待办列表")}
+            aria-pressed={mode === "wysiwyg" ? wysiwygActive.todo : undefined}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => runMarkdownCmd("todo")}
           >
@@ -900,9 +1101,13 @@ export function InlineFileEditor({
           </button>
           <button
             type="button"
-            className="file-toolbar-btn"
+            className={
+              "file-toolbar-btn" +
+              (mode === "wysiwyg" && wysiwygActive.link ? " active" : "")
+            }
             aria-label={tr("插入链接")}
             data-tooltip={tr("插入链接 (⌘/Ctrl + K)")}
+            aria-pressed={mode === "wysiwyg" ? wysiwygActive.link : undefined}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => runMarkdownCmd("link")}
           >
@@ -1032,8 +1237,25 @@ export function InlineFileEditor({
             mime={effectiveMime}
             thumbnail
             wrap={wrap}
+            onToggleTask={
+              language === "markdown" ? handlePreviewTaskToggle : undefined
+            }
           />
         </div>
+      ) : mode === "wysiwyg" && language === "markdown" ? (
+        <MarkdownWysiwygEditor
+          editorRef={wysiwygRef}
+          value={text}
+          wrap={wrap}
+          disabled={!format}
+          onChange={handleWysiwygChange}
+          onActiveStateChange={setWysiwygActive}
+          onFinish={(cancelled) => {
+            if (!cancelled) flushEmit();
+            else cancelPendingEmit();
+            onFinishRef.current(cancelled);
+          }}
+        />
       ) : (
         <textarea
           ref={textareaRef}
@@ -1256,7 +1478,7 @@ export function InlineFileEditor({
               : tr("JSON 有效")}
         </div>
       )}
-      {!previewing &&
+      {mode === "source" &&
         completions.length > 0 &&
         popupPos &&
         typeof document !== "undefined" &&

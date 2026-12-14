@@ -4,7 +4,7 @@ import { cardPorts } from "./connectionPorts";
 import { AgentCard } from "./AgentCard";
 import { MatterCard } from "./MatterCard";
 import { LockedContent } from "./ComponentLock";
-import React, { memo, useEffect, useState } from "react";
+import React, { memo, useEffect, useRef, useState } from "react";
 import {
   FileText,
   Check,
@@ -31,7 +31,13 @@ import { Attachment } from "./Attachment";
 import { Diagram } from "./Markdown";
 import { Miniature } from "./Miniature";
 import { miniatureViewUrl } from "./miniatureScene";
-import { InlineFileEditor, type FileEditorPatch } from "./TextFileEditor";
+import {
+  decodeTextFile,
+  encodeTextFile,
+  InlineFileEditor,
+  type FileEditorPatch,
+} from "./TextFileEditor";
+import { toggleMarkdownTaskLine } from "./markdownTasks";
 import { TodoEditor } from "./TodoEditor";
 import { GroupNameEditor } from "./GroupNameEditor";
 import {
@@ -187,6 +193,38 @@ export const CanvasCard = memo(function CanvasCard({
   const [fileToolbarHost, setFileToolbarHost] = useState<HTMLDivElement | null>(
     null,
   );
+  const markdownTaskQueueRef = useRef(Promise.resolve());
+  const latestBlobRef = useRef<Blob | undefined>(c.blob);
+  latestBlobRef.current = c.blob;
+  const toggleMarkdownTask = (line: number, checked: boolean) => {
+    if (!isMarkdownFile(c) || c.locked || c.masked || !c.blob) return;
+    const cardId = c.id;
+    const mimeHint = c.mime;
+    markdownTaskQueueRef.current = markdownTaskQueueRef.current.then(async () => {
+      const sourceBlob = latestBlobRef.current;
+      if (!sourceBlob) return;
+      try {
+        const { text, format } = await decodeTextFile(sourceBlob);
+        const nextText = toggleMarkdownTaskLine(text, line, checked);
+        if (nextText === text) return;
+        const nextBlob = encodeTextFile(
+          nextText,
+          format,
+          mimeHint || sourceBlob.type || "text/markdown",
+        );
+        latestBlobRef.current = nextBlob;
+        updateCards((cards) =>
+          cards.map((card) =>
+            card.id === cardId && card.blob === sourceBlob
+              ? { ...card, blob: nextBlob }
+              : card,
+          ),
+        );
+      } catch {
+        // Ignore undecodable binary blobs
+      }
+    });
+  };
   const editingFile =
     editing &&
     c.kind === "file" &&
@@ -310,7 +348,9 @@ export const CanvasCard = memo(function CanvasCard({
       onPointerDown={(e) => {
         e.stopPropagation();
         if (
-          (e.target as Element).closest(".markdown-file-preview a") &&
+          (e.target as Element).closest(
+            '.markdown-file-preview :is(a, input[type="checkbox"])',
+          ) &&
           !e.ctrlKey &&
           !e.metaKey
         )
@@ -324,6 +364,12 @@ export const CanvasCard = memo(function CanvasCard({
           return;
         }
         if (c.masked) return;
+        if (
+          (e.target as Element).closest(
+            '.markdown-file-preview input[type="checkbox"]',
+          )
+        )
+          return;
         if (c.displayMode === "small" && !isDiagramKind(c.kind)) {
           setBoard(
             (b) => ({
@@ -626,6 +672,11 @@ export const CanvasCard = memo(function CanvasCard({
             <Attachment
               card={c}
               onPdfAspectChange={updateAspect}
+              onToggleMarkdownTask={
+                isMarkdownFile(c) && !c.locked && !c.masked && c.blob
+                  ? toggleMarkdownTask
+                  : undefined
+              }
               onPdfPageChange={(pdfPage) => {
                 setBoard(
                   (b) => ({

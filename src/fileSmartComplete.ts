@@ -1950,7 +1950,7 @@ export function applyMarkdownCommand(
     if (command === "todo") {
       if (/^\s*[-*+]\s+\[[ xX]\]\s*/.test(line))
         return line.replace(/^(\s*)[-*+]\s+\[[ xX]\]\s*/, "$1");
-      return prefix + line.replace(/^(\s*)[-*+]\s+/, "$1");
+      return line.replace(/^(\s*)(?:[-*+]\s+)?/, "$1- [ ] ");
     }
     if (/^\s*[-*+]\s+/.test(line)) return line.replace(/^(\s*)[-*+]\s+/, "$1");
     return prefix + line;

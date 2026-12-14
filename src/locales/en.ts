@@ -1321,4 +1321,13 @@ export const english: Record<string, string> = {
   虚线: "Dashed",
   渐变: "Gradient",
   手绘: "Sketch",
+  源码编辑: "Source mode",
+  所见即所得: "WYSIWYG",
+  所见即所得编辑器: "WYSIWYG Markdown editor",
+  链接地址: "Link URL",
+  确认链接: "Apply link",
+  移除链接: "Remove link",
+  切换待办状态: "Toggle task status",
+  "开始输入 Markdown，支持 # 标题、- [ ] 待办...":
+    "Write Markdown (# Heading, - [ ] Task)...",
 };

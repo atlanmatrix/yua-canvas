@@ -23,6 +23,7 @@ import {
   checkAbort,
 } from "./previewCache";
 import { cachedMarkdownParser, virtualMarkdownChunks } from "./markdownPreview";
+import { remarkBareTaskListItems, rehypeTaskListLines } from "./markdownTasks";
 let mermaidModule: Promise<typeof import("mermaid")> | undefined;
 let mermaidTheme: string | undefined;
 function loadMermaid(dark: boolean) {
@@ -225,7 +226,7 @@ function MarkdownChunk(props: {
     </PreviewBoundary>
   );
 }
-const markdownComponents: Components = {
+const baseMarkdownComponents: Components = {
   a: ({ children, ...props }) => (
     <a
       {...props}
@@ -304,20 +305,86 @@ const markdownComponents: Components = {
   },
   ...({ "markdown-chunk": MarkdownChunk } as Components),
 };
-const remarkPlugins = [remarkGfm, cachedMarkdownParser],
-  rehypePlugins = [virtualMarkdownChunks];
+const remarkPlugins = [remarkGfm, cachedMarkdownParser, remarkBareTaskListItems],
+  rehypePlugins = [rehypeTaskListLines, virtualMarkdownChunks];
 export const Markdown = memo(function Markdown({
   children,
+  onToggleTask,
 }: {
   children: string;
+  onToggleTask?: (line: number, checked: boolean) => void;
 }) {
+  const toggleTaskRef = useRef(onToggleTask);
+  toggleTaskRef.current = onToggleTask;
+  const interactive = Boolean(onToggleTask);
+  const components = useMemo<Components>(
+    () => ({
+      ...baseMarkdownComponents,
+      input: ({
+        node: _node,
+        type,
+        checked,
+        disabled: _disabled,
+        className,
+        ...props
+      }) => {
+        const rawLine = (props as Record<string, unknown>)["data-task-line"];
+        const line =
+          typeof rawLine === "string"
+            ? Number.parseInt(rawLine, 10)
+            : Number(rawLine);
+        if (type === "checkbox" && Number.isInteger(line) && line > 0) {
+          const isChecked = Boolean(checked);
+          const mergedClass = [className, "markdown-task-checkbox"]
+            .filter(Boolean)
+            .join(" ");
+          if (interactive) {
+            return (
+              <input
+                {...props}
+                type="checkbox"
+                className={mergedClass}
+                checked={isChecked}
+                disabled={false}
+                aria-label={tr("切换待办状态")}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onChange={(e) => toggleTaskRef.current?.(line, e.target.checked)}
+              />
+            );
+          }
+          return (
+            <input
+              {...props}
+              type="checkbox"
+              className={mergedClass}
+              checked={isChecked}
+              disabled
+              readOnly
+            />
+          );
+        }
+        return (
+          <input
+            {...props}
+            type={type}
+            className={className}
+            checked={checked}
+            disabled={_disabled}
+          />
+        );
+      },
+    }),
+    [interactive],
+  );
   return (
     <div className="markdown">
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
         skipHtml
-        components={markdownComponents}
+        components={components}
       >
         {children}
       </ReactMarkdown>
