@@ -84,7 +84,8 @@ test("Escape inside FlowchartEditor, MindMapEditor and TextFileEditor never dest
   const fileToolbar = fileCard.locator(".card-toolbar.file-edit-toolbar");
   await fileToolbar.getByRole("button", { name: "文件名" }).click();
   const nameInput = fileToolbar.getByRole("textbox", { name: "文件名" });
-  await nameInput.fill("changed.md");
+  await expect(nameInput).toHaveValue("notes");
+  await nameInput.fill("changed");
   await page.keyboard.press("Escape");
   await expect(fileCard).toHaveClass(/\bcanvas-editing\b/);
   await expect(fileToolbar.getByRole("button", { name: "文件名" })).toHaveText(

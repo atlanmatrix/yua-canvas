@@ -124,8 +124,11 @@ test("new files edit inline via double-click, render Markdown and retain filenam
   await expect(card).toHaveClass(/\bcanvas-editing\b/);
   await page.getByRole("button", { name: "文件名", exact: true }).click();
   const nameInput = page.getByRole("textbox", { name: "文件名" });
-  await nameInput.fill("方案.md");
+  await expect(nameInput).toHaveValue("未命名");
+  await nameInput.fill("方案");
   await nameInput.press("Enter");
+  await page.getByRole("combobox", { name: "文件类型", exact: true }).click();
+  await page.getByRole("option", { name: "markdown (.md)", exact: true }).click();
   const markdown = "# 画布上的文档\n\n- [x] 完成\n\n**直接渲染**";
   await page.getByRole("textbox", { name: "文件内容" }).fill(markdown);
   await page.getByRole("button", { name: "完成编辑", exact: true }).click();
@@ -162,8 +165,11 @@ test("new files edit inline via double-click, render Markdown and retain filenam
   );
   await page.getByRole("button", { name: "文件名", exact: true }).click();
   const renameInput = page.getByRole("textbox", { name: "文件名" });
+  await expect(renameInput).toHaveValue("方案");
   await renameInput.fill("无扩展名文件");
   await renameInput.press("Enter");
+  await page.getByRole("combobox", { name: "文件类型", exact: true }).click();
+  await page.getByRole("option", { name: "无后缀", exact: true }).click();
   await page.getByRole("button", { name: "完成编辑", exact: true }).click();
   await card.dblclick();
   await expect(

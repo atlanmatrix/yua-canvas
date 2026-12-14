@@ -353,6 +353,10 @@
     max-width: 190px;
   }
 
+  .file-toolbar-name-wrap.is-renaming {
+    max-width: 240px;
+  }
+
   .file-toolbar-name,
   .file-toolbar-name-input {
     height: 28px;
@@ -391,12 +395,26 @@
     white-space: nowrap;
   }
 
+  @keyframes file-name-input-expand {
+    from {
+      width: var(--file-name-from-width, 96px);
+      border-color: var(--accent-border);
+    }
+    to {
+      width: var(--file-name-to-width, 168px);
+      border-color: var(--accent);
+    }
+  }
+
   .file-toolbar-name-input {
-    width: 160px;
-    min-width: 96px;
+    width: var(--file-name-to-width, 168px);
+    min-width: 0;
+    max-width: 100%;
     border: 1px solid var(--accent);
     background: var(--surface);
     outline: none;
+    animation: file-name-input-expand var(--file-name-expand-duration, 280ms)
+      var(--ease-morph) both;
   }
 
   .file-toolbar-type {
@@ -1776,6 +1794,12 @@
     .card-download {
       opacity: 1;
       pointer-events: auto;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .file-toolbar-name-input {
+      animation: none;
     }
   }
 

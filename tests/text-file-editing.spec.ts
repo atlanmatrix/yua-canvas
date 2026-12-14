@@ -122,11 +122,14 @@ test("file type and filename choose Markdown, Mermaid and code renderers before 
   await input.fill("def greet():\n    return 42\n");
   await filename.click();
   const nameInput = toolbar.getByRole("textbox", { name: "文件名", exact: true });
-  await nameInput.fill("draft.py");
+  await expect(nameInput).toHaveValue("draft");
+  await nameInput.press("Enter");
+  await toolbar.getByRole("combobox", { name: "文件类型", exact: true }).click();
+  await page.getByRole("option", { name: "python (.py)", exact: true }).click();
   await expect(
     toolbar.getByRole("combobox", { name: "文件类型", exact: true }),
   ).toContainText(".py");
-  await nameInput.press("Enter");
+  await expect(filename).toHaveText("draft.py");
   await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
   await expect(card.locator('[data-code-language="python"]')).toHaveAttribute(
     "data-code-state",

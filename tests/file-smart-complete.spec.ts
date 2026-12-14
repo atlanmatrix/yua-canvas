@@ -19,11 +19,22 @@ async function createInlineFile(page: Page, filename?: string) {
   const card = page.locator(".card-file.canvas-editing");
   await expect(card).toBeVisible();
   if (filename) {
+    const dot = filename.lastIndexOf(".");
+    const stem = dot > 0 ? filename.slice(0, dot) : filename;
+    const ext = dot > 0 ? filename.slice(dot + 1) : "";
     const nameBtn = page.getByRole("button", { name: "文件名", exact: true });
     await nameBtn.click();
     const nameInput = page.getByRole("textbox", { name: "文件名", exact: true });
-    await nameInput.fill(filename);
+    await nameInput.fill(stem);
     await nameInput.press("Enter");
+    if (ext && ext !== "txt") {
+      await card
+        .getByRole("combobox", { name: "文件类型", exact: true })
+        .click();
+      await page
+        .getByRole("option", { name: new RegExp(`\\(\\.${ext}\\)$`) })
+        .click();
+    }
   }
   const editor = page.getByRole("textbox", { name: "文件内容", exact: true });
   await expect(editor).toBeFocused();
@@ -274,7 +285,8 @@ test.describe("inline file creation, double-click activation, and active toolbar
     // Rename & Esc cancel keeps old name without closing editor
     await toolbar.getByRole("button", { name: "文件名", exact: true }).click();
     const nameInput = toolbar.getByRole("textbox", { name: "文件名", exact: true });
-    await nameInput.fill("误改.txt");
+    await expect(nameInput).toHaveValue("未命名");
+    await nameInput.fill("误改");
     await nameInput.press("Escape");
     await expect(savedCard).toHaveClass(/\bcanvas-editing\b/);
     await expect(
@@ -283,10 +295,13 @@ test.describe("inline file creation, double-click activation, and active toolbar
 
     // Rename & Enter commits
     await toolbar.getByRole("button", { name: "文件名", exact: true }).click();
-    await toolbar
-      .getByRole("textbox", { name: "文件名", exact: true })
-      .fill("note.txt");
-    await page.keyboard.press("Enter");
+    const renameInput = toolbar.getByRole("textbox", {
+      name: "文件名",
+      exact: true,
+    });
+    await expect(renameInput).toHaveValue("未命名");
+    await renameInput.fill("note");
+    await renameInput.press("Enter");
     await expect(
       toolbar.getByRole("button", { name: "文件名", exact: true }),
     ).toHaveText("note.txt");

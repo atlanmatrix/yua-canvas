@@ -1339,7 +1339,7 @@ test("standalone schedule auto-generates daily created content grouped by type a
   await page
     .locator(".card-toolbar.file-edit-toolbar")
     .getByRole("textbox", { name: "文件名", exact: true })
-    .fill("子画布笔记.txt");
+    .fill("子画布笔记");
   await page.keyboard.press("Enter");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(
@@ -1363,7 +1363,7 @@ test("standalone schedule auto-generates daily created content grouped by type a
   await page
     .locator(".card-toolbar.file-edit-toolbar")
     .getByRole("textbox", { name: "文件名", exact: true })
-    .fill("根画布日报.txt");
+    .fill("根画布日报");
   await page.keyboard.press("Enter");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(

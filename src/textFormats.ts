@@ -131,17 +131,32 @@ export const TEXT_FILE_TYPES = [
     index,
 );
 
+export function splitFileName(name: string): {
+  stem: string;
+  suffix: string;
+  extension: string;
+} {
+  const trimmed = name.trim();
+  const start =
+    Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\")) + 1;
+  const dot = trimmed.lastIndexOf(".");
+  if (dot > start && dot < trimmed.length - 1) {
+    const suffix = trimmed.slice(dot);
+    return {
+      stem: trimmed.slice(0, dot),
+      suffix,
+      extension: suffix.slice(1).toLowerCase(),
+    };
+  }
+  return { stem: trimmed, suffix: "", extension: "" };
+}
+
 export function fileExtension(name: string) {
-  const base = name.split(/[\\/]/).pop() || "";
-  return base.includes(".") ? base.split(".").pop()!.toLowerCase() : "";
+  return splitFileName(name).extension;
 }
 
 export function withFileExtension(name: string, extension: string) {
-  const trimmed = name.trim();
-  const dot = trimmed.lastIndexOf(".");
-  const start =
-    Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\")) + 1;
-  const stem = dot > start ? trimmed.slice(0, dot) : trimmed;
+  const { stem } = splitFileName(name);
   return `${stem || "untitled"}${extension ? "." + extension : ""}`;
 }
 export type TextFormatDetection = {

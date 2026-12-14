@@ -69,10 +69,25 @@ test("filename edits on click and file types jump to typed names or extensions a
     toolbar.getByRole("textbox", { name: "文件名", exact: true }),
   ).toHaveCount(0);
   const filename = toolbar.getByRole("button", { name: "文件名", exact: true });
+  const buttonBox = await filename.boundingBox();
+  expect(buttonBox!.width).toBeGreaterThan(0);
   await filename.click();
-  await toolbar
-    .getByRole("textbox", { name: "文件名", exact: true })
-    .fill("新名.txt");
+  const nameInput = toolbar.getByRole("textbox", {
+    name: "文件名",
+    exact: true,
+  });
+  await expect(nameInput).toHaveValue("原名");
+  const animStyle = await nameInput.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      name: cs.animationName,
+      timing: cs.animationTimingFunction,
+    };
+  });
+  expect(animStyle.name).toBe("file-name-input-expand");
+  expect(animStyle.timing).toMatch(/^cubic-bezier\(/);
+  expect(animStyle.timing).not.toBe("cubic-bezier(0, 0, 1, 1)");
+  await nameInput.fill("新名");
   await page.keyboard.press("Enter");
   await expect(filename).toHaveText("新名.txt");
   const type = toolbar.getByRole("combobox", { name: "文件类型" });
@@ -104,6 +119,164 @@ test("filename edits on click and file types jump to typed names or extensions a
   await expect(
     card.getByRole("heading", { name: "标题", exact: true }),
   ).toBeVisible();
+});
+
+test("filename editor hides suffix, expands width nonlinearly on activation, and handles edge cases", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.locator('.save-indicator[data-state="已保存至本地"]'),
+  ).toBeVisible();
+  await page.getByTestId("files").setInputFiles({
+    name: "a.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("content"),
+  });
+  const card = page.getByTestId("card");
+  await card.dblclick();
+  const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
+  const filename = toolbar.getByRole("button", { name: "文件名", exact: true });
+  const buttonBox = await filename.boundingBox();
+
+  // Observe frame-0 width immediately on DOM insertion to verify it starts at button width
+  await toolbar.evaluate((tb) => {
+    const observer = new MutationObserver(() => {
+      const input = tb.querySelector(".file-toolbar-name-input");
+      if (input instanceof HTMLInputElement) {
+        (window as unknown as { __initialRenameWidth?: number }).__initialRenameWidth =
+          input.getBoundingClientRect().width;
+        observer.disconnect();
+      }
+    });
+    observer.observe(tb, { childList: true, subtree: true });
+  });
+
+  await filename.click();
+  const nameInput = toolbar.getByRole("textbox", {
+    name: "文件名",
+    exact: true,
+  });
+  await expect(nameInput).toHaveValue("a");
+
+  const widthSamples = await nameInput.evaluate((input) => {
+    const initialWidth = (
+      window as unknown as { __initialRenameWidth?: number }
+    ).__initialRenameWidth;
+    const anim = input
+      .getAnimations()
+      .find(
+        (candidate) =>
+          (candidate as CSSAnimation).animationName ===
+          "file-name-input-expand",
+      );
+    if (!anim) return null;
+    const timing = anim.effect?.getComputedTiming();
+    const duration = Number(timing?.duration ?? 280);
+    anim.pause();
+    const at = (ratio: number) => {
+      anim.currentTime = duration * ratio;
+      return input.getBoundingClientRect().width;
+    };
+    const w0 = at(0);
+    const w25 = at(0.25);
+    const w50 = at(0.5);
+    const w100 = at(1);
+    anim.finish();
+    return {
+      initialWidth,
+      duration,
+      w0,
+      w25,
+      w50,
+      w100,
+      easing: getComputedStyle(input).animationTimingFunction,
+    };
+  });
+
+  expect(widthSamples).not.toBeNull();
+  expect(Math.abs(widthSamples!.initialWidth! - buttonBox!.width)).toBeLessThan(
+    2,
+  );
+  expect(Math.abs(widthSamples!.w0 - buttonBox!.width)).toBeLessThan(2);
+  expect(widthSamples!.w0).toBeLessThan(widthSamples!.w25);
+  expect(widthSamples!.w25).toBeLessThan(widthSamples!.w50);
+  expect(widthSamples!.w50).toBeLessThan(widthSamples!.w100);
+  expect(widthSamples!.w100).toBeGreaterThanOrEqual(168 - 1);
+  // Ease-out curve cubic-bezier(0.22, 1, 0.36, 1) covers >65% of distance in first half
+  const firstHalfDelta = widthSamples!.w50 - widthSamples!.w0;
+  const secondHalfDelta = widthSamples!.w100 - widthSamples!.w50;
+  const halfProgress = firstHalfDelta / (widthSamples!.w100 - widthSamples!.w0);
+  expect(halfProgress).toBeGreaterThan(0.65);
+  expect(firstHalfDelta).toBeGreaterThan(secondHalfDelta);
+
+  // Blank input restores previous filename without dropping extension
+  await nameInput.fill("   ");
+  await nameInput.press("Enter");
+  await expect(filename).toHaveText("a.txt");
+
+  // Long truncated filename expands wider than its truncated button width
+  await filename.click();
+  await nameInput.fill("这是一个非常非常长的测试文件名称用来验证扩展宽度");
+  await nameInput.press("Enter");
+  await expect(filename).toHaveText(
+    "这是一个非常非常长的测试文件名称用来验证扩展宽度.txt",
+  );
+  const longButtonBox = await filename.boundingBox();
+  await filename.click();
+  const longExpandedWidth = await nameInput.evaluate((input) => {
+    const anim = input.getAnimations()[0];
+    anim?.finish();
+    return input.getBoundingClientRect().width;
+  });
+  expect(longExpandedWidth).toBeGreaterThan(longButtonBox!.width + 20);
+  await nameInput.press("Escape");
+
+  // Multi-dot filename edits only stem before last dot, and dots inside stem stay in stem
+  await filename.click();
+  await nameInput.fill("app.config");
+  await nameInput.press("Enter");
+  await toolbar.getByRole("combobox", { name: "文件类型" }).click();
+  await page.getByRole("option", { name: "typescript (.ts)", exact: true }).click();
+  await expect(filename).toHaveText("app.config.ts");
+
+  await filename.click();
+  await expect(nameInput).toHaveValue("app.config");
+  await nameInput.fill("v1.2");
+  await nameInput.press("Enter");
+  await expect(filename).toHaveText("v1.2.ts");
+  await expect(toolbar.getByRole("combobox", { name: "文件类型" })).toContainText(
+    ".ts",
+  );
+
+  // Switching to 无后缀 removes suffix and subsequent edits keep no suffix
+  await filename.click();
+  await nameInput.fill("report");
+  await nameInput.press("Enter");
+  await expect(filename).toHaveText("report.ts");
+  await toolbar.getByRole("combobox", { name: "文件类型" }).click();
+  await page.getByRole("option", { name: "无后缀", exact: true }).click();
+  await expect(filename).toHaveText("report");
+  await expect(toolbar.getByRole("combobox", { name: "文件类型" })).toContainText(
+    "无后缀",
+  );
+  await filename.click();
+  await expect(nameInput).toHaveValue("report");
+  await nameInput.fill("plain-name");
+  await nameInput.press("Enter");
+  await expect(filename).toHaveText("plain-name");
+
+  // Reduced motion disables animation and opens directly at expanded width
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await filename.click();
+  const reduced = await nameInput.evaluate((el) => ({
+    animationName: getComputedStyle(el).animationName,
+    width: el.getBoundingClientRect().width,
+  }));
+  expect(reduced.animationName).toBe("none");
+  expect(reduced.width).toBeGreaterThanOrEqual(168 - 1);
+  await nameInput.press("Escape");
+  await toolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
 });
 
 test("vertical resizing a masked wide component preserves its width and position", async ({

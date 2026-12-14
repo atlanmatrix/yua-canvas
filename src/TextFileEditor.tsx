@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -32,6 +33,7 @@ import { SelectField } from "./SelectField";
 import {
   fileExtension,
   languageForFile,
+  splitFileName,
   TEXT_FILE_TYPES,
   withFileExtension,
 } from "./textFormats";
@@ -111,6 +113,18 @@ export function encodeTextFile(
 }
 
 const LARGE_TEXT_THRESHOLD = 256 * 1024;
+const RENAME_MIN_EXPANDED_WIDTH = 168;
+const RENAME_EXPAND_DELTA = 44;
+const RENAME_MAX_EXPANDED_WIDTH = 240;
+
+function resolveDraftFileName(
+  draftStem: string,
+  suffix: string,
+  fallback: string,
+) {
+  const trimmed = draftStem.trim();
+  return trimmed ? `${trimmed}${suffix}` : fallback;
+}
 const COMPLETION_BADGES: Record<CompletionItem["kind"], string> = {
   key: "KEY",
   value: "VAL",
@@ -226,7 +240,12 @@ export function InlineFileEditor({
   const emptyInitial = !!card.blob && card.blob.size === 0;
   const [previewing, setPreviewing] = useState(false);
   const [name, setName] = useState(card.title || "未命名.txt");
+  const [nameDraft, setNameDraft] = useState("");
   const [renaming, setRenaming] = useState(false);
+  const [renameWidths, setRenameWidths] = useState<{
+    from: number;
+    to: number;
+  }>();
   const [text, setText] = useState("");
   const [format, setFormat] = useState<TextFormat | undefined>(() =>
     emptyInitial ? { encoding: "utf-8", bom: false, newline: "\n" } : undefined,
@@ -248,7 +267,10 @@ export function InlineFileEditor({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const completionListRef = useRef<HTMLDivElement>(null);
+  const nameButtonRef = useRef<HTMLButtonElement>(null);
   const previousNameRef = useRef(name);
+  const renameSuffixRef = useRef("");
+  const renamingRef = useRef(false);
   const composingRef = useRef(false);
   const initialFocusAppliedRef = useRef(emptyInitial);
 
@@ -272,13 +294,20 @@ export function InlineFileEditor({
     ((nextText: string, nextName: string, nextWrap: boolean) => void) | undefined
   >(undefined);
 
+  const effectiveName = renaming
+    ? resolveDraftFileName(
+        nameDraft,
+        renameSuffixRef.current,
+        previousNameRef.current,
+      )
+    : name;
   const pendingEmitTimerRef = useRef<number | undefined>(undefined);
   const latestDraftRef = useRef({
     text: "",
     name: card.title || "未命名.txt",
     wrap: defaultWrapFor(card.textMode, card.title, card.mime),
   });
-  latestDraftRef.current = { text, name, wrap };
+  latestDraftRef.current = { text, name: effectiveName, wrap };
 
   const pendingSelectionRef = useRef<{
     start: number;
@@ -444,12 +473,12 @@ export function InlineFileEditor({
     }
   }, []);
 
-  const language = languageForFile(name.trim()) || "plaintext";
-  const extension = fileExtension(name.trim());
+  const language = languageForFile(effectiveName.trim()) || "plaintext";
+  const extension = fileExtension(effectiveName.trim());
   const effectiveMime = useMemo(() => {
-    const m = fileMime(name.trim() || card.title);
+    const m = fileMime(effectiveName.trim() || card.title);
     return m === "application/octet-stream" ? "text/plain" : m;
-  }, [name, card.title]);
+  }, [effectiveName, card.title]);
 
   const jsonDiagnostic = useMemo(
     () => (language === "json" && !previewing ? validateJson(text) : undefined),
@@ -462,11 +491,16 @@ export function InlineFileEditor({
       label: `${type.language === "plaintext" ? tr("纯文本") : type.language} (.${type.extension})`,
       shortLabel: `.${type.extension}`,
     }));
-    if (!list.some((type) => type.value === extension)) {
+    list.unshift({
+      value: "",
+      label: tr("无后缀"),
+      shortLabel: tr("无后缀"),
+    });
+    if (extension && !list.some((type) => type.value === extension)) {
       list.unshift({
         value: extension,
-        label: extension ? `.${extension}` : tr("无后缀"),
-        shortLabel: extension ? `.${extension}` : tr("无后缀"),
+        label: `.${extension}`,
+        shortLabel: `.${extension}`,
       });
     }
     return list;
@@ -616,11 +650,63 @@ export function InlineFileEditor({
     );
   }, [applyEdit]);
 
-  const handleRenameCommit = (candidate: string) => {
-    const next = candidate.trim() || previousNameRef.current;
+  const startRename = () => {
+    const buttonEl = nameButtonRef.current;
+    const computedWidth = buttonEl
+      ? parseFloat(getComputedStyle(buttonEl).width)
+      : NaN;
+    const fromWidth =
+      Number.isFinite(computedWidth) && computedWidth > 0
+        ? Math.round(computedWidth * 100) / 100
+        : buttonEl?.offsetWidth || 96;
+    const toWidth = Math.min(
+      RENAME_MAX_EXPANDED_WIDTH,
+      Math.max(
+        RENAME_MIN_EXPANDED_WIDTH,
+        Math.round(fromWidth) + RENAME_EXPAND_DELTA,
+      ),
+    );
+    const { stem, suffix } = splitFileName(name);
+    previousNameRef.current = name;
+    renameSuffixRef.current = suffix;
+    renamingRef.current = true;
+    setNameDraft(stem);
+    setRenameWidths({ from: fromWidth, to: toWidth });
+    setRenaming(true);
+  };
+
+  const handleRenameCommit = (candidate: string, refocusTextarea: boolean) => {
+    if (!renamingRef.current) return;
+    renamingRef.current = false;
+    const next = resolveDraftFileName(
+      candidate,
+      renameSuffixRef.current,
+      previousNameRef.current,
+    );
+    latestDraftRef.current = { ...latestDraftRef.current, name: next };
     setName(next);
+    setNameDraft("");
     setRenaming(false);
+    setRenameWidths(undefined);
     emitNow(latestDraftRef.current.text, next, latestDraftRef.current.wrap);
+    if (refocusTextarea && !previewing) {
+      requestAnimationFrame(() =>
+        textareaRef.current?.focus({ preventScroll: true }),
+      );
+    }
+  };
+
+  const handleRenameCancel = () => {
+    if (!renamingRef.current) return;
+    renamingRef.current = false;
+    latestDraftRef.current = {
+      ...latestDraftRef.current,
+      name: previousNameRef.current,
+    };
+    setName(previousNameRef.current);
+    setNameDraft("");
+    setRenaming(false);
+    setRenameWidths(undefined);
     if (!previewing) {
       requestAnimationFrame(() =>
         textareaRef.current?.focus({ preventScroll: true }),
@@ -629,7 +715,15 @@ export function InlineFileEditor({
   };
 
   const handleTypeChange = (nextExtension: string) => {
-    const nextName = withFileExtension(name, nextExtension);
+    const nextName = withFileExtension(
+      latestDraftRef.current.name,
+      nextExtension,
+    );
+    latestDraftRef.current = { ...latestDraftRef.current, name: nextName };
+    if (renamingRef.current) {
+      renameSuffixRef.current = nextExtension ? "." + nextExtension : "";
+      previousNameRef.current = nextName;
+    }
     setName(nextName);
     setCompletions([]);
     setPopupPos(undefined);
@@ -657,43 +751,48 @@ export function InlineFileEditor({
 
   const toolbarContent = (
     <>
-      <div className="file-toolbar-name-wrap">
+      <div
+        className={"file-toolbar-name-wrap" + (renaming ? " is-renaming" : "")}
+      >
         {renaming ? (
           <input
             aria-label={tr("文件名")}
             className="file-toolbar-name-input"
-            value={name}
+            size={1}
+            style={
+              renameWidths
+                ? ({
+                    "--file-name-from-width": `${renameWidths.from}px`,
+                    "--file-name-to-width": `${renameWidths.to}px`,
+                  } as CSSProperties)
+                : undefined
+            }
+            value={nameDraft}
             autoFocus
             onFocus={(e) => e.target.select()}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={(e) => handleRenameCommit(e.target.value)}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onBlur={(e) => handleRenameCommit(e.target.value, false)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 e.stopPropagation();
-                handleRenameCommit(e.currentTarget.value);
+                handleRenameCommit(e.currentTarget.value, true);
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 e.stopPropagation();
-                setName(previousNameRef.current);
-                setRenaming(false);
-                requestAnimationFrame(() =>
-                  textareaRef.current?.focus({ preventScroll: true }),
-                );
+                handleRenameCancel();
               }
             }}
           />
         ) : (
           <button
+            ref={nameButtonRef}
             type="button"
             className="file-toolbar-name"
             aria-label={tr("文件名")}
             title={name}
-            onClick={() => {
-              previousNameRef.current = name;
-              setRenaming(true);
-            }}
+            onClick={startRename}
           >
             <FileText size={14} aria-hidden="true" />
             <span>{name}</span>
@@ -929,7 +1028,7 @@ export function InlineFileEditor({
         <div className="inline-file-preview">
           <TextFilePreview
             source={text}
-            name={name.trim() || card.title}
+            name={effectiveName.trim() || card.title}
             mime={effectiveMime}
             thumbnail
             wrap={wrap}
@@ -958,7 +1057,7 @@ export function InlineFileEditor({
             const pos = e.target.selectionStart ?? nextText.length;
             setText(nextText);
             setStatusNotice("");
-            scheduleEmit(nextText, name, wrap);
+            scheduleEmit(nextText, effectiveName, wrap);
             if (!composingRef.current) {
               refreshCompletions(nextText, pos, language, false);
             }
