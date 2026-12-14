@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -7,34 +8,37 @@ import {
   type PointerEvent,
 } from "react";
 import type { Endpoint, MagneticTarget } from "./connections";
-import { FlowShapeView, flowPalette } from "./Flowchart";
+import { FlowShapeView, flowNodeVisual, flowPalette } from "./Flowchart";
 import {
   FLOW_LIMITS,
+  FLOW_NODE_STYLES,
   FLOW_SHAPES,
   FLOW_SIDES,
   FLOW_TONES,
   type FlowNode,
+  type FlowNodeStyle,
   type FlowShape,
   type FlowTone,
 } from "./flowchartData";
 import { flowPort } from "./flowchartGeometry";
 import { t as tr } from "./i18n";
-import { Copy, Plus, Shapes, Trash2 } from "./icons";
+import { Copy, Palette, Plus, Shapes, Trash2 } from "./icons";
 
 const shapes = Object.keys(FLOW_SHAPES) as FlowShape[];
 const tones = Object.keys(FLOW_TONES) as FlowTone[];
+const styles = Object.keys(FLOW_NODE_STYLES) as FlowNodeStyle[];
 const resizeEdges = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
 
 function InlineNodeEditor({
   initialValue,
   shape,
-  dark,
+  textColor,
   onCommit,
   onCancel,
 }: {
   initialValue: string;
   shape: FlowShape;
-  dark: boolean;
+  textColor: string;
   onCommit: (value: string, restoreFocus: boolean) => void;
   onCancel: () => void;
 }) {
@@ -62,7 +66,7 @@ function InlineNodeEditor({
       aria-label={tr("节点文字")}
       maxLength={FLOW_LIMITS.label}
       value={value}
-      style={{ color: dark ? "#f1f5f9" : "#0f172a" }}
+      style={{ color: textColor }}
       onChange={(e) => setValue(e.target.value)}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
@@ -136,12 +140,17 @@ export function FlowNodeCard({
   ) => void;
   onKeyboardConnect: (endpoint: Endpoint) => void;
 }) {
+  const gradId = `flow-node-grad-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
-  const palette = flowPalette(node.tone, dark);
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const [popoverBelow, setPopoverBelow] = useState(false);
+  const visual = flowNodeVisual(node.tone, node.style, dark);
+  const currentStyle: FlowNodeStyle = node.style ?? "soft";
 
   useEffect(() => {
     if (!selected || multiSelected || editing || connecting) {
       setShapeMenuOpen(false);
+      setStyleMenuOpen(false);
     }
   }, [selected, multiSelected, editing, connecting]);
 
@@ -157,6 +166,7 @@ export function FlowNodeCard({
         .join(" ")}
       data-card-id={node.id}
       data-flow-node={node.id}
+      data-flow-style={currentStyle}
       data-selected={selected || undefined}
       data-menu-open={menuOpen || undefined}
       data-connection-source={connectionSource || undefined}
@@ -213,9 +223,14 @@ export function FlowNodeCard({
           shape={node.shape}
           width={node.width}
           height={node.height}
-          fill={palette.fill}
-          stroke={palette.stroke}
-          strokeWidth={1.6}
+          nodeStyle={node.style}
+          fill={visual.fill}
+          stroke={visual.stroke}
+          strokeWidth={visual.strokeWidth}
+          strokeDasharray={visual.strokeDasharray}
+          gradientFrom={visual.gradientFrom}
+          gradientTo={visual.gradientTo}
+          gradientId={gradId}
           strokeLinejoin="round"
         />
       </svg>
@@ -225,7 +240,7 @@ export function FlowNodeCard({
           key={node.id}
           initialValue={node.label}
           shape={node.shape}
-          dark={dark}
+          textColor={visual.textColor}
           onCommit={(label, restoreFocus) =>
             onCommitLabel(node.id, label, restoreFocus)
           }
@@ -234,7 +249,7 @@ export function FlowNodeCard({
       ) : (
         <div
           className={`flow-node-label flow-node-label-${node.shape}`}
-          style={{ color: dark ? "#f1f5f9" : "#0f172a" }}
+          style={{ color: visual.textColor }}
         >
           {node.label}
         </div>
@@ -329,10 +344,11 @@ export function FlowNodeCard({
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => {
-            if (e.key === "Escape" && shapeMenuOpen) {
+            if (e.key === "Escape" && (shapeMenuOpen || styleMenuOpen)) {
               e.preventDefault();
               e.stopPropagation();
               setShapeMenuOpen(false);
+              setStyleMenuOpen(false);
             }
           }}
         >
@@ -342,15 +358,27 @@ export function FlowNodeCard({
               aria-label={tr("图形")}
               aria-expanded={shapeMenuOpen}
               data-tooltip={tr("图形")}
-              onClick={() => setShapeMenuOpen((open) => !open)}
+              onClick={(e) => {
+                setStyleMenuOpen(false);
+                if (!shapeMenuOpen) {
+                  setPopoverBelow(
+                    e.currentTarget.getBoundingClientRect().top < 170,
+                  );
+                }
+                setShapeMenuOpen((open) => !open);
+              }}
             >
               <Shapes size={14} />
             </button>
             {shapeMenuOpen && (
-              <div className="flow-shape-popover" role="group" aria-label={tr("切换图形")}>
+              <div
+                className="flow-shape-popover"
+                data-placement={popoverBelow ? "bottom" : "top"}
+                role="group"
+                aria-label={tr("切换图形")}
+              >
                 {shapes.map((shape) => {
                   const entry = FLOW_SHAPES[shape];
-                  const preview = flowPalette(node.tone, dark);
                   return (
                     <button
                       key={shape}
@@ -368,12 +396,80 @@ export function FlowNodeCard({
                           shape={shape}
                           width={24}
                           height={16}
-                          fill={preview.fill}
-                          stroke={preview.stroke}
+                          nodeStyle={node.style}
+                          fill={visual.fill}
+                          stroke={visual.stroke}
                           strokeWidth={1.4}
+                          strokeDasharray={visual.strokeDasharray}
+                          gradientFrom={visual.gradientFrom}
+                          gradientTo={visual.gradientTo}
+                          gradientId={`${gradId}-shape-${shape}`}
                         />
                       </svg>
                       <span>{tr(entry.name)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div className="flow-style-picker-anchor">
+            <button
+              type="button"
+              aria-label={tr("风格")}
+              aria-expanded={styleMenuOpen}
+              data-tooltip={tr("风格")}
+              onClick={(e) => {
+                setShapeMenuOpen(false);
+                if (!styleMenuOpen) {
+                  setPopoverBelow(
+                    e.currentTarget.getBoundingClientRect().top < 170,
+                  );
+                }
+                setStyleMenuOpen((open) => !open);
+              }}
+            >
+              <Palette size={14} />
+            </button>
+            {styleMenuOpen && (
+              <div
+                className="flow-style-popover"
+                data-placement={popoverBelow ? "bottom" : "top"}
+                role="group"
+                aria-label={tr("切换风格")}
+              >
+                {styles.map((styleKey) => {
+                  const preview = flowNodeVisual(node.tone, styleKey, dark);
+                  return (
+                    <button
+                      key={styleKey}
+                      type="button"
+                      aria-pressed={currentStyle === styleKey}
+                      onClick={() => {
+                        if (currentStyle !== styleKey) {
+                          onUpdateNode(node.id, {
+                            style: styleKey === "soft" ? undefined : styleKey,
+                          });
+                        }
+                        setStyleMenuOpen(false);
+                      }}
+                    >
+                      <svg viewBox="-2 -2 28 20" width="24" height="17" aria-hidden="true">
+                        <FlowShapeView
+                          shape={node.shape}
+                          width={24}
+                          height={16}
+                          nodeStyle={styleKey}
+                          fill={preview.fill}
+                          stroke={preview.stroke}
+                          strokeWidth={1.4}
+                          strokeDasharray={preview.strokeDasharray}
+                          gradientFrom={preview.gradientFrom}
+                          gradientTo={preview.gradientTo}
+                          gradientId={`${gradId}-opt-${styleKey}`}
+                        />
+                      </svg>
+                      <span>{tr(FLOW_NODE_STYLES[styleKey])}</span>
                     </button>
                   );
                 })}

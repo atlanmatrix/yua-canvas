@@ -14,6 +14,14 @@ export const FLOW_TONES = {
   violet: "紫色",
   rose: "红色",
 } as const;
+export const FLOW_NODE_STYLES = {
+  soft: "柔和",
+  solid: "实色",
+  outline: "线框",
+  dashed: "虚线",
+  gradient: "渐变",
+  sketch: "手绘",
+} as const;
 export const FLOW_SIDES = ["n", "e", "s", "w"] as const;
 export const FLOW_ROUTINGS = ["curve", "elbow"] as const;
 export const FLOW_ARROWHEADS = ["none", "end", "both"] as const;
@@ -28,6 +36,7 @@ export const FLOW_LIMITS = {
 export type FlowSide = (typeof FLOW_SIDES)[number];
 export type FlowShape = keyof typeof FLOW_SHAPES;
 export type FlowTone = keyof typeof FLOW_TONES;
+export type FlowNodeStyle = keyof typeof FLOW_NODE_STYLES;
 export type FlowRouting = (typeof FLOW_ROUTINGS)[number];
 export type FlowArrowheads = (typeof FLOW_ARROWHEADS)[number];
 export type FlowSelectionEffect = (typeof FLOW_SELECTION_EFFECTS)[number];
@@ -36,6 +45,7 @@ export type FlowNode = FlowPoint & {
   id: string;
   shape: FlowShape;
   tone: FlowTone;
+  style?: FlowNodeStyle;
   label: string;
   width: number;
   height: number;
@@ -47,6 +57,7 @@ export type FlowEdge = {
   to: FlowPort;
   label: string;
   labelPosition?: number;
+  waypoints?: FlowPoint[];
   routing?: FlowRouting;
   arrowheads?: FlowArrowheads;
   selectionEffect?: FlowSelectionEffect;
@@ -209,16 +220,19 @@ export function serializeFlowchart(data: FlowchartData): string {
     port.side ? { node: port.node, side: port.side } : { node: port.node };
   const clean: FlowchartData = {
     version: 1,
-    nodes: data.nodes.map(({ id, shape, tone, label, width, height, x, y }) => ({
-      id,
-      shape,
-      tone,
-      label,
-      width,
-      height,
-      x,
-      y,
-    })),
+    nodes: data.nodes.map(
+      ({ id, shape, tone, style, label, width, height, x, y }) => ({
+        id,
+        shape,
+        tone,
+        ...(style && style !== "soft" ? { style } : {}),
+        label,
+        width,
+        height,
+        x,
+        y,
+      }),
+    ),
     edges: data.edges.map((edge) => {
       const next: FlowEdge = {
         id: edge.id,
@@ -228,6 +242,11 @@ export function serializeFlowchart(data: FlowchartData): string {
       };
       if (edge.label && edge.labelPosition !== undefined)
         next.labelPosition = edge.labelPosition;
+      if (edge.waypoints?.length)
+        next.waypoints = edge.waypoints.map(({ x, y }) => ({
+          x: Math.round(x),
+          y: Math.round(y),
+        }));
       if (edge.routing && edge.routing !== "elbow")
         next.routing = edge.routing;
       if (edge.arrowheads && edge.arrowheads !== "end")
@@ -268,6 +287,8 @@ export function parseFlowchart(text: string): FlowchartData {
       nodeIds.has(node.id) ||
       !Object.hasOwn(FLOW_SHAPES, node.shape) ||
       !Object.hasOwn(FLOW_TONES, node.tone) ||
+      (node.style !== undefined &&
+        !Object.hasOwn(FLOW_NODE_STYLES, node.style)) ||
       typeof node.label !== "string" ||
       node.label.length > FLOW_LIMITS.label ||
       ![node.x, node.y].every(
@@ -279,9 +300,19 @@ export function parseFlowchart(text: string): FlowchartData {
       )
     )
       throw invalid();
-    const { id, x, y, width, height, label, tone, shape } = node;
+    const { id, x, y, width, height, label, tone, shape, style } = node;
     nodeIds.add(id);
-    return { id, x, y, width, height, label, tone, shape };
+    return {
+      id,
+      x,
+      y,
+      width,
+      height,
+      label,
+      tone,
+      shape,
+      ...(style && style !== "soft" ? { style } : {}),
+    };
   });
   const portValid = (port: FlowPort) =>
     !!port &&
@@ -303,6 +334,18 @@ export function parseFlowchart(text: string): FlowchartData {
           !Number.isFinite(edge.labelPosition) ||
           edge.labelPosition < 0 ||
           edge.labelPosition > 1)) ||
+      (edge.waypoints !== undefined &&
+        (!Array.isArray(edge.waypoints) ||
+          edge.waypoints.length > 24 ||
+          !edge.waypoints.every(
+            (pt) =>
+              pt &&
+              typeof pt === "object" &&
+              Number.isFinite(pt.x) &&
+              Number.isFinite(pt.y) &&
+              Math.abs(pt.x) <= FLOW_LIMITS.position &&
+              Math.abs(pt.y) <= FLOW_LIMITS.position,
+          ))) ||
       (edge.routing !== undefined && !FLOW_ROUTINGS.includes(edge.routing)) ||
       (edge.arrowheads !== undefined &&
         !FLOW_ARROWHEADS.includes(edge.arrowheads)) ||
@@ -326,6 +369,11 @@ export function parseFlowchart(text: string): FlowchartData {
     };
     if (edge.labelPosition !== undefined)
       parsed.labelPosition = edge.labelPosition;
+    if (edge.waypoints?.length)
+      parsed.waypoints = edge.waypoints.map(({ x, y }) => ({
+        x: Math.round(x),
+        y: Math.round(y),
+      }));
     if (edge.routing !== undefined) parsed.routing = edge.routing;
     if (edge.arrowheads !== undefined) parsed.arrowheads = edge.arrowheads;
     if (edge.selectionEffect !== undefined)

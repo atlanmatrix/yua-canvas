@@ -170,7 +170,6 @@ import {
   FlowchartBottomDock,
   FlowchartModeOverlays,
   FlowchartTopActions,
-  FlowchartTopNav,
   FlowchartWorldStage,
 } from "./FlowchartEditor";
 import { useFlowchartMode, type FlowModeController } from "./useFlowchartMode";
@@ -3537,60 +3536,56 @@ function App({
         }
       >
         <div className="floating-top">
-          {flowMode.isActive ? (
-            <FlowchartTopNav flow={flowMode} />
-          ) : (
-            path.length > 0 && (
-              <nav className="canvas-navigation" aria-label={tr("画布路径")}>
-                <button
-                  className="canvas-back"
-                  aria-label={tr("返回父画布")}
-                  aria-describedby={
-                    renamingCurrentCanvas ? undefined : "current-canvas-name"
-                  }
-                  data-tooltip={tr("返回父画布")}
-                  onClick={() => navigateCanvas(path.slice(0, -1))}
-                >
-                  <ArrowLeft size={18} />
-                  {!renamingCurrentCanvas && (
-                    <span
-                      id="current-canvas-name"
-                      className="canvas-name"
-                      title={names.join(" / ")}
-                    >
-                      {names.at(-1)}
-                    </span>
-                  )}
-                </button>
-                {!renamingCurrentCanvas ? (
-                  <button
-                    className="canvas-rename"
-                    aria-label={tr("重命名画布")}
-                    data-tooltip={tr("重命名画布")}
-                    onClick={() => setRenamingCurrentCanvas(true)}
+          {!flowMode.isActive && path.length > 0 && (
+            <nav className="canvas-navigation" aria-label={tr("画布路径")}>
+              <button
+                className="canvas-back"
+                aria-label={tr("返回父画布")}
+                aria-describedby={
+                  renamingCurrentCanvas ? undefined : "current-canvas-name"
+                }
+                data-tooltip={tr("返回父画布")}
+                onClick={() => navigateCanvas(path.slice(0, -1))}
+              >
+                <ArrowLeft size={18} />
+                {!renamingCurrentCanvas && (
+                  <span
+                    id="current-canvas-name"
+                    className="canvas-name"
+                    title={names.join(" / ")}
                   >
-                    <Pencil size={16} />
-                  </button>
-                ) : (
-                  <GroupNameEditor
-                    name={names.at(-1) || ""}
-                    label={tr("画布名称")}
-                    onCancel={() => setRenamingCurrentCanvas(false)}
-                    onSave={(title) => {
-                      workspace.updateRoot((root) =>
-                        replaceBoard(root, path.slice(0, -1), (parent) => ({
-                          ...parent,
-                          cards: parent.cards.map((card) =>
-                            card.id === path.at(-1) ? { ...card, title } : card,
-                          ),
-                        })),
-                      );
-                      setRenamingCurrentCanvas(false);
-                    }}
-                  />
+                    {names.at(-1)}
+                  </span>
                 )}
-              </nav>
-            )
+              </button>
+              {!renamingCurrentCanvas ? (
+                <button
+                  className="canvas-rename"
+                  aria-label={tr("重命名画布")}
+                  data-tooltip={tr("重命名画布")}
+                  onClick={() => setRenamingCurrentCanvas(true)}
+                >
+                  <Pencil size={16} />
+                </button>
+              ) : (
+                <GroupNameEditor
+                  name={names.at(-1) || ""}
+                  label={tr("画布名称")}
+                  onCancel={() => setRenamingCurrentCanvas(false)}
+                  onSave={(title) => {
+                    workspace.updateRoot((root) =>
+                      replaceBoard(root, path.slice(0, -1), (parent) => ({
+                        ...parent,
+                        cards: parent.cards.map((card) =>
+                          card.id === path.at(-1) ? { ...card, title } : card,
+                        ),
+                      })),
+                    );
+                    setRenamingCurrentCanvas(false);
+                  }}
+                />
+              )}
+            </nav>
           )}
           <div className="floating-actions">
             <div

@@ -1321,4 +1321,13 @@ export const english: Record<string, string> = {
     "Double-click blank canvas or right-click New → File to create an editable .txt file directly on the canvas. Use New for images, Office docs, or Miniatures, and Diagrams for Mermaid, flowcharts, and mind maps. Double-click any text file to edit inline with an active toolbar for renaming, switching file types (txt / md / json, etc.), Edit/Preview toggle, and format helpers: Markdown `/` commands, fenced code language & list continuation; JSON sibling key/value completion, live validation & formatting; and HTML/CSS/code completions. Pasted text and code auto-detect into editable files. Hover PDFs to flip pages, drag handles to resize, and connect from + ports.",
   "组件默认使用中尺寸预览；右键「显示模式」可切换小、中、大尺寸。小尺寸显示类型图标和组件名称。拖动边框后，可用「自定义」恢复上次调整的尺寸，子画布除外。右键「遮罩」隐藏内容，「备注」将文字显示在组件右侧。画笔入口位于底部工具栏左侧，点击进入绘画模式，顶部可设置颜色和粗细、撤销、清空、隐藏或退出。笔迹自动平滑并显示在内容上方。右键菜单的背景色应用于整张卡片。":
     "Components use medium preview size by default; switch Small, Medium, or Large from Display Mode in the context menu. Drag resize handles for Custom size, Mask to hide contents, or Remark to annotate alongside the card. Enter Draw mode from the bottom-left brush button; strokes smooth automatically over content. Card background color applies to the entire card.",
+  风格: "Style",
+  图形风格: "Shape style",
+  切换风格: "Switch style",
+  柔和: "Soft",
+  实色: "Solid",
+  线框: "Outline",
+  虚线: "Dashed",
+  渐变: "Gradient",
+  手绘: "Sketch",
 };

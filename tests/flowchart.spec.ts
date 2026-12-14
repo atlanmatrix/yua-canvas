@@ -679,3 +679,550 @@ async function readDownload(download: import("@playwright/test").Download) {
     buffers.push(chunk);
   return Buffer.concat(buffers);
 }
+
+test("unified top-right exit and port/endpoint visibility on element borders", async ({
+  page,
+}) => {
+  const editor = await create(page);
+  const node = (name: string) =>
+    editor.locator(".flow-node-card").filter({ hasText: name }).first();
+
+  // Top-left nav is removed; only top-right exit remains
+  await expect(editor.locator(".flow-top-nav")).toHaveCount(0);
+  await expect(
+    editor.locator(".floating-top").getByRole("button", { name: /返回画布/ }),
+  ).toHaveCount(0);
+
+  // Move pointer away from all nodes and edges
+  await page.mouse.move(10, 10);
+  await expect(editor.locator(".connection-reconnect")).toHaveCount(0);
+
+  const defaultPortStates = await editor.evaluate(() =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        ".flow-node-card > .connection-port",
+      ),
+    ).map((el) => {
+      const st = getComputedStyle(el);
+      return { opacity: st.opacity, pointerEvents: st.pointerEvents };
+    }),
+  );
+  expect(defaultPortStates.length).toBeGreaterThan(0);
+  for (const state of defaultPortStates) {
+    expect(state.opacity).toBe("0");
+    expect(state.pointerEvents).toBe("none");
+  }
+
+  // Selecting a node without hovering keeps ports hidden
+  await node("处理步骤").click();
+  await page.mouse.move(10, 10);
+  await expect(node("处理步骤").locator('[data-flow-port="n"]')).toHaveCSS(
+    "opacity",
+    "0",
+  );
+  const selectedHiddenPorts = await node("处理步骤").evaluate((el) =>
+    Array.from(el.querySelectorAll<HTMLElement>(":scope > .connection-port")).map(
+      (port) => getComputedStyle(port).opacity,
+    ),
+  );
+  expect(selectedHiddenPorts).toEqual(["0", "0", "0", "0"]);
+
+  // Hovering a process node reveals only its ports, centered on borders
+  await node("处理步骤").hover();
+  await expect(node("处理步骤").locator('[data-flow-port="n"]')).toHaveCSS(
+    "opacity",
+    "1",
+  );
+  await expect(node("开始").locator('[data-flow-port="n"]')).toHaveCSS(
+    "opacity",
+    "0",
+  );
+  const hoveredPorts = await node("处理步骤").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return Array.from(
+      el.querySelectorAll<HTMLElement>(":scope > .connection-port"),
+    ).map((port) => {
+      const r = port.getBoundingClientRect();
+      return {
+        side: port.dataset.flowPort,
+        opacity: getComputedStyle(port).opacity,
+        cx: r.left + r.width / 2,
+        cy: r.top + r.height / 2,
+        boxLeft: box.left,
+        boxTop: box.top,
+        boxWidth: box.width,
+        boxHeight: box.height,
+      };
+    });
+  });
+  for (const p of hoveredPorts) {
+    expect(p.opacity).toBe("1");
+    if (p.side === "n") {
+      expect(Math.abs(p.cx - (p.boxLeft + p.boxWidth / 2))).toBeLessThan(2);
+      expect(Math.abs(p.cy - p.boxTop)).toBeLessThan(2);
+    } else if (p.side === "e") {
+      expect(Math.abs(p.cx - (p.boxLeft + p.boxWidth))).toBeLessThan(2);
+      expect(Math.abs(p.cy - (p.boxTop + p.boxHeight / 2))).toBeLessThan(2);
+    } else if (p.side === "s") {
+      expect(Math.abs(p.cx - (p.boxLeft + p.boxWidth / 2))).toBeLessThan(2);
+      expect(Math.abs(p.cy - (p.boxTop + p.boxHeight))).toBeLessThan(2);
+    } else if (p.side === "w") {
+      expect(Math.abs(p.cx - p.boxLeft)).toBeLessThan(2);
+      expect(Math.abs(p.cy - (p.boxTop + p.boxHeight / 2))).toBeLessThan(2);
+    }
+  }
+  const startPortOpacity = await node("开始")
+    .locator('[data-flow-port="n"]')
+    .evaluate((el) => getComputedStyle(el).opacity);
+  expect(startPortOpacity).toBe("0");
+
+  // Also check decision shape ports sit on diamond vertices, and document south port sits on curve
+  await node("通过判断？").hover();
+  await expect(node("通过判断？").locator('[data-flow-port="w"]')).toHaveCSS(
+    "opacity",
+    "1",
+  );
+  const decisionPorts = await node("通过判断？").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return Array.from(
+      el.querySelectorAll<HTMLElement>(":scope > .connection-port"),
+    ).map((port) => {
+      const r = port.getBoundingClientRect();
+      return {
+        side: port.dataset.flowPort,
+        opacity: getComputedStyle(port).opacity,
+        cx: r.left + r.width / 2,
+        cy: r.top + r.height / 2,
+        boxLeft: box.left,
+        boxTop: box.top,
+        boxWidth: box.width,
+        boxHeight: box.height,
+      };
+    });
+  });
+  expect(decisionPorts.map((p) => p.opacity)).toEqual(["1", "1", "1", "1"]);
+  const decW = decisionPorts.find((p) => p.side === "w")!;
+  expect(Math.abs(decW.cx - decW.boxLeft)).toBeLessThan(2);
+
+  // Switch a node to document and verify its bottom port sits cleanly on the document border curve
+  await node("处理步骤").click();
+  await node("处理步骤")
+    .locator(".flow-node-toolbar")
+    .getByRole("button", { name: "图形", exact: true })
+    .click();
+  await editor
+    .locator(".flow-shape-popover")
+    .getByRole("button", { name: "文档", exact: true })
+    .click();
+  await node("处理步骤").hover();
+  await expect(node("处理步骤").locator('[data-flow-port="s"]')).toHaveCSS(
+    "opacity",
+    "1",
+  );
+  const docSouth = await node("处理步骤").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const s = el.querySelector<HTMLElement>('[data-flow-port="s"]')!;
+    const r = s.getBoundingClientRect();
+    const h = Number((el as HTMLElement).style.height.replace("px", "")) || box.height;
+    const zoom = box.height / h;
+    const expectedInset = Math.min(12, h / 5) * 0.28 * zoom;
+    return {
+      cy: r.top + r.height / 2,
+      expectedY: box.bottom - expectedInset,
+    };
+  });
+  expect(Math.abs(docSouth.cy - docSouth.expectedY)).toBeLessThan(2);
+
+  // Clear node selection & hover toolbar before clicking first edge
+  await page.mouse.click(10, 10);
+  await expect(editor.locator(".flow-node-card.selected")).toHaveCount(0);
+
+  // Click first edge via screen coordinates computed from SVG CTM
+  const edgeClick = await editor.evaluate(() => {
+    const g = document.querySelector<SVGGElement>(
+      ".flow-inline-stage .connection-layer g[data-connection-id]",
+    )!;
+    const path = g.querySelector<SVGPathElement>(".connection-path")!;
+    const ctm = path.getScreenCTM()!;
+    const pt = path.getPointAtLength(path.getTotalLength() * 0.5);
+    const screen = new DOMPoint(pt.x, pt.y).matrixTransform(ctm);
+    const startPt = path.getPointAtLength(0);
+    const endPt = path.getPointAtLength(path.getTotalLength());
+    const sScreen = new DOMPoint(startPt.x, startPt.y).matrixTransform(ctm);
+    const eScreen = new DOMPoint(endPt.x, endPt.y).matrixTransform(ctm);
+    return {
+      id: g.dataset.connectionId!,
+      x: screen.x,
+      y: screen.y,
+      sx: sScreen.x,
+      sy: sScreen.y,
+      ex: eScreen.x,
+      ey: eScreen.y,
+    };
+  });
+
+  await page.mouse.click(edgeClick.x, edgeClick.y);
+  const handles = editor.locator(".connection-reconnect");
+  await expect(handles).toHaveCount(2);
+
+  // Both reconnect handles sit directly on path endpoints with zero translate offset
+  const handleCheck = await editor.evaluate(() =>
+    Array.from(document.querySelectorAll<HTMLElement>(".connection-reconnect")).map(
+      (btn) => {
+        const r = btn.getBoundingClientRect();
+        const afterStyle = getComputedStyle(btn, "::after");
+        return {
+          cx: r.left + r.width / 2,
+          cy: r.top + r.height / 2,
+          afterTranslate: afterStyle.translate,
+        };
+      },
+    ),
+  );
+  expect(handleCheck).toHaveLength(2);
+  for (const h of handleCheck) {
+    expect(h.afterTranslate).toMatch(/^(none|0px( 0px)?)$/);
+  }
+  expect(Math.abs(handleCheck[0].cx - edgeClick.sx)).toBeLessThan(2.5);
+  expect(Math.abs(handleCheck[0].cy - edgeClick.sy)).toBeLessThan(2.5);
+  expect(Math.abs(handleCheck[1].cx - edgeClick.ex)).toBeLessThan(2.5);
+  expect(Math.abs(handleCheck[1].cy - edgeClick.ey)).toBeLessThan(2.5);
+
+  // Unified top-right exit exits flowchart mode
+  await editor.getByRole("button", { name: "退出", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+});
+
+test("selected edge shows grab cursor, drags perpendicularly without detaching endpoints, and persists", async ({
+  page,
+}) => {
+  const editor = await create(page);
+
+  // Start from blank canvas and create two offset process nodes for deterministic horizontal & vertical middle segments
+  await editor.getByRole("button", { name: "整理与模板", exact: true }).click();
+  await editor.getByRole("menuitem", { name: "空白画布", exact: true }).click();
+  await expect(editor.locator("[data-flow-node]")).toHaveCount(0);
+
+  const canvasBox = (await page.locator(".canvas").boundingBox())!;
+  const processTool = editor
+    .getByRole("toolbar", { name: "流程图工具" })
+    .getByRole("button", { name: "处理步骤", exact: true });
+  const toolBox = (await processTool.boundingBox())!;
+
+  const dropProcess = async (tx: number, ty: number) => {
+    await page.mouse.move(toolBox.x + toolBox.width / 2, toolBox.y + toolBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(tx, ty, { steps: 6 });
+    await page.mouse.up();
+  };
+
+  await dropProcess(canvasBox.x + canvasBox.width * 0.34, canvasBox.y + canvasBox.height * 0.32);
+  await dropProcess(canvasBox.x + canvasBox.width * 0.62, canvasBox.y + canvasBox.height * 0.66);
+  const firstNode = editor.locator(".flow-node-card").nth(0);
+  const secondNode = editor.locator(".flow-node-card").nth(1);
+
+  // Connect A.s -> B.n to create an elbow edge with a horizontal middle segment
+  await firstNode.hover();
+  const sPort = (await firstNode.locator('[data-flow-port="s"]').boundingBox())!;
+  const bBox = (await secondNode.boundingBox())!;
+  await page.mouse.move(sPort.x + sPort.width / 2, sPort.y + sPort.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bBox.x + bBox.width / 2, bBox.y + 8, { steps: 6 });
+  await page.mouse.up();
+
+  const inspectElbowEdge = async () =>
+    editor.evaluate(() => {
+      const path = document.querySelector<SVGPathElement>(
+        ".flow-inline-stage .connection-layer g[data-connection-id] .connection-path",
+      )!;
+      const hit = document.querySelector<SVGPathElement>(
+        ".flow-inline-stage .connection-layer g[data-connection-id] .connection-hit",
+      )!;
+      const d = path.getAttribute("d") || "";
+      const pts = d
+        .replace(/^M\s*/, "")
+        .split(/\s*L\s*/)
+        .map((pair) => {
+          const [x, y] = pair.trim().split(/\s+/).map(Number);
+          return { x, y };
+        });
+      const ctm = path.getScreenCTM()!;
+      const segs = pts.slice(0, -1).map((a, i) => {
+        const b = pts[i + 1];
+        const midWorld = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const midScreen = new DOMPoint(midWorld.x, midWorld.y).matrixTransform(ctm);
+        return {
+          i,
+          a,
+          b,
+          horiz: Math.abs(b.y - a.y) < 1,
+          vert: Math.abs(b.x - a.x) < 1,
+          midScreen: { x: midScreen.x, y: midScreen.y },
+        };
+      });
+      return {
+        d,
+        pts,
+        segs,
+        cursor: getComputedStyle(hit).cursor,
+        draggable: hit.getAttribute("data-draggable"),
+      };
+    });
+
+  // Edge is auto-selected on creation; check grab cursor and horizontal middle segment
+  const beforeInfo = await inspectElbowEdge();
+  expect(beforeInfo.draggable).toBe("true");
+  const horizSeg = beforeInfo.segs.find((s) => s.i > 0 && s.i < beforeInfo.segs.length - 1 && s.horiz)!;
+  expect(horizSeg).toBeTruthy();
+
+  await page.mouse.move(horizSeg.midScreen.x, horizSeg.midScreen.y);
+  const hoveredState = await inspectElbowEdge();
+  expect(hoveredState.cursor).toBe("grab");
+
+  // Drag horizontal segment vertically down by 44px without disconnecting endpoints
+  await page.mouse.down();
+  await page.mouse.move(horizSeg.midScreen.x + 16, horizSeg.midScreen.y + 44, { steps: 6 });
+  await page.mouse.up();
+
+  const afterDrag = await inspectElbowEdge();
+  // All segments stay strictly orthogonal
+  for (const seg of afterDrag.segs) {
+    expect(seg.horiz || seg.vert).toBe(true);
+  }
+  // Start and end points stayed glued to exact node port positions
+  expect(Math.abs(afterDrag.pts[0].x - beforeInfo.pts[0].x)).toBeLessThan(1);
+  expect(Math.abs(afterDrag.pts[0].y - beforeInfo.pts[0].y)).toBeLessThan(1);
+  expect(Math.abs(afterDrag.pts.at(-1)!.x - beforeInfo.pts.at(-1)!.x)).toBeLessThan(1);
+  expect(Math.abs(afterDrag.pts.at(-1)!.y - beforeInfo.pts.at(-1)!.y)).toBeLessThan(1);
+  const movedHorizSeg = afterDrag.segs.find(
+    (s) => s.i > 0 && s.i < afterDrag.segs.length - 1 && s.horiz,
+  )!;
+  expect(movedHorizSeg.a.y - horizSeg.a.y).toBeGreaterThan(25);
+
+  // Double-clicking selected edge still opens inline label editor
+  await page.mouse.dblclick(movedHorizSeg.midScreen.x, movedHorizSeg.midScreen.y);
+  const edgeLabelEditor = editor.getByRole("textbox", { name: "连线文字" });
+  await expect(edgeLabelEditor).toBeFocused();
+  await edgeLabelEditor.press("Escape");
+
+  // Undo restores original path, Redo restores dragged path
+  await page.keyboard.press("ControlOrMeta+z");
+  const afterUndo = await inspectElbowEdge();
+  expect(afterUndo.d).toBe(beforeInfo.d);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  const afterRedo = await inspectElbowEdge();
+  expect(afterRedo.d).toBe(afterDrag.d);
+
+  // Exit and verify reload persistence
+  await editor.getByRole("button", { name: "退出", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator(".save-indicator")).toHaveAttribute(
+    "data-state",
+    "已保存至本地",
+  );
+  await page.reload();
+  await page.locator(".card-flowchart").dblclick();
+  await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
+  const afterReload = await inspectElbowEdge();
+  expect(afterReload.d).toBe(afterDrag.d);
+
+  // draw.io export & import round-trips edge waypoints
+  const dlPromise = page.waitForEvent("download");
+  await editor.getByRole("button", { name: "导出 draw.io", exact: true }).click();
+  const dl = await dlPromise;
+  const xml = (await readDownload(dl)).toString("utf8");
+  expect(xml).toContain('<Array as="points">');
+
+  await editor.getByTestId("flow-drawio-import").setInputFiles({
+    name: "waypoints.drawio",
+    mimeType: "application/xml",
+    buffer: Buffer.from(xml, "utf8"),
+  });
+  const afterImport = await inspectElbowEdge();
+  const importedHoriz = afterImport.segs.find(
+    (s) => s.i > 0 && s.i < afterImport.segs.length - 1 && s.horiz,
+  )!;
+  expect(Math.abs(importedHoriz.a.y - movedHorizSeg.a.y)).toBeLessThan(2);
+
+  // Also test dragging a vertical middle segment horizontally on an east -> west elbow edge
+  const n0 = editor.locator(".flow-node-card").nth(0);
+  const n1 = editor.locator(".flow-node-card").nth(1);
+  await n0.hover();
+  const ePort = (await n0.locator('[data-flow-port="e"]').boundingBox())!;
+  const n1Box = (await n1.boundingBox())!;
+  await page.mouse.move(ePort.x + ePort.width / 2, ePort.y + ePort.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(n1Box.x + 6, n1Box.y + n1Box.height / 2, { steps: 6 });
+  await page.mouse.up();
+
+  const inspectSecondEdge = async () =>
+    editor.evaluate(() => {
+      const gs = document.querySelectorAll<SVGGElement>(
+        ".flow-inline-stage .connection-layer g[data-connection-id]",
+      );
+      const g = gs[gs.length - 1]!;
+      const path = g.querySelector<SVGPathElement>(".connection-path")!;
+      const d = path.getAttribute("d") || "";
+      const pts = d
+        .replace(/^M\s*/, "")
+        .split(/\s*L\s*/)
+        .map((pair) => {
+          const [x, y] = pair.trim().split(/\s+/).map(Number);
+          return { x, y };
+        });
+      const ctm = path.getScreenCTM()!;
+      const segs = pts.slice(0, -1).map((a, i) => {
+        const b = pts[i + 1];
+        const midScreen = new DOMPoint((a.x + b.x) / 2, (a.y + b.y) / 2).matrixTransform(ctm);
+        return {
+          i,
+          a,
+          b,
+          horiz: Math.abs(b.y - a.y) < 1,
+          vert: Math.abs(b.x - a.x) < 1,
+          midScreen: { x: midScreen.x, y: midScreen.y },
+        };
+      });
+      return { pts, segs };
+    });
+
+  const beforeVert = await inspectSecondEdge();
+  const vertSeg = beforeVert.segs.find(
+    (s) => s.i > 0 && s.i < beforeVert.segs.length - 1 && s.vert,
+  )!;
+  expect(vertSeg).toBeTruthy();
+  await page.mouse.move(vertSeg.midScreen.x, vertSeg.midScreen.y);
+  await page.mouse.down();
+  await page.mouse.move(vertSeg.midScreen.x + 42, vertSeg.midScreen.y + 8, { steps: 6 });
+  await page.mouse.up();
+
+  const afterVertDrag = await inspectSecondEdge();
+  for (const seg of afterVertDrag.segs) {
+    expect(seg.horiz || seg.vert).toBe(true);
+  }
+  expect(Math.abs(afterVertDrag.pts[0].x - beforeVert.pts[0].x)).toBeLessThan(1);
+  expect(Math.abs(afterVertDrag.pts[0].y - beforeVert.pts[0].y)).toBeLessThan(1);
+  expect(Math.abs(afterVertDrag.pts.at(-1)!.x - beforeVert.pts.at(-1)!.x)).toBeLessThan(1);
+  expect(Math.abs(afterVertDrag.pts.at(-1)!.y - beforeVert.pts.at(-1)!.y)).toBeLessThan(1);
+  const movedVertSeg = afterVertDrag.segs.find(
+    (s) => s.i > 0 && s.i < afterVertDrag.segs.length - 1 && s.vert,
+  )!;
+  expect(movedVertSeg.a.x - vertSeg.a.x).toBeGreaterThan(25);
+});
+
+test("node display styles: toolbar, bulk bar, top menu, card preview, reload, and draw.io round-trip", async ({
+  page,
+}) => {
+  const editor = await create(page);
+  const node = (name: string) =>
+    editor.locator(".flow-node-card").filter({ hasText: name }).first();
+
+  const selectNodeStyle = async (label: string, styleName: string) => {
+    const target = node(label);
+    await target.click();
+    await target
+      .locator(".flow-node-toolbar")
+      .getByRole("button", { name: "风格", exact: true })
+      .click();
+    await target
+      .locator(".flow-style-popover")
+      .getByRole("button", { name: styleName, exact: true })
+      .click();
+  };
+
+  // Switch individual nodes through all non-soft styles and check visuals
+  await selectNodeStyle("开始", "实色");
+  await expect(node("开始")).toHaveAttribute("data-flow-style", "solid");
+  await expect(node("开始").locator(".flow-node-label")).toHaveCSS(
+    "color",
+    "rgb(255, 255, 255)",
+  );
+
+  await selectNodeStyle("处理步骤", "线框");
+  await expect(node("处理步骤")).toHaveAttribute("data-flow-style", "outline");
+
+  await selectNodeStyle("通过判断？", "虚线");
+  await expect(node("通过判断？")).toHaveAttribute("data-flow-style", "dashed");
+  const dashAttr = await node("通过判断？")
+    .locator(".flow-node-svg polygon")
+    .getAttribute("stroke-dasharray");
+  expect(dashAttr).toBeTruthy();
+
+  await selectNodeStyle("返回修改", "渐变");
+  await expect(node("返回修改")).toHaveAttribute("data-flow-style", "gradient");
+  await expect(
+    node("返回修改").locator(".flow-node-svg defs linearGradient"),
+  ).toHaveCount(1);
+
+  await selectNodeStyle("结束", "手绘");
+  await expect(node("结束")).toHaveAttribute("data-flow-style", "sketch");
+  await expect(
+    node("结束").locator('[data-sketch-strokes="true"] path'),
+  ).toHaveCount(2);
+
+  // Switch back to soft
+  await selectNodeStyle("开始", "柔和");
+  await expect(node("开始")).toHaveAttribute("data-flow-style", "soft");
+
+  // Multi-selection bulk style action
+  const startBox = (await node("开始").boundingBox())!;
+  const taskBox = (await node("处理步骤").boundingBox())!;
+  await page.mouse.move(Math.min(startBox.x, taskBox.x) - 20, startBox.y - 20);
+  await page.mouse.down();
+  await page.mouse.move(
+    Math.max(startBox.x + startBox.width, taskBox.x + taskBox.width) + 20,
+    taskBox.y + taskBox.height + 20,
+    { steps: 6 },
+  );
+  await page.mouse.up();
+  const bulkBar = editor.getByRole("toolbar", { name: "批量操作" });
+  await bulkBar.getByRole("button", { name: "风格", exact: true }).click();
+  await bulkBar.getByRole("button", { name: "实色", exact: true }).click();
+  await expect(node("开始")).toHaveAttribute("data-flow-style", "solid");
+  await expect(node("处理步骤")).toHaveAttribute("data-flow-style", "solid");
+
+  // Top-right diagram-wide 风格 menu applies style to all nodes & persists to preview and reload
+  await editor
+    .getByRole("toolbar", { name: "流程图操作" })
+    .getByRole("button", { name: "风格", exact: true })
+    .click();
+  await editor.getByRole("menuitemradio", { name: "手绘", exact: true }).click();
+  const stylesAll = await editor.evaluate(() =>
+    Array.from(document.querySelectorAll<HTMLElement>(".flow-node-card")).map(
+      (el) => el.dataset.flowStyle,
+    ),
+  );
+  expect(stylesAll.every((s) => s === "sketch")).toBe(true);
+
+  // Export & import draw.io round-trips style attributes (yuaStyle=sketch)
+  const dlPromise = page.waitForEvent("download");
+  await editor.getByRole("button", { name: "导出 draw.io", exact: true }).click();
+  const dl = await dlPromise;
+  const xml = (await readDownload(dl)).toString("utf8");
+  expect(xml).toContain("yuaStyle=sketch");
+
+  await editor.getByTestId("flow-drawio-import").setInputFiles({
+    name: "styles.drawio",
+    mimeType: "application/xml",
+    buffer: Buffer.from(xml, "utf8"),
+  });
+  await expect(node("开始")).toHaveAttribute("data-flow-style", "sketch");
+
+  // Exit and verify thumbnail preview + reload persistence
+  await editor.getByRole("button", { name: "退出", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  const previewCard = page.locator(".card-flowchart");
+  await expect(
+    previewCard.locator('.flow-preview g[data-sketch-strokes="true"]').first(),
+  ).toBeVisible();
+  await expect(page.locator(".save-indicator")).toHaveAttribute(
+    "data-state",
+    "已保存至本地",
+  );
+
+  await page.reload();
+  await expect(
+    previewCard.locator('.flow-preview g[data-sketch-strokes="true"]').first(),
+  ).toBeVisible();
+});
+

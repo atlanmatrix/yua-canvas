@@ -14,12 +14,14 @@ import { ConnectionArrow } from "./ConnectionArrow";
 import { ConnectionStyleMenu } from "./ConnectionStyleMenu";
 import { ConnectionView } from "./ConnectionView";
 import { FlowNodeCard } from "./FlowNodeCard";
-import { FlowShapeView, flowPalette } from "./Flowchart";
+import { FlowShapeView, flowNodeVisual, flowPalette } from "./Flowchart";
 import {
   FLOW_LIMITS,
+  FLOW_NODE_STYLES,
   FLOW_SHAPES,
   FLOW_TEMPLATES,
   FLOW_TONES,
+  type FlowNodeStyle,
   type FlowShape,
   type FlowTone,
 } from "./flowchartData";
@@ -31,14 +33,13 @@ import {
   AlignEndVertical,
   AlignStartHorizontal,
   AlignStartVertical,
-  ArrowLeft,
-  ChevronRight,
   Copy,
   Download,
   FileUp,
   Hand,
   LayoutGrid,
   MousePointer2,
+  Palette,
   Pencil,
   Redo2,
   Shapes,
@@ -51,6 +52,7 @@ import "./styles/features/flowchart.css";
 
 const shapes = Object.keys(FLOW_SHAPES) as FlowShape[];
 const tones = Object.keys(FLOW_TONES) as FlowTone[];
+const styles = Object.keys(FLOW_NODE_STYLES) as FlowNodeStyle[];
 
 const DOCK_PREVIEW_SIZE: Record<FlowShape, { width: number; height: number }> = {
   terminal: { width: 28, height: 16 },
@@ -169,7 +171,16 @@ export function FlowchartWorldStage({ flow }: { flow: FlowModeController }) {
             hitAriaLabel={tr("选择连线")}
             onSelect={() => flow.selectEdge(conn.id)}
             onOpenMenu={(point) => flow.openEdgeMenu(conn.id, point)}
-            onReconnect={(e, end) => flow.startReconnect(e, conn.id, end)}
+            onReconnect={
+              flow.selectedEdge === conn.id && !flow.connecting
+                ? (e, end) => flow.startReconnect(e, conn.id, end)
+                : undefined
+            }
+            onPathDragStart={
+              flow.selectedEdge === conn.id && !flow.connecting
+                ? (e) => flow.startEdgeDrag(e, conn.id)
+                : undefined
+            }
             onKeyboardReconnect={(end) => flow.keyboardReconnect(conn.id, end)}
             onLabelChange={(label) => flow.updateEdge(conn.id, { label })}
             onLabelPositionChange={(pos) =>
@@ -239,42 +250,29 @@ export function FlowchartWorldStage({ flow }: { flow: FlowModeController }) {
   );
 }
 
-export function FlowchartTopNav({ flow }: { flow: FlowModeController }) {
-  const session = flow.session;
-  if (!session) return null;
-  return (
-    <nav className="canvas-navigation flow-top-nav" aria-label={tr("流程图导航")}>
-      <button
-        type="button"
-        className="flow-back-button"
-        onClick={flow.exit}
-        aria-label={tr("退出流程图")}
-        data-tooltip={tr("退出流程图 (Esc×2)")}
-      >
-        <ArrowLeft size={16} />
-        <span>{tr("返回画布")}</span>
-      </button>
-      <ChevronRight size={14} className="canvas-nav-sep" aria-hidden="true" />
-      <span className="flow-top-title">{session.title}</span>
-      <span className="flow-top-badge">{tr("流程图模式")}</span>
-    </nav>
-  );
-}
-
 export function FlowchartTopActions({ flow }: { flow: FlowModeController }) {
+  const dark = useDarkTheme();
   const dropdownAnchorRef = useRef<HTMLDivElement | null>(null);
+  const styleAnchorRef = useRef<HTMLDivElement | null>(null);
   const session = flow.session;
 
   useEffect(() => {
-    if (!flow.drawioMenuOpen) return;
+    if (!flow.drawioMenuOpen && !flow.styleMenuOpen) return;
     const onDown = (e: PointerEvent) => {
-      if (!dropdownAnchorRef.current?.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        flow.drawioMenuOpen &&
+        !dropdownAnchorRef.current?.contains(target)
+      ) {
         flow.setDrawioMenuOpen(false);
+      }
+      if (flow.styleMenuOpen && !styleAnchorRef.current?.contains(target)) {
+        flow.setStyleMenuOpen(false);
       }
     };
     window.addEventListener("pointerdown", onDown, true);
     return () => window.removeEventListener("pointerdown", onDown, true);
-  }, [flow.drawioMenuOpen]);
+  }, [flow.drawioMenuOpen, flow.styleMenuOpen]);
 
   if (!session) return null;
 
@@ -306,6 +304,62 @@ export function FlowchartTopActions({ flow }: { flow: FlowModeController }) {
         <Redo2 size={16} />
       </button>
 
+      <div className="flow-top-menu-anchor" ref={styleAnchorRef}>
+        <button
+          type="button"
+          className="button flow-top-btn"
+          aria-label={tr("风格")}
+          aria-expanded={flow.styleMenuOpen}
+          aria-haspopup="menu"
+          onClick={() => {
+            flow.setDrawioMenuOpen(false);
+            flow.setStyleMenuOpen((open) => !open);
+          }}
+        >
+          <Palette size={15} />
+          <span>{tr("风格")}</span>
+        </button>
+        {flow.styleMenuOpen && (
+          <div
+            className="context-menu flow-top-popover flow-top-style-popover"
+            role="menu"
+            aria-label={tr("图形风格")}
+          >
+            <MenuSection label={tr("图形风格")}>
+              {styles.map((styleKey) => {
+                const preview = flowNodeVisual("blue", styleKey, dark);
+                return (
+                  <button
+                    key={styleKey}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={flow.defaultStyle === styleKey}
+                    onClick={() => flow.applyStyleToAll(styleKey)}
+                  >
+                    <svg viewBox="-2 -2 28 20" width="24" height="17" aria-hidden="true">
+                      <FlowShapeView
+                        shape="process"
+                        width={24}
+                        height={16}
+                        nodeStyle={styleKey}
+                        fill={preview.fill}
+                        stroke={preview.stroke}
+                        strokeWidth={1.4}
+                        strokeDasharray={preview.strokeDasharray}
+                        gradientFrom={preview.gradientFrom}
+                        gradientTo={preview.gradientTo}
+                        gradientId={`flow-top-style-${styleKey}`}
+                      />
+                    </svg>
+                    <span>{tr(FLOW_NODE_STYLES[styleKey])}</span>
+                  </button>
+                );
+              })}
+            </MenuSection>
+          </div>
+        )}
+      </div>
+
       <div className="flow-top-menu-anchor" ref={dropdownAnchorRef}>
         <button
           type="button"
@@ -313,7 +367,10 @@ export function FlowchartTopActions({ flow }: { flow: FlowModeController }) {
           aria-label={tr("整理与模板")}
           aria-expanded={flow.drawioMenuOpen}
           aria-haspopup="menu"
-          onClick={() => flow.setDrawioMenuOpen((open) => !open)}
+          onClick={() => {
+            flow.setStyleMenuOpen(false);
+            flow.setDrawioMenuOpen((open) => !open);
+          }}
         >
           <LayoutGrid size={15} />
           <span>{tr("整理与模板")}</span>
@@ -411,6 +468,7 @@ export function FlowchartTopActions({ flow }: { flow: FlowModeController }) {
         className="button flow-exit-button"
         data-exit-armed={flow.exitArmed ? "true" : undefined}
         aria-label={tr("退出")}
+        data-tooltip={tr("退出流程图 (Esc×2)")}
         onClick={flow.exit}
       >
         <X size={15} />
@@ -519,7 +577,7 @@ export function FlowchartBottomDock({ flow }: { flow: FlowModeController }) {
         <i />
         {shapes.map((shape) => {
           const entry = FLOW_SHAPES[shape];
-          const preview = flowPalette(entry.tone, dark);
+          const preview = flowNodeVisual(entry.tone, flow.defaultStyle, dark);
           const dim = DOCK_PREVIEW_SIZE[shape];
           return (
             <button
@@ -548,9 +606,14 @@ export function FlowchartBottomDock({ flow }: { flow: FlowModeController }) {
                   shape={shape}
                   width={dim.width}
                   height={dim.height}
+                  nodeStyle={flow.defaultStyle}
                   fill={preview.fill}
                   stroke={preview.stroke}
                   strokeWidth={1.6}
+                  strokeDasharray={preview.strokeDasharray}
+                  gradientFrom={preview.gradientFrom}
+                  gradientTo={preview.gradientTo}
+                  gradientId={`flow-dock-${shape}`}
                 />
               </svg>
             </button>
@@ -563,7 +626,27 @@ export function FlowchartBottomDock({ flow }: { flow: FlowModeController }) {
 
 export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
   const dark = useDarkTheme();
+  const [bulkStyleOpen, setBulkStyleOpen] = useState(false);
+  const bulkStyleAnchorRef = useRef<HTMLDivElement | null>(null);
   const session = flow.session;
+
+  useEffect(() => {
+    if (flow.selection.length <= 1 || flow.editingNode) {
+      setBulkStyleOpen(false);
+    }
+  }, [flow.selection.length, flow.editingNode]);
+
+  useEffect(() => {
+    if (!bulkStyleOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!bulkStyleAnchorRef.current?.contains(e.target as Node)) {
+        setBulkStyleOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, [bulkStyleOpen]);
+
   if (!session) return null;
 
   const menuNode =
@@ -636,6 +719,66 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
           >
             <AlignEndHorizontal size={15} />
           </button>
+          <i />
+          <div className="flow-selection-style-anchor" ref={bulkStyleAnchorRef}>
+            <button
+              type="button"
+              aria-label={tr("风格")}
+              aria-expanded={bulkStyleOpen}
+              data-tooltip={tr("风格")}
+              onClick={() => setBulkStyleOpen((open) => !open)}
+            >
+              <Palette size={15} />
+            </button>
+            {bulkStyleOpen && (
+              <div
+                className="flow-style-popover flow-selection-style-popover"
+                role="group"
+                aria-label={tr("切换风格")}
+              >
+                {styles.map((styleKey) => {
+                  const preview = flowNodeVisual("blue", styleKey, dark);
+                  const allMatch = flow.selection.every((id) => {
+                    const n = flow.nodeMap.get(id);
+                    return (n?.style ?? "soft") === styleKey;
+                  });
+                  return (
+                    <button
+                      key={styleKey}
+                      type="button"
+                      aria-pressed={allMatch}
+                      onClick={() => {
+                        flow.applyStyleToNodes(flow.selection, styleKey);
+                        setBulkStyleOpen(false);
+                      }}
+                    >
+                      <svg
+                        viewBox="-2 -2 28 20"
+                        width="24"
+                        height="17"
+                        aria-hidden="true"
+                      >
+                        <FlowShapeView
+                          shape="process"
+                          width={24}
+                          height={16}
+                          nodeStyle={styleKey}
+                          fill={preview.fill}
+                          stroke={preview.stroke}
+                          strokeWidth={1.4}
+                          strokeDasharray={preview.strokeDasharray}
+                          gradientFrom={preview.gradientFrom}
+                          gradientTo={preview.gradientTo}
+                          gradientId={`flow-bulk-style-${styleKey}`}
+                        />
+                      </svg>
+                      <span>{tr(FLOW_NODE_STYLES[styleKey])}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <i />
           <button
             type="button"
@@ -750,6 +893,27 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
                       </button>
                     );
                   })}
+                </ContextSubmenu>
+                <ContextSubmenu
+                  label={tr("风格")}
+                  icon={<Palette size={14} />}
+                >
+                  {styles.map((styleKey) => (
+                    <button
+                      key={styleKey}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={(menuNode.style ?? "soft") === styleKey}
+                      onClick={() => {
+                        flow.updateNode(menuNode.id, {
+                          style: styleKey === "soft" ? undefined : styleKey,
+                        });
+                        flow.setMenu(null);
+                      }}
+                    >
+                      <span>{tr(FLOW_NODE_STYLES[styleKey])}</span>
+                    </button>
+                  ))}
                 </ContextSubmenu>
                 <div
                   className="color-palette"
@@ -912,16 +1076,27 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
             height={FLOW_SHAPES[flow.dockGhost.shape].height * 0.72}
             viewBox={`-2 -2 ${FLOW_SHAPES[flow.dockGhost.shape].width + 4} ${FLOW_SHAPES[flow.dockGhost.shape].height + 4}`}
           >
-            <FlowShapeView
-              shape={flow.dockGhost.shape}
-              width={FLOW_SHAPES[flow.dockGhost.shape].width}
-              height={FLOW_SHAPES[flow.dockGhost.shape].height}
-              fill={flowPalette(FLOW_SHAPES[flow.dockGhost.shape].tone, dark).fill}
-              stroke={
-                flowPalette(FLOW_SHAPES[flow.dockGhost.shape].tone, dark).stroke
-              }
-              strokeWidth={1.8}
-            />
+            {((ghostVisual) => (
+              <FlowShapeView
+                shape={flow.dockGhost!.shape}
+                width={FLOW_SHAPES[flow.dockGhost!.shape].width}
+                height={FLOW_SHAPES[flow.dockGhost!.shape].height}
+                nodeStyle={flow.defaultStyle}
+                fill={ghostVisual.fill}
+                stroke={ghostVisual.stroke}
+                strokeWidth={1.8}
+                strokeDasharray={ghostVisual.strokeDasharray}
+                gradientFrom={ghostVisual.gradientFrom}
+                gradientTo={ghostVisual.gradientTo}
+                gradientId={`flow-ghost-${flow.dockGhost!.shape}`}
+              />
+            ))(
+              flowNodeVisual(
+                FLOW_SHAPES[flow.dockGhost.shape].tone,
+                flow.defaultStyle,
+                dark,
+              ),
+            )}
           </svg>
         </div>
       )}

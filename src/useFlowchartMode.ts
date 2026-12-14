@@ -31,6 +31,7 @@ import {
   type FlowchartData,
   type FlowEdge,
   type FlowNode,
+  type FlowNodeStyle,
   type FlowPoint,
   type FlowShape,
   type FlowTemplateKind,
@@ -44,14 +45,17 @@ import {
 } from "./flowchartDrawio";
 import {
   autoLayoutFlowchart,
+  computeDraggedEdgeWaypoints,
   createFlowGeometryResolver,
   fitNodeSizeForLabel,
   flowPort,
   flowToConnection,
   nextNodePlacement,
   oppositeSide,
+  prepareEdgeSegmentDrag,
   snapFlowMove,
   type AlignmentGuide,
+  type EdgeSegmentDragPlan,
 } from "./flowchartGeometry";
 import { flowLayout } from "./Flowchart";
 import { cardRect, resizeRect } from "./geometry";
@@ -119,7 +123,7 @@ type FlowHistoryState = {
 };
 
 type FlowGesture = {
-  kind: "pan" | "move" | "resize" | "select" | "link" | "create";
+  kind: "pan" | "move" | "resize" | "select" | "link" | "create" | "edge-drag";
   pointerId: number;
   button?: number;
   x: number;
@@ -132,9 +136,12 @@ type FlowGesture = {
   baseIds?: string[];
   movingNodes?: FlowNode[];
   movingBounds?: Rect;
+  movingEdgeWaypoints?: Map<string, FlowPoint[]>;
   nodeId?: string;
   bounds?: Rect;
   edge?: string;
+  edgeId?: string;
+  dragPlan?: EdgeSegmentDragPlan;
   from?: Endpoint;
   reconnect?: Reconnect;
   createShape?: FlowShape;
@@ -286,6 +293,8 @@ export function useFlowchartMode({
   const [editingEdge, setEditingEdge] = useState<string | undefined>();
   const [menu, setMenu] = useState<FlowContextMenu | null>(null);
   const [drawioMenuOpen, setDrawioMenuOpen] = useState(false);
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const [defaultStyle, setDefaultStyle] = useState<FlowNodeStyle>("soft");
   const [notice, setNotice] = useState<FlowNotice | null>(null);
   const [connecting, setConnecting] = useState<ConnectingState | null>(null);
   const [nearbyTarget, setNearbyTarget] = useState<MagneticTarget | null>(null);
@@ -606,8 +615,16 @@ export function useFlowchartMode({
     setSelectedEdge(undefined);
     setEditingNode(undefined);
     setEditingEdge(undefined);
+    const firstStyle = initialData.nodes[0]?.style ?? "soft";
+    const unifiedStyle =
+      initialData.nodes.length > 0 &&
+      initialData.nodes.every((n) => (n.style ?? "soft") === firstStyle)
+        ? firstStyle
+        : "soft";
+    setDefaultStyle(unifiedStyle);
     setMenu(null);
     setDrawioMenuOpen(false);
+    setStyleMenuOpen(false);
     setNotice(null);
     setConnecting(null);
     setNearbyTarget(null);
@@ -687,6 +704,7 @@ export function useFlowchartMode({
     setEditingEdge(undefined);
     setMenu(null);
     setDrawioMenuOpen(false);
+    setStyleMenuOpen(false);
     setConnecting(null);
     setNearbyTarget(null);
     setMarquee(null);
@@ -824,6 +842,9 @@ export function useFlowchartMode({
     patch: Partial<FlowNode>,
     recordHistory = true,
   ) => {
+    if ("style" in patch) {
+      setDefaultStyle(patch.style ?? "soft");
+    }
     setFlow(
       (before) => ({
         ...before,
@@ -854,6 +875,36 @@ export function useFlowchartMode({
     );
   };
 
+  const applyStyleToAll = (style: FlowNodeStyle) => {
+    setDefaultStyle(style);
+    setStyleMenuOpen(false);
+    setFlow((before) => {
+      const nextVal = style === "soft" ? undefined : style;
+      if (!before.nodes.some((n) => n.style !== nextVal)) return before;
+      return {
+        ...before,
+        nodes: before.nodes.map((n) => ({ ...n, style: nextVal })),
+      };
+    });
+  };
+
+  const applyStyleToNodes = (ids: string[], style: FlowNodeStyle) => {
+    setDefaultStyle(style);
+    setFlow((before) => {
+      const idSet = new Set(ids);
+      const nextVal = style === "soft" ? undefined : style;
+      if (!before.nodes.some((n) => idSet.has(n.id) && n.style !== nextVal)) {
+        return before;
+      }
+      return {
+        ...before,
+        nodes: before.nodes.map((n) =>
+          idSet.has(n.id) ? { ...n, style: nextVal } : n,
+        ),
+      };
+    });
+  };
+
   const updateEdge = (
     edgeId: string,
     patch: Partial<FlowEdge>,
@@ -862,9 +913,18 @@ export function useFlowchartMode({
     setFlow(
       (before) => ({
         ...before,
-        edges: before.edges.map((edge) =>
-          edge.id === edgeId ? { ...edge, ...patch } : edge,
-        ),
+        edges: before.edges.map((edge) => {
+          if (edge.id !== edgeId) return edge;
+          const resetWaypoints =
+            "routing" in patch &&
+            !("waypoints" in patch) &&
+            patch.routing !== edge.routing;
+          return {
+            ...edge,
+            ...patch,
+            ...(resetWaypoints ? { waypoints: undefined } : {}),
+          };
+        }),
       }),
       recordHistory,
     );
@@ -883,6 +943,9 @@ export function useFlowchartMode({
                 edge.labelPosition !== undefined
                   ? Number((1 - edge.labelPosition).toFixed(4))
                   : undefined,
+              waypoints: edge.waypoints?.length
+                ? [...edge.waypoints].reverse()
+                : undefined,
             }
           : edge,
       ),
@@ -956,6 +1019,9 @@ export function useFlowchartMode({
       },
       tr(base.name),
     );
+    if (defaultStyle !== "soft") {
+      node.style = defaultStyle;
+    }
     setFlow((before) => {
       if (before.nodes.length >= FLOW_LIMITS.nodes) return before;
       return { ...before, nodes: [...before.nodes, node] };
@@ -996,6 +1062,14 @@ export function useFlowchartMode({
         id: crypto.randomUUID(),
         from: { ...e.from, node: idMap.get(e.from.node)! },
         to: { ...e.to, node: idMap.get(e.to.node)! },
+        ...(e.waypoints?.length
+          ? {
+              waypoints: e.waypoints.map((p) => ({
+                x: clampPos(p.x + 28),
+                y: clampPos(p.y + 28),
+              })),
+            }
+          : {}),
       }));
     setFlow((before) => ({
       ...before,
@@ -1048,6 +1122,9 @@ export function useFlowchartMode({
     }
     const pos = nextNodePlacement(source, side, shape, before.nodes);
     const created = newFlowNode(shape, pos, tr(FLOW_SHAPES[shape].name));
+    const inherited =
+      source.style ?? (defaultStyle !== "soft" ? defaultStyle : undefined);
+    if (inherited) created.style = inherited;
     const edge: FlowEdge = {
       id: crypto.randomUUID(),
       from: { node: source.id, side },
@@ -1089,6 +1166,7 @@ export function useFlowchartMode({
                 ...e,
                 from: { node: from.card, side: from.side },
                 to: { node: to.card, side: to.side },
+                waypoints: undefined,
               }
             : e,
         ),
@@ -1288,6 +1366,54 @@ export function useFlowchartMode({
     });
   };
 
+  const startEdgeDrag = (
+    e: ReactPointerEvent,
+    edgeId: string,
+  ) => {
+    if (!isInteractive || e.button !== 0 || isHandTool || e.ctrlKey || e.metaKey) {
+      return;
+    }
+    clearExitArm();
+    setMenu(null);
+    setDrawioMenuOpen(false);
+    setStyleMenuOpen(false);
+    setEditingNode(undefined);
+    setEditingEdge(undefined);
+    const edge = latestData.current.edges.find((item) => item.id === edgeId);
+    const conn = edge ? flowToConnection(edge, nodeMap) : null;
+    if (!edge || !conn) return;
+    const geom = connectionGeometry(conn, syntheticCards, undefined, resolver);
+    const curveMidpoint =
+      edge.routing === "curve"
+        ? edge.waypoints?.length
+          ? edge.waypoints[0]
+          : connectionGeometry(
+              { ...conn, labelPosition: undefined },
+              syntheticCards,
+              undefined,
+              resolver,
+            ).midpoint
+        : undefined;
+    const dragPlan = prepareEdgeSegmentDrag(
+      geom.points,
+      edge.routing ?? "elbow",
+      toFlow(e.clientX, e.clientY),
+      curveMidpoint,
+    );
+    if (!dragPlan) return;
+    gestureRef.current = {
+      kind: "edge-drag",
+      pointerId: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      view: latestView.current,
+      moved: false,
+      edgeId,
+      dragPlan,
+    };
+    beginLiveEdit();
+  };
+
   const nodePointerDown = (
     e: ReactPointerEvent<HTMLElement>,
     nodeId: string,
@@ -1379,6 +1505,20 @@ export function useFlowchartMode({
       nextSel.includes(n.id),
     );
     if (!movingNodes.length) return;
+    const movingIdSet = new Set(nextSel);
+    const movingEdgeWaypoints = new Map<string, FlowPoint[]>();
+    for (const edge of latestData.current.edges) {
+      if (
+        edge.waypoints?.length &&
+        movingIdSet.has(edge.from.node) &&
+        movingIdSet.has(edge.to.node)
+      ) {
+        movingEdgeWaypoints.set(
+          edge.id,
+          edge.waypoints.map((p) => ({ ...p })),
+        );
+      }
+    }
     gestureRef.current = {
       kind: "move",
       pointerId: e.pointerId,
@@ -1390,6 +1530,7 @@ export function useFlowchartMode({
       ids: nextSel,
       movingNodes,
       movingBounds: nodesBounds(movingNodes),
+      ...(movingEdgeWaypoints.size ? { movingEdgeWaypoints } : {}),
     };
     beginLiveEdit();
   };
@@ -1424,6 +1565,7 @@ export function useFlowchartMode({
     if (!isInteractive) return;
     clearExitArm();
     setDrawioMenuOpen(false);
+    setStyleMenuOpen(false);
     const targetEl = e.target as HTMLElement | null;
     if (
       targetEl?.closest(
@@ -1573,6 +1715,21 @@ export function useFlowchartMode({
               y: clampPos(orig.y + snapped.dy),
             };
           }),
+          ...(g.movingEdgeWaypoints?.size
+            ? {
+                edges: before.edges.map((edge) => {
+                  const origWaypoints = g.movingEdgeWaypoints!.get(edge.id);
+                  if (!origWaypoints) return edge;
+                  return {
+                    ...edge,
+                    waypoints: origWaypoints.map((pt) => ({
+                      x: clampPos(pt.x + snapped.dx),
+                      y: clampPos(pt.y + snapped.dy),
+                    })),
+                  };
+                }),
+              }
+            : {}),
         }),
         false,
       );
@@ -1663,6 +1820,31 @@ export function useFlowchartMode({
       setSelection(Array.from(new Set([...base, ...inside])));
       return;
     }
+
+    if (g.kind === "edge-drag" && g.edgeId && g.dragPlan) {
+      const dxScreen = e.clientX - g.x;
+      const dyScreen = e.clientY - g.y;
+      if (!g.moved && Math.hypot(dxScreen, dyScreen) < 3) return;
+      if (!g.moved) {
+        captureActiveSurface(e.pointerId);
+        g.moved = true;
+        setDragCursor(true);
+      }
+      const nextWaypoints = computeDraggedEdgeWaypoints(g.dragPlan, {
+        x: dxScreen / g.view.z,
+        y: dyScreen / g.view.z,
+      });
+      setFlow(
+        (before) => ({
+          ...before,
+          edges: before.edges.map((edge) =>
+            edge.id === g.edgeId ? { ...edge, waypoints: nextWaypoints } : edge,
+          ),
+        }),
+        false,
+      );
+      return;
+    }
   };
 
   const pointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -1687,7 +1869,7 @@ export function useFlowchartMode({
       return;
     }
 
-    if (g.kind === "move" || g.kind === "resize") {
+    if (g.kind === "move" || g.kind === "resize" || g.kind === "edge-drag") {
       setGuides([]);
       if (g.moved) endLiveEdit();
       else cancelLiveEdit();
@@ -1938,8 +2120,9 @@ export function useFlowchartMode({
       if (inInput) return;
       e.preventDefault();
       e.stopPropagation();
-      if (drawioMenuOpen) {
+      if (drawioMenuOpen || styleMenuOpen) {
         setDrawioMenuOpen(false);
+        setStyleMenuOpen(false);
         return;
       }
       if (menu) {
@@ -2170,6 +2353,9 @@ export function useFlowchartMode({
     setMenu,
     drawioMenuOpen,
     setDrawioMenuOpen,
+    defaultStyle,
+    styleMenuOpen,
+    setStyleMenuOpen,
     notice,
     dismissNotice: () => setNotice(null),
     connecting,
@@ -2204,6 +2390,8 @@ export function useFlowchartMode({
     commitNodeLabel,
     cancelEditNode,
     updateNode,
+    applyStyleToAll,
+    applyStyleToNodes,
     duplicateNode: (nodeId: string) => duplicateNodes([nodeId]),
     duplicateNodes,
     deleteNode: (nodeId: string) => deleteNodes([nodeId]),
@@ -2230,6 +2418,7 @@ export function useFlowchartMode({
     resizePointerDown,
     portPointerDown,
     startReconnect,
+    startEdgeDrag,
     keyboardConnect,
     keyboardReconnect,
     openNodeMenu,

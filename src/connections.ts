@@ -29,6 +29,7 @@ export type Connection = ConnectionStyle & {
   to: Endpoint;
   label?: string;
   labelPosition?: number;
+  waypoints?: Point[];
   updatedAt?: number;
 };
 export type Reconnect = { id: string; end: "from" | "to" };
@@ -536,6 +537,137 @@ function projectOnPolyline(points: Point[], target: Point): number {
   return bestLen / total;
 }
 
+export function simplifyOrthogonalPoints(points: Point[]): Point[] {
+  if (points.length <= 2) return points;
+  let result = points.map((p) => ({ x: p.x, y: p.y }));
+  let changed = true;
+  while (changed && result.length > 2) {
+    changed = false;
+    const deduped: Point[] = [result[0]];
+    for (let i = 1; i < result.length; i++) {
+      const prev = deduped[deduped.length - 1];
+      const cur = result[i];
+      if (Math.abs(cur.x - prev.x) <= 0.5 && Math.abs(cur.y - prev.y) <= 0.5) {
+        if (i === result.length - 1) {
+          deduped[deduped.length - 1] = cur;
+        }
+        changed = true;
+        continue;
+      }
+      deduped.push(cur);
+    }
+    const simplified: Point[] = [deduped[0]];
+    for (let i = 1; i < deduped.length - 1; i++) {
+      const a = simplified[simplified.length - 1];
+      const b = deduped[i];
+      const c = deduped[i + 1];
+      const sameX =
+        Math.abs(a.x - b.x) <= 0.5 && Math.abs(b.x - c.x) <= 0.5;
+      const sameY =
+        Math.abs(a.y - b.y) <= 0.5 && Math.abs(b.y - c.y) <= 0.5;
+      if (sameX || sameY) {
+        changed = true;
+        continue;
+      }
+      simplified.push(b);
+    }
+    if (deduped.length >= 2) simplified.push(deduped[deduped.length - 1]);
+    result = simplified;
+  }
+  return result;
+}
+
+function elbowPointsWithWaypoints(
+  from: Point,
+  to: Point,
+  fromSide: Side,
+  toSide: Side,
+  waypoints: Point[],
+): Point[] {
+  const fromVert = normals[fromSide].x === 0;
+  const toVert = normals[toSide].x === 0;
+  let pts = waypoints.map((p) => ({ x: p.x, y: p.y }));
+  if (pts.length === 1) {
+    const wp = pts[0];
+    if (fromVert && toVert) {
+      pts = [
+        { x: from.x, y: wp.y },
+        { x: to.x, y: wp.y },
+      ];
+    } else if (!fromVert && !toVert) {
+      pts = [
+        { x: wp.x, y: from.y },
+        { x: wp.x, y: to.y },
+      ];
+    } else if (fromVert) {
+      pts = [
+        { x: from.x, y: wp.y },
+        { x: wp.x, y: wp.y },
+        { x: wp.x, y: to.y },
+      ];
+    } else {
+      pts = [
+        { x: wp.x, y: from.y },
+        { x: wp.x, y: wp.y },
+        { x: to.x, y: wp.y },
+      ];
+    }
+  } else if (pts.length >= 2) {
+    const firstHoriz =
+      Math.abs(pts[1].y - pts[0].y) <= Math.abs(pts[1].x - pts[0].x);
+    if (fromVert) {
+      if (firstHoriz) {
+        pts[0] = { x: from.x, y: pts[0].y };
+      } else if (Math.abs(pts[0].x - from.x) > 0.5) {
+        pts.unshift({ x: from.x, y: pts[0].y });
+      }
+    } else {
+      if (!firstHoriz) {
+        pts[0] = { x: pts[0].x, y: from.y };
+      } else if (Math.abs(pts[0].y - from.y) > 0.5) {
+        pts.unshift({ x: pts[0].x, y: from.y });
+      }
+    }
+    const last = pts.length - 1;
+    const lastHoriz =
+      Math.abs(pts[last].y - pts[last - 1].y) <=
+      Math.abs(pts[last].x - pts[last - 1].x);
+    if (toVert) {
+      if (lastHoriz) {
+        pts[last] = { x: to.x, y: pts[last].y };
+      } else if (Math.abs(pts[last].x - to.x) > 0.5) {
+        pts.push({ x: to.x, y: pts[last].y });
+      }
+    } else {
+      if (!lastHoriz) {
+        pts[last] = { x: pts[last].x, y: to.y };
+      } else if (Math.abs(pts[last].y - to.y) > 0.5) {
+        pts.push({ x: pts[last].x, y: to.y });
+      }
+    }
+  }
+  return simplifyOrthogonalPoints([from, ...pts, to]);
+}
+
+function curvePointsWithWaypoint(
+  from: Point,
+  to: Point,
+  fromSide: Side,
+  toSide: Side,
+  waypoint: Point,
+): Point[] {
+  const base = curvePoints(from, to, fromSide, toSide);
+  const baseMid = bezierMidpoint(base);
+  const dx = ((waypoint.x - baseMid.x) * 4) / 3;
+  const dy = ((waypoint.y - baseMid.y) * 4) / 3;
+  return [
+    base[0],
+    { x: base[1].x + dx, y: base[1].y + dy },
+    { x: base[2].x + dx, y: base[2].y + dy },
+    base[3],
+  ];
+}
+
 function connectionRoute(
   connection: Connection,
   cards: Card[],
@@ -559,30 +691,34 @@ function connectionRoute(
   const args = [from, to, fromSide, toSide] as const;
   const elbow = connection.routing === "elbow";
   const points = elbow
-    ? elbowPoints(...args, (vertical) => {
-        const axis = vertical ? "x" : "y";
-        const sourceBounds = resolver
-          ? resolver.bounds(connection.from.card)
-          : (() => {
-              const source = cards.find(
-                (card) => card.id === connection.from.card,
-              );
-              return source ? cardRect(source) : undefined;
-            })();
-        const targetBounds = resolver
-          ? resolver.bounds(connection.to.card)
-          : (() => {
-              const target = cards.find(
-                (card) => card.id === connection.to.card,
-              );
-              return target ? cardRect(target) : undefined;
-            })();
-        return Math.min(
-          sourceBounds ? sourceBounds[axis] : from[axis],
-          targetBounds ? targetBounds[axis] : to[axis],
-        );
-      })
-    : curvePoints(...args);
+    ? connection.waypoints?.length
+      ? elbowPointsWithWaypoints(...args, connection.waypoints)
+      : elbowPoints(...args, (vertical) => {
+          const axis = vertical ? "x" : "y";
+          const sourceBounds = resolver
+            ? resolver.bounds(connection.from.card)
+            : (() => {
+                const source = cards.find(
+                  (card) => card.id === connection.from.card,
+                );
+                return source ? cardRect(source) : undefined;
+              })();
+          const targetBounds = resolver
+            ? resolver.bounds(connection.to.card)
+            : (() => {
+                const target = cards.find(
+                  (card) => card.id === connection.to.card,
+                );
+                return target ? cardRect(target) : undefined;
+              })();
+          return Math.min(
+            sourceBounds ? sourceBounds[axis] : from[axis],
+            targetBounds ? targetBounds[axis] : to[axis],
+          );
+        })
+    : connection.waypoints?.length
+      ? curvePointsWithWaypoint(...args, connection.waypoints[0])
+      : curvePoints(...args);
   return { from, to, fromAnchor, toAnchor, elbow, points };
 }
 
@@ -646,6 +782,7 @@ export function connectionGeometry(
     d,
     hitD,
     midpoint,
+    points,
     bounds: routeBounds(points),
   };
 }

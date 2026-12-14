@@ -1,7 +1,8 @@
 import { inflateSync, strFromU8 } from "fflate";
-import { flowPalette } from "./Flowchart";
+import { flowNodeVisual } from "./Flowchart";
 import {
   FLOW_LIMITS,
+  FLOW_NODE_STYLES,
   FLOW_SHAPES,
   FLOW_TONES,
   parseFlowchart,
@@ -9,6 +10,8 @@ import {
   type FlowchartData,
   type FlowEdge,
   type FlowNode,
+  type FlowNodeStyle,
+  type FlowPoint,
   type FlowPort,
   type FlowShape,
   type FlowSide,
@@ -108,10 +111,20 @@ export function exportFlowchartDrawio(
 
   for (const node of data.nodes) {
     const id = cellIds.get(node.id)!;
-    const { fill, stroke } = flowPalette(node.tone, false);
+    const visual = flowNodeVisual(node.tone, node.style, false);
+    const fillColor =
+      node.style === "outline" || node.style === "dashed" ? "none" : visual.fill;
+    const fontColor = visual.textColor === "#ffffff" ? "#ffffff" : "#0f172a";
+    const extraStyle =
+      (node.style === "dashed" ? "dashed=1;" : "") +
+      (node.style === "gradient" && visual.gradientTo
+        ? `gradientColor=${visual.gradientTo};`
+        : "") +
+      (node.style === "sketch" ? "sketch=1;" : "") +
+      (node.style && node.style !== "soft" ? `yuaStyle=${node.style};` : "");
     const style =
       shapeToDrawioStyle(node.shape) +
-      `fillColor=${fill};strokeColor=${stroke};fontColor=#0f172a;yuaShape=${node.shape};yuaTone=${node.tone};`;
+      `fillColor=${fillColor};strokeColor=${visual.stroke};fontColor=${fontColor};${extraStyle}yuaShape=${node.shape};yuaTone=${node.tone};`;
     cells.push(
       `<mxCell id="${id}" value="${escapeXmlAttr(node.label)}" style="${escapeXmlAttr(style)}" vertex="1" parent="1"><mxGeometry x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" as="geometry" /></mxCell>`,
     );
@@ -160,8 +173,13 @@ export function exportFlowchartDrawio(
       edge.label && edge.labelPosition !== undefined
         ? ` x="${((edge.labelPosition - 0.5) * 2).toFixed(4)}"`
         : "";
+    const geomXml = edge.waypoints?.length
+      ? `<mxGeometry${geomAttr} relative="1" as="geometry"><Array as="points">${edge.waypoints
+          .map((p) => `<mxPoint x="${Math.round(p.x)}" y="${Math.round(p.y)}" />`)
+          .join("")}</Array></mxGeometry>`
+      : `<mxGeometry${geomAttr} relative="1" as="geometry" />`;
     cells.push(
-      `<mxCell id="e-${index + 1}" value="${escapeXmlAttr(edge.label)}" style="${escapeXmlAttr(style)}" edge="1" parent="1" source="${sourceCellId}" target="${targetCellId}"><mxGeometry${geomAttr} relative="1" as="geometry" /></mxCell>`,
+      `<mxCell id="e-${index + 1}" value="${escapeXmlAttr(edge.label)}" style="${escapeXmlAttr(style)}" edge="1" parent="1" source="${sourceCellId}" target="${targetCellId}">${geomXml}</mxCell>`,
     );
   });
 
@@ -400,6 +418,29 @@ function mapDrawioTone(styleMap: Map<string, string>, shape: FlowShape): FlowTon
   return FLOW_SHAPES[shape].tone;
 }
 
+function mapDrawioStyle(styleMap: Map<string, string>): FlowNodeStyle | undefined {
+  const explicit = styleMap.get("yuaStyle");
+  if (explicit && Object.hasOwn(FLOW_NODE_STYLES, explicit)) {
+    return explicit === "soft" ? undefined : (explicit as FlowNodeStyle);
+  }
+  if (styleMap.get("sketch") === "1") return "sketch";
+  const grad = styleMap.get("gradientColor");
+  if (grad && grad !== "none" && grad !== "default") return "gradient";
+  if (styleMap.get("dashed") === "1") return "dashed";
+  if (styleMap.get("fillColor") === "none") return "outline";
+  const fontColor = styleMap.get("fontColor")?.toLowerCase();
+  const fill = styleMap.get("fillColor");
+  if (
+    fill &&
+    fill !== "none" &&
+    fill !== "default" &&
+    (fontColor === "#ffffff" || fontColor === "#fff")
+  ) {
+    return "solid";
+  }
+  return undefined;
+}
+
 function extractDrawioLabel(
   raw: string,
   isHtml: boolean,
@@ -450,6 +491,7 @@ type RawGeom = {
   width: number;
   height: number;
   relative: boolean;
+  points?: FlowPoint[];
 };
 
 type RawCell = {
@@ -510,6 +552,24 @@ export function parseDrawioFlowchart(text: string): FlowchartData {
       const v = Number(geomEl?.getAttribute(attr));
       return Number.isFinite(v) ? v : 0;
     };
+    let points: FlowPoint[] | undefined;
+    if (geomEl) {
+      const pointsArray = Array.from(geomEl.children).find(
+        (el) =>
+          (el.localName || el.tagName) === "Array" &&
+          el.getAttribute("as") === "points",
+      );
+      if (pointsArray) {
+        const parsed = Array.from(pointsArray.children)
+          .filter((el) => (el.localName || el.tagName) === "mxPoint")
+          .map((ptEl) => ({
+            x: Number(ptEl.getAttribute("x")),
+            y: Number(ptEl.getAttribute("y")),
+          }))
+          .filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
+        if (parsed.length) points = parsed;
+      }
+    }
     const record: RawCell = {
       id,
       parent: mxCell.getAttribute("parent") || "",
@@ -526,6 +586,7 @@ export function parseDrawioFlowchart(text: string): FlowchartData {
         width: num("width"),
         height: num("height"),
         relative: geomEl?.getAttribute("relative") === "1",
+        ...(points ? { points } : {}),
       },
     };
     rawCells.push(record);
@@ -605,12 +666,14 @@ export function parseDrawioFlowchart(text: string): FlowchartData {
 
     const shape = mapDrawioShape(cell.styleMap);
     const tone = mapDrawioTone(cell.styleMap, shape);
+    const style = mapDrawioStyle(cell.styleMap);
     const defaults = FLOW_SHAPES[shape];
     const id = crypto.randomUUID();
     const node: FlowNode = {
       id,
       shape,
       tone,
+      ...(style ? { style } : {}),
       label,
       x: clampPos(absX),
       y: clampPos(absY),
@@ -666,6 +729,12 @@ export function parseDrawioFlowchart(text: string): FlowchartData {
     const startArrow = cell.styleMap.get("startArrow");
     const hasEnd = endArrow !== "none";
     const hasStart = !!startArrow && startArrow !== "none";
+    let waypoints = cell.geom.points?.length
+      ? cell.geom.points.map((pt) => ({
+          x: clampPos(pt.x),
+          y: clampPos(pt.y),
+        }))
+      : undefined;
 
     let arrowheads: FlowEdge["arrowheads"] = "end";
     if (hasStart && hasEnd) {
@@ -679,6 +748,7 @@ export function parseDrawioFlowchart(text: string): FlowchartData {
       if (labelPosition !== undefined) {
         labelPosition = Number((1 - labelPosition).toFixed(4));
       }
+      waypoints = waypoints ? [...waypoints].reverse() : undefined;
       arrowheads = "end";
     }
 
@@ -703,6 +773,9 @@ export function parseDrawioFlowchart(text: string): FlowchartData {
     }
     if (cell.styleMap.get("yuaSelectionEffect") === "flow") {
       edge.selectionEffect = "flow";
+    }
+    if (waypoints?.length) {
+      edge.waypoints = waypoints;
     }
     edges.push(edge);
   }

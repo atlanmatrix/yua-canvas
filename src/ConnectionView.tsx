@@ -77,6 +77,7 @@ export function ConnectionView({
   onSelect,
   onOpenMenu,
   onReconnect,
+  onPathDragStart,
   onKeyboardReconnect,
   onLabelChange,
   onLabelPositionChange,
@@ -100,6 +101,7 @@ export function ConnectionView({
   onSelect: () => void;
   onOpenMenu: (point: { x: number; y: number }) => void;
   onReconnect?: (e: React.PointerEvent, end: "from" | "to") => void;
+  onPathDragStart?: (e: React.PointerEvent) => void;
   onKeyboardReconnect: (end: "from" | "to") => void;
   onLabelChange: (label: string) => void;
   onLabelPositionChange?: (position: number) => void;
@@ -137,6 +139,7 @@ export function ConnectionView({
     onSelect();
     setEditing(true);
   };
+  const canDragPath = selected && !!onPathDragStart && !editing;
   const stateClass = selected ? "selected" : hovered ? "hovered" : "";
   const selectionEffect = connection.selectionEffect ?? "highlight";
   const flowing =
@@ -177,7 +180,8 @@ export function ConnectionView({
       />
       <path
         ref={hit}
-        className="connection-hit"
+        className={"connection-hit" + (canDragPath ? " is-draggable" : "")}
+        data-draggable={canDragPath ? "true" : undefined}
         d={hitD}
         role="button"
         aria-label={hitAriaLabel ?? tr("选择连线")}
@@ -203,6 +207,9 @@ export function ConnectionView({
         }}
         onPointerDown={(e) => {
           e.stopPropagation();
+          if (canDragPath && e.button === 0 && !e.ctrlKey && !e.metaKey) {
+            onPathDragStart(e);
+          }
           touchStart.current =
             e.pointerType === "touch" ? { x: e.clientX, y: e.clientY } : null;
         }}

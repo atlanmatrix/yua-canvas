@@ -1,5 +1,6 @@
 import {
   connectionGeometry,
+  simplifyOrthogonalPoints,
   type Connection,
   type ConnectionGeometryResolver,
 } from "./connections";
@@ -10,6 +11,7 @@ import {
   type FlowEdge,
   type FlowNode,
   type FlowPoint,
+  type FlowRouting,
   type FlowShape,
   type FlowSide,
 } from "./flowchartData";
@@ -36,12 +38,20 @@ export function flowPort(node: FlowNode, side: FlowSide): FlowPoint {
   const direction = normal[side];
   const horizontalInset =
     node.shape === "data" ? Math.min(15, node.width / 8) / 2 : 0;
+  const bottomInset =
+    node.shape === "document" && side === "s"
+      ? Math.min(12, node.height / 5) * 0.28
+      : 0;
   return {
     x:
       node.x +
       node.width / 2 +
       direction.x * (node.width / 2 - horizontalInset),
-    y: node.y + node.height / 2 + (direction.y * node.height) / 2,
+    y:
+      node.y +
+      node.height / 2 +
+      (direction.y * node.height) / 2 -
+      bottomInset,
   };
 }
 
@@ -80,6 +90,7 @@ export function flowToConnection(
     to: { card: edge.to.node, side: toSide },
     label: edge.label || undefined,
     labelPosition: edge.labelPosition,
+    waypoints: edge.waypoints,
     routing: edge.routing ?? "elbow",
     arrowheads: edge.arrowheads ?? "end",
     selectionEffect: edge.selectionEffect,
@@ -538,6 +549,7 @@ export function autoLayoutFlowchart(
       ...edge,
       from: { node: edge.from.node, side: fromSide },
       to: { node: edge.to.node, side: toSide },
+      waypoints: undefined,
     };
   });
 
@@ -546,4 +558,154 @@ export function autoLayoutFlowchart(
     nodes: nextNodes,
     edges: nextEdges,
   };
+}
+
+export type EdgeSegmentDragPlan =
+  | {
+      kind: "elbow";
+      basePoints: FlowPoint[];
+      segmentIndex: number;
+      dragAxis: "x" | "y";
+      baseCoord: number;
+      snapCoords: number[];
+    }
+  | {
+      kind: "curve";
+      baseMidpoint: FlowPoint;
+      normal: FlowPoint;
+    };
+
+function distanceToSegment(p: FlowPoint, a: FlowPoint, b: FlowPoint) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(
+    0,
+    Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq),
+  );
+  return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
+}
+
+export function prepareEdgeSegmentDrag(
+  points: FlowPoint[],
+  routing: FlowRouting,
+  downPoint: FlowPoint,
+  midpoint?: FlowPoint,
+): EdgeSegmentDragPlan | null {
+  if (points.length < 2) return null;
+  if (routing === "curve") {
+    const start = points[0];
+    const end = points[points.length - 1];
+    const cx = end.x - start.x;
+    const cy = end.y - start.y;
+    const len = Math.hypot(cx, cy);
+    const normalVec =
+      len > 1e-3 ? { x: -cy / len, y: cx / len } : { x: 0, y: 1 };
+    return {
+      kind: "curve",
+      baseMidpoint: midpoint ? { ...midpoint } : { ...points[1] },
+      normal: normalVec,
+    };
+  }
+
+  let bestIdx = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (Math.hypot(b.x - a.x, b.y - a.y) <= 1) continue;
+    const d = distanceToSegment(downPoint, a, b);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx < 0) return null;
+
+  const a = points[bestIdx];
+  const b = points[bestIdx + 1];
+  const horiz = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
+  const dragAxis: "x" | "y" = horiz ? "y" : "x";
+  const basePoints = points.map((p) => ({ x: p.x, y: p.y }));
+  let segIdx = bestIdx;
+  const touchesStart = segIdx === 0;
+  const touchesEnd = segIdx === basePoints.length - 2;
+  const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+
+  if (touchesStart || touchesEnd) {
+    const ux = segLen > 0 ? (b.x - a.x) / segLen : 0;
+    const uy = segLen > 0 ? (b.y - a.y) / segLen : 0;
+    const maxStub = touchesStart && touchesEnd ? segLen / 3 : segLen / 2;
+    const stub =
+      segLen < 12
+        ? maxStub
+        : Math.min(20, Math.max(4, Math.floor(maxStub)));
+    if (touchesEnd) {
+      const qEnd = {
+        x: Math.round(b.x - ux * stub),
+        y: Math.round(b.y - uy * stub),
+      };
+      basePoints.splice(basePoints.length - 1, 0, qEnd, { ...qEnd });
+    }
+    if (touchesStart) {
+      const qStart = {
+        x: Math.round(a.x + ux * stub),
+        y: Math.round(a.y + uy * stub),
+      };
+      basePoints.splice(1, 0, qStart, { ...qStart });
+      segIdx += 2;
+    }
+  }
+
+  const snapCoords: number[] = [];
+  const addSnap = (v: number) => {
+    if (!snapCoords.some((s) => Math.abs(s - v) < 0.5)) snapCoords.push(v);
+  };
+  addSnap(points[0][dragAxis]);
+  addSnap(points[points.length - 1][dragAxis]);
+  if (bestIdx > 0) addSnap(points[bestIdx - 1][dragAxis]);
+  if (bestIdx + 2 < points.length) addSnap(points[bestIdx + 2][dragAxis]);
+
+  return {
+    kind: "elbow",
+    basePoints,
+    segmentIndex: segIdx,
+    dragAxis,
+    baseCoord: basePoints[segIdx][dragAxis],
+    snapCoords,
+  };
+}
+
+export function computeDraggedEdgeWaypoints(
+  plan: EdgeSegmentDragPlan,
+  worldDelta: FlowPoint,
+): FlowPoint[] | undefined {
+  if (plan.kind === "curve") {
+    const offset =
+      worldDelta.x * plan.normal.x + worldDelta.y * plan.normal.y;
+    return [
+      {
+        x: Math.round(plan.baseMidpoint.x + plan.normal.x * offset),
+        y: Math.round(plan.baseMidpoint.y + plan.normal.y * offset),
+      },
+    ];
+  }
+  const raw = plan.baseCoord + worldDelta[plan.dragAxis];
+  let next = Math.round(raw);
+  for (const target of plan.snapCoords) {
+    if (Math.abs(raw - target) <= 4) {
+      next = Math.round(target);
+      break;
+    }
+  }
+  const pts = plan.basePoints.map((p) => ({ x: p.x, y: p.y }));
+  pts[plan.segmentIndex][plan.dragAxis] = next;
+  pts[plan.segmentIndex + 1][plan.dragAxis] = next;
+  const simplified = simplifyOrthogonalPoints(pts);
+  const interior = simplified.slice(1, -1).map((p) => ({
+    x: Math.round(p.x),
+    y: Math.round(p.y),
+  }));
+  return interior.length ? interior : undefined;
 }
