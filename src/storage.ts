@@ -616,7 +616,6 @@ export async function writeBoardAtomic(params: {
     const tx = db.transaction("boards", "readwrite");
     const store = tx.objectStore("boards");
     const metaReq = store.get("main_meta");
-    const boardReq = store.get("main");
     let result:
       | { ok: true; localVersion: number; board: Board }
       | {
@@ -625,53 +624,62 @@ export async function writeBoardAtomic(params: {
           currentMeta: LocalBoardMeta;
         }
       | undefined;
-    const finish = () => {
-      const rawMeta = metaReq.result as LocalBoardMeta | undefined;
-      const currentMeta: LocalBoardMeta =
-        rawMeta && typeof rawMeta.localVersion === "number"
-          ? rawMeta
-          : { localVersion: 0, updatedAt: 0 };
-      const currentBoard = boardReq.result as Board | undefined;
-      if (
-        !params.force &&
-        params.expectedLocalVersion !== undefined &&
-        currentMeta.localVersion !== params.expectedLocalVersion
-      ) {
-        result = {
-          ok: false,
-          currentBoard: currentBoard
-            ? migrateGroups(
-                migrateLegacySchedule(migrateLegacyText(currentBoard)),
-              )
-            : undefined,
-          currentMeta,
-        };
-        return;
-      }
-      const nextVersion = currentMeta.localVersion + 1;
-      const nextMeta: LocalBoardMeta = {
-        localVersion: nextVersion,
-        updatedAt: Date.now(),
-        ...(params.tabId ? { lastWriterTabId: params.tabId } : {}),
-      };
-      store.put(sealed, "main");
-      store.put(nextMeta, "main_meta");
-      if (navInfo.view) store.put(navInfo.view, "view");
-      if (navInfo.navigation) store.put(navInfo.navigation, "navigation");
-      result = { ok: true, localVersion: nextVersion, board: sealed };
-    };
-    let loaded = 0;
-    const onBoth = () => {
-      if (++loaded < 2) return;
+    metaReq.onsuccess = () => {
       try {
-        finish();
+        const rawMeta = metaReq.result as LocalBoardMeta | undefined;
+        const currentMeta: LocalBoardMeta =
+          rawMeta && typeof rawMeta.localVersion === "number"
+            ? rawMeta
+            : { localVersion: 0, updatedAt: 0 };
+        if (
+          !params.force &&
+          params.expectedLocalVersion !== undefined &&
+          currentMeta.localVersion !== params.expectedLocalVersion
+        ) {
+          const boardReq = store.get("main");
+          boardReq.onsuccess = () => {
+            try {
+              const currentBoard = boardReq.result as Board | undefined;
+              result = {
+                ok: false,
+                currentBoard: currentBoard
+                  ? migrateGroups(
+                      migrateLegacySchedule(migrateLegacyText(currentBoard)),
+                    )
+                  : undefined,
+                currentMeta,
+              };
+            } catch (err) {
+              tx.abort();
+              reject(err);
+            }
+          };
+          boardReq.onerror = () => {
+            tx.abort();
+            reject(boardReq.error);
+          };
+          return;
+        }
+        const nextVersion = currentMeta.localVersion + 1;
+        const nextMeta: LocalBoardMeta = {
+          localVersion: nextVersion,
+          updatedAt: Date.now(),
+          ...(params.tabId ? { lastWriterTabId: params.tabId } : {}),
+        };
+        store.put(sealed, "main");
+        store.put(nextMeta, "main_meta");
+        if (navInfo.view) store.put(navInfo.view, "view");
+        if (navInfo.navigation) store.put(navInfo.navigation, "navigation");
+        result = { ok: true, localVersion: nextVersion, board: sealed };
       } catch (err) {
         tx.abort();
         reject(err);
       }
     };
-    metaReq.onsuccess = onBoth;
-    boardReq.onsuccess = onBoth;
+    metaReq.onerror = () => {
+      tx.abort();
+      reject(metaReq.error);
+    };
     tx.oncomplete = () => resolve(result!);
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => {

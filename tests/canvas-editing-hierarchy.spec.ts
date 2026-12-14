@@ -195,9 +195,10 @@ test("opening legacy IndexedDB data atomically migrates saved navigation and kee
   await page.getByRole("button", { name: "添加任务", exact: true }).waitFor();
   await page.evaluate(
     async (data) => {
-      const db = await new Promise<IDBDatabase>((resolve) => {
-        const r = indexedDB.open("yua-canvas", 1);
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const r = indexedDB.open("yua-canvas");
         r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
       });
       const tx = db.transaction("boards", "readwrite");
       tx.objectStore("boards").put(data, "main");

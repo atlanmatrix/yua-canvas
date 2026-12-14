@@ -8,6 +8,7 @@ import { t as tr } from "./i18n";
 import type { Board } from "./storage";
 import { ExportMenu, type ExportFormat } from "./ExportMenu";
 import { MenuButton } from "./MenuShortcut";
+import type { CloudLiveSummary } from "./syncEngine";
 
 export function SettingsMenu({
   board,
@@ -35,6 +36,13 @@ export function SettingsMenu({
     trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [cloudAlert, setCloudAlert] = useState(false);
+  const [cloudSummary, setCloudSummary] = useState<CloudLiveSummary | null>(
+    null,
+  );
+  const [openServerReq, setOpenServerReq] = useState<{
+    serverId: string;
+    seq: number;
+  } | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -65,6 +73,31 @@ export function SettingsMenu({
           : tr(saveStatus);
   return (
     <div className="settings-menu save-indicator" data-state={saveStatus}>
+      {cloudSummary && (
+        <button
+          type="button"
+          className="floating-button cloud-live-pill"
+          data-phase={cloudSummary.phase}
+          aria-label={`${cloudSummary.serverName} · ${cloudSummary.label}`}
+          title={`${cloudSummary.serverName} · ${cloudSummary.label}`}
+          onClick={() =>
+            setOpenServerReq((prev) => ({
+              serverId: cloudSummary.serverId,
+              seq: (prev?.seq ?? 0) + 1,
+            }))
+          }
+        >
+          <span className="cloud-live-dot" aria-hidden="true" />
+          <span className="cloud-live-label">{cloudSummary.label}</span>
+          {typeof cloudSummary.completed === "number" &&
+            typeof cloudSummary.total === "number" &&
+            cloudSummary.total > 0 && (
+              <span className="cloud-live-count">
+                {cloudSummary.completed}/{cloudSummary.total}
+              </span>
+            )}
+        </button>
+      )}
       <button
         ref={trigger}
         className="floating-button settings-trigger"
@@ -138,6 +171,8 @@ export function SettingsMenu({
           restore={restore}
           onOpen={() => close()}
           onAttentionChange={setCloudAlert}
+          onSummaryChange={setCloudSummary}
+          openServerRequest={openServerReq}
         />
         <MenuButton
           className="settings-action"

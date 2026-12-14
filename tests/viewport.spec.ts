@@ -63,7 +63,8 @@ test("invalid stored viewport falls back safely without losing cards", async ({
   await page.evaluate(
     () =>
       new Promise<void>((resolve, reject) => {
-        const request = indexedDB.open("yua-canvas", 1);
+        const request = indexedDB.open("yua-canvas");
+        request.onerror = () => reject(request.error);
         request.onsuccess = () => {
           const db = request.result,
             tx = db.transaction("boards", "readwrite");

@@ -1,5 +1,5 @@
 import { ModalBackdrop } from "./ModalBackdrop";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ContextSubmenu } from "./CanvasContextMenu";
 import { Cloud, Pencil, Plus, Trash2, X } from "./icons";
@@ -12,6 +12,12 @@ import {
 } from "./officialAuth";
 import { t as tr } from "./i18n";
 import { clearSyncState, type Board } from "./storage";
+import {
+  isActiveSyncPhase,
+  syncPhaseLabel,
+  type CloudLiveSummary,
+  type SyncProgress,
+} from "./syncEngine";
 
 export type CloudServer = {
   id: string;
@@ -68,15 +74,60 @@ function read(): CloudServer[] {
   ];
 }
 
+function summarizeCloudProgress(
+  servers: CloudServer[],
+  progressMap: Record<string, SyncProgress>,
+): CloudLiveSummary | null {
+  const entries = servers
+    .map((s) => ({ server: s, progress: progressMap[s.id] }))
+    .filter(
+      (item): item is { server: CloudServer; progress: SyncProgress } =>
+        Boolean(item.progress),
+    );
+  const activeCount = entries.filter((e) =>
+    isActiveSyncPhase(e.progress.phase),
+  ).length;
+  const pick =
+    entries.find((e) => e.progress.phase === "conflict") ||
+    entries.find(
+      (e) => e.progress.phase === "error" || e.progress.phase === "offline",
+    ) ||
+    entries.find(
+      (e) =>
+        isActiveSyncPhase(e.progress.phase) &&
+        e.progress.phase !== "waiting-client",
+    ) ||
+    entries.find((e) => e.progress.phase === "waiting-client");
+  if (!pick) return null;
+  return {
+    serverId: pick.server.id,
+    serverName: pick.server.name,
+    phase: pick.progress.phase,
+    label: tr(syncPhaseLabel(pick.progress.phase)),
+    ...(pick.progress.completed !== undefined
+      ? { completed: pick.progress.completed }
+      : {}),
+    ...(pick.progress.total !== undefined
+      ? { total: pick.progress.total }
+      : {}),
+    activeCount,
+  };
+}
+
 export function CloudServers(props: {
   board: Board;
   ready: boolean;
   restore: (b: Board) => void;
   onOpen: () => void;
   onAttentionChange?: (alert: boolean) => void;
+  onSummaryChange?: (summary: CloudLiveSummary | null) => void;
+  openServerRequest?: { serverId: string; seq: number } | null;
 }) {
   const [servers, setServers] = useState(read);
   const [alerts, setAlerts] = useState<Record<string, boolean>>({});
+  const [progressMap, setProgressMap] = useState<Record<string, SyncProgress>>(
+    {},
+  );
   const [editing, setEditing] = useState<string | null>(
     () =>
       pendingCallbackServerId() ??
@@ -92,6 +143,16 @@ export function CloudServers(props: {
     [address, setAddress] = useState(""),
     [error, setError] = useState("");
 
+  useEffect(() => {
+    if (props.openServerRequest?.serverId) {
+      setEditing(props.openServerRequest.serverId);
+    }
+  }, [props.openServerRequest]);
+
+  useEffect(() => {
+    props.onSummaryChange?.(summarizeCloudProgress(servers, progressMap));
+  }, [servers, progressMap, props.onSummaryChange]);
+
   function save(next: CloudServer[]) {
     localStorage.setItem(KEY, JSON.stringify(next));
     setServers(next);
@@ -103,6 +164,22 @@ export function CloudServers(props: {
       const next = { ...current, [id]: alert };
       props.onAttentionChange?.(Object.values(next).some(Boolean));
       return next;
+    });
+  };
+
+  const reportServerProgress = (id: string, nextProgress: SyncProgress) => {
+    setProgressMap((current) => {
+      const prev = current[id];
+      if (
+        prev &&
+        prev.phase === nextProgress.phase &&
+        prev.completed === nextProgress.completed &&
+        prev.total === nextProgress.total &&
+        prev.serverName === nextProgress.serverName
+      ) {
+        return current;
+      }
+      return { ...current, [id]: nextProgress };
     });
   };
 
@@ -138,6 +215,12 @@ export function CloudServers(props: {
       props.onAttentionChange?.(Object.values(updated).some(Boolean));
       return updated;
     });
+    setProgressMap((current) => {
+      if (!(target.id in current)) return current;
+      const updated = { ...current };
+      delete updated[target.id];
+      return updated;
+    });
     if (editing === target.id) setEditing(null);
     setConfirmDelete(null);
   }
@@ -153,6 +236,7 @@ export function CloudServers(props: {
       >
         {servers.map((s) => {
           const isCustom = s.id !== OFFICIAL_SERVER_ID;
+          const sProgress = progressMap[s.id];
           return (
             <div key={s.id} className="cloud-server-row">
               <button
@@ -164,6 +248,14 @@ export function CloudServers(props: {
                 }}
               >
                 <span>{s.name}</span>
+                {sProgress && sProgress.phase !== "idle" && (
+                  <span
+                    className="cloud-server-phase"
+                    data-phase={sProgress.phase}
+                  >
+                    {tr(syncPhaseLabel(sProgress.phase))}
+                  </span>
+                )}
               </button>
               {isCustom && (
                 <>
@@ -232,6 +324,7 @@ export function CloudServers(props: {
           visible={editing === s.id}
           onClose={() => setEditing(null)}
           onAttention={(alert) => reportAttention(s.id, alert)}
+          onProgress={(p) => reportServerProgress(s.id, p)}
           onEdit={
             s.id !== OFFICIAL_SERVER_ID ? () => openEditDialog(s) : undefined
           }

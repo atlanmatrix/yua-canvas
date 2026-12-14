@@ -48,7 +48,7 @@ test.describe("legacy text migration into .txt file cards", () => {
     await ready(page);
     await page.evaluate(async () => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const req = indexedDB.open("yua-canvas", 1);
+        const req = indexedDB.open("yua-canvas");
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
       });

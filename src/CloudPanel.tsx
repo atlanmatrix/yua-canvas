@@ -13,12 +13,7 @@ import {
   X,
 } from "./icons";
 import { ConflictResolver } from "./ConflictResolver";
-import {
-  diffAndMergeBoards,
-  normalizeServerConflicts,
-  type CanvasConflict,
-} from "./canvasMerge";
-import { cloudClient, CloudError, packCloud } from "./cloud";
+import { cloudClient, CloudError } from "./cloud";
 import { localSyncCoordinator } from "./localSyncCoordinator";
 import {
   beginServerLogin,
@@ -29,16 +24,23 @@ import {
   type OfficialUser,
 } from "./officialAuth";
 import {
-  type Board,
-  type RecoverySummary,
   clearSyncState,
   exportBoard,
   listRecoverySnapshots,
   readRecoverySnapshot,
-  readSyncBase,
   saveRecoverySnapshot,
-  saveSyncState,
+  type Board,
+  type RecoverySummary,
 } from "./storage";
+import {
+  isActiveSyncPhase,
+  syncPhaseLabel,
+  SyncEngine,
+  withCloudSyncLock,
+  type ResolverSessionData,
+  type SyncBaseline,
+  type SyncProgress,
+} from "./syncEngine";
 
 function linkedTimeoutSignal(parent: AbortSignal, ms: number) {
   if (
@@ -66,14 +68,7 @@ function linkedTimeoutSignal(parent: AbortSignal, ms: number) {
   };
 }
 
-let syncQueue: Promise<void> = Promise.resolve();
-type Baseline = {
-  owner: string;
-  revision: number;
-  fingerprint: string;
-  syncedAt?: string;
-};
-function baseline(META: string): Baseline | null {
+function baseline(META: string): SyncBaseline | null {
   try {
     return JSON.parse(localStorage.getItem(META) || "null");
   } catch {
@@ -107,6 +102,7 @@ export function CloudPanel({
   visible,
   onClose,
   onAttention,
+  onProgress,
   onEdit,
   onDelete,
 }: {
@@ -119,6 +115,7 @@ export function CloudPanel({
   visible: boolean;
   onClose: () => void;
   onAttention?: (alert: boolean) => void;
+  onProgress?: (progress: SyncProgress) => void;
   onEdit?: () => void;
   onDelete?: () => void;
 }) {
@@ -127,7 +124,8 @@ export function CloudPanel({
   const selection = useRef(selected);
   selection.current = selected;
   const official = server.id === OFFICIAL_SERVER_ID;
-  const { api, uploadCloud, unpackCloud, authKey } = useMemo(
+  void official;
+  const { api, authKey } = useMemo(
     () =>
       cloudClient(server.origin, () => controller.current.signal, {
         apiBase: serverApiBase(server.origin),
@@ -166,15 +164,43 @@ export function CloudPanel({
     [recoveries, setRecoveries] = useState<RecoverySummary[]>([]),
     [showRecoveries, setShowRecoveries] = useState(false),
     [conflictInfo, setConflictInfo] = useState<Record<string, any> | null>(null),
-    [resolverSession, setResolverSession] = useState<{
-      localBoard: Board;
-      remoteBoard: Board;
-      baseMerged: Board;
-      conflicts: CanvasConflict[];
-      autoMergedCount: number;
-      remoteRevision: number;
-      remoteUpdatedAt: string | null;
-    } | null>(null);
+    [resolverSession, setResolverSession] = useState<ResolverSessionData | null>(
+      null,
+    ),
+    [progress, setProgress] = useState<SyncProgress>(() => ({
+      serverId: server.id,
+      serverName: server.name,
+      phase: "idle",
+      updatedAt: Date.now(),
+    }));
+  const onProgressRef = useRef(onProgress);
+  onProgressRef.current = onProgress;
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+  const precomputedSession = useRef<ResolverSessionData | null>(null);
+  const remoteWaitingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function reportProgress(next: SyncProgress, broadcast = true) {
+    progressRef.current = next;
+    setProgress(next);
+    onProgressRef.current?.(next);
+    if (broadcast) {
+      localSyncCoordinator.broadcastCloudProgress(next);
+    }
+  }
+
+  useEffect(() => {
+    reportProgress(
+      {
+        serverId: server.id,
+        serverName: server.name,
+        phase: "idle",
+        updatedAt: Date.now(),
+      },
+      false,
+    );
+  }, [server.id, server.name]);
+
   const refreshRecoveries = () => {
     void listRecoverySnapshots()
       .then(setRecoveries)
@@ -192,6 +218,71 @@ export function CloudPanel({
   useEffect(() => {
     onAttention?.(selected && (conflict || syncError));
   }, [selected, conflict, syncError, onAttention]);
+  useEffect(() => {
+    if (!selected && !state.current.busy && !conflict && !syncError) {
+      if (progressRef.current.phase !== "idle") {
+        reportProgress(
+          {
+            serverId: server.id,
+            serverName: server.name,
+            phase: "idle",
+            updatedAt: Date.now(),
+          },
+          false,
+        );
+      }
+    }
+  }, [selected, conflict, syncError, server.id, server.name]);
+  useEffect(() => {
+    return localSyncCoordinator.subscribeCloudProgress((_tabId, payload) => {
+      if (!payload || typeof payload !== "object") return;
+      const remote = payload as Partial<SyncProgress>;
+      if (remote.serverId !== server.id || !remote.phase) return;
+      if (state.current.busy) return;
+      if (isActiveSyncPhase(remote.phase)) {
+        if (remoteWaitingTimer.current) {
+          clearTimeout(remoteWaitingTimer.current);
+        }
+        reportProgress(
+          {
+            serverId: server.id,
+            serverName: server.name,
+            phase: "waiting-client",
+            updatedAt: Date.now(),
+          },
+          false,
+        );
+        remoteWaitingTimer.current = setTimeout(() => {
+          remoteWaitingTimer.current = null;
+          if (!state.current.busy && progressRef.current.phase === "waiting-client") {
+            reportProgress(
+              {
+                serverId: server.id,
+                serverName: server.name,
+                phase: selection.current ? "synced" : "idle",
+                updatedAt: Date.now(),
+              },
+              false,
+            );
+          }
+        }, 15000);
+      } else if (progressRef.current.phase === "waiting-client") {
+        if (remoteWaitingTimer.current) {
+          clearTimeout(remoteWaitingTimer.current);
+          remoteWaitingTimer.current = null;
+        }
+        reportProgress(
+          {
+            serverId: server.id,
+            serverName: server.name,
+            phase: remote.phase === "synced" && selection.current ? "synced" : "idle",
+            updatedAt: Date.now(),
+          },
+          false,
+        );
+      }
+    });
+  }, [server.id, server.name]);
   useEffect(() => {
     if (pendingCallbackServerId() !== server.id) return;
     let active = true;
@@ -225,34 +316,87 @@ export function CloudPanel({
   }, [open, confirmLogout, resolverSession, onClose]);
   const current = useRef(board),
     apply = useRef(restore),
-    state = useRef<{ base: Baseline | null; busy: boolean; conflict: boolean }>(
-      { base: null, busy: false, conflict: false },
-    );
+    state = useRef<{ busy: boolean; conflict: boolean }>({
+      busy: false,
+      conflict: false,
+    });
   current.current = board;
   apply.current = restore;
-  function remember(b: Baseline, baseBoard?: Board) {
-    localStorage.setItem(META, JSON.stringify(b));
-    state.current.base = b;
-    setLastSyncedAt(b.syncedAt || null);
-    void saveSyncState({
-      serverId: server.id,
-      owner: b.owner,
-      revision: b.revision,
-      fingerprint: b.fingerprint,
-      syncedAt: b.syncedAt,
-      ...(baseBoard ? { baseBoard } : {}),
-    }).catch(() => {});
+
+  function clearConflict() {
+    state.current.conflict = false;
+    setConflict(false);
+    setConflictInfo(null);
+    precomputedSession.current = null;
   }
+
+  const engine = useMemo(
+    () =>
+      new SyncEngine({
+        server,
+        signal: () => controller.current.signal,
+        getBoard: () => current.current,
+        isAllowed: (manual) =>
+          !controller.current.signal.aborted && (manual || selection.current),
+        adoptBoard: async (next) => {
+          const adopted = await localSyncCoordinator.writeAdoptedBoard(next);
+          apply.current(adopted.board);
+          return adopted.board;
+        },
+        getLegacyBaseline: () => baseline(META),
+        writeLegacyBaseline: (b) => {
+          localStorage.setItem(META, JSON.stringify(b));
+        },
+        setRemoteMeta: (rev, updated, nextDataUrl) => {
+          setRemoteRevision(rev);
+          setRemoteUpdatedAt(updated);
+          if (nextDataUrl) setDataUrl(nextDataUrl);
+        },
+        setLastSyncedAt: (syncedAt) => setLastSyncedAt(syncedAt),
+        setStatus: (msg) => setStatus(msg),
+        setProgress: (next) => reportProgress(next, true),
+        setConflictState: (details, session) => {
+          state.current.conflict = true;
+          setConflict(true);
+          setConflictInfo(details);
+          if (session) precomputedSession.current = session;
+        },
+        clearConflictState: () => clearConflict(),
+        clearErrorState: () => setSyncError(false),
+        refreshRecoveries,
+      }),
+    [server.id, server.name, server.origin],
+  );
+
   function error(e: unknown) {
-    if (e instanceof DOMException && e.name === "AbortError") return;
-    setSyncError(true);
-    setStatus(
+    if (e instanceof DOMException && e.name === "AbortError") {
+      if (isActiveSyncPhase(progressRef.current.phase)) {
+        reportProgress(
+          {
+            serverId: server.id,
+            serverName: server.name,
+            phase: state.current.conflict
+              ? "conflict"
+              : syncError
+                ? "error"
+                : selection.current
+                  ? "synced"
+                  : "idle",
+            updatedAt: Date.now(),
+          },
+          true,
+        );
+      }
+      return;
+    }
+    const message =
       e instanceof DOMException && e.name === "TimeoutError"
         ? "云端请求超时，请稍后重试"
         : e instanceof Error
           ? e.message
-          : "同步失败",
-    );
+          : "同步失败";
+    setSyncError(true);
+    setStatus(message);
     if (e instanceof CloudError && e.status === 409) {
       state.current.conflict = true;
       setConflict(true);
@@ -261,170 +405,70 @@ export function CloudPanel({
           ? (e.details as Record<string, any>)
           : null;
       setConflictInfo(details);
+      precomputedSession.current = null;
       if (typeof details?.remote_revision === "number") {
         setRemoteRevision(details.remote_revision);
       }
       if (typeof details?.remote_updated_at === "string") {
         setRemoteUpdatedAt(details.remote_updated_at);
       }
+      reportProgress(
+        {
+          serverId: server.id,
+          serverName: server.name,
+          phase: "conflict",
+          detail: message,
+          updatedAt: Date.now(),
+        },
+        true,
+      );
+      return;
     }
+    reportProgress(
+      {
+        serverId: server.id,
+        serverName: server.name,
+        phase: !navigator.onLine ? "offline" : "error",
+        detail: message,
+        updatedAt: Date.now(),
+      },
+      true,
+    );
   }
+
   async function lock(fn: () => Promise<void>) {
     if (state.current.busy) return;
-    const previous = syncQueue;
-    let release!: () => void;
-    syncQueue = new Promise<void>((resolve) => {
-      release = resolve;
-    });
     state.current.busy = true;
     setBusy(true);
+    if (remoteWaitingTimer.current) {
+      clearTimeout(remoteWaitingTimer.current);
+      remoteWaitingTimer.current = null;
+    }
     try {
-      await previous;
-      await fn();
+      await withCloudSyncLock(
+        controller.current.signal,
+        () => {
+          setStatus("等待其它客户端中");
+          reportProgress(
+            {
+              serverId: server.id,
+              serverName: server.name,
+              phase: "waiting-client",
+              updatedAt: Date.now(),
+            },
+            false,
+          );
+        },
+        fn,
+      );
     } catch (e) {
       error(e);
     } finally {
-      release();
       state.current.busy = false;
       setBusy(false);
     }
   }
-  async function accept(remote: any, owner: string, manual = false) {
-    const signal = controller.current.signal;
-    const allowed = () => !signal.aborted && (manual || selection.current);
-    if (!allowed()) return false;
-    const before = current.current,
-      next = await unpackCloud(remote.snapshot);
-    const packed = await packCloud(next);
-    if (!allowed() || current.current !== before)
-      throw Error("读取期间发生编辑，请重试");
-    await saveRecoverySnapshot(
-      before,
-      manual ? "manual-pull" : "cloud-adopt",
-      server.id,
-    );
-    if (!allowed() || current.current !== before)
-      throw Error("读取期间发生编辑，请重试");
-    const adopted = await localSyncCoordinator.writeAdoptedBoard(next);
-    const syncedAt = remote.updated_at || new Date().toISOString();
-    if (remote.data_url) setDataUrl(remote.data_url);
-    setRemoteRevision(remote.revision);
-    setRemoteUpdatedAt(syncedAt);
-    setConflictInfo(null);
-    remember(
-      {
-        owner,
-        revision: remote.revision,
-        fingerprint: packed.fingerprint,
-        syncedAt,
-      },
-      adopted.board,
-    );
-    apply.current(adopted.board);
-    refreshRecoveries();
-    setStatus(manual ? "已从云端拉取，本地原内容已备份" : "已与云端同步");
-    return true;
-  }
-  async function push(
-    owner: string,
-    revision: number,
-    manual = false,
-    sourceOverride?: Board,
-  ) {
-    const signal = controller.current.signal;
-    const allowed = () => !signal.aborted && (manual || selection.current);
-    if (!allowed()) return false;
-    const source = sourceOverride ?? current.current;
-    setStatus("正在同步…");
-    const result = await uploadCloud(source, revision);
-    if (!allowed()) return false;
-    const syncedAt = result.updated_at || new Date().toISOString();
-    let baseBoard = source;
-    let finalFingerprint = result.fingerprint;
-    if (result.snapshot) {
-      const unpacked = await unpackCloud(result.snapshot);
-      const packedNext = await packCloud(unpacked);
-      baseBoard = unpacked;
-      finalFingerprint = packedNext.fingerprint;
-      if (sourceOverride || (result.merged && current.current === source)) {
-        if (!sourceOverride)
-          await saveRecoverySnapshot(source, "before-merge", server.id);
-        const adopted = await localSyncCoordinator.writeAdoptedBoard(unpacked);
-        baseBoard = adopted.board;
-        apply.current(adopted.board);
-        refreshRecoveries();
-      }
-    } else if (sourceOverride) {
-      const adopted = await localSyncCoordinator.writeAdoptedBoard(sourceOverride);
-      baseBoard = adopted.board;
-      apply.current(adopted.board);
-    }
-    if (result.data_url) setDataUrl(result.data_url);
-    setRemoteRevision(result.revision);
-    setRemoteUpdatedAt(syncedAt);
-    setConflictInfo(null);
-    remember(
-      {
-        owner,
-        revision: result.revision,
-        fingerprint: finalFingerprint,
-        syncedAt,
-      },
-      baseBoard,
-    );
-    setStatus(
-      result.merged
-        ? tr("已自动合并云端更改 (r{0})", result.revision)
-        : manual
-          ? "已上传至云端"
-          : "已与云端同步",
-    );
-    return true;
-  }
-  async function reconcile(owner: string, initial = false) {
-    if (!selection.current || state.current.conflict) return;
-    const source = current.current,
-      packed = await packCloud(source),
-      remote = await api("/canvas");
-    if (!selection.current || current.current !== source) return;
-    if (typeof remote.revision === "number") {
-      setRemoteRevision(remote.revision > 0 ? remote.revision : null);
-    }
-    if ("updated_at" in remote) setRemoteUpdatedAt(remote.updated_at ?? null);
-    if (typeof remote.data_url === "string" && remote.data_url)
-      setDataUrl(remote.data_url);
-    const base = state.current.base || baseline(META);
-    const valid = base?.owner === owner ? base : null;
-    if (!remote.snapshot) {
-      await push(owner, 0);
-      return;
-    }
-    if (!valid) {
-      if (source.cards.length || source.groups.length) {
-        state.current.conflict = true;
-        setConflict(true);
-        setStatus("本地和云端均有内容，请选择保留方式");
-        return;
-      }
-      await accept(remote, owner);
-      return;
-    }
-    state.current.base = valid;
-    if (remote.revision !== valid.revision) {
-      if (packed.fingerprint !== valid.fingerprint) {
-        await push(owner, valid.revision);
-        return;
-      }
-      await accept(remote, owner);
-    } else if (packed.fingerprint !== valid.fingerprint)
-      await push(owner, valid.revision);
-    else if (initial) setStatus("已与云端同步");
-  }
-  function clearConflict() {
-    state.current.conflict = false;
-    setConflict(false);
-    setConflictInfo(null);
-  }
+
   function applySessionMeta(d: any) {
     const ws =
       d?.workspace && typeof d.workspace === "object" ? d.workspace : null;
@@ -448,87 +492,62 @@ export function CloudPanel({
       setRemoteUpdatedAt(null);
     if (typeof d?.data_url === "string" && d.data_url) setDataUrl(d.data_url);
   }
+
   async function openConflictResolver() {
     if (state.current.busy || !user) return;
+    const cached = precomputedSession.current;
+    if (cached && cached.localBoard === current.current) {
+      setResolverSession(cached);
+      return;
+    }
     state.current.busy = true;
     setBusy(true);
     try {
-      const localBoard = current.current;
-      const details = conflictInfo;
-      let rev =
-        typeof details?.remote_revision === "number"
-          ? details.remote_revision
-          : remoteRevision;
-      let updated =
-        typeof details?.remote_updated_at === "string"
-          ? details.remote_updated_at
-          : remoteUpdatedAt;
-
-      let remoteSnapshot = details?.remote_snapshot;
-      const baseSnapshot = details?.base_snapshot;
-
-      if (!remoteSnapshot) {
-        const remote = await api("/canvas");
-        if (!remote.snapshot) {
-          clearConflict();
-          setStatus("云端暂无画布，可直接上传本地版本");
-          return;
-        }
-        remoteSnapshot = remote.snapshot;
-        rev = remote.revision;
-        updated = remote.updated_at ?? null;
-        if (typeof remote.revision === "number" && remote.revision > 0)
-          setRemoteRevision(remote.revision);
-        else setRemoteRevision(null);
-        setRemoteUpdatedAt(updated);
-      }
-
-      const remoteBoard = await unpackCloud(remoteSnapshot);
-      const baseBoard = baseSnapshot
-        ? await unpackCloud(baseSnapshot).catch(() =>
-            readSyncBase(server.id).catch(() => undefined),
-          )
-        : await readSyncBase(server.id).catch(() => undefined);
-
-      const diffed = await diffAndMergeBoards(
-        baseBoard,
-        remoteBoard,
-        localBoard,
+      reportProgress(
+        {
+          serverId: server.id,
+          serverName: server.name,
+          phase: "preparing",
+          updatedAt: Date.now(),
+        },
+        false,
       );
-      const serverConflicts = normalizeServerConflicts(details?.conflicts);
-      const serverMerged = details?.merged_snapshot
-        ? await unpackCloud(details.merged_snapshot).catch(() => null)
-        : null;
-
-      const conflicts = serverConflicts.length
-        ? serverConflicts
-        : diffed.conflicts;
-      const baseMerged = serverMerged || diffed.merged;
-      const autoMergedCount =
-        typeof details?.auto_merged_count === "number"
-          ? details.auto_merged_count
-          : diffed.autoMergedCount;
-
-      if (!conflicts.length) {
-        const synced = await push(
-          user.owner_id,
-          rev ?? 0,
+      const result = await engine.resolveConflictDetails(
+        conflictInfo,
+        user.owner_id,
+        remoteRevision,
+        remoteUpdatedAt,
+      );
+      if (result.kind === "empty") {
+        clearConflict();
+        setSyncError(false);
+        setStatus("云端暂无画布，可直接上传本地版本");
+        reportProgress(
+          {
+            serverId: server.id,
+            serverName: server.name,
+            phase: selection.current ? "synced" : "idle",
+            updatedAt: Date.now(),
+          },
           true,
-          baseMerged,
         );
-        if (synced) clearConflict();
         return;
       }
-
-      setResolverSession({
-        localBoard,
-        remoteBoard,
-        baseMerged,
-        conflicts,
-        autoMergedCount,
-        remoteRevision: rev ?? 0,
-        remoteUpdatedAt: updated ?? null,
-      });
+      if (result.kind === "auto-resolved") {
+        clearConflict();
+        setSyncError(false);
+        return;
+      }
+      setResolverSession(result.session);
+      reportProgress(
+        {
+          serverId: server.id,
+          serverName: server.name,
+          phase: "conflict",
+          updatedAt: Date.now(),
+        },
+        false,
+      );
     } catch (e) {
       error(e);
     } finally {
@@ -536,16 +555,16 @@ export function CloudPanel({
       setBusy(false);
     }
   }
+
   async function applyResolvedBoard(resolvedBoard: Board) {
     if (!user || !resolverSession || state.current.busy) return;
     state.current.busy = true;
     setBusy(true);
     try {
       await saveRecoverySnapshot(current.current, "before-resolve", server.id);
-      const ok = await push(
+      const ok = await engine.pushResolved(
         user.owner_id,
         resolverSession.remoteRevision,
-        true,
         resolvedBoard,
       );
       if (ok) {
@@ -561,15 +580,16 @@ export function CloudPanel({
       setBusy(false);
     }
   }
+
   async function transfer(direction: "pull" | "upload") {
     if (!user) return;
     if (direction === "upload") {
       if (state.current.busy) return;
       state.current.busy = true;
       setBusy(true);
-      let remote: any;
+      let info: { hasRemote: boolean; revision: number };
       try {
-        remote = await api("/canvas");
+        info = await engine.checkRemoteForManualUpload();
       } catch (e) {
         error(e);
         state.current.busy = false;
@@ -579,14 +599,14 @@ export function CloudPanel({
       state.current.busy = false;
       setBusy(false);
       if (
-        remote.snapshot &&
+        info.hasRemote &&
         !confirm(
           tr("将以当前本地内容创建云端新版本，其他设备需要重新同步。继续？"),
         )
       )
         return;
       await lock(async () => {
-        if (await push(user.owner_id, remote.revision, true)) {
+        if (await engine.manualUpload(user.owner_id, info.revision)) {
           clearConflict();
           setSyncError(false);
         }
@@ -594,19 +614,13 @@ export function CloudPanel({
       return;
     }
     await lock(async () => {
-      const before = current.current;
-      const remote = await api("/canvas");
-      if (!remote.snapshot) {
-        setStatus("云端暂无画布，本地内容未改变");
-        return;
-      }
-      if (current.current !== before) throw Error("读取期间发生编辑，请重试");
-      if (await accept(remote, user.owner_id, true)) {
+      if (await engine.manualPull(user.owner_id)) {
         clearConflict();
         setSyncError(false);
       }
     });
   }
+
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener("online", update);
@@ -663,7 +677,10 @@ export function CloudPanel({
   }, [selected, open, refreshVersion, online, server.id]);
   useEffect(() => {
     if (!selected || !user || !ready) return;
-    const run = () => void lock(() => reconcile(user.owner_id, true));
+    const run = () =>
+      void lock(() =>
+        engine.reconcile(user.owner_id, true, state.current.conflict),
+      );
     run();
     const timer = setInterval(run, 15000);
     window.addEventListener("focus", run);
@@ -673,15 +690,18 @@ export function CloudPanel({
       window.removeEventListener("focus", run);
       window.removeEventListener("online", run);
     };
-  }, [selected, user, ready]);
+  }, [selected, user, ready, engine]);
   useEffect(() => {
     if (!selected || !user || !ready) return;
     const timer = setTimeout(
-      () => void lock(() => reconcile(user.owner_id)),
+      () =>
+        void lock(() =>
+          engine.reconcile(user.owner_id, false, state.current.conflict),
+        ),
       1500,
     );
     return () => clearTimeout(timer);
-  }, [board, selected, user, ready]);
+  }, [board, selected, user, ready, engine]);
   const download = async (b: Board, name: string) => {
     const url = URL.createObjectURL(
       new Blob([await exportBoard(b)], { type: "application/json" }),
@@ -732,7 +752,6 @@ export function CloudPanel({
       onSelected(false);
       setUser(null);
       localStorage.removeItem(authKey);
-      state.current.base = null;
       localStorage.removeItem(META);
       await clearSyncState(server.id).catch(() => {});
       setLastSyncedAt(null);
@@ -742,7 +761,17 @@ export function CloudPanel({
       setConflictInfo(null);
       setResolverSession(null);
       clearConflict();
+      setSyncError(false);
       setStatus("已退出，画布保留在本地");
+      reportProgress(
+        {
+          serverId: server.id,
+          serverName: server.name,
+          phase: "idle",
+          updatedAt: Date.now(),
+        },
+        true,
+      );
     });
   }
   const avatarSrc = !avatarBroken
@@ -759,6 +788,10 @@ export function CloudPanel({
         ? "连接成功"
         : "三次连接失败",
   );
+  const hasDeterminateProgress =
+    typeof progress.completed === "number" &&
+    typeof progress.total === "number" &&
+    progress.total > 0;
   return (
     <>
       {open &&
@@ -827,6 +860,41 @@ export function CloudPanel({
                 <p role="status" className="cloud-operation-status">
                   {tr(status)}
                 </p>
+              )}
+              {isActiveSyncPhase(progress.phase) && (
+                <div className="cloud-sync-progress">
+                  <div className="cloud-progress-head">
+                    <span>{tr(syncPhaseLabel(progress.phase))}</span>
+                    {hasDeterminateProgress && (
+                      <span>
+                        {progress.completed}/{progress.total}
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className="cloud-progress-bar"
+                    role="progressbar"
+                    aria-label={tr("同步进度")}
+                    aria-valuemin={0}
+                    aria-valuemax={hasDeterminateProgress ? progress.total : 100}
+                    aria-valuenow={
+                      hasDeterminateProgress
+                        ? Math.min(progress.completed!, progress.total!)
+                        : undefined
+                    }
+                    data-indeterminate={hasDeterminateProgress ? undefined : "true"}
+                  >
+                    <span
+                      style={
+                        hasDeterminateProgress
+                          ? {
+                              width: `${Math.min(100, Math.round((progress.completed! / progress.total!) * 100))}%`,
+                            }
+                          : undefined
+                      }
+                    />
+                  </div>
+                </div>
               )}
               {!user ? (
                 <div className="cloud-auth-actions">
@@ -999,9 +1067,10 @@ export function CloudPanel({
                           disabled={busy}
                           onClick={() =>
                             void lock(async () => {
-                              const remote = await api("/canvas");
-                              if (await accept(remote, user.owner_id, true))
+                              if (await engine.forceAdoptRemote(user.owner_id)) {
                                 clearConflict();
+                                setSyncError(false);
+                              }
                             })
                           }
                         >
@@ -1019,11 +1088,10 @@ export function CloudPanel({
                             )
                               return;
                             void lock(async () => {
-                              const remote = await api("/canvas");
-                              if (
-                                await push(user.owner_id, remote.revision, true)
-                              )
+                              if (await engine.forcePublishLocal(user.owner_id)) {
                                 clearConflict();
+                                setSyncError(false);
+                              }
                             });
                           }}
                         >

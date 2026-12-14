@@ -941,6 +941,7 @@ test("connection supports switching selection effect between highlight and flow,
     buffer: bytes,
   });
   await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(page.getByRole("button", { name: "确认替换" })).toHaveCount(0);
   await expect(path).toHaveClass(/flowing/);
 
   // Turning off 始终流动 stops unselected flow and supports undo.

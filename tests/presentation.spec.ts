@@ -7,9 +7,10 @@ const saved = (page: Page) =>
 async function snapshot(page: Page) {
   await saved(page);
   return page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((r) => {
-      const q = indexedDB.open("yua-canvas", 1);
+    const db = await new Promise<IDBDatabase>((r, reject) => {
+      const q = indexedDB.open("yua-canvas");
       q.onsuccess = () => r(q.result);
+      q.onerror = () => reject(q.error);
     });
     return new Promise<any>((r) => {
       const q = db.transaction("boards").objectStore("boards").get("main");

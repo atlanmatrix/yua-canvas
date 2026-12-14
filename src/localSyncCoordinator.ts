@@ -162,7 +162,7 @@ class LocalSyncCoordinator {
   }
 
   isBoardAlreadySaved(board: Board): boolean {
-    return board === this.knownBoard || board === this.lastAdoptedBoard;
+    return board === this.knownBoard;
   }
 
   async saveViewOnly(board: Board, view?: View, navigation?: Navigation): Promise<void> {

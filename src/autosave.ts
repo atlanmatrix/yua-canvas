@@ -39,6 +39,7 @@ export function useAutosave(
     if (boardAlreadySaved && !viewOnly) {
       lastView.current = view;
       lastNavigation.current = navigation;
+      setStatus("已保存至本地");
       return;
     }
 
