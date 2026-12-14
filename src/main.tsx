@@ -11,6 +11,7 @@ import {
   isRecurringItem,
   matterCardTitle,
   mergeScheduleStates,
+  moveMatterStateByDays,
   normalizeScheduleState,
   occursOnDate,
   parseMatterState,
@@ -1868,6 +1869,24 @@ function App({
           if (c.id !== cardId || c.kind !== "matter" || c.locked) return c;
           const prev = parseMatterState(c.text, scheduleNow);
           const next = toggleMatterItemCompleted(prev, dateIso);
+          return { ...c, text: JSON.stringify(next) };
+        }),
+      })),
+    );
+  };
+  const moveMatter = (
+    cardId: string,
+    targetPath: string[],
+    deltaDays: number,
+  ) => {
+    if (!deltaDays) return;
+    workspace.updateRoot((r) =>
+      replaceBoard(r, targetPath, (b) => ({
+        ...b,
+        cards: b.cards.map((c) => {
+          if (c.id !== cardId || c.kind !== "matter" || c.locked) return c;
+          const prev = parseMatterState(c.text, scheduleNow);
+          const next = moveMatterStateByDays(prev, deltaDays);
           return { ...c, text: JSON.stringify(next) };
         }),
       })),
@@ -5855,6 +5874,7 @@ function App({
           onEditMatter={openMatterEditor}
           onDeleteMatter={deleteMatter}
           onToggleMatterCompleted={toggleMatterCompleted}
+          onMoveMatter={moveMatter}
           onBeforeOpenLink={flushSave}
           revealFrom={scheduleRevealRef.current}
         />

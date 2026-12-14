@@ -2970,3 +2970,340 @@ test("right-clicking a date cell opens context menu to directly add presets (出
   await expect(cellMenu).toHaveCount(0);
 });
 
+test("dragging schedule items moves single-day, multi-day, cross-month, and linked matter entries without triggering popovers", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 10, 0, 0) }); // 2026-12-03 10:00
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+
+  const schedule = await openSchedule(page);
+  const cell = (dateIso: string) =>
+    schedule.locator(`.schedule-month-cell[data-date="${dateIso}"]`);
+  const detailBubble = page.getByRole("dialog", { name: "日程详情" });
+  const cellMenu = page.locator(".schedule-cell-menu");
+  const ghost = page.locator(".schedule-drag-ghost");
+
+  const dragPointer = async (
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+    onMidDrag?: () => Promise<void>,
+  ) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down({ button: "left" });
+    await page.mouse.move(to.x, to.y, { steps: 10 });
+    if (onMidDrag) await onMidDrag();
+    await page.mouse.up({ button: "left" });
+  };
+
+  // 1. Single-day checkable item: toggle checkbox (no drag), then drag from 2026-12-03 to 2026-12-08
+  await cell("2026-12-03").click({ button: "right" });
+  await expect(cellMenu).toBeVisible();
+  await cellMenu.getByRole("menuitem", { name: "新建日程" }).click();
+  const singleForm = page.getByRole("form", { name: "新建日程" });
+  await expect(singleForm).toBeVisible();
+  await singleForm
+    .getByLabel("日程内容")
+    .fill("2026-12-03 10:00-11:00 评审需求会议");
+  await expect(singleForm.locator(".schedule-parse-hint")).toContainText(
+    "10:00-11:00",
+  );
+  await singleForm.getByLabel("允许勾选完成").check();
+  await singleForm.getByRole("button", { name: "保存日程" }).click();
+  await expect(singleForm).toHaveCount(0);
+
+  const dec3Item = cell("2026-12-03").locator(".schedule-cell-item", {
+    hasText: "评审需求会议",
+  });
+  await expect(dec3Item).toBeVisible();
+  await dec3Item.locator(".schedule-item-check").check();
+  await expect(dec3Item).toHaveAttribute("data-completed", "true");
+  await expect(ghost).toHaveCount(0);
+
+  const itemBox = (await dec3Item.boundingBox())!;
+  const dec8Box = (await cell("2026-12-08").boundingBox())!;
+  await dragPointer(
+    { x: itemBox.x + itemBox.width / 2, y: itemBox.y + itemBox.height / 2 },
+    { x: dec8Box.x + dec8Box.width / 2, y: dec8Box.y + dec8Box.height * 0.65 },
+    async () => {
+      await expect(ghost).toBeVisible();
+      await expect(ghost).toContainText("评审需求会议");
+      await expect(schedule).toHaveAttribute("data-dragging-item", "true");
+      await expect(dec3Item).toHaveAttribute("data-dragging-source", "true");
+      await expect(cell("2026-12-08")).toHaveAttribute(
+        "data-drop-target",
+        "true",
+      );
+    },
+  );
+
+  await expect(ghost).toHaveCount(0);
+  await expect(schedule).not.toHaveAttribute("data-dragging-item");
+  await expect(
+    cell("2026-12-03").locator(".schedule-cell-item", {
+      hasText: "评审需求会议",
+    }),
+  ).toHaveCount(0);
+
+  const dec8Item = cell("2026-12-08").locator(".schedule-cell-item", {
+    hasText: "评审需求会议",
+  });
+  await expect(dec8Item).toBeVisible();
+  await expect(dec8Item).toHaveAttribute("data-completed", "true");
+  await expect(detailBubble).toHaveCount(0);
+
+  // Subsequent normal click still opens the detail popover with preserved date and time
+  await dec8Item.click();
+  await expect(detailBubble).toBeVisible();
+  await expect(detailBubble).toContainText("2026年12月8日");
+  await expect(detailBubble).toContainText("10:00-11:00");
+  await page.keyboard.press("Escape");
+  await expect(detailBubble).toHaveCount(0);
+
+  // 2. 3-day spanning bar (2026-12-03..05): grab middle day and drop on 2026-12-11 -> 2026-12-10..12
+  const dec3Box = (await cell("2026-12-03").boundingBox())!;
+  const dec5Box = (await cell("2026-12-05").boundingBox())!;
+  await dragPointer(
+    { x: dec3Box.x + dec3Box.width / 2, y: dec3Box.y + dec3Box.height * 0.7 },
+    { x: dec5Box.x + dec5Box.width / 2, y: dec5Box.y + dec5Box.height * 0.7 },
+  );
+  const crossForm = page.getByRole("form", { name: "新建跨日期任务" });
+  await expect(crossForm).toBeVisible();
+  await crossForm.getByLabel("日程内容").fill("三天团建");
+  await crossForm.getByRole("button", { name: "保存日程" }).click();
+  await expect(crossForm).toHaveCount(0);
+
+  const spanBar = schedule.locator(".schedule-span-bar", {
+    hasText: "三天团建",
+  });
+  await expect(spanBar).toHaveCount(1);
+  await expect(spanBar).toHaveAttribute("data-occurrence-start", "2026-12-03");
+  await expect(spanBar).toHaveAttribute("data-occurrence-end", "2026-12-05");
+
+  const barBox = (await spanBar.boundingBox())!;
+  const dec11Box = (await cell("2026-12-11").boundingBox())!;
+  await dragPointer(
+    { x: barBox.x + barBox.width * 0.5, y: barBox.y + barBox.height / 2 },
+    {
+      x: dec11Box.x + dec11Box.width / 2,
+      y: dec11Box.y + dec11Box.height * 0.65,
+    },
+    async () => {
+      await expect(
+        schedule.locator('.schedule-drag-preview-bar[data-drop-preview="true"]'),
+      ).toBeVisible();
+    },
+  );
+  await expect(spanBar).toHaveAttribute("data-occurrence-start", "2026-12-10");
+  await expect(spanBar).toHaveAttribute("data-occurrence-end", "2026-12-12");
+  await expect(detailBubble).toHaveCount(0);
+
+  // 3. Escape cancels active drag without closing SchedulePage
+  const dec8ItemBox = (await dec8Item.boundingBox())!;
+  const dec15Box = (await cell("2026-12-15").boundingBox())!;
+  await page.mouse.move(
+    dec8ItemBox.x + dec8ItemBox.width / 2,
+    dec8ItemBox.y + dec8ItemBox.height / 2,
+  );
+  await page.mouse.down({ button: "left" });
+  await page.mouse.move(
+    dec15Box.x + dec15Box.width / 2,
+    dec15Box.y + dec15Box.height * 0.65,
+    { steps: 8 },
+  );
+  await expect(ghost).toBeVisible();
+  await expect(cell("2026-12-15")).toHaveAttribute("data-drop-target", "true");
+  await page.keyboard.press("Escape");
+  await expect(ghost).toHaveCount(0);
+  await expect(schedule).toBeVisible();
+  await expect(cell("2026-12-15")).not.toHaveAttribute("data-drop-target");
+  await page.mouse.up({ button: "left" });
+  await expect(dec8Item).toBeVisible();
+
+  // 4. Dropping outside the grid cancels cleanly (no fallback to previous hoveredDate)
+  const titleBox = (await schedule
+    .locator(".schedule-title-wrap")
+    .boundingBox())!;
+  await page.mouse.move(
+    dec8ItemBox.x + dec8ItemBox.width / 2,
+    dec8ItemBox.y + dec8ItemBox.height / 2,
+  );
+  await page.mouse.down({ button: "left" });
+  await page.mouse.move(
+    dec15Box.x + dec15Box.width / 2,
+    dec15Box.y + dec15Box.height * 0.65,
+    { steps: 8 },
+  );
+  await expect(cell("2026-12-15")).toHaveAttribute("data-drop-target", "true");
+  await page.mouse.move(
+    titleBox.x + titleBox.width / 2,
+    titleBox.y + titleBox.height / 2,
+    { steps: 6 },
+  );
+  await page.mouse.up({ button: "left" });
+  await expect(dec8Item).toBeVisible();
+  await expect(
+    cell("2026-12-15").locator(".schedule-cell-item", {
+      hasText: "评审需求会议",
+    }),
+  ).toHaveCount(0);
+
+  // 5. Cross-month drag by hovering 下个月 nav button into 2027-01 and dropping on 2027-01-12
+  const nextMonthBtn = schedule.locator('button[data-drag-nav="next-month"]');
+  const nextBtnBox = (await nextMonthBtn.boundingBox())!;
+  await page.mouse.move(
+    dec8ItemBox.x + dec8ItemBox.width / 2,
+    dec8ItemBox.y + dec8ItemBox.height / 2,
+  );
+  await page.mouse.down({ button: "left" });
+  await page.mouse.move(
+    nextBtnBox.x + nextBtnBox.width / 2,
+    nextBtnBox.y + nextBtnBox.height / 2,
+    { steps: 10 },
+  );
+  await expect(nextMonthBtn).toHaveAttribute("data-drag-hover", "true");
+  await expect(schedule.locator(".schedule-week-range")).toHaveText(
+    "2027年1月",
+    { timeout: 3000 },
+  );
+  const jan12Box = (await cell("2027-01-12").boundingBox())!;
+  await page.mouse.move(
+    jan12Box.x + jan12Box.width / 2,
+    jan12Box.y + jan12Box.height * 0.65,
+    { steps: 8 },
+  );
+  await expect(cell("2027-01-12")).toHaveAttribute("data-drop-target", "true");
+  await page.mouse.up({ button: "left" });
+
+  await expect(
+    cell("2027-01-12").locator(".schedule-cell-item", {
+      hasText: "评审需求会议",
+    }),
+  ).toBeVisible();
+  await expect(detailBubble).toHaveCount(0);
+
+  // 6. Linked matter card sync + right-click cell menu intact + reload persistence
+  await waitScheduleSaved(page);
+  await schedule.getByRole("button", { name: "关闭日程" }).click();
+  await expect(schedule).toHaveCount(0);
+
+  await page
+    .locator(".canvas")
+    .click({ button: "right", position: { x: 180, y: 120 } });
+  await page.getByRole("menuitem", { name: "新建工具", exact: true }).hover();
+  await page
+    .getByRole("menu", { name: "新建工具组件", exact: true })
+    .getByRole("menuitem", { name: "事项", exact: true })
+    .click();
+  const matterForm = page.getByRole("form", { name: "新建事项" });
+  await expect(matterForm).toBeVisible();
+  await matterForm
+    .getByLabel("事项内容")
+    .fill("2026-12-03 14:30-16:00 拖拽联动事项");
+  await matterForm.getByRole("button", { name: "保存事项" }).click();
+  await expect(matterForm).toHaveCount(0);
+
+  const matterCard = page.locator(".card-matter", {
+    hasText: "拖拽联动事项",
+  });
+  await expect(matterCard).toBeVisible();
+  await expect(matterCard.locator(".matter-meta")).toContainText("2026年12月3日");
+
+  const reopened = await openSchedule(page);
+  const rCell = (dateIso: string) =>
+    reopened.locator(
+      `.schedule-grid-wrap .schedule-month-cell[data-date="${dateIso}"]`,
+    );
+  const weekRange = reopened.locator(".schedule-week-range");
+  if ((await weekRange.textContent()) !== "2026年12月") {
+    await reopened.getByRole("button", { name: "上个月" }).click();
+    await expect(weekRange).toHaveText("2026年12月");
+    await expect(reopened.locator(".schedule-pan-viewport")).not.toHaveAttribute(
+      "data-pan-phase",
+    );
+  }
+
+  const matterItem = rCell("2026-12-03").locator(
+    '.schedule-cell-item[data-source="matter"]',
+    { hasText: "拖拽联动事项" },
+  );
+  await expect(matterItem).toBeVisible();
+  const mBox = (await matterItem.boundingBox())!;
+  const dec9Box = (await rCell("2026-12-09").boundingBox())!;
+  await dragPointer(
+    { x: mBox.x + mBox.width / 2, y: mBox.y + mBox.height / 2 },
+    { x: dec9Box.x + dec9Box.width / 2, y: dec9Box.y + dec9Box.height * 0.65 },
+  );
+  await expect(
+    rCell("2026-12-09").locator('.schedule-cell-item[data-source="matter"]', {
+      hasText: "拖拽联动事项",
+    }),
+  ).toBeVisible();
+  await expect(
+    rCell("2026-12-03").locator('.schedule-cell-item[data-source="matter"]', {
+      hasText: "拖拽联动事项",
+    }),
+  ).toHaveCount(0);
+
+  // Right-click menu on a cell still works cleanly
+  await rCell("2026-12-15").click({ button: "right" });
+  await expect(cellMenu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(cellMenu).toHaveCount(0);
+
+  await waitScheduleSaved(page);
+  await reopened.getByRole("button", { name: "关闭日程" }).click();
+  await expect(reopened).toHaveCount(0);
+
+  await expect(matterCard.locator(".matter-meta")).toContainText("2026年12月9日");
+  await expect(matterCard.locator(".matter-meta")).toContainText("14:30-16:00");
+
+  // Wait for debounced IndexedDB board persistence before reload
+  await page.waitForTimeout(600);
+  await page.reload();
+  const persistedMatter = page.locator(".card-matter", {
+    hasText: "拖拽联动事项",
+  });
+  await expect(persistedMatter).toBeVisible();
+  await expect(persistedMatter.locator(".matter-meta")).toContainText(
+    "2026年12月9日",
+  );
+
+  const afterReload = await openSchedule(page);
+  const aCell = (dateIso: string) =>
+    afterReload.locator(
+      `.schedule-grid-wrap .schedule-month-cell[data-date="${dateIso}"]`,
+    );
+  await expect(
+    aCell("2026-12-09").locator('.schedule-cell-item[data-source="matter"]', {
+      hasText: "拖拽联动事项",
+    }),
+  ).toBeVisible();
+  const persistedSpan = afterReload
+    .locator(".schedule-grid-wrap .schedule-span-bar", {
+      hasText: "三天团建",
+    });
+  await expect(persistedSpan).toHaveAttribute(
+    "data-occurrence-start",
+    "2026-12-10",
+  );
+  await expect(persistedSpan).toHaveAttribute(
+    "data-occurrence-end",
+    "2026-12-12",
+  );
+  await afterReload.getByRole("button", { name: "下个月" }).click();
+  await expect(afterReload.locator(".schedule-week-range")).toHaveText(
+    "2027年1月",
+  );
+  await expect(
+    afterReload.locator(".schedule-pan-viewport"),
+  ).not.toHaveAttribute("data-pan-phase");
+  await expect(
+    aCell("2027-01-12").locator(".schedule-cell-item", {
+      hasText: "评审需求会议",
+    }),
+  ).toBeVisible();
+});

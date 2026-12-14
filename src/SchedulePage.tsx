@@ -56,6 +56,7 @@ import {
   MONTH_WEEKDAYS_EN,
   MONTH_WEEKDAYS_ZH,
   monthGridDays,
+  moveScheduleItemByDays,
   occurrenceStartOnDate,
   occursOnDate,
   parseEndMinutes,
@@ -69,6 +70,7 @@ import {
   type ScheduleItem,
   type SchedulePresetKind,
   type ScheduleState,
+  type ScheduleTone,
   type WeekRowLayout,
   type WeekSpanBar,
 } from "./scheduleData";
@@ -243,6 +245,43 @@ type DragRangeState = {
   active: boolean;
 };
 
+type ItemDragState = {
+  pointerId: number;
+  itemId: string;
+  itemTitle: string;
+  timeLabel: string;
+  tone: ScheduleTone;
+  occStart: string;
+  spanDays: number;
+  linkedMatter: boolean;
+  anchorDate: string;
+  hoveredDate: string | null;
+  startX: number;
+  startY: number;
+  grabOffsetX: number;
+  grabOffsetY: number;
+  sourceWidth: number;
+  active: boolean;
+};
+
+type ItemDropPreview = {
+  start: string;
+  end: string;
+  tone: ScheduleTone;
+  title: string;
+  timeLabel: string;
+};
+
+function computeGhostTransform(
+  clientX: number,
+  clientY: number,
+  drag: Pick<ItemDragState, "grabOffsetX" | "grabOffsetY">,
+): string {
+  const x = Math.round(clientX - drag.grabOffsetX);
+  const y = Math.round(clientY - drag.grabOffsetY);
+  return `translate3d(${x}px, ${y}px, 0)`;
+}
+
 type PanSessionState = {
   phase: "dragging" | "settling";
   baseMonth: string;
@@ -387,9 +426,20 @@ type DayItemsStackContext = {
   lang: "zh-CN" | "en-US";
   mattersByItemId: Map<string, LinkedMatterItem>;
   hasToggleMatterCompleted: boolean;
+  draggingItemId?: string | null;
+  suppressNextClickRef?: RefObject<boolean>;
   detailPopover?: DetailPopoverState | null;
   onTogglePopover?: (itemId: string, dateIso: string, rect: AnchorRect) => void;
   onToggleItemCompleted?: (itemId: string, dateIso: string) => void;
+  onStartItemDrag?: (
+    e: ReactPointerEvent<HTMLElement>,
+    payload: {
+      item: ScheduleItem;
+      occStart: string;
+      anchorDate: string;
+      timeLabel: string;
+    },
+  ) => void;
   onOpenEditDraft?: (item: ScheduleItem) => void;
   onBeforeOpenLink?: () => void;
 };
@@ -523,6 +573,9 @@ function renderDayItemsStackView(
               data-source={linkedMatter ? "matter" : undefined}
               data-matter-card-id={linkedMatter?.cardId}
               data-editable={ctx.editable ? "true" : undefined}
+              data-dragging-source={
+                ctx.draggingItemId === item.id ? "true" : undefined
+              }
               data-in-progress={inProgress ? "true" : undefined}
               data-checkable={item.checkable ? "true" : undefined}
               data-completed={completed ? "true" : undefined}
@@ -546,10 +599,26 @@ function renderDayItemsStackView(
                   ? 0
                   : undefined
               }
+              onPointerDown={
+                ctx.interactive && ctx.editable && variant === "cell"
+                  ? (e) => {
+                      ctx.onStartItemDrag?.(e, {
+                        item,
+                        occStart: dateIso,
+                        anchorDate: dateIso,
+                        timeLabel: timeLabel || "",
+                      });
+                    }
+                  : undefined
+              }
               onClick={
                 ctx.interactive
                   ? (e) => {
                       e.stopPropagation();
+                      if (ctx.suppressNextClickRef?.current) {
+                        ctx.suppressNextClickRef.current = false;
+                        return;
+                      }
                       if (variant === "cell") {
                         openPopoverFromEl(e.currentTarget);
                       } else {
@@ -716,6 +785,9 @@ function renderWeekSpanBarView(
       data-source={linkedMatter ? "matter" : undefined}
       data-matter-card-id={linkedMatter?.cardId}
       data-editable={ctx.editable ? "true" : undefined}
+      data-dragging-source={
+        ctx.draggingItemId === item.id ? "true" : undefined
+      }
       data-checkable={item.checkable ? "true" : undefined}
       data-completed={completed ? "true" : undefined}
       data-recurring={recurring ? "true" : undefined}
@@ -729,10 +801,40 @@ function renderWeekSpanBarView(
       aria-haspopup={ctx.interactive ? "dialog" : undefined}
       role={ctx.interactive ? "button" : undefined}
       tabIndex={ctx.interactive ? 0 : undefined}
+      onPointerDown={
+        ctx.interactive && ctx.editable
+          ? (e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              const colOffset =
+                r.width > 0 && bar.colSpan > 1
+                  ? Math.max(
+                      0,
+                      Math.min(
+                        bar.colSpan - 1,
+                        Math.floor(
+                          ((e.clientX - r.left) / r.width) * bar.colSpan,
+                        ),
+                      ),
+                    )
+                  : 0;
+              const anchorDate = addDaysIso(bar.segStartIso, colOffset);
+              ctx.onStartItemDrag?.(e, {
+                item,
+                occStart,
+                anchorDate,
+                timeLabel: formatDateRange(occStart, occEnd, ctx.lang),
+              });
+            }
+          : undefined
+      }
       onClick={
         ctx.interactive
           ? (e) => {
               e.stopPropagation();
+              if (ctx.suppressNextClickRef?.current) {
+                ctx.suppressNextClickRef.current = false;
+                return;
+              }
               openBarPopover(e.currentTarget, e.clientX);
             }
           : undefined
@@ -805,6 +907,8 @@ type ScheduleMonthGridProps = {
   editable: boolean;
   hasToggleMatterCompleted: boolean;
   dragSelection?: { start: string; end: string } | null;
+  itemDropPreview?: ItemDropPreview | null;
+  draggingItemId?: string | null;
   detailPopover?: DetailPopoverState | null;
   collapsedPopover?: CollapsedPopoverState | null;
   contextMenuDate?: string;
@@ -813,6 +917,7 @@ type ScheduleMonthGridProps = {
     e: ReactPointerEvent<HTMLDivElement>,
     cellDate: string,
   ) => void;
+  onStartItemDrag?: DayItemsStackContext["onStartItemDrag"];
   onSelectDay?: (dateIso: string) => void;
   onOpenDayModal?: (dateIso: string) => void;
   onOpenNewDraft?: (date?: string, endDate?: string) => void;
@@ -978,11 +1083,14 @@ function ScheduleMonthGrid({
   editable,
   hasToggleMatterCompleted,
   dragSelection,
+  itemDropPreview,
+  draggingItemId,
   detailPopover,
   collapsedPopover,
   contextMenuDate,
   suppressNextClickRef,
   onStartCellDrag,
+  onStartItemDrag,
   onSelectDay,
   onOpenDayModal,
   onOpenNewDraft,
@@ -1001,9 +1109,12 @@ function ScheduleMonthGrid({
     lang,
     mattersByItemId,
     hasToggleMatterCompleted,
+    draggingItemId,
+    suppressNextClickRef,
     detailPopover,
     onTogglePopover,
     onToggleItemCompleted,
+    onStartItemDrag,
     onOpenEditDraft,
     onBeforeOpenLink,
   };
@@ -1251,6 +1362,35 @@ function ScheduleMonthGrid({
                   };
                 })()
               : null;
+          const weekDropSeg =
+            interactive &&
+            itemDropPreview &&
+            itemDropPreview.start < itemDropPreview.end &&
+            itemDropPreview.end >= week.weekStart &&
+            itemDropPreview.start <= week.weekEnd
+              ? (() => {
+                  const segStart =
+                    itemDropPreview.start < week.weekStart
+                      ? week.weekStart
+                      : itemDropPreview.start;
+                  const segEnd =
+                    itemDropPreview.end > week.weekEnd
+                      ? week.weekEnd
+                      : itemDropPreview.end;
+                  const startCol = diffDaysIso(week.weekStart, segStart);
+                  const colSpan = diffDaysIso(segStart, segEnd) + 1;
+                  return {
+                    segStart,
+                    segEnd,
+                    startCol,
+                    colSpan,
+                    continuesBefore: itemDropPreview.start < week.weekStart,
+                    continuesAfter: itemDropPreview.end > week.weekEnd,
+                    tone: itemDropPreview.tone,
+                    title: itemDropPreview.title,
+                  };
+                })()
+              : null;
           return (
             <div
               key={week.weekStart}
@@ -1263,6 +1403,11 @@ function ScheduleMonthGrid({
                 {week.days.map((cell, colIdx) => {
                   const isToday = cell.date === todayIso;
                   const isSelected = selectedDate === cell.date;
+                  const isDropTarget =
+                    interactive &&
+                    !!itemDropPreview &&
+                    cell.date >= itemDropPreview.start &&
+                    cell.date <= itemDropPreview.end;
                   const isWeekend =
                     cell.weekdayIndex === 0 || cell.weekdayIndex === 6;
                   const inDragRange = Boolean(
@@ -1348,6 +1493,7 @@ function ScheduleMonthGrid({
                           ? "true"
                           : undefined
                       }
+                      data-drop-target={isDropTarget ? "true" : undefined}
                       data-context-target={
                         interactive && contextMenuDate === cell.date
                           ? "true"
@@ -1495,6 +1641,36 @@ function ScheduleMonthGrid({
                   </div>
                 </div>
               )}
+              {weekDropSeg && (
+                <div
+                  className="schedule-drag-preview-layer"
+                  aria-hidden="true"
+                >
+                  <div
+                    className="schedule-drag-preview-bar"
+                    data-drop-preview="true"
+                    data-tone={weekDropSeg.tone}
+                    style={{
+                      gridColumn: `${weekDropSeg.startCol + 1} / span ${weekDropSeg.colSpan}`,
+                    }}
+                    data-span-start={weekDropSeg.segStart}
+                    data-span-end={weekDropSeg.segEnd}
+                    data-col-span={weekDropSeg.colSpan}
+                    data-continues-before={
+                      weekDropSeg.continuesBefore ? "true" : undefined
+                    }
+                    data-continues-after={
+                      weekDropSeg.continuesAfter ? "true" : undefined
+                    }
+                  >
+                    {!weekDropSeg.continuesBefore && (
+                      <span className="schedule-drag-preview-label">
+                        {`${formatDateRange(itemDropPreview!.start, itemDropPreview!.end, lang)} · ${weekDropSeg.title}`}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}
@@ -1630,6 +1806,7 @@ export function SchedulePage({
   onEditMatter,
   onDeleteMatter,
   onToggleMatterCompleted,
+  onMoveMatter,
   onBeforeOpenLink,
   revealFrom,
 }: {
@@ -1655,6 +1832,7 @@ export function SchedulePage({
     path: string[],
     dateIso: string,
   ) => void;
+  onMoveMatter?: (cardId: string, path: string[], deltaDays: number) => void;
   onBeforeOpenLink?: () => void;
   /** When set, the page expands out of this element with a mask reveal. */
   revealFrom?: ScheduleRevealOrigin | null;
@@ -1715,6 +1893,12 @@ export function SchedulePage({
   const [dragRange, setDragRange] = useState<DragRangeState | null>(null);
   const dragRangeRef = useRef<DragRangeState | null>(null);
   dragRangeRef.current = dragRange;
+  const [itemDrag, setItemDrag] = useState<ItemDragState | null>(null);
+  const itemDragRef = useRef<ItemDragState | null>(null);
+  itemDragRef.current = itemDrag;
+  const dragGhostRef = useRef<HTMLDivElement>(null);
+  const dragGhostPosRef = useRef({ clientX: 0, clientY: 0 });
+  const [dragHoverNav, setDragHoverNav] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -1988,7 +2172,7 @@ export function SchedulePage({
     e: ReactPointerEvent<HTMLDivElement>,
   ) => {
     if (e.button !== 2 || e.pointerType === "touch") return;
-    if (dragRangeRef.current?.active) return;
+    if (dragRangeRef.current?.active || itemDragRef.current?.active) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
 
@@ -2265,6 +2449,7 @@ export function SchedulePage({
       if (
         closingRef.current ||
         dragRange?.active ||
+        itemDrag?.active ||
         panSession ||
         panGestureRef.current?.moved ||
         detailPopover ||
@@ -2282,6 +2467,7 @@ export function SchedulePage({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     dragRange?.active,
+    itemDrag?.active,
     panSession,
     detailPopover,
     collapsedPopover,
@@ -2817,9 +3003,37 @@ export function SchedulePage({
     });
   };
 
-  const dateAtPoint = (clientX: number, clientY: number): string | null => {
+  const dateAtPoint = (
+    clientX: number,
+    clientY: number,
+    options?: { clampX?: boolean },
+  ): string | null => {
     const grid = gridRef.current;
     if (!grid) return null;
+    const gridRect = grid.getBoundingClientRect();
+    if (options?.clampX === false) {
+      if (
+        gridRect.width <= 0 ||
+        clientX < gridRect.left ||
+        clientX > gridRect.right ||
+        clientY < gridRect.top ||
+        clientY > gridRect.bottom
+      ) {
+        return null;
+      }
+      const wrap = gridWrapRef.current;
+      if (wrap) {
+        const wrapRect = wrap.getBoundingClientRect();
+        if (
+          clientX < wrapRect.left ||
+          clientX > wrapRect.right ||
+          clientY < wrapRect.top ||
+          clientY > wrapRect.bottom
+        ) {
+          return null;
+        }
+      }
+    }
     if (typeof document.elementsFromPoint === "function") {
       const els = document.elementsFromPoint(clientX, clientY);
       for (const el of els) {
@@ -2829,7 +3043,6 @@ export function SchedulePage({
         }
       }
     }
-    const gridRect = grid.getBoundingClientRect();
     if (
       clientY < gridRect.top ||
       clientY > gridRect.bottom ||
@@ -2837,18 +3050,24 @@ export function SchedulePage({
     ) {
       return null;
     }
-    const clampedX = Math.max(
-      gridRect.left + 1,
-      Math.min(gridRect.right - 1, clientX),
-    );
+    if (
+      options?.clampX === false &&
+      (clientX < gridRect.left || clientX > gridRect.right)
+    ) {
+      return null;
+    }
+    const targetX =
+      options?.clampX === false
+        ? clientX
+        : Math.max(gridRect.left + 1, Math.min(gridRect.right - 1, clientX));
     const cells = grid.querySelectorAll<HTMLElement>(
       ".schedule-month-cell[data-date]",
     );
     for (const cell of cells) {
       const r = cell.getBoundingClientRect();
       if (
-        clampedX >= r.left &&
-        clampedX <= r.right &&
+        targetX >= r.left &&
+        targetX <= r.right &&
         clientY >= r.top &&
         clientY <= r.bottom
       ) {
@@ -2868,7 +3087,12 @@ export function SchedulePage({
     cellDate: string,
   ) => {
     if (!editable || e.button !== 0 || e.pointerType === "touch") return;
-    if (panGestureRef.current?.moved || settleRafRef.current !== null) return;
+    if (
+      itemDragRef.current ||
+      panGestureRef.current?.moved ||
+      settleRafRef.current !== null
+    )
+      return;
     if (
       (e.target as Element | null)?.closest(
         "button, a, input, textarea, select, .schedule-item",
@@ -2960,6 +3184,278 @@ export function SchedulePage({
         ? { start: dragRange.anchorDate, end: dragRange.currentDate }
         : { start: dragRange.currentDate, end: dragRange.anchorDate }
       : null;
+
+  const moveItemByDays = (
+    itemId: string,
+    deltaDays: number,
+    targetDate?: string,
+  ) => {
+    const nav = latestNavRef.current;
+    if (!nav.editable || !deltaDays || !Number.isFinite(deltaDays)) return;
+    const linkedMatter = workspaceEntries.mattersByItemId.get(itemId);
+    if (linkedMatter) {
+      onMoveMatter?.(linkedMatter.cardId, linkedMatter.path, deltaDays);
+      if (detailPopover?.itemId === itemId) setDetailPopover(null);
+      return;
+    }
+    const target = nav.state.items.find((i) => i.id === itemId);
+    if (!target) return;
+    const moved = moveScheduleItemByDays(target, deltaDays);
+    nav.commit({
+      ...nav.state,
+      month: nav.activeMonth,
+      selectedDate: targetDate || moved.date,
+      items: nav.state.items.map((item) =>
+        item.id === itemId ? moved : item,
+      ),
+    });
+    if (detailPopover?.itemId === itemId) setDetailPopover(null);
+  };
+
+  const latestItemMoveRef = useRef({
+    moveItemByDays,
+    shiftNavMonth: (deltaMonths: number) => {
+      const fromMonth = latestNavRef.current.activeMonth;
+      const nextMonth = shiftIsoMonthChecked(fromMonth, deltaMonths);
+      if (!nextMonth || nextMonth === fromMonth) return;
+      cancelActivePan();
+      commitNavMonth(nextMonth);
+    },
+  });
+  latestItemMoveRef.current = {
+    moveItemByDays,
+    shiftNavMonth: (deltaMonths: number) => {
+      const fromMonth = latestNavRef.current.activeMonth;
+      const nextMonth = shiftIsoMonthChecked(fromMonth, deltaMonths);
+      if (!nextMonth || nextMonth === fromMonth) return;
+      cancelActivePan();
+      commitNavMonth(nextMonth);
+    },
+  };
+
+  const startItemDrag = (
+    e: ReactPointerEvent<HTMLElement>,
+    payload: {
+      item: ScheduleItem;
+      occStart: string;
+      anchorDate: string;
+      timeLabel: string;
+    },
+  ) => {
+    if (!editable || e.button !== 0 || e.pointerType === "touch") return;
+    if (
+      panGestureRef.current?.moved ||
+      settleRafRef.current !== null ||
+      panSession
+    )
+      return;
+    if (
+      (e.target as Element | null)?.closest(
+        ".schedule-item-check, button, a, input, textarea, select, [role='checkbox']",
+      )
+    ) {
+      return;
+    }
+    e.stopPropagation();
+    if (cellMenu) setCellMenu(null);
+    if (dragRangeRef.current) {
+      dragRangeRef.current = null;
+      setDragRange(null);
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const linkedMatter = workspaceEntries.mattersByItemId.has(payload.item.id);
+    if (linkedMatter && !onMoveMatter) return;
+    const spanDays = itemSpanDays(payload.item);
+    const next: ItemDragState = {
+      pointerId: e.pointerId,
+      itemId: payload.item.id,
+      itemTitle: payload.item.title,
+      timeLabel: payload.timeLabel,
+      tone: payload.item.tone || "normal",
+      occStart: payload.occStart,
+      spanDays,
+      linkedMatter,
+      anchorDate: payload.anchorDate,
+      hoveredDate: payload.anchorDate,
+      startX: e.clientX,
+      startY: e.clientY,
+      grabOffsetX: Math.max(
+        8,
+        Math.min(Math.max(16, rect.width) - 8, e.clientX - rect.left),
+      ),
+      grabOffsetY: Math.max(
+        6,
+        Math.min(Math.max(12, rect.height) - 6, e.clientY - rect.top),
+      ),
+      sourceWidth: Math.max(110, Math.min(240, Math.round(rect.width))),
+      active: false,
+    };
+    dragGhostPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+    itemDragRef.current = next;
+    setItemDrag(next);
+  };
+
+  const isDraggingItem = itemDrag !== null;
+  useEffect(() => {
+    if (!isDraggingItem) return;
+    let activeNavKey: string | null = null;
+    let navTimer: number | null = null;
+    let navRepeatTimer: number | null = null;
+    const clearNavTimers = () => {
+      if (navTimer !== null) {
+        window.clearTimeout(navTimer);
+        navTimer = null;
+      }
+      if (navRepeatTimer !== null) {
+        window.clearInterval(navRepeatTimer);
+        navRepeatTimer = null;
+      }
+    };
+    const navDeltaForKey = (navKey: string | null): number => {
+      if (navKey === "prev-year") return -12;
+      if (navKey === "prev-month") return -1;
+      if (navKey === "next-month") return 1;
+      if (navKey === "next-year") return 12;
+      return 0;
+    };
+    const setHoverNavKey = (nextNavKey: string | null) => {
+      if (nextNavKey === activeNavKey) return;
+      activeNavKey = nextNavKey;
+      clearNavTimers();
+      setDragHoverNav(nextNavKey);
+      const deltaMonths = navDeltaForKey(nextNavKey);
+      if (!deltaMonths) return;
+      navTimer = window.setTimeout(() => {
+        const cur = itemDragRef.current;
+        if (!cur || !cur.active) return;
+        latestItemMoveRef.current.shiftNavMonth(deltaMonths);
+        navRepeatTimer = window.setInterval(() => {
+          const latest = itemDragRef.current;
+          if (!latest || !latest.active) return;
+          latestItemMoveRef.current.shiftNavMonth(deltaMonths);
+        }, 700);
+      }, 450);
+    };
+    const cancelDrag = () => {
+      clearNavTimers();
+      activeNavKey = null;
+      setDragHoverNav(null);
+      itemDragRef.current = null;
+      setItemDrag(null);
+    };
+    const suppressTrailingClick = () => {
+      suppressNextClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 0);
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      const cur = itemDragRef.current;
+      if (!cur || e.pointerId !== cur.pointerId) return;
+      if (!cur.active) {
+        const dist = Math.hypot(
+          e.clientX - cur.startX,
+          e.clientY - cur.startY,
+        );
+        if (dist < 5) return;
+        window.getSelection()?.removeAllRanges();
+        setDetailPopover(null);
+        setCollapsedPopover(null);
+        setCellMenu(null);
+      }
+      dragGhostPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+      if (dragGhostRef.current) {
+        dragGhostRef.current.style.transform = computeGhostTransform(
+          e.clientX,
+          e.clientY,
+          cur,
+        );
+      }
+      const hoveredNavEl =
+        typeof document.elementFromPoint === "function"
+          ? document
+              .elementFromPoint(e.clientX, e.clientY)
+              ?.closest<HTMLElement>("[data-drag-nav]")
+          : null;
+      const nextNavKey = hoveredNavEl?.dataset.dragNav || null;
+      setHoverNavKey(nextNavKey);
+      const nextHovered = nextNavKey
+        ? null
+        : dateAtPoint(e.clientX, e.clientY, { clampX: false });
+      if (!cur.active || nextHovered !== cur.hoveredDate) {
+        const next: ItemDragState = {
+          ...cur,
+          hoveredDate: nextHovered,
+          active: true,
+        };
+        itemDragRef.current = next;
+        setItemDrag(next);
+      }
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      const cur = itemDragRef.current;
+      if (
+        !cur ||
+        e.pointerId !== cur.pointerId ||
+        (e.pointerType === "mouse" && e.button !== 0)
+      )
+        return;
+      const wasActive = cur.active;
+      cancelDrag();
+      if (!wasActive) return;
+      suppressTrailingClick();
+      const dropDate = dateAtPoint(e.clientX, e.clientY, { clampX: false });
+      if (!dropDate) return;
+      const deltaDays = diffDaysIso(cur.anchorDate, dropDate);
+      if (deltaDays !== 0) {
+        latestItemMoveRef.current.moveItemByDays(
+          cur.itemId,
+          deltaDays,
+          dropDate,
+        );
+      }
+    };
+    const onPointerCancel = (e: PointerEvent) => {
+      const cur = itemDragRef.current;
+      if (!cur || e.pointerId !== cur.pointerId) return;
+      cancelDrag();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && itemDragRef.current?.active) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelDrag();
+      }
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("blur", cancelDrag);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      clearNavTimers();
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("blur", cancelDrag);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [isDraggingItem]);
+
+  const itemDropPreview: ItemDropPreview | null = useMemo(() => {
+    if (!itemDrag?.active || !itemDrag.hoveredDate) return null;
+    const deltaDays = diffDaysIso(itemDrag.anchorDate, itemDrag.hoveredDate);
+    if (deltaDays === 0) return null;
+    const start = addDaysIso(itemDrag.occStart, deltaDays);
+    const end = addDaysIso(start, itemDrag.spanDays);
+    return {
+      start,
+      end,
+      tone: itemDrag.tone,
+      title: itemDrag.itemTitle,
+      timeLabel: itemDrag.timeLabel,
+    };
+  }, [itemDrag]);
 
   const openEditDraft = (item: ScheduleItem) => {
     if (!editable) return;
@@ -3289,8 +3785,29 @@ export function SchedulePage({
                 role="button"
                 tabIndex={0}
                 data-tone={item.tone || "normal"}
+                data-editable={editable ? "true" : undefined}
+                data-dragging-source={
+                  itemDrag?.active && itemDrag.itemId === item.id
+                    ? "true"
+                    : undefined
+                }
                 data-completed={completed ? "true" : undefined}
+                onPointerDown={
+                  editable
+                    ? (e) =>
+                        startItemDrag(e, {
+                          item,
+                          occStart,
+                          anchorDate: entry.dateIso,
+                          timeLabel: timeLabel || "",
+                        })
+                    : undefined
+                }
                 onClick={(e) => {
+                  if (suppressNextClickRef.current) {
+                    suppressNextClickRef.current = false;
+                    return;
+                  }
                   const rect = toAnchorRect(e.currentTarget);
                   setCollapsedPopover(null);
                   setDetailPopover({ itemId: item.id, dateIso: entry.dateIso, rect });
@@ -3815,6 +4332,35 @@ export function SchedulePage({
             </div>,
             document.body,
           )}
+        {editable &&
+          itemDrag?.active &&
+          createPortal(
+            <div
+              ref={dragGhostRef}
+              className="schedule-drag-ghost"
+              aria-hidden="true"
+              data-tone={itemDrag.tone}
+              style={{
+                width: itemDrag.sourceWidth,
+                transform: computeGhostTransform(
+                  dragGhostPosRef.current.clientX,
+                  dragGhostPosRef.current.clientY,
+                  itemDrag,
+                ),
+              }}
+            >
+              {itemDrag.timeLabel && (
+                <span className="schedule-item-time">{itemDrag.timeLabel}</span>
+              )}
+              <span className="schedule-item-title">{itemDrag.itemTitle}</span>
+              {itemDrag.spanDays > 0 && (
+                <span className="schedule-drag-ghost-span">
+                  {tr("{0} 天", String(itemDrag.spanDays + 1))}
+                </span>
+              )}
+            </div>,
+            document.body,
+          )}
       </>
     ) : null;
 
@@ -3826,9 +4372,19 @@ export function SchedulePage({
         aria-label={tr("日程")}
         data-save-state={saveStatus}
         data-dragging-range={dragSelection ? "true" : undefined}
+        data-dragging-item={itemDrag?.active ? "true" : undefined}
         data-panning={panSession?.phase === "dragging" ? "true" : undefined}
         data-revealing={revealing ? "true" : undefined}
         data-closing={closingOrigin ? "true" : undefined}
+        onPointerDownCapture={(e) => {
+          if (
+            e.button === 0 &&
+            !itemDragRef.current &&
+            !dragRangeRef.current
+          ) {
+            suppressNextClickRef.current = false;
+          }
+        }}
         onDoubleClick={(e) => e.stopPropagation()}
       >
         <header className="schedule-header schedule-page-header">
@@ -3858,6 +4414,10 @@ export function SchedulePage({
                 type="button"
                 aria-label={tr("上一年")}
                 title={tr("上一年")}
+                data-drag-nav="prev-year"
+                data-drag-hover={
+                  dragHoverNav === "prev-year" ? "true" : undefined
+                }
                 onClick={() => shiftMonth(-1, 0)}
               >
                 <ChevronsLeft size={14} />
@@ -3866,6 +4426,10 @@ export function SchedulePage({
                 type="button"
                 aria-label={tr("上个月")}
                 title={tr("上个月")}
+                data-drag-nav="prev-month"
+                data-drag-hover={
+                  dragHoverNav === "prev-month" ? "true" : undefined
+                }
                 onClick={() => shiftMonth(0, -1)}
               >
                 <ChevronLeft size={14} />
@@ -3877,6 +4441,10 @@ export function SchedulePage({
                 type="button"
                 aria-label={tr("下个月")}
                 title={tr("下个月")}
+                data-drag-nav="next-month"
+                data-drag-hover={
+                  dragHoverNav === "next-month" ? "true" : undefined
+                }
                 onClick={() => shiftMonth(0, 1)}
               >
                 <ChevronRight size={14} />
@@ -3885,6 +4453,10 @@ export function SchedulePage({
                 type="button"
                 aria-label={tr("下一年")}
                 title={tr("下一年")}
+                data-drag-nav="next-year"
+                data-drag-hover={
+                  dragHoverNav === "next-year" ? "true" : undefined
+                }
                 onClick={() => shiftMonth(1, 0)}
               >
                 <ChevronsRight size={14} />
@@ -3931,7 +4503,8 @@ export function SchedulePage({
               !editable ||
               panSession ||
               panGestureRef.current ||
-              dragRangeRef.current?.active
+              dragRangeRef.current?.active ||
+              itemDragRef.current?.active
             )
               return;
             const targetEl = e.target as Element | null;
@@ -3985,11 +4558,14 @@ export function SchedulePage({
                 editable={editable}
                 hasToggleMatterCompleted={!!onToggleMatterCompleted}
                 dragSelection={dragSelection}
+                itemDropPreview={itemDropPreview}
+                draggingItemId={itemDrag?.active ? itemDrag.itemId : null}
                 detailPopover={detailPopover}
                 collapsedPopover={collapsedPopover}
                 contextMenuDate={cellMenu?.dateIso}
                 suppressNextClickRef={suppressNextClickRef}
                 onStartCellDrag={startCellDrag}
+                onStartItemDrag={startItemDrag}
                 onSelectDay={selectDay}
                 onOpenDayModal={(dateIso) => {
                   setCellMenu(null);

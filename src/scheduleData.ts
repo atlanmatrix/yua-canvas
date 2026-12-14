@@ -1699,3 +1699,85 @@ export function buildPresetScheduleItem(params: {
   };
 }
 
+export function moveScheduleItemByDays(
+  item: ScheduleItem,
+  deltaDays: number,
+): ScheduleItem {
+  if (!deltaDays || !Number.isInteger(deltaDays)) return item;
+  const nextDate = addDaysIso(item.date, deltaDays);
+  if (!isValidIsoDate(nextDate)) return item;
+  const next: ScheduleItem = { ...item, date: nextDate };
+
+  if (item.endDate && item.endDate > item.date) {
+    const nextEnd = addDaysIso(item.endDate, deltaDays);
+    if (!isValidIsoDate(nextEnd)) return item;
+    next.endDate = nextEnd;
+  }
+
+  if (isRecurringItem(item)) {
+    if (item.repeatUntil) {
+      const nextUntil = addDaysIso(item.repeatUntil, deltaDays);
+      if (!isValidIsoDate(nextUntil)) return item;
+      next.repeatUntil = nextUntil;
+    }
+    if (item.repeat === "weekly" && item.repeatWeekdays?.length) {
+      const shifted = normalizeRepeatWeekdays(
+        item.repeatWeekdays.map((d) => (((d + deltaDays) % 7) + 7) % 7),
+      );
+      if (shifted && (shifted.length > 1 || shifted[0] !== weekdayIndexIso(nextDate))) {
+        next.repeatWeekdays = shifted;
+      } else {
+        delete next.repeatWeekdays;
+      }
+    }
+  }
+
+  if (item.checkable && item.completedDates?.length) {
+    const shiftedDates = [
+      ...new Set(
+        item.completedDates
+          .map((d) => addDaysIso(d, deltaDays))
+          .filter((d) => isValidIsoDate(d) && occursOnDate(next, d)),
+      ),
+    ].sort();
+    if (shiftedDates.length > 0) {
+      next.completedDates = shiftedDates;
+    } else {
+      delete next.completedDates;
+    }
+  }
+
+  return next;
+}
+
+export function moveMatterStateByDays(
+  matter: MatterState,
+  deltaDays: number,
+): MatterState {
+  if (!deltaDays || !Number.isInteger(deltaDays)) return matter;
+  const moved = moveScheduleItemByDays(
+    matterToScheduleItem("tmp", matter),
+    deltaDays,
+  );
+  if (moved.date === matter.date) return matter;
+
+  const next: MatterState = {
+    ...matter,
+    date: moved.date,
+  };
+  if (moved.endDate) next.endDate = moved.endDate;
+  else delete next.endDate;
+
+  if (moved.repeatWeekdays) next.repeatWeekdays = moved.repeatWeekdays;
+  else delete next.repeatWeekdays;
+
+  if (moved.repeatUntil) next.repeatUntil = moved.repeatUntil;
+  else delete next.repeatUntil;
+
+  if (moved.completedDates?.length) next.completedDates = moved.completedDates;
+  else delete next.completedDates;
+
+  return next;
+}
+
+
