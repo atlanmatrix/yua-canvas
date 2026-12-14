@@ -37,11 +37,13 @@
   }
 
   .context-menu
-    button:not(.color-swatch, .danger, .connection-style-option, .cloud-switch):is(
-      :enabled:hover,
-      :focus-visible,
-      [aria-expanded="true"]
-    ) {
+    button:not(
+      .color-swatch,
+      .danger,
+      .connection-style-option,
+      .schedule-preset-seg-btn,
+      .cloud-switch
+    ):is(:enabled:hover, :focus-visible, [aria-expanded="true"]) {
     background: var(--accent-tint);
     color: var(--accent-strong);
   }

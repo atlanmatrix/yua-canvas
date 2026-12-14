@@ -27,6 +27,7 @@ import {
 } from "./icons";
 import { locale, t as tr, usePreferences } from "./i18n";
 import { ModalBackdrop } from "./ModalBackdrop";
+import { ScheduleCellContextMenu } from "./ScheduleCellContextMenu";
 import {
   ScheduleItemEditor,
   type ScheduleItemDraftInput,
@@ -35,6 +36,7 @@ import {
 import {
   addDaysIso,
   buildMonthWeekLayouts,
+  buildPresetScheduleItem,
   diffDaysIso,
   effectiveItemReminder,
   formatClockTime,
@@ -63,7 +65,9 @@ import {
   schedulePanDeltaMonths,
   shiftIsoMonthChecked,
   toggleScheduleItemCompleted,
+  type ScheduleHalfDay,
   type ScheduleItem,
+  type SchedulePresetKind,
   type ScheduleState,
   type WeekRowLayout,
   type WeekSpanBar,
@@ -116,6 +120,12 @@ type DetailPopoverState = {
   itemId: string;
   dateIso: string;
   rect: AnchorRect;
+};
+
+type CellContextMenuState = {
+  dateIso: string;
+  x: number;
+  y: number;
 };
 
 type CollapsedEntry = { itemId: string; dateIso: string };
@@ -272,6 +282,7 @@ type PanGestureState = {
   stepY: number;
   moved: boolean;
   baseMonth: string;
+  cellDate: string | null;
 };
 
 function makeItemId(): string {
@@ -796,6 +807,7 @@ type ScheduleMonthGridProps = {
   dragSelection?: { start: string; end: string } | null;
   detailPopover?: DetailPopoverState | null;
   collapsedPopover?: CollapsedPopoverState | null;
+  contextMenuDate?: string;
   suppressNextClickRef?: RefObject<boolean>;
   onStartCellDrag?: (
     e: ReactPointerEvent<HTMLDivElement>,
@@ -968,6 +980,7 @@ function ScheduleMonthGrid({
   dragSelection,
   detailPopover,
   collapsedPopover,
+  contextMenuDate,
   suppressNextClickRef,
   onStartCellDrag,
   onSelectDay,
@@ -1332,6 +1345,11 @@ function ScheduleMonthGrid({
                       }
                       data-drag-end={
                         interactive && dragSelection?.end === cell.date
+                          ? "true"
+                          : undefined
+                      }
+                      data-context-target={
+                        interactive && contextMenuDate === cell.date
                           ? "true"
                           : undefined
                       }
@@ -1704,10 +1722,12 @@ export function SchedulePage({
   const suppressNextClickRef = useRef(false);
   const popoverRef = useRef<HTMLDivElement>(null);
   const collapsedRef = useRef<HTMLDivElement>(null);
+  const cellMenuRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLElement>(null);
   const revealMaskRef = useRef<HTMLDivElement>(null);
   const [collapsedPopover, setCollapsedPopover] =
     useState<CollapsedPopoverState | null>(null);
+  const [cellMenu, setCellMenu] = useState<CellContextMenuState | null>(null);
   const [revealing, setRevealing] = useState(
     () => !!revealFrom && !prefersReducedMotion(),
   );
@@ -1972,6 +1992,11 @@ export function SchedulePage({
     const viewport = viewportRef.current;
     if (!viewport) return;
 
+    contextSuppressCleanupRef.current?.();
+    contextSuppressCleanupRef.current = null;
+    setCellMenu(null);
+
+    const hadPendingSettle = Boolean(pendingSettleRef.current);
     let effectiveBaseMonth = latestNavRef.current.activeMonth;
     if (pendingSettleRef.current) {
       const pending = pendingSettleRef.current;
@@ -2000,6 +2025,16 @@ export function SchedulePage({
     const rect = viewport.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
+    const targetEl = e.target as Element | null;
+    const onWeekdayHeader = Boolean(targetEl?.closest(".schedule-month-weekdays"));
+    const directCell = targetEl?.closest<HTMLElement>(
+      ".schedule-month-cell[data-date]",
+    );
+    const cellDate =
+      hadPendingSettle || onWeekdayHeader
+        ? null
+        : directCell?.dataset.date || dateAtPoint(e.clientX, e.clientY);
+
     panCleanupRef.current?.();
     const gesture: PanGestureState = {
       pointerId: e.pointerId,
@@ -2011,6 +2046,7 @@ export function SchedulePage({
       stepY: rect.height + PAN_PANE_GAP,
       moved: false,
       baseMonth: effectiveBaseMonth,
+      cellDate,
     };
     panGestureRef.current = gesture;
 
@@ -2028,30 +2064,47 @@ export function SchedulePage({
 
     const suppressTrailingContextMenu = () => {
       contextSuppressCleanupRef.current?.();
-      const suppressOnce = (ce: MouseEvent) => {
-        ce.preventDefault();
-        ce.stopPropagation();
-      };
-      window.addEventListener("contextmenu", suppressOnce, true);
-      const rafId = window.requestAnimationFrame(() => {
+      let timerId = 0;
+      const removeSuppress = () => {
+        window.cancelAnimationFrame(rafId);
+        window.clearTimeout(timerId);
         window.removeEventListener("contextmenu", suppressOnce, true);
         if (contextSuppressCleanupRef.current === removeSuppress) {
           contextSuppressCleanupRef.current = null;
         }
-      });
-      const removeSuppress = () => {
-        window.cancelAnimationFrame(rafId);
-        window.removeEventListener("contextmenu", suppressOnce, true);
       };
+      const suppressOnce = (ce: MouseEvent) => {
+        ce.preventDefault();
+        ce.stopPropagation();
+        removeSuppress();
+      };
+      window.addEventListener("contextmenu", suppressOnce, true);
+      const rafId = window.requestAnimationFrame(() => {
+        timerId = window.setTimeout(removeSuppress, 50);
+      });
       contextSuppressCleanupRef.current = removeSuppress;
     };
 
-    const finishPointerGesture = (cancelled: boolean, instant: boolean) => {
+    const finishPointerGesture = (
+      cancelled: boolean,
+      instant: boolean,
+      endPoint?: { x: number; y: number },
+    ) => {
       const cur = panGestureRef.current;
       cleanupListeners();
       if (!cur) return;
       if (!cur.moved) {
         panGestureRef.current = null;
+        if (!cancelled && latestNavRef.current.editable && cur.cellDate) {
+          suppressTrailingContextMenu();
+          setDetailPopover(null);
+          setCollapsedPopover(null);
+          setCellMenu({
+            dateIso: cur.cellDate,
+            x: endPoint?.x ?? cur.startX,
+            y: endPoint?.y ?? cur.startY,
+          });
+        }
         return;
       }
       suppressTrailingContextMenu();
@@ -2063,7 +2116,7 @@ export function SchedulePage({
       const cur = panGestureRef.current;
       if (!cur || ev.pointerId !== cur.pointerId) return;
       if (cur.moved && (ev.buttons & 2) === 0) {
-        finishPointerGesture(false, false);
+        finishPointerGesture(false, false, { x: ev.clientX, y: ev.clientY });
         return;
       }
       const dx = ev.clientX - cur.startX;
@@ -2125,7 +2178,7 @@ export function SchedulePage({
     const onPointerUp = (ev: PointerEvent) => {
       const cur = panGestureRef.current;
       if (!cur || ev.pointerId !== cur.pointerId) return;
-      finishPointerGesture(false, false);
+      finishPointerGesture(false, false, { x: ev.clientX, y: ev.clientY });
     };
 
     const onPointerCancel = (ev: PointerEvent) => {
@@ -2165,6 +2218,7 @@ export function SchedulePage({
     cancelActivePan();
     setDetailPopover(null);
     setCollapsedPopover(null);
+    setCellMenu(null);
     const origin =
       resolveCloseOrigin?.() ??
       captureScheduleRevealOrigin(
@@ -2215,6 +2269,7 @@ export function SchedulePage({
         panGestureRef.current?.moved ||
         detailPopover ||
         collapsedPopover ||
+        cellMenu ||
         dayModalDate ||
         editorDraft
       )
@@ -2230,6 +2285,7 @@ export function SchedulePage({
     panSession,
     detailPopover,
     collapsedPopover,
+    cellMenu,
     dayModalDate,
     editorDraft,
   ]);
@@ -2285,6 +2341,38 @@ export function SchedulePage({
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [collapsedPopover]);
+
+  // Dismiss date cell context menu on outside click, Escape, or window blur
+  useEffect(() => {
+    if (!cellMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (cellMenuRef.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest(".context-submenu, .submenu-bridge")
+      )
+        return;
+      setCellMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setCellMenu(null);
+      }
+    };
+    const onBlur = () => setCellMenu(null);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [cellMenu]);
 
   // Entry reveal: the page grows out of the entry button through an
   // expanding clip mask while a button-colored veil fades away.
@@ -2449,6 +2537,7 @@ export function SchedulePage({
     }
     setDetailPopover(null);
     setCollapsedPopover(null);
+    setCellMenu(null);
     if (settleRafRef.current !== null) {
       cancelAnimationFrame(settleRafRef.current);
       settleRafRef.current = null;
@@ -2674,6 +2763,7 @@ export function SchedulePage({
     if (diff === 0) {
       setDetailPopover(null);
       setCollapsedPopover(null);
+      setCellMenu(null);
       if (!pending) {
         cancelActivePan();
         if (gridWrapRef.current) {
@@ -2719,6 +2809,7 @@ export function SchedulePage({
   const openNewDraft = (date?: string, endDate?: string) => {
     if (!editable) return;
     setDetailPopover(null);
+    setCellMenu(null);
     setEditorDraft({
       key: `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       defaultDate: date,
@@ -2785,6 +2876,7 @@ export function SchedulePage({
     )
       return;
     if (detailPopover) setDetailPopover(null);
+    if (cellMenu) setCellMenu(null);
     const next: DragRangeState = {
       pointerId: e.pointerId,
       anchorDate: cellDate,
@@ -2871,6 +2963,7 @@ export function SchedulePage({
 
   const openEditDraft = (item: ScheduleItem) => {
     if (!editable) return;
+    setCellMenu(null);
     const linkedMatter = workspaceEntries.mattersByItemId.get(item.id);
     if (linkedMatter) {
       setDetailPopover(null);
@@ -2894,6 +2987,29 @@ export function SchedulePage({
         reminder: effectiveItemReminder(item, state.reminderRules),
       },
     });
+  };
+
+  const addPresetItem = (
+    dateIso: string,
+    kind: SchedulePresetKind,
+    halfDay?: ScheduleHalfDay,
+    location?: string,
+  ) => {
+    if (!editable) return;
+    const entry = buildPresetScheduleItem({
+      id: makeItemId(),
+      date: dateIso,
+      kind,
+      halfDay,
+      location,
+      lang,
+    });
+    commit({
+      ...state,
+      selectedDate: dateIso,
+      items: [...state.items, entry],
+    });
+    setCellMenu(null);
   };
 
   const toggleItemCompleted = (itemId: string, dateIso: string) => {
@@ -3083,6 +3199,7 @@ export function SchedulePage({
     dateIso: string,
     rect: AnchorRect,
   ) => {
+    setCellMenu(null);
     setDetailPopover((prev) =>
       prev && prev.itemId === itemId && prev.dateIso === dateIso
         ? null
@@ -3091,6 +3208,7 @@ export function SchedulePage({
   };
 
   const toggleCollapsed = (payload: CollapsedPayload, rect: AnchorRect) => {
+    setCellMenu(null);
     setDetailPopover(null);
     setCollapsedPopover((prev) =>
       isSameCollapsed(prev, payload) ? null : { ...payload, rect },
@@ -3661,6 +3779,42 @@ export function SchedulePage({
             onClose={closeDraft}
           />
         )}
+
+        {editable &&
+          cellMenu &&
+          createPortal(
+            <div
+              ref={cellMenuRef}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
+            >
+              <ScheduleCellContextMenu
+                key={`${cellMenu.dateIso}:${cellMenu.x}:${cellMenu.y}`}
+                dateIso={cellMenu.dateIso}
+                x={cellMenu.x}
+                y={cellMenu.y}
+                lang={lang}
+                onAddPreset={(kind, halfDay, location) =>
+                  addPresetItem(cellMenu.dateIso, kind, halfDay, location)
+                }
+                onNewSchedule={() => {
+                  const dateIso = cellMenu.dateIso;
+                  setCellMenu(null);
+                  selectDay(dateIso);
+                  openNewDraft(dateIso);
+                }}
+                onOpenDayModal={() => {
+                  const dateIso = cellMenu.dateIso;
+                  setCellMenu(null);
+                  selectDay(dateIso);
+                  setDayModalDate(dateIso);
+                }}
+              />
+            </div>,
+            document.body,
+          )}
       </>
     ) : null;
 
@@ -3771,7 +3925,37 @@ export function SchedulePage({
           data-pan-phase={panSession?.phase}
           data-pan-target-month={panSession?.targetMonth}
           onPointerDown={handleViewportPointerDown}
-          onContextMenu={(e) => e.preventDefault()}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            if (
+              !editable ||
+              panSession ||
+              panGestureRef.current ||
+              dragRangeRef.current?.active
+            )
+              return;
+            const targetEl = e.target as Element | null;
+            if (targetEl?.closest(".schedule-month-weekdays")) return;
+            const directCell = targetEl?.closest<HTMLElement>(
+              ".schedule-month-cell[data-date]",
+            );
+            const cellDate =
+              directCell?.dataset.date ||
+              (e.clientX > 0 || e.clientY > 0
+                ? dateAtPoint(e.clientX, e.clientY)
+                : null);
+            if (!cellDate) return;
+            let menuX = e.clientX;
+            let menuY = e.clientY;
+            if (menuX === 0 && menuY === 0 && directCell) {
+              const r = directCell.getBoundingClientRect();
+              menuX = Math.round(r.left + r.width / 2);
+              menuY = Math.round(r.top + r.height / 2);
+            }
+            setDetailPopover(null);
+            setCollapsedPopover(null);
+            setCellMenu({ dateIso: cellDate, x: menuX, y: menuY });
+          }}
         >
           <div ref={stageRef} className="schedule-pan-stage">
             <div
@@ -3803,10 +3987,14 @@ export function SchedulePage({
                 dragSelection={dragSelection}
                 detailPopover={detailPopover}
                 collapsedPopover={collapsedPopover}
+                contextMenuDate={cellMenu?.dateIso}
                 suppressNextClickRef={suppressNextClickRef}
                 onStartCellDrag={startCellDrag}
                 onSelectDay={selectDay}
-                onOpenDayModal={(dateIso) => setDayModalDate(dateIso)}
+                onOpenDayModal={(dateIso) => {
+                  setCellMenu(null);
+                  setDayModalDate(dateIso);
+                }}
                 onOpenNewDraft={openNewDraft}
                 onTogglePopover={toggleDetailPopover}
                 onToggleCollapsed={toggleCollapsed}

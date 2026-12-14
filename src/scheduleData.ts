@@ -1604,3 +1604,98 @@ export function summarizeTodaySchedule(
     pendingCount,
   };
 }
+
+export type SchedulePresetKind = "trip" | "comp-leave" | "leave" | "overtime";
+export type ScheduleHalfDay = "am" | "pm" | "allDay";
+
+export const SCHEDULE_HALF_DAY_TIMES: Record<ScheduleHalfDay, string> = {
+  am: "09:00-12:00",
+  pm: "13:30-18:00",
+  allDay: "全天",
+};
+
+export function buildPresetScheduleItem(params: {
+  id: string;
+  date: string;
+  kind: SchedulePresetKind;
+  halfDay?: ScheduleHalfDay;
+  location?: string;
+  lang?: "zh-CN" | "en-US";
+}): ScheduleItem {
+  const lang = params.lang ?? "zh-CN";
+  const location = (params.location ?? "").replace(/\s+/g, " ").trim();
+  const halfDay = params.halfDay ?? "allDay";
+  const isEn = lang === "en-US";
+
+  let title: string;
+  let time: string;
+  let tone: ScheduleTone;
+
+  switch (params.kind) {
+    case "trip": {
+      time = SCHEDULE_HALF_DAY_TIMES[halfDay];
+      tone = "info";
+      const baseTitle = isEn
+        ? halfDay === "am"
+          ? "Business trip (AM)"
+          : halfDay === "pm"
+            ? "Business trip (PM)"
+            : "Business trip"
+        : halfDay === "am"
+          ? "出差（上半天）"
+          : halfDay === "pm"
+            ? "出差（下半天）"
+            : "出差";
+      title = location ? `${baseTitle} · ${location}` : baseTitle;
+      break;
+    }
+    case "comp-leave": {
+      time = SCHEDULE_HALF_DAY_TIMES[halfDay];
+      tone = "muted";
+      title = isEn
+        ? halfDay === "am"
+          ? "Comp leave (AM)"
+          : halfDay === "pm"
+            ? "Comp leave (PM)"
+            : "Comp leave"
+        : halfDay === "am"
+          ? "调休（上半天）"
+          : halfDay === "pm"
+            ? "调休（下半天）"
+            : "调休";
+      break;
+    }
+    case "leave": {
+      time = SCHEDULE_HALF_DAY_TIMES[halfDay];
+      tone = "muted";
+      title = isEn
+        ? halfDay === "am"
+          ? "Leave (AM)"
+          : halfDay === "pm"
+            ? "Leave (PM)"
+            : "Leave"
+        : halfDay === "am"
+          ? "请假（上半天）"
+          : halfDay === "pm"
+            ? "请假（下半天）"
+            : "请假";
+      break;
+    }
+    case "overtime": {
+      time = "";
+      tone = "danger";
+      title = isEn ? "Overtime" : "加班";
+      break;
+    }
+  }
+
+  return {
+    id: params.id,
+    date: params.date,
+    time,
+    title,
+    tone,
+    reminder: { ...DEFAULT_SCHEDULE_REMINDER_RULES, enabled: false },
+  };
+}
+

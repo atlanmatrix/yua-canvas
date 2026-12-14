@@ -2784,3 +2784,189 @@ test("schedule entry button expands into the page through a clip-path mask revea
   expect(revealFrames.some((f) => f.veil && f.veilOpacity > 0.9)).toBe(true);
   expect(revealFrames.some((f) => f.veil && f.veilOpacity < 0.6)).toBe(true);
 });
+
+test("right-clicking a date cell opens context menu to directly add presets (出差/调休/请假/加班), persists, dismisses cleanly, and keeps right-drag pan working", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 9, 0, 0) });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/");
+  const schedule = await openSchedule(page);
+  const viewport = schedule.locator(".schedule-pan-viewport");
+  const cell = (dateIso: string) =>
+    schedule.locator(`.schedule-month-cell[data-date="${dateIso}"]`);
+  const cellMenu = page.locator(".schedule-cell-menu");
+  const detailBubble = page.getByRole("dialog", { name: "日程详情" });
+
+  const openCellMenu = async (dateIso: string) => {
+    await cell(dateIso).click({ button: "right" });
+    await expect(cellMenu).toBeVisible();
+    await expect(cellMenu).toHaveAttribute("data-date", dateIso);
+    await expect(cell(dateIso)).toHaveAttribute("data-context-target", "true");
+    await expect(schedule).not.toHaveAttribute("data-panning");
+    await expect(viewport).not.toHaveAttribute("data-pan-phase");
+  };
+
+  // 1. 出差（上半天）with manual location "上海"
+  await openCellMenu("2026-12-10");
+  await expect(cellMenu).toContainText("2026年12月10日 周四");
+  await cellMenu.getByLabel("出差地点").fill("上海");
+  await cellMenu.getByRole("menuitem", { name: "出差（上半天）" }).click();
+  await expect(cellMenu).toHaveCount(0);
+  const tripAm = cell("2026-12-10").locator('.schedule-item[data-tone="info"]', {
+    hasText: "出差（上半天） · 上海",
+  });
+  await expect(tripAm).toBeVisible();
+  await tripAm.click();
+  await expect(detailBubble).toContainText("09:00-12:00");
+  await page.keyboard.press("Escape");
+  await expect(detailBubble).toHaveCount(0);
+
+  // 2. 出差（下半天）without location, and Enter in location input for full-day 出差 · 北京
+  await openCellMenu("2026-12-10");
+  await cellMenu.getByRole("menuitem", { name: "出差（下半天）" }).click();
+  await expect(cellMenu).toHaveCount(0);
+  const tripPm = cell("2026-12-10").locator('.schedule-item[data-tone="info"]', {
+    hasText: /^出差（下半天）$/,
+  });
+  await expect(tripPm).toBeVisible();
+  await tripPm.click();
+  await expect(detailBubble).toContainText("13:30-18:00");
+  await page.keyboard.press("Escape");
+  await expect(detailBubble).toHaveCount(0);
+
+  await openCellMenu("2026-12-10");
+  const locInput = cellMenu.getByLabel("出差地点");
+  await locInput.fill("  北京  ");
+  await locInput.press("Enter");
+  await expect(cellMenu).toHaveCount(0);
+  const tripAll = cell("2026-12-10").locator('.schedule-item[data-tone="info"]', {
+    hasText: "出差 · 北京",
+  });
+  await expect(tripAll).toBeVisible();
+  await tripAll.click();
+  await expect(detailBubble).toContainText("全天");
+  await page.keyboard.press("Escape");
+  await expect(detailBubble).toHaveCount(0);
+
+  // 3. 调休（上半天）& 调休（下半天）
+  await openCellMenu("2026-12-11");
+  await cellMenu.getByRole("menuitem", { name: "调休（上半天）" }).click();
+  await expect(cellMenu).toHaveCount(0);
+  const compAm = cell("2026-12-11").locator('.schedule-item[data-tone="muted"]', {
+    hasText: "调休（上半天）",
+  });
+  await expect(compAm).toBeVisible();
+  await compAm.click();
+  await expect(detailBubble).toContainText("09:00-12:00");
+  await page.keyboard.press("Escape");
+
+  await openCellMenu("2026-12-11");
+  await cellMenu.getByRole("menuitem", { name: "调休（下半天）" }).click();
+  await expect(cellMenu).toHaveCount(0);
+  const compPm = cell("2026-12-11").locator('.schedule-item[data-tone="muted"]', {
+    hasText: "调休（下半天）",
+  });
+  await expect(compPm).toBeVisible();
+  await compPm.click();
+  await expect(detailBubble).toContainText("13:30-18:00");
+  await page.keyboard.press("Escape");
+
+  // 4. 请假（上半天）、请假（下半天）& 加班
+  await openCellMenu("2026-12-12");
+  await cellMenu.getByRole("menuitem", { name: "请假（上半天）" }).click();
+  await expect(cellMenu).toHaveCount(0);
+  const leaveAm = cell("2026-12-12").locator('.schedule-item[data-tone="muted"]', {
+    hasText: "请假（上半天）",
+  });
+  await expect(leaveAm).toBeVisible();
+  await leaveAm.click();
+  await expect(detailBubble).toContainText("09:00-12:00");
+  await page.keyboard.press("Escape");
+
+  await openCellMenu("2026-12-12");
+  await cellMenu.getByRole("menuitem", { name: "请假（下半天）" }).click();
+  await expect(cellMenu).toHaveCount(0);
+  const leavePm = cell("2026-12-12").locator('.schedule-item[data-tone="muted"]', {
+    hasText: "请假（下半天）",
+  });
+  await expect(leavePm).toBeVisible();
+  await leavePm.click();
+  await expect(detailBubble).toContainText("13:30-18:00");
+  await page.keyboard.press("Escape");
+
+  await openCellMenu("2026-12-12");
+  await cellMenu.getByRole("menuitem", { name: "加班" }).click();
+  await expect(cellMenu).toHaveCount(0);
+  const overtime = cell("2026-12-12").locator('.schedule-item[data-tone="danger"]', {
+    hasText: "加班",
+  });
+  await expect(overtime).toBeVisible();
+  await overtime.click();
+  await expect(detailBubble).toContainText("未指定时间");
+  await page.keyboard.press("Escape");
+
+  // 5. Reload persistence
+  await waitScheduleSaved(page);
+  await page.reload();
+  const reloaded = page.locator(".schedule-page");
+  await expect(reloaded).toBeVisible();
+  const reloadedCell = (dateIso: string) =>
+    reloaded.locator(`.schedule-month-cell[data-date="${dateIso}"]`);
+  await expect(reloadedCell("2026-12-10")).toContainText("出差（上半天） · 上海");
+  await expect(reloadedCell("2026-12-10")).toContainText("出差（下半天）");
+  await expect(reloadedCell("2026-12-10")).toContainText("出差 · 北京");
+  await expect(reloadedCell("2026-12-11")).toContainText("调休（上半天）");
+  await expect(reloadedCell("2026-12-11")).toContainText("调休（下半天）");
+  await expect(reloadedCell("2026-12-12")).toContainText("请假（上半天）");
+  await expect(reloadedCell("2026-12-12")).toContainText("请假（下半天）");
+  await expect(reloadedCell("2026-12-12")).toContainText("加班");
+
+  // 6. Escape closes only the context menu (schedule page stays open), and outside click dismisses it
+  await reloadedCell("2026-12-15").click({ button: "right" });
+  await expect(cellMenu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(cellMenu).toHaveCount(0);
+  await expect(reloaded).toBeVisible();
+  await expect(reloadedCell("2026-12-15")).not.toHaveAttribute(
+    "data-context-target",
+  );
+
+  await reloadedCell("2026-12-15").click({ button: "right" });
+  await expect(cellMenu).toBeVisible();
+  await reloaded.locator(".schedule-header").click();
+  await expect(cellMenu).toHaveCount(0);
+
+  // 7. Quick actions: 查看当日日程 & 新建日程
+  await reloadedCell("2026-12-15").click({ button: "right" });
+  await cellMenu.getByRole("menuitem", { name: "查看当日日程" }).click();
+  await expect(cellMenu).toHaveCount(0);
+  const dayDialog = page.getByRole("dialog", { name: "2026-12-15 日程" });
+  await expect(dayDialog).toBeVisible();
+  await dayDialog.getByRole("button", { name: "关闭" }).first().click();
+  await expect(dayDialog).toHaveCount(0);
+
+  await reloadedCell("2026-12-15").click({ button: "right" });
+  await cellMenu.getByRole("menuitem", { name: "新建日程" }).click();
+  await expect(cellMenu).toHaveCount(0);
+  const editorForm = page.getByRole("form", { name: "新建日程" });
+  await expect(editorForm).toBeVisible();
+  await expect(editorForm.getByLabel("日程日期")).toHaveValue("2026-12-15");
+  await editorForm.getByRole("button", { name: "取消" }).click();
+  await expect(editorForm).toHaveCount(0);
+
+  // 8. Right-click drag >= 4px still pans across months without opening the cell context menu
+  const vp = reloaded.locator(".schedule-pan-viewport");
+  const vpBox = (await vp.boundingBox())!;
+  const sx = vpBox.x + vpBox.width * 0.5;
+  const sy = vpBox.y + vpBox.height * 0.15;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(sx, sy + vpBox.height * 0.6, { steps: 10 });
+  await expect(vp).toHaveAttribute("data-pan-phase", "dragging");
+  await page.mouse.up({ button: "right" });
+  await expect(vp).not.toHaveAttribute("data-pan-phase");
+  await expect(reloaded.locator(".schedule-week-range")).toHaveText("2026年11月");
+  await expect(cellMenu).toHaveCount(0);
+});
+
