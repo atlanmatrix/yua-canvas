@@ -407,4 +407,89 @@
     background: var(--float-edge);
     margin: 8px 4px;
   }
+
+  .cloud-heading-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .cloud-server-row .cloud-row-icon {
+    width: 26px;
+    height: 26px;
+    min-height: 26px;
+    flex: 0 0 26px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+  }
+
+  .cloud-server-row .cloud-row-icon:enabled:hover {
+    background: var(--surface-muted);
+    color: var(--ink);
+  }
+
+  .cloud-recovery-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border-top: 1px solid var(--float-edge);
+    padding-top: 8px;
+  }
+
+  .cloud-recovery-toggle {
+    width: 100%;
+    text-align: left;
+    justify-content: space-between;
+  }
+
+  .cloud-recovery-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 180px;
+    overflow: auto;
+  }
+
+  .cloud-recovery-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+    font-size: var(--text-sm);
+  }
+
+  .cloud-recovery-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+  }
+
+  .cloud-recovery-meta strong {
+    font-weight: 500;
+    color: var(--ink);
+  }
+
+  .cloud-recovery-meta span {
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
+  .cloud-recovery-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
 }

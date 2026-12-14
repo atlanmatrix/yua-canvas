@@ -2,30 +2,42 @@ import { ModalBackdrop } from "./ModalBackdrop";
 import { locale, t as tr } from "./i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, LogOut, RefreshCw, X } from "./icons";
-import { SelectField } from "./SelectField";
+import {
+  ArrowUpRight,
+  Download,
+  LogOut,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  X,
+} from "./icons";
 import { ConflictResolver } from "./ConflictResolver";
 import {
   diffAndMergeBoards,
   normalizeServerConflicts,
   type CanvasConflict,
 } from "./canvasMerge";
-import { cloudClient, CloudError, OFFICIAL_API, packCloud } from "./cloud";
+import { cloudClient, CloudError, packCloud } from "./cloud";
+import { localSyncCoordinator } from "./localSyncCoordinator";
 import {
-  beginOfficialLogin,
-  completeOfficialLogin,
-  hasOfficialCallback,
+  beginServerLogin,
+  completeServerLogin,
   OFFICIAL_SERVER_ID,
+  pendingCallbackServerId,
+  serverApiBase,
   type OfficialUser,
 } from "./officialAuth";
 import {
   type Board,
-  clearSyncBase,
+  type RecoverySummary,
+  clearSyncState,
   exportBoard,
+  listRecoverySnapshots,
+  readRecoverySnapshot,
   readSyncBase,
-  saveBoard,
-  saveRecovery,
-  saveSyncBase,
+  saveRecoverySnapshot,
+  saveSyncState,
 } from "./storage";
 
 function linkedTimeoutSignal(parent: AbortSignal, ms: number) {
@@ -95,6 +107,8 @@ export function CloudPanel({
   visible,
   onClose,
   onAttention,
+  onEdit,
+  onDelete,
 }: {
   board: Board;
   ready: boolean;
@@ -105,31 +119,28 @@ export function CloudPanel({
   visible: boolean;
   onClose: () => void;
   onAttention?: (alert: boolean) => void;
+  onEdit?: () => void;
+  onDelete?: () => void;
 }) {
   const controller = useRef(new AbortController());
   const logoutButton = useRef<HTMLButtonElement>(null);
-  const loginCleanup = useRef<(() => void) | undefined>(undefined);
   const selection = useRef(selected);
   selection.current = selected;
   const official = server.id === OFFICIAL_SERVER_ID;
   const { api, uploadCloud, unpackCloud, authKey } = useMemo(
     () =>
-      cloudClient(
-        server.origin,
-        () => controller.current.signal,
-        official ? { apiBase: OFFICIAL_API, envelope: true } : {},
-      ),
-    [server.origin, official],
+      cloudClient(server.origin, () => controller.current.signal, {
+        apiBase: serverApiBase(server.origin),
+        envelope: true,
+      }),
+    [server.origin],
   );
   useEffect(() => {
     controller.current.abort();
     controller.current = new AbortController();
     return () => controller.current.abort();
   }, [selected]);
-  const META =
-    server.id === "local"
-      ? "yua-cloud-baseline"
-      : "yua-cloud-baseline:" + server.id;
+  const META = "yua-cloud-baseline:" + server.id;
   const open = visible;
   const [user, setUser] = useState<OfficialUser | null>(null),
     [available, setAvailable] = useState(false),
@@ -145,9 +156,6 @@ export function CloudPanel({
     [busy, setBusy] = useState(false),
     [loggingIn, setLoggingIn] = useState(false),
     [syncError, setSyncError] = useState(false),
-    [link, setLink] = useState(""),
-    [days, setDays] = useState("7"),
-    [shares, setShares] = useState<any[]>([]),
     [lastSyncedAt, setLastSyncedAt] = useState<string | null>(
       () => baseline(META)?.syncedAt || null,
     ),
@@ -155,6 +163,8 @@ export function CloudPanel({
     [remoteUpdatedAt, setRemoteUpdatedAt] = useState<string | null>(null),
     [dataUrl, setDataUrl] = useState<string | null>(null),
     [avatarBroken, setAvatarBroken] = useState(false),
+    [recoveries, setRecoveries] = useState<RecoverySummary[]>([]),
+    [showRecoveries, setShowRecoveries] = useState(false),
     [conflictInfo, setConflictInfo] = useState<Record<string, any> | null>(null),
     [resolverSession, setResolverSession] = useState<{
       localBoard: Board;
@@ -165,6 +175,14 @@ export function CloudPanel({
       remoteRevision: number;
       remoteUpdatedAt: string | null;
     } | null>(null);
+  const refreshRecoveries = () => {
+    void listRecoverySnapshots()
+      .then(setRecoveries)
+      .catch(() => {});
+  };
+  useEffect(() => {
+    if (open) refreshRecoveries();
+  }, [open]);
   useEffect(() => {
     setAvatarBroken(false);
   }, [user?.avatar_url]);
@@ -174,15 +192,14 @@ export function CloudPanel({
   useEffect(() => {
     onAttention?.(selected && (conflict || syncError));
   }, [selected, conflict, syncError, onAttention]);
-  useEffect(() => () => loginCleanup.current?.(), []);
   useEffect(() => {
-    if (!official || !hasOfficialCallback()) return;
+    if (pendingCallbackServerId() !== server.id) return;
     let active = true;
     setLoggingIn(true);
-    completeOfficialLogin()
-      .then((account) => {
-        if (!active || !account) return;
-        setUser(account);
+    completeServerLogin(server.id)
+      .then((res) => {
+        if (!active || !res?.user) return;
+        setUser(res.user);
         setAvailable(true);
         setConnection("connected");
         setSyncError(false);
@@ -193,7 +210,7 @@ export function CloudPanel({
     return () => {
       active = false;
     };
-  }, [official]);
+  }, [server.id]);
   useEffect(() => {
     if (!open || confirmLogout || resolverSession) return;
     const onKey = (e: KeyboardEvent) => {
@@ -213,10 +230,18 @@ export function CloudPanel({
     );
   current.current = board;
   apply.current = restore;
-  function remember(b: Baseline) {
+  function remember(b: Baseline, baseBoard?: Board) {
     localStorage.setItem(META, JSON.stringify(b));
     state.current.base = b;
     setLastSyncedAt(b.syncedAt || null);
+    void saveSyncState({
+      serverId: server.id,
+      owner: b.owner,
+      revision: b.revision,
+      fingerprint: b.fingerprint,
+      syncedAt: b.syncedAt,
+      ...(baseBoard ? { baseBoard } : {}),
+    }).catch(() => {});
   }
   function error(e: unknown) {
     if (e instanceof DOMException && e.name === "AbortError") return;
@@ -273,27 +298,30 @@ export function CloudPanel({
     const packed = await packCloud(next);
     if (!allowed() || current.current !== before)
       throw Error("读取期间发生编辑，请重试");
-    await saveRecovery(before);
+    await saveRecoverySnapshot(
+      before,
+      manual ? "manual-pull" : "cloud-adopt",
+      server.id,
+    );
     if (!allowed() || current.current !== before)
       throw Error("读取期间发生编辑，请重试");
-    await saveBoard(next);
-    if (!allowed() || current.current !== before) {
-      await saveBoard(current.current);
-      throw Error("读取期间发生编辑，请重试");
-    }
+    const adopted = await localSyncCoordinator.writeAdoptedBoard(next);
     const syncedAt = remote.updated_at || new Date().toISOString();
-    await saveSyncBase(server.id, next).catch(() => {});
     if (remote.data_url) setDataUrl(remote.data_url);
     setRemoteRevision(remote.revision);
     setRemoteUpdatedAt(syncedAt);
     setConflictInfo(null);
-    remember({
-      owner,
-      revision: remote.revision,
-      fingerprint: packed.fingerprint,
-      syncedAt,
-    });
-    apply.current(next);
+    remember(
+      {
+        owner,
+        revision: remote.revision,
+        fingerprint: packed.fingerprint,
+        syncedAt,
+      },
+      adopted.board,
+    );
+    apply.current(adopted.board);
+    refreshRecoveries();
     setStatus(manual ? "已从云端拉取，本地原内容已备份" : "已与云端同步");
     return true;
   }
@@ -319,25 +347,31 @@ export function CloudPanel({
       baseBoard = unpacked;
       finalFingerprint = packedNext.fingerprint;
       if (sourceOverride || (result.merged && current.current === source)) {
-        if (!sourceOverride) await saveRecovery(source);
-        await saveBoard(unpacked);
-        apply.current(unpacked);
+        if (!sourceOverride)
+          await saveRecoverySnapshot(source, "before-merge", server.id);
+        const adopted = await localSyncCoordinator.writeAdoptedBoard(unpacked);
+        baseBoard = adopted.board;
+        apply.current(adopted.board);
+        refreshRecoveries();
       }
     } else if (sourceOverride) {
-      await saveBoard(sourceOverride);
-      apply.current(sourceOverride);
+      const adopted = await localSyncCoordinator.writeAdoptedBoard(sourceOverride);
+      baseBoard = adopted.board;
+      apply.current(adopted.board);
     }
-    await saveSyncBase(server.id, baseBoard).catch(() => {});
     if (result.data_url) setDataUrl(result.data_url);
     setRemoteRevision(result.revision);
     setRemoteUpdatedAt(syncedAt);
     setConflictInfo(null);
-    remember({
-      owner,
-      revision: result.revision,
-      fingerprint: finalFingerprint,
-      syncedAt,
-    });
+    remember(
+      {
+        owner,
+        revision: result.revision,
+        fingerprint: finalFingerprint,
+        syncedAt,
+      },
+      baseBoard,
+    );
     setStatus(
       result.merged
         ? tr("已自动合并云端更改 (r{0})", result.revision)
@@ -378,13 +412,7 @@ export function CloudPanel({
     state.current.base = valid;
     if (remote.revision !== valid.revision) {
       if (packed.fingerprint !== valid.fingerprint) {
-        if (official) {
-          await push(owner, valid.revision);
-          return;
-        }
-        state.current.conflict = true;
-        setConflict(true);
-        setStatus("发现其他设备的修改，本地内容已保留");
+        await push(owner, valid.revision);
         return;
       }
       await accept(remote, owner);
@@ -513,7 +541,7 @@ export function CloudPanel({
     state.current.busy = true;
     setBusy(true);
     try {
-      await saveRecovery(current.current);
+      await saveRecoverySnapshot(current.current, "before-resolve", server.id);
       const ok = await push(
         user.owner_id,
         resolverSession.remoteRevision,
@@ -596,7 +624,9 @@ export function CloudPanel({
     setConnection("checking");
     async function connect() {
       // Let a returning redirect store its token before the session probe.
-      if (official) await completeOfficialLogin().catch(() => null);
+      if (pendingCallbackServerId() === server.id) {
+        await completeServerLogin(server.id).catch(() => null);
+      }
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           if (!online) throw Error("网络不可用，请联网后刷新连接状态");
@@ -630,7 +660,7 @@ export function CloudPanel({
     return () => {
       active = false;
     };
-  }, [selected, open, refreshVersion, online]);
+  }, [selected, open, refreshVersion, online, server.id]);
   useEffect(() => {
     if (!selected || !user || !ready) return;
     const run = () => void lock(() => reconcile(user.owner_id, true));
@@ -652,13 +682,6 @@ export function CloudPanel({
     );
     return () => clearTimeout(timer);
   }, [board, selected, user, ready]);
-  async function loadShares() {
-    const d = await api("/shares");
-    setShares(d.shares);
-  }
-  useEffect(() => {
-    if (open && user && !official) void loadShares().catch(error);
-  }, [open, user, official]);
   const download = async (b: Board, name: string) => {
     const url = URL.createObjectURL(
       new Blob([await exportBoard(b)], { type: "application/json" }),
@@ -669,64 +692,31 @@ export function CloudPanel({
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  async function downloadRecoveryEntry(id: string) {
+    const entry = await readRecoverySnapshot(id);
+    if (!entry) return;
+    await download(entry.board, tr("本地恢复副本-{0}.json", id.slice(0, 10)));
+  }
+  async function restoreRecoveryEntry(id: string) {
+    await lock(async () => {
+      const entry = await readRecoverySnapshot(id);
+      if (!entry) return;
+      await saveRecoverySnapshot(current.current, "before-restore", server.id);
+      const adopted = await localSyncCoordinator.writeAdoptedBoard(entry.board);
+      apply.current(adopted.board);
+      refreshRecoveries();
+      setStatus("已恢复本地副本");
+    });
+  }
   function login() {
     if (loggingIn) return;
-    if (official) {
-      setLoggingIn(true);
-      // Persist the latest canvas before leaving the page for yua.im.
-      void beginOfficialLogin(() => saveBoard(current.current)).catch((e) => {
-        setLoggingIn(false);
-        error(e);
-      });
-      return;
-    }
-    if (!server.origin) {
-      location.href = "/api/auth/login";
-      return;
-    }
-    const popup = window.open(
-      server.origin + "/api/auth/login",
-      "yua-login-" + server.id,
-      "popup,width=600,height=720",
-    );
-    if (!popup) {
-      setStatus("请允许登录弹窗");
-      return;
-    }
-    loginCleanup.current?.();
     setLoggingIn(true);
-    const cleanup = () => {
-      clearInterval(timer);
-      window.removeEventListener("message", receive);
-      if (loginCleanup.current === cleanup) loginCleanup.current = undefined;
+    void beginServerLogin(server, () =>
+      localSyncCoordinator.saveLocalBoardSafe(current.current),
+    ).catch((e) => {
       setLoggingIn(false);
-    };
-    const receive = (event: MessageEvent) => {
-      if (
-        event.origin !== server.origin ||
-        event.source !== popup ||
-        event.data?.type !== "yua-login" ||
-        !/^[a-f0-9]{64}$/.test(event.data.token)
-      )
-        return;
-      localStorage.setItem(authKey, event.data.token);
-      cleanup();
-      void api("/session")
-        .then((d) => {
-          setUser(d.user);
-          applySessionMeta(d);
-          setAvailable(true);
-          setConnection("connected");
-          setSyncError(false);
-          setStatus("");
-        })
-        .catch(error);
-    };
-    window.addEventListener("message", receive);
-    const timer = setInterval(() => {
-      if (popup.closed) cleanup();
-    }, 1000);
-    loginCleanup.current = cleanup;
+      error(e);
+    });
   }
   function cancelLogout() {
     setConfirmLogout(false);
@@ -735,7 +725,7 @@ export function CloudPanel({
   async function logout() {
     setConfirmLogout(false);
     await lock(async () => {
-      await api(official ? "/logout" : "/auth/logout", {
+      await api("/logout", {
         method: "POST",
         body: "{}",
       });
@@ -744,7 +734,7 @@ export function CloudPanel({
       localStorage.removeItem(authKey);
       state.current.base = null;
       localStorage.removeItem(META);
-      await clearSyncBase(server.id).catch(() => {});
+      await clearSyncState(server.id).catch(() => {});
       setLastSyncedAt(null);
       setRemoteRevision(null);
       setRemoteUpdatedAt(null);
@@ -758,10 +748,10 @@ export function CloudPanel({
   const avatarSrc = !avatarBroken
     ? resolveOriginUrl(server.origin, user?.avatar_url)
     : null;
-  const dataPageHref =
-    official || dataUrl
-      ? resolveOriginUrl(server.origin, dataUrl || "/connected-services/canvas")
-      : null;
+  const dataPageHref = resolveOriginUrl(
+    server.origin,
+    dataUrl || "/connected-services/canvas",
+  );
   const connectionLabel = tr(
     connection === "checking"
       ? "正在连接"
@@ -797,17 +787,41 @@ export function CloudPanel({
                     aria-label={connectionLabel}
                     title={connectionLabel}
                   />
-                  <span>
-                    {server.id === "local" ? tr(server.name) : server.name}
-                  </span>
+                  <span>{server.name}</span>
                 </h2>
-                <button
-                  className="cloud-icon-button"
-                  aria-label={tr("关闭云同步")}
-                  onClick={onClose}
-                >
-                  <X size={18} />
-                </button>
+                <div className="cloud-heading-actions">
+                  {onEdit && (
+                    <button
+                      type="button"
+                      className="cloud-icon-button"
+                      disabled={busy}
+                      aria-label={tr("编辑服务器")}
+                      title={tr("编辑服务器")}
+                      onClick={onEdit}
+                    >
+                      <Pencil size={16} />
+                    </button>
+                  )}
+                  {onDelete && (
+                    <button
+                      type="button"
+                      className="cloud-icon-button"
+                      disabled={busy}
+                      aria-label={tr("删除服务器")}
+                      title={tr("删除服务器")}
+                      onClick={onDelete}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                  <button
+                    className="cloud-icon-button"
+                    aria-label={tr("关闭云同步")}
+                    onClick={onClose}
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
               </div>
               {status && (
                 <p role="status" className="cloud-operation-status">
@@ -820,24 +834,9 @@ export function CloudPanel({
                     className="cloud-login"
                     disabled={!available || checking || !online || loggingIn}
                     onClick={login}
-                    aria-label={official ? tr("使用 Yua 账号登录") : "Github"}
+                    aria-label={tr("使用 Yua 账号登录")}
                   >
-                    {official ? (
-                      <span>{tr("使用 Yua 账号登录")}</span>
-                    ) : (
-                      <>
-                        <svg
-                          viewBox="0 0 24 24"
-                          width="21"
-                          height="21"
-                          aria-hidden="true"
-                          fill="currentColor"
-                        >
-                          <path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3Z" />
-                        </svg>
-                        <span>Github</span>
-                      </>
-                    )}
+                    <span>{tr("使用 Yua 账号登录")}</span>
                   </button>
                   <button
                     className="cloud-icon-button"
@@ -1033,109 +1032,66 @@ export function CloudPanel({
                       </div>
                     </div>
                   )}
-                  {!official && (
-                    <>
-                      <hr />
-                      <SelectField
-                        label={tr("分享有效期")}
-                        value={days}
-                        onChange={setDays}
-                        options={[
-                          { value: "1", label: tr("1 天") },
-                          { value: "7", label: tr("7 天") },
-                          { value: "30", label: tr("30 天") },
-                          { value: "", label: tr("永久") },
-                        ]}
-                      />
-                      <button
-                        disabled={busy || conflict || !ready || !selected}
-                        onClick={() =>
-                          void lock(async () => {
-                            await reconcile(user.owner_id);
-                            if (!selection.current || state.current.conflict)
-                              return;
-                            const packed = await packCloud(current.current);
-                            if (
-                              packed.fingerprint !==
-                              state.current.base?.fingerprint
-                            )
-                              throw Error("画布仍在编辑，请稍后重新生成分享");
-                            const d = await api("/shares", {
-                              method: "POST",
-                              body: JSON.stringify({
-                                expiresInDays: days ? Number(days) : null,
-                                expectedRevision: state.current.base?.revision,
-                              }),
-                            });
-                            setLink(
-                              location.origin +
-                                location.pathname +
-                                "#/s/" +
-                                d.token +
-                                (server.origin
-                                  ? "?server=" +
-                                    encodeURIComponent(server.origin)
-                                  : ""),
-                            );
-                            await loadShares();
-                          })
-                        }
-                      >
-                        {tr("生成分享链接")}
-                      </button>
-                      {link && (
-                        <label>
-                          {tr("分享地址")}
-                          <input
-                            aria-label={tr("分享地址")}
-                            readOnly
-                            value={link}
-                            onFocus={(e) => e.target.select()}
-                          />
-                          <button
-                            onClick={() =>
-                              void navigator.clipboard
-                                .writeText(link)
-                                .then(() => setStatus("分享链接已复制"))
-                                .catch(() => setStatus("请选中地址后手动复制"))
-                            }
-                          >
-                            {tr("复制链接")}
-                          </button>
-                        </label>
-                      )}
-                      <div className="cloud-share-list">
-                        {shares.map((s) => (
-                          <div key={s.id}>
+                </>
+              )}
+              {recoveries.length > 0 && (
+                <div className="cloud-recovery-section">
+                  <button
+                    type="button"
+                    className="cloud-recovery-toggle"
+                    aria-expanded={showRecoveries}
+                    onClick={() => setShowRecoveries((v) => !v)}
+                  >
+                    <span>{tr("本地恢复副本 ({0})", recoveries.length)}</span>
+                  </button>
+                  {showRecoveries && (
+                    <div className="cloud-recovery-list">
+                      {recoveries.map((item) => (
+                        <div key={item.id} className="cloud-recovery-row">
+                          <div className="cloud-recovery-meta">
+                            <strong>
+                              {new Date(item.createdAt).toLocaleString(locale(), {
+                                month: "2-digit",
+                                day: "2-digit",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </strong>
                             <span>
-                              {new Date(s.created_at).toLocaleString(locale())}{" "}
-                              ·{" "}
-                              {s.revoked_at
-                                ? tr("已撤销")
-                                : s.expires_at && s.expires_at < Date.now()
-                                  ? tr("已过期")
-                                  : tr("可访问")}
+                              {item.cardCount} · {tr(item.reason)}
                             </span>
+                          </div>
+                          <div className="cloud-recovery-actions">
                             <button
-                              disabled={busy || !!s.revoked_at}
+                              type="button"
+                              className="cloud-icon-button"
+                              disabled={busy}
+                              aria-label={tr("下载副本")}
+                              title={tr("下载副本")}
                               onClick={() =>
-                                void lock(async () => {
-                                  await api("/shares/" + s.id, {
-                                    method: "DELETE",
-                                  });
-                                  await loadShares();
-                                  setStatus("分享已撤销");
-                                })
+                                void downloadRecoveryEntry(item.id).catch(error)
                               }
                             >
-                              {tr("撤销")}
+                              <Download size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              className="cloud-icon-button"
+                              disabled={busy || !ready}
+                              aria-label={tr("恢复此副本")}
+                              title={tr("恢复此副本")}
+                              onClick={() =>
+                                void restoreRecoveryEntry(item.id).catch(error)
+                              }
+                            >
+                              <RotateCcw size={15} />
                             </button>
                           </div>
-                        ))}
-                      </div>
-                    </>
+                        </div>
+                      ))}
+                    </div>
                   )}
-                </>
+                </div>
               )}
             </section>
           </ModalBackdrop>,

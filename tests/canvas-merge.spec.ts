@@ -190,3 +190,156 @@ test("3-way canvas diff/merge handles disjoint edits, tombstones, locked cards, 
   expect(result.resolvedHasModDel).toBe(true);
   expect(result.subCardTexts).toEqual(["local child", "remote child"]);
 });
+
+test("conflict elimination merges disjoint lines, split scalars, sub-item fields, no-base schedules, and partial conflict fields", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const outcome = await page.evaluate(async () => {
+    const { diffAndMergeBoards, applyConflictResolutions } = await import(
+      "/src/canvasMerge.ts"
+    );
+    const { diff3Lines } = await import("/src/canvasMergeHelpers.ts");
+
+    const diffOk = diff3Lines(
+      "line1\nline2\nline3\nline4\n",
+      "line1 remote\nline2\nline3\nline4\n",
+      "line1\nline2\nline3\nline4 local\n",
+    );
+    const diffOverlap = diff3Lines(
+      "line1\nline2\n",
+      "line1 A\nline2\n",
+      "line1 B\nline2\n",
+    );
+
+    const base = {
+      version: 1 as const,
+      id: "root",
+      view: { x: 0, y: 0, z: 1 },
+      cards: [
+        {
+          id: "doc1",
+          kind: "file" as const,
+          title: "notes.md",
+          x: 20,
+          y: 20,
+          width: 260,
+          height: 160,
+          text: "alpha\nbeta\ngamma\ndelta\n",
+          markdownMode: "source" as const,
+          color: "#ffffff",
+          updatedAt: 1000,
+        },
+        {
+          id: "todo1",
+          kind: "todo" as const,
+          title: "Checklist",
+          x: 320,
+          y: 20,
+          width: 240,
+          height: 160,
+          text: "",
+          color: "#ffffff",
+          tasks: [{ id: "t1", text: "Ship sync", done: false }],
+          updatedAt: 1000,
+        },
+        {
+          id: "c-partial",
+          kind: "text" as const,
+          title: "Partial",
+          x: 620,
+          y: 20,
+          width: 220,
+          height: 120,
+          text: "original",
+          color: "#ffffff",
+          updatedAt: 1000,
+        },
+      ],
+      groups: [],
+    };
+
+    const remote = structuredClone(base);
+    remote.cards[0].text = "alpha REMOTE\nbeta\ngamma\ndelta\n";
+    remote.cards[0].markdownMode = "wysiwyg";
+    remote.cards[1].tasks![0].text = "Ship v2 sync";
+    remote.cards[2].color = "#ccffcc";
+    remote.cards[2].text = "remote overwrite";
+    (remote as any).schedule = {
+      version: 1,
+      month: "2026-12",
+      selectedDate: "2026-12-14",
+      items: [
+        {
+          id: "s-remote",
+          date: "2026-12-14",
+          time: "09:00-10:00",
+          title: "Remote item",
+        },
+      ],
+    };
+
+    const local = structuredClone(base);
+    local.cards[0].text = "alpha\nbeta\ngamma\ndelta LOCAL\n";
+    local.cards[1].tasks![0].done = true;
+    local.cards[2].text = "local overwrite";
+    (local as any).schedule = {
+      version: 1,
+      month: "2026-12",
+      selectedDate: "2026-12-14",
+      items: [
+        {
+          id: "s-local",
+          date: "2026-12-15",
+          time: "14:00-15:00",
+          title: "Local item",
+        },
+      ],
+    };
+
+    const merged = await diffAndMergeBoards(base as any, remote as any, local as any);
+    const resolved = applyConflictResolutions({
+      baseMerged: merged.merged,
+      localBoard: local as any,
+      remoteBoard: remote as any,
+      conflicts: merged.conflicts,
+      choices: Object.fromEntries(merged.conflicts.map((c) => [c.id, "local" as const])),
+    });
+
+    const doc = merged.merged.cards.find((c) => c.id === "doc1")!;
+    const todo = merged.merged.cards.find((c) => c.id === "todo1")!;
+    const partial = resolved.cards.find((c) => c.id === "c-partial")!;
+    const schedIds = (merged.merged.schedule?.items || []).map((i) => i.id).sort();
+
+    return {
+      diffOk,
+      diffOverlapConflicted: diffOverlap.conflicted,
+      conflictIds: merged.conflicts.map((c) => c.entityId),
+      conflictFields: merged.conflicts[0]?.fields,
+      docText: doc.text,
+      docMode: doc.markdownMode,
+      todoTask: todo.tasks?.[0],
+      schedIds,
+      partialText: partial.text,
+      partialColor: partial.color,
+    };
+  });
+
+  expect(outcome.diffOk).toEqual({
+    text: "line1 remote\nline2\nline3\nline4 local\n",
+    conflicted: false,
+  });
+  expect(outcome.diffOverlapConflicted).toBe(true);
+  expect(outcome.conflictIds).toEqual(["c-partial"]);
+  expect(outcome.conflictFields).toEqual(["text"]);
+  expect(outcome.docText).toBe("alpha REMOTE\nbeta\ngamma\ndelta LOCAL\n");
+  expect(outcome.docMode).toBe("wysiwyg");
+  expect(outcome.todoTask).toEqual({
+    id: "t1",
+    text: "Ship v2 sync",
+    done: true,
+  });
+  expect(outcome.schedIds).toEqual(["s-local", "s-remote"]);
+  expect(outcome.partialText).toBe("local overwrite");
+  expect(outcome.partialColor).toBe("#ccffcc");
+});

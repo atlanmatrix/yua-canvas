@@ -1,5 +1,8 @@
 import { openSettings } from "./settings-helper.mjs";
 import { test, expect } from "@playwright/test";
+
+const officialApi = "https://yua.im/api/canvas-sync";
+
 const snapshot = {
   version: 1,
   cards: [
@@ -36,13 +39,16 @@ test("share opens read-only, does not replace the local workspace", async ({
   await expect(page.getByText("来自分享的内容")).toHaveCount(0);
 });
 test("unavailable cloud leaves local editing usable", async ({ page }) => {
+  await page.route(officialApi + "/**", (r) =>
+    r.fulfill({ status: 503, json: { error: { message: "unavailable" } } }),
+  );
   await page.goto("/");
   await openSettings(page);
   await page.getByRole("button", { name: "云同步与分享" }).click();
-  await page.getByRole("menuitem", { name: "当前站点", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "云同步与分享" }),
-  ).toContainText("当前站点");
+  ).toContainText("Official");
   await expect(
     page.getByRole("img", { name: "三次连接失败", exact: true }),
   ).toBeVisible();
@@ -64,13 +70,12 @@ test("connecting with different local and cloud content pauses, preserves recove
   page,
 }) => {
   let writes = 0;
-  await page.route("**/api/session", (r) =>
-    r.fulfill({ json: { user: { owner_id: "owner", name: "tester" } } }),
+  await page.route(officialApi + "/session", (r) =>
+    r.fulfill({ json: { data: { user: { owner_id: "owner", name: "tester" } } } }),
   );
-  await page.route("**/api/shares", (r) => r.fulfill({ json: { shares: [] } }));
-  await page.route("**/api/canvas", (r) => {
+  await page.route(officialApi + "/canvas", (r) => {
     if (r.request().method() === "PUT") writes++;
-    return r.fulfill({ json: { revision: 2, snapshot } });
+    return r.fulfill({ json: { data: { revision: 2, snapshot } } });
   });
   await page.goto("/");
   await expect(
@@ -99,7 +104,7 @@ test("connecting with different local and cloud content pauses, preserves recove
   await expect(page.getByText("本机未上传内容")).toBeVisible();
   await openSettings(page);
   await page.getByRole("button", { name: "云同步与分享" }).click();
-  await page.getByRole("menuitem", { name: "当前站点", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
   await page.getByRole("switch", { name: "自动同步", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("本地和云端均有内容");
   expect(writes).toBe(0);
@@ -124,11 +129,11 @@ test("server submenu supports adding, independent multi-selection and selecting 
   const calls: string[] = [];
   await page.route("https://one.example/**", (r) => {
     calls.push(r.request().url());
-    return r.fulfill({ json: { user: null } });
+    return r.fulfill({ json: { data: { user: null } } });
   });
   await page.route("https://two.example/**", (r) => {
     calls.push(r.request().url());
-    return r.fulfill({ json: { user: null } });
+    return r.fulfill({ json: { data: { user: null } } });
   });
   await page.goto("/");
   async function menu() {
@@ -202,21 +207,24 @@ test("two selected servers sync independently and deselection stops background r
     localStorage.setItem("yua-cloud-token:https://two.example", "two-token");
   });
   for (const host of ["one", "two"])
-    await page.route(`https://${host}.example/**`, (r) => {
+    await page.route(`https://${host}.example/api/canvas-sync/**`, (r) => {
       expect(r.request().headers().authorization).toBe(
         "Bearer " + host + "-token",
       );
-      if (r.request().url().endsWith("/session"))
-        return r.fulfill({ json: { user: { owner_id: host, name: host } } });
+      const path = new URL(r.request().url()).pathname;
+      if (path.endsWith("/session"))
+        return r.fulfill({
+          json: { data: { user: { owner_id: host, name: host } } },
+        });
       if (r.request().method() === "PUT") {
         writes.set(host, [
           ...(writes.get(host) || []),
           r.request().postDataJSON(),
         ]);
-        return r.fulfill({ json: { revision: 1 } });
+        return r.fulfill({ json: { data: { revision: 1 } } });
       }
       reads.set(host, (reads.get(host) || 0) + 1);
-      return r.fulfill({ json: { revision: 0, snapshot: null } });
+      return r.fulfill({ json: { data: { revision: 0, snapshot: null } } });
     });
   await page.goto("/");
   await expect.poll(() => writes.get("one")?.length).toBe(1);
@@ -301,11 +309,10 @@ test("remote share resolves its snapshot and hash-checked attachment from the li
   ]);
 });
 
-test("offline sign-in stays visible, refresh recovers, and OAuth waits for manual sync opt-in", async ({
+test("offline sign-in stays visible, refresh recovers, and PKCE login waits for manual sync opt-in on custom server", async ({
   page,
 }) => {
   let online = false,
-    signedIn = false,
     canvasRequests = 0;
   await page.addInitScript(() => {
     localStorage.setItem(
@@ -320,31 +327,45 @@ test("offline sign-in stays visible, refresh recovers, and OAuth waits for manua
       ]),
     );
   });
-  await page.context().route("https://login.example/api/**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/auth/login") {
-      signedIn = true;
-      return route.fulfill({
-        contentType: "text/html",
-        body: `<script>window.opener.postMessage({type:"yua-login",token:"${"a".repeat(64)}"}, ${JSON.stringify(new URL(page.url()).origin)});window.close();</script>`,
-      });
+  await page.context().route("https://login.example/**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (path === "/canvas-authorize") {
+      return route.fulfill({ contentType: "text/html", body: "<p>auth</p>" });
     }
     if (!online) return route.abort("internetdisconnected");
-    if (path === "/api/session")
+    const auth = route.request().headers()["authorization"];
+    if (path === "/api/canvas-sync/token") {
       return route.fulfill({
         json: {
-          user: signedIn ? { owner_id: "owner", name: "tester" } : null,
+          data: {
+            token: "custom_tok",
+            user: { owner_id: "owner", name: "tester" },
+          },
         },
       });
-    if (path === "/api/shares") return route.fulfill({ json: { shares: [] } });
+    }
+    if (path === "/api/canvas-sync/session")
+      return route.fulfill({
+        json: {
+          data: {
+            user:
+              auth === "Bearer custom_tok"
+                ? { owner_id: "owner", name: "tester" }
+                : null,
+          },
+        },
+      });
     canvasRequests++;
-    return route.fulfill({ json: { revision: 1, snapshot: null } });
+    return route.fulfill({
+      json: { data: { revision: 1, snapshot: null } },
+    });
   });
   await page.goto("/");
   await openSettings(page);
   await page.getByRole("button", { name: "云同步与分享" }).click();
   await page.getByRole("menuitem", { name: "Remote", exact: true }).click();
-  const login = page.getByRole("button", { name: "Github" });
+  const login = page.getByRole("button", { name: "使用 Yua 账号登录" });
   const refresh = page.getByRole("button", { name: "刷新连接状态" });
   await expect(login).toBeVisible();
   await expect(login).toBeDisabled();
@@ -356,10 +377,24 @@ test("offline sign-in stays visible, refresh recovers, and OAuth waits for manua
   await expect(login).toBeDisabled();
   await page.context().setOffline(false);
   await expect(login).toBeEnabled();
-  await login.click();
+
+  await page.evaluate(() => {
+    const callback = location.origin + location.pathname;
+    sessionStorage.setItem(
+      "yua-official-login",
+      JSON.stringify({
+        verifier: "v".repeat(64),
+        state: "s-custom",
+        callback,
+        serverId: "remote",
+        origin: "https://login.example",
+      }),
+    );
+  });
+  await page.goto("/?yua_code=c_custom&yua_state=s-custom");
   const sync = page.getByRole("switch", { name: "自动同步", exact: true });
   await expect(sync).not.toBeChecked();
-  await expect(page.locator(".cloud-account")).toContainText("tester");
+  await expect(page.locator(".cloud-account-name")).toHaveText("tester");
   await page.evaluate(() => {
     window.dispatchEvent(new Event("focus"));
     window.dispatchEvent(new Event("online"));
@@ -368,7 +403,10 @@ test("offline sign-in stays visible, refresh recovers, and OAuth waits for manua
   expect(canvasRequests).toBe(0);
   expect(
     await page.evaluate(
-      () => JSON.parse(localStorage.getItem("yua-cloud-servers")!)[0].selected,
+      () =>
+        JSON.parse(localStorage.getItem("yua-cloud-servers")!).find(
+          (s: any) => s.id === "remote",
+        ).selected,
     ),
   ).toBe(false);
   await sync.click();
@@ -382,7 +420,7 @@ test("legacy sync baseline does not implicitly opt in the default server", async
   let requests = 0;
   await page.addInitScript(() =>
     localStorage.setItem(
-      "yua-cloud-baseline",
+      "yua-cloud-baseline:official",
       JSON.stringify({
         owner: "owner",
         revision: 1,
@@ -390,17 +428,17 @@ test("legacy sync baseline does not implicitly opt in the default server", async
       }),
     ),
   );
-  await page.route("**/api/**", (route) => {
+  await page.route(officialApi + "/**", (route) => {
     requests++;
     return route.fulfill({
-      json: { user: { owner_id: "owner", name: "tester" } },
+      json: { data: { user: { owner_id: "owner", name: "tester" } } },
     });
   });
   await page.goto("/");
   await openSettings(page);
   await page.getByRole("button", { name: "云同步与分享" }).click();
   await expect(
-    page.getByRole("switch", { name: "自动同步：当前站点", exact: true }),
+    page.getByRole("switch", { name: "自动同步：Official", exact: true }),
   ).toHaveAttribute("aria-checked", "false");
   expect(requests).toBe(0);
 });
@@ -433,7 +471,7 @@ async function openManualCloud(page: import("@playwright/test").Page) {
   await expect(page.getByText("手动同步前的本地内容")).toBeVisible();
   await openSettings(page);
   await page.getByRole("button", { name: "云同步与分享" }).click();
-  await page.getByRole("menuitem", { name: "当前站点", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
   await expect(
     page.getByRole("switch", { name: "自动同步", exact: true }),
   ).not.toBeChecked();
@@ -444,14 +482,13 @@ test("manual pull works with automatic sync off, preserves a recovery copy, and 
 }) => {
   let canvasReads = 0,
     writes = 0;
-  await page.route("**/api/session", (r) =>
-    r.fulfill({ json: { user: { owner_id: "owner", name: "tester" } } }),
+  await page.route(officialApi + "/session", (r) =>
+    r.fulfill({ json: { data: { user: { owner_id: "owner", name: "tester" } } } }),
   );
-  await page.route("**/api/shares", (r) => r.fulfill({ json: { shares: [] } }));
-  await page.route("**/api/canvas", (r) => {
+  await page.route(officialApi + "/canvas", (r) => {
     canvasReads++;
     if (r.request().method() === "PUT") writes++;
-    return r.fulfill({ json: { revision: 7, snapshot } });
+    return r.fulfill({ json: { data: { revision: 7, snapshot } } });
   });
   await openManualCloud(page);
   expect(canvasReads).toBe(0);
@@ -486,24 +523,26 @@ test("manual upload confirms replacement, handles concurrent cloud edits, and ne
     assets = new Map<string, string>();
   let revision = 7,
     canvasReads = 0;
-  await page.route("**/api/session", (r) =>
-    r.fulfill({ json: { user: { owner_id: "owner", name: "tester" } } }),
+  await page.route(officialApi + "/session", (r) =>
+    r.fulfill({ json: { data: { user: { owner_id: "owner", name: "tester" } } } }),
   );
-  await page.route("**/api/shares", (r) => r.fulfill({ json: { shares: [] } }));
-  await page.route("**/api/assets/**", (r) => {
-    const id = r.request().url().split("/api/assets/")[1];
+  await page.route(officialApi + "/assets/**", (r) => {
+    const id = r.request().url().split("/api/canvas-sync/assets/")[1];
     assets.set(id, r.request().postDataBuffer()?.toString("utf8") || "");
-    return r.fulfill({ json: { ok: true } });
+    return r.fulfill({ json: { data: { ok: true } } });
   });
-  await page.route("**/api/canvas", (r) => {
+  await page.route(officialApi + "/canvas", (r) => {
     if (r.request().method() === "PUT") {
       writes.push(r.request().postDataJSON());
       if (revision === 7)
-        return r.fulfill({ status: 409, json: { message: "云端版本已更新" } });
-      return r.fulfill({ json: { revision: revision + 1 } });
+        return r.fulfill({
+          status: 409,
+          json: { error: { message: "云端版本已更新" } },
+        });
+      return r.fulfill({ json: { data: { revision: revision + 1 } } });
     }
     canvasReads++;
-    return r.fulfill({ json: { revision, snapshot } });
+    return r.fulfill({ json: { data: { revision, snapshot } } });
   });
   await openManualCloud(page);
   page.once("dialog", (d) => d.dismiss());
@@ -517,7 +556,9 @@ test("manual upload confirms replacement, handles concurrent cloud edits, and ne
   await expect(page.getByRole("status")).toContainText("云端版本已更新");
   expect(writes[0].baseRevision).toBe(7);
   expect(
-    await page.evaluate(() => localStorage.getItem("yua-cloud-baseline")),
+    await page.evaluate(() =>
+      localStorage.getItem("yua-cloud-baseline:official"),
+    ),
   ).toBeNull();
   revision = 8;
   page.once("dialog", (d) => d.accept());
@@ -545,14 +586,16 @@ test("manual pull leaves local content untouched when the cloud is empty or fail
   page,
 }) => {
   let fails = false;
-  await page.route("**/api/session", (r) =>
-    r.fulfill({ json: { user: { owner_id: "owner", name: "tester" } } }),
+  await page.route(officialApi + "/session", (r) =>
+    r.fulfill({ json: { data: { user: { owner_id: "owner", name: "tester" } } } }),
   );
-  await page.route("**/api/shares", (r) => r.fulfill({ json: { shares: [] } }));
-  await page.route("**/api/canvas", (r) =>
+  await page.route(officialApi + "/canvas", (r) =>
     fails
-      ? r.fulfill({ status: 503, json: { message: "云端暂不可用" } })
-      : r.fulfill({ json: { revision: 0, snapshot: null } }),
+      ? r.fulfill({
+          status: 503,
+          json: { error: { message: "云端暂不可用" } },
+        })
+      : r.fulfill({ json: { data: { revision: 0, snapshot: null } } }),
   );
   await openManualCloud(page);
   await page.getByRole("button", { name: "手动拉取", exact: true }).click();
@@ -574,14 +617,13 @@ test("manual pull rejects a stale response after local editing during the reques
     release = resolve;
   });
   let requested = false;
-  await page.route("**/api/session", (r) =>
-    r.fulfill({ json: { user: { owner_id: "owner", name: "tester" } } }),
+  await page.route(officialApi + "/session", (r) =>
+    r.fulfill({ json: { data: { user: { owner_id: "owner", name: "tester" } } } }),
   );
-  await page.route("**/api/shares", (r) => r.fulfill({ json: { shares: [] } }));
-  await page.route("**/api/canvas", async (r) => {
+  await page.route(officialApi + "/canvas", async (r) => {
     requested = true;
     await pending;
-    await r.fulfill({ json: { revision: 7, snapshot } });
+    await r.fulfill({ json: { data: { revision: 7, snapshot } } });
   });
   await openManualCloud(page);
   await page.getByRole("button", { name: "手动拉取", exact: true }).click();
@@ -595,7 +637,7 @@ test("manual pull rejects a stale response after local editing during the reques
   await expect(page.getByTestId("card")).toHaveCount(2);
   await openSettings(page);
   await page.getByRole("button", { name: "云同步与分享" }).click();
-  await page.getByRole("menuitem", { name: "当前站点", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
   release();
   await expect(page.getByRole("status")).toContainText(
     "读取期间发生编辑，请重试",

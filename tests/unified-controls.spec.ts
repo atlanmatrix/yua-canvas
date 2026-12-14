@@ -221,11 +221,9 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
   page,
 }) => {
   const shotDir = process.env.CONTROL_QA_DIR || "";
-  await page.route("https://yua-worker.atlanmatrix.workers.dev/api/**", (r) => {
-    if (r.request().url().endsWith("/shares"))
-      return r.fulfill({ json: { shares: [] } });
+  await page.route("https://yua.im/api/canvas-sync/**", (r) => {
     return r.fulfill({
-      json: { user: { owner_id: "owner", name: "Control User" } },
+      json: { data: { user: { owner_id: "owner", name: "Control User" } } },
     });
   });
 
@@ -324,7 +322,7 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
       .evaluate((el) => el.removeAttribute("data-theme"));
   }
   await scheduleForm.getByRole("button", { name: "取消" }).click();
-  await schedulePage.getByRole("button", { name: "返回画布" }).click();
+  await schedulePage.getByRole("button", { name: "关闭日程" }).click();
   await expect(schedulePage).toHaveCount(0);
 
   // 2. Calculator conversion controls: bubble popover From/To SelectFields and Swap button share exact height & y
@@ -428,28 +426,30 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
   }
   await fileToolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
 
-  // 5. CloudPanel: SelectField matches 40px modal field height and keeps clean transparent unselected options
+  // 5. Cloud modals: Add Server input height matches 40px modal field contract and Official panel renders
   await page.locator(".settings-trigger").click();
   await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Yua Cloud", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
   const cloudDialog = page.getByRole("dialog", {
     name: "云同步与分享",
     exact: true,
   });
-  const cloudSelect = cloudDialog.getByRole("combobox", { name: "分享有效期" });
-  expect((await cloudSelect.boundingBox())!.height).toBeCloseTo(40, 1);
-  await cloudSelect.click();
-  const unselectedOption = cloudDialog.getByRole("option", {
-    name: "1 天",
-    exact: true,
-  });
-  await expect(unselectedOption).toHaveCSS(
-    "background-color",
-    "rgba(0, 0, 0, 0)",
-  );
+  await expect(cloudDialog).toBeVisible();
   if (shotDir) {
     await cloudDialog.screenshot({ path: `${shotDir}/cloud-panel.png` });
   }
+  await page.keyboard.press("Escape");
+  await page.locator(".settings-trigger").click();
+  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
+  await page.getByRole("menuitem", { name: "新增服务器" }).click();
+  const addDialog = page.getByRole("dialog", {
+    name: "新增服务器",
+    exact: true,
+  });
+  expect((await addDialog.getByLabel("服务器地址").boundingBox())!.height).toBeCloseTo(
+    40,
+    1,
+  );
   await page.keyboard.press("Escape");
 });
 

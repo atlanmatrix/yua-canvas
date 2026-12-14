@@ -1,24 +1,29 @@
 import { test, expect, type Page } from "@playwright/test";
 import { openSettings } from "./settings-helper.mjs";
-const origin = "https://yua-worker.atlanmatrix.workers.dev";
+
+const origin = "https://yua.im";
+const apiBase = origin + "/api/canvas-sync";
+
 async function menu(page: Page) {
   await openSettings(page);
   await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
   return page.getByRole("menu", { name: "同步服务器", exact: true });
 }
+
 async function openDefault(page: Page) {
   await page.goto("/");
   await (
     await menu(page)
   )
-    .getByRole("menuitem", { name: "Yua Cloud", exact: true })
+    .getByRole("menuitem", { name: "Official", exact: true })
     .click();
 }
-test("default server is added once, stays opt-in, and the add action follows the divider", async ({
+
+test("Official server is built in first, legacy worker servers are stripped, and add follows divider", async ({
   page,
 }) => {
-  await page.route(origin + "/api/session", (r) =>
-    r.fulfill({ json: { user: null } }),
+  await page.route(apiBase + "/session", (r) =>
+    r.fulfill({ json: { data: { user: null } } }),
   );
   await page.addInitScript(
     () =>
@@ -26,6 +31,18 @@ test("default server is added once, stays opt-in, and the add action follows the
       localStorage.setItem(
         "yua-cloud-servers",
         JSON.stringify([
+          {
+            id: "default",
+            name: "Yua Cloud",
+            origin: "https://yua-worker.atlanmatrix.workers.dev",
+            selected: false,
+          },
+          {
+            id: "local",
+            name: "当前站点",
+            origin: "",
+            selected: false,
+          },
           {
             id: "saved",
             name: "Saved",
@@ -38,10 +55,16 @@ test("default server is added once, stays opt-in, and the add action follows the
   await page.goto("/");
   const list = await menu(page);
   await expect(
-    list.getByRole("menuitem", { name: "Yua Cloud", exact: true }),
+    list.getByRole("menuitem", { name: "Official", exact: true }),
   ).toHaveCount(1);
   await expect(
-    list.getByRole("switch", { name: "自动同步：Yua Cloud", exact: true }),
+    list.getByRole("menuitem", { name: "Yua Cloud", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    list.getByRole("menuitem", { name: "当前站点", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    list.getByRole("switch", { name: "自动同步：Official", exact: true }),
   ).toHaveAttribute("aria-checked", "false");
   await expect(
     list.getByRole("menuitem", { name: "Saved", exact: true }),
@@ -50,21 +73,21 @@ test("default server is added once, stays opt-in, and the add action follows the
     await list.evaluate((el) =>
       Array.from(el.children).map((child) => child.getAttribute("role")),
     ),
-  ).toEqual([null, null, null, "separator", "menuitem"]);
+  ).toEqual([null, null, "separator", "menuitem"]);
   await expect(
     list.getByRole("button", { name: "管理", exact: true }),
   ).toHaveCount(0);
   await list
-    .getByRole("switch", { name: "自动同步：Yua Cloud", exact: true })
+    .getByRole("switch", { name: "自动同步：Official", exact: true })
     .click();
   // Save the combined list without leaving automatic sync enabled.
   await list
-    .getByRole("switch", { name: "自动同步：Yua Cloud", exact: true })
+    .getByRole("switch", { name: "自动同步：Official", exact: true })
     .click();
   await page.reload();
   await expect(
     (await menu(page)).getByRole("menuitem", {
-      name: "Yua Cloud",
+      name: "Official",
       exact: true,
     }),
   ).toHaveCount(1);
@@ -76,13 +99,16 @@ test("server confirmation hides fields, retries three times, and refresh recover
   let attempts = 0,
     healthy = false;
   const releases: (() => void)[] = [];
-  await page.route("https://new.example/api/session", async (r) => {
+  await page.route("https://new.example/api/canvas-sync/session", async (r) => {
     attempts++;
     if (!healthy) {
       await new Promise<void>((resolve) => releases.push(resolve));
-      return r.fulfill({ status: 503, json: { message: "暂不可用" } });
+      return r.fulfill({
+        status: 503,
+        json: { error: { message: "暂不可用" } },
+      });
     }
-    return r.fulfill({ json: { user: null } });
+    return r.fulfill({ json: { data: { user: null } } });
   });
   await page.goto("/");
   await (
@@ -104,7 +130,7 @@ test("server confirmation hides fields, retries three times, and refresh recover
     panel.getByRole("img", { name: "正在连接", exact: true }),
   ).toBeVisible();
   await expect(
-    panel.getByRole("button", { name: "Github", exact: true }),
+    panel.getByRole("button", { name: "使用 Yua 账号登录", exact: true }),
   ).toBeDisabled();
   for (let n = 1; n <= 3; n++) {
     await expect.poll(() => attempts).toBe(n);
@@ -122,7 +148,7 @@ test("server confirmation hides fields, retries three times, and refresh recover
     panel.getByRole("img", { name: "连接成功", exact: true }),
   ).toBeVisible();
   await expect(
-    panel.getByRole("button", { name: "Github", exact: true }),
+    panel.getByRole("button", { name: "使用 Yua 账号登录", exact: true }),
   ).toBeEnabled();
   expect(attempts).toBe(4);
   expect(
@@ -135,45 +161,35 @@ test("server confirmation hides fields, retries three times, and refresh recover
   ).toBe(false);
 });
 
-test("account logout requires confirmation and the app select works with keyboard", async ({
+test("account logout requires confirmation and restores login button", async ({
   page,
 }) => {
   let signedIn = true,
     logouts = 0;
-  await page.route(origin + "/api/**", (r) => {
-    if (r.request().url().endsWith("/auth/logout")) {
+  await page.route(apiBase + "/**", (r) => {
+    if (r.request().url().endsWith("/logout")) {
       logouts++;
       signedIn = false;
-      return r.fulfill({ json: { ok: true } });
+      return r.fulfill({ json: { data: { ok: true } } });
     }
-    if (r.request().url().endsWith("/shares"))
-      return r.fulfill({ json: { shares: [] } });
     return r.fulfill({
       json: {
-        user: signedIn ? { owner_id: "owner", name: "Cloud user" } : null,
+        data: {
+          user: signedIn ? { owner_id: "owner", name: "Cloud user" } : null,
+        },
       },
     });
   });
   await openDefault(page);
   const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
-  await expect(panel.locator(".cloud-account")).toHaveText("Cloud user");
-  await expect(panel.locator("select")).toHaveCount(0);
-  const select = panel.getByRole("combobox", { name: "分享有效期" });
-  await select.focus();
-  await select.press("ArrowDown");
-  await select.press("End");
-  await select.press("Enter");
-  await expect(select).toHaveText("永久");
-  await select.click();
-  await panel.getByRole("option", { name: "1 天", exact: true }).click();
-  await expect(select).toHaveText("1 天");
+  await expect(panel.locator(".cloud-account-name")).toHaveText("Cloud user");
   await panel.getByRole("button", { name: "退出登录" }).click();
   const confirmation = page.getByRole("alertdialog", {
     name: "确认退出登录？",
   });
   await confirmation.getByRole("button", { name: "取消", exact: true }).click();
   expect(logouts).toBe(0);
-  await expect(panel.locator(".cloud-account")).toHaveText("Cloud user");
+  await expect(panel.locator(".cloud-account-name")).toHaveText("Cloud user");
   await expect(panel.getByRole("button", { name: "退出登录" })).toBeFocused();
   await panel.getByRole("button", { name: "退出登录" }).click();
   await confirmation.press("Escape");
@@ -184,7 +200,7 @@ test("account logout requires confirmation and the app select works with keyboar
     .getByRole("button", { name: "退出登录", exact: true })
     .click();
   await expect(
-    panel.getByRole("button", { name: "Github", exact: true }),
+    panel.getByRole("button", { name: "使用 Yua 账号登录", exact: true }),
   ).toBeVisible();
   expect(logouts).toBe(1);
   await expect(panel.getByText("自动同步未开启", { exact: true })).toHaveCount(
@@ -203,8 +219,8 @@ for (const theme of ["light", "dark"]) {
       (theme) => localStorage.setItem("yua-appearance", theme),
       theme,
     );
-    await page.route(origin + "/api/session", (r) =>
-      r.fulfill({ json: { user: null } }),
+    await page.route(apiBase + "/session", (r) =>
+      r.fulfill({ json: { data: { user: null } } }),
     );
     await openDefault(page);
     await page
@@ -214,7 +230,10 @@ for (const theme of ["light", "dark"]) {
       name: "云同步与分享",
       exact: true,
     });
-    const login = panel.getByRole("button", { name: "Github", exact: true });
+    const login = panel.getByRole("button", {
+      name: "使用 Yua 账号登录",
+      exact: true,
+    });
     await expect(login).toBeEnabled();
     const colors = await login.evaluate((el) => ({
       bg: getComputedStyle(el).backgroundColor,
@@ -224,7 +243,6 @@ for (const theme of ["light", "dark"]) {
     expect(colors.bg).toBe("rgb(17, 17, 17)");
     expect(colors.text).toBe("rgb(255, 255, 255)");
     expect(colors.radius).toBe("999px");
-    await page.screenshot({ path: `/tmp/yua-cloud-login-${theme}.png` });
     await panel.getByRole("button", { name: "关闭云同步" }).click();
     await (
       await menu(page)
@@ -267,24 +285,28 @@ for (const theme of ["light", "dark"]) {
     await expect(field).toHaveCSS("outline-style", "solid");
     await expect(field).toHaveCSS("border-top-style", "solid");
     expect(await field.boundingBox()).toEqual(bounds);
-    await page.screenshot({ path: `/tmp/yua-cloud-form-${theme}.png` });
   });
 }
 
 test("cloud switches keep full track bounds without stray button borders or hover fills", async ({
   page,
 }) => {
-  await page.route(origin + "/api/**", (r) =>
-    r.fulfill({
-      json: r.request().url().endsWith("/session")
-        ? { user: { owner_id: "owner", name: "Switch Tester" } }
-        : { shares: [] },
-    }),
-  );
+  await page.route(apiBase + "/**", (r) => {
+    const path = new URL(r.request().url()).pathname;
+    if (path.endsWith("/session"))
+      return r.fulfill({
+        json: {
+          data: { user: { owner_id: "owner", name: "Switch Tester" } },
+        },
+      });
+    if (path.endsWith("/canvas") && r.request().method() === "GET")
+      return r.fulfill({ json: { data: { revision: 0, snapshot: null } } });
+    return r.fulfill({ json: { data: { revision: 1 } } });
+  });
   await page.goto("/");
   const list = await menu(page);
   const menuSwitch = list.getByRole("switch", {
-    name: "自动同步：Yua Cloud",
+    name: "自动同步：Official",
     exact: true,
   });
   await menuSwitch.click();
@@ -310,7 +332,7 @@ test("cloud switches keep full track bounds without stray button borders or hove
   expect(menuStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
   expect(menuStyle.paddingLeft).toBe("0px");
 
-  await list.getByRole("menuitem", { name: "Yua Cloud", exact: true }).click();
+  await list.getByRole("menuitem", { name: "Official", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
   const panelSwitch = panel.getByRole("switch", { name: "自动同步", exact: true });
   await expect(panelSwitch).toHaveAttribute("aria-checked", "true");
@@ -337,14 +359,12 @@ test.describe("mobile cloud UI", () => {
     isMobile: true,
     viewport: { width: 390, height: 844 },
   });
-  test("touch switches and the custom list remain usable in the viewport", async ({
+  test("touch switches and controls remain usable in the viewport", async ({
     page,
   }) => {
-    await page.route(origin + "/api/**", (r) =>
+    await page.route(apiBase + "/**", (r) =>
       r.fulfill({
-        json: r.request().url().endsWith("/session")
-          ? { user: { owner_id: "owner", name: "Mobile user" } }
-          : { shares: [] },
+        json: { data: { user: { owner_id: "owner", name: "Mobile user" } } },
       }),
     );
     await page.goto("/");
@@ -353,27 +373,21 @@ test.describe("mobile cloud UI", () => {
     const list = page.getByRole("menu", { name: "同步服务器" });
     await page.waitForTimeout(400);
     await expect(list).toBeVisible();
-    await list.getByRole("menuitem", { name: "Yua Cloud", exact: true }).tap();
+    await list.getByRole("menuitem", { name: "Official", exact: true }).tap();
     const panel = page.getByRole("dialog", {
       name: "云同步与分享",
       exact: true,
     });
-    await panel.getByRole("combobox", { name: "分享有效期" }).tap();
-    await page.screenshot({ path: "/tmp/yua-cloud-mobile-options.png" });
-    await panel.getByRole("option", { name: "30 天", exact: true }).tap();
-    await expect(panel.getByRole("combobox")).toHaveText("30 天");
     for (const control of [
       panel.getByRole("button", { name: "关闭云同步" }),
       panel.getByRole("button", { name: "手动拉取" }),
       panel.getByRole("button", { name: "手动上传" }),
       panel.getByRole("switch"),
-      panel.getByRole("combobox"),
     ]) {
       expect((await control.boundingBox())!.height).toBe(44);
     }
     const bounds = (await panel.boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
-    await page.screenshot({ path: "/tmp/yua-cloud-mobile.png" });
   });
 });

@@ -95,7 +95,7 @@ test("settings imports and exports the workspace, closes for the cloud dialog, a
   await expect(page.locator(".settings-popover")).not.toBeVisible();
   await openSettings(page);
   await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await page.getByRole("menuitem", { name: "当前站点", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "云同步与分享", exact: true }),
   ).toBeVisible();
@@ -137,8 +137,8 @@ test.describe("mobile cloud menu", () => {
   test("a finger tap keeps the cloud submenu open and its controls usable", async ({
     page,
   }) => {
-    await page.route("**/api/session", (r) =>
-      r.fulfill({ json: { user: null } }),
+    await page.route("https://yua.im/api/canvas-sync/session", (r) =>
+      r.fulfill({ json: { data: { user: null } } }),
     );
     await page.goto("/");
     await page.getByRole("button", { name: "设置", exact: true }).tap();
@@ -154,17 +154,17 @@ test.describe("mobile cloud menu", () => {
     const menu = page.getByRole("menu", { name: "同步服务器", exact: true });
     await page.waitForTimeout(400);
     await expect(menu).toBeVisible();
-    const local = menu.getByRole("switch", {
-      name: "自动同步：当前站点",
+    const officialSwitch = menu.getByRole("switch", {
+      name: "自动同步：Official",
       exact: true,
     });
-    await local.tap();
-    await expect(local).toHaveAttribute("aria-checked", "true");
-    await local.tap();
-    await expect(local).toHaveAttribute("aria-checked", "false");
+    await officialSwitch.tap();
+    await expect(officialSwitch).toHaveAttribute("aria-checked", "true");
+    await officialSwitch.tap();
+    await expect(officialSwitch).toHaveAttribute("aria-checked", "false");
     await page.waitForTimeout(400);
     await expect(menu).toBeVisible();
-    await menu.getByRole("menuitem", { name: "当前站点", exact: true }).tap();
+    await menu.getByRole("menuitem", { name: "Official", exact: true }).tap();
     await expect(
       page.getByRole("dialog", { name: "云同步与分享", exact: true }),
     ).toBeVisible();

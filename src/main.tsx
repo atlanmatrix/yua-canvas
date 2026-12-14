@@ -147,8 +147,7 @@ import {
   groupTreeIds,
   containingGroup,
   emptyBoard,
-  readBoard,
-  saveBoard,
+  readBoardWithMeta,
   readCanvasClipboard,
   saveCanvasClipboard,
   clearCanvasClipboard,
@@ -265,6 +264,11 @@ import {
   sameEndpoint,
 } from "./connections";
 import { useAutosave } from "./autosave";
+import {
+  localSyncCoordinator,
+  type LocalConflictSession,
+} from "./localSyncCoordinator";
+import { ConflictResolver } from "./ConflictResolver";
 import { useAnimatedView } from "./useAnimatedView";
 import { MagneticConnectionDraft } from "./MagneticConnectionDraft";
 import { ConnectionArrow } from "./ConnectionArrow";
@@ -339,6 +343,8 @@ function App({
   } | null>(null);
   const currentLockRequest = useRef(lockRequest);
   const [lockBusy, setLockBusy] = useState(false);
+  const [localConflict, setLocalConflict] =
+    useState<LocalConflictSession | null>(null);
   const [passwordAction, setPasswordAction] = useState<
     Exclude<PasswordAction, "clear"> | "manage" | null
   >(null);
@@ -660,14 +666,15 @@ function App({
   }, [toast, copyFiles.length]);
   useEffect(() => {
     Promise.all([
-      readBoard(),
+      readBoardWithMeta(),
       readView(),
       readNavigation(),
       readCanvasClipboard(),
     ])
-      .then(([b, savedView, savedNavigation, clipboard]) => {
+      .then(([{ board: b, meta }, savedView, savedNavigation, clipboard]) => {
         if (clipboard) internalCopy.current = clipboard;
         const initialRoot = b || emptyBoard;
+        localSyncCoordinator.init(initialRoot, meta.localVersion);
         const urlPath = readCanvasPath();
         const urlCardId = readCardTarget();
         const resolvedCardPath = urlCardId
@@ -699,10 +706,42 @@ function App({
   const saveNextChangeImmediately = useAutosave(
     root,
     view,
-    ready && !importBusy && !lockBusy,
+    ready && !importBusy && !lockBusy && !localConflict,
     setSaveStatus,
     navigation,
+    {
+      onMerged: (merged) => {
+        restore(
+          merged,
+          latestWorkspace.current.view,
+          latestWorkspace.current.navigation,
+        );
+      },
+      onConflict: (session) => {
+        setLocalConflict(session);
+      },
+    },
   );
+  useEffect(() => {
+    if (!ready || lockBusy || importBusy || localConflict) return;
+    return localSyncCoordinator.subscribeExternalUpdates({
+      getCurrentBoard: () => latestWorkspace.current.root,
+      getCurrentView: () => latestWorkspace.current.view,
+      getCurrentNavigation: () => latestWorkspace.current.navigation,
+      onAdopt: (adopted) => {
+        restore(
+          adopted,
+          latestWorkspace.current.view,
+          latestWorkspace.current.navigation,
+        );
+        setSaveStatus("已保存至本地");
+      },
+      onConflict: (session) => {
+        setLocalConflict(session);
+        setSaveStatus("发现多页签冲突");
+      },
+    });
+  }, [ready, lockBusy, importBusy, localConflict]);
   useEffect(() => {
     if (saveStatus === "保存失败")
       notify("保存失败，请检查存储空间或导出备份");
@@ -1697,11 +1736,22 @@ function App({
     setSelectedConnection(undefined);
   }, [scheduleOpen, ready, pendingCardJump, board, JSON.stringify(path)]);
   const flushSave = () => {
-    void saveBoard(
-      latestWorkspace.current.root,
-      latestWorkspace.current.view,
-      latestWorkspace.current.navigation,
-    );
+    void localSyncCoordinator
+      .saveLocalBoardSafe(
+        latestWorkspace.current.root,
+        latestWorkspace.current.view,
+        latestWorkspace.current.navigation,
+      )
+      .then((res) => {
+        if (res.status === "conflict") setLocalConflict(res);
+        else if (res.status === "merged") {
+          restore(
+            res.board,
+            latestWorkspace.current.view,
+            latestWorkspace.current.navigation,
+          );
+        }
+      });
   };
   const openMatterEditor = (cardId: string, targetPath: string[]) => {
     const targetBoard = locateBoard(
@@ -3353,7 +3403,11 @@ function App({
         if (action !== "setup") await clearCanvasClipboard();
         if (latestWorkspace.current.root !== snapshot.root)
           throw Error("组件已更改，请重试");
-        await saveBoard(updated, snapshot.view, snapshot.navigation);
+        const adopted = await localSyncCoordinator.writeAdoptedBoard(
+          updated,
+          snapshot.view,
+          snapshot.navigation,
+        );
         if (latestWorkspace.current.root !== snapshot.root)
           throw Error("组件已更改，请重试");
         if (action !== "setup") {
@@ -3364,7 +3418,7 @@ function App({
           setCopyFiles([]);
         }
         clearCanvasUI();
-        restore(updated, snapshot.view, snapshot.navigation);
+        restore(adopted.board, snapshot.view, snapshot.navigation);
       }
       setPasswordAction(null);
     } finally {
@@ -3779,11 +3833,15 @@ function App({
                 beforeUpdate={async () => {
                   if (!ready) throw Error("画布尚未读取完成，请稍后更新");
                   const snapshot = latestWorkspace.current;
-                  await saveBoard(
+                  const res = await localSyncCoordinator.saveLocalBoardSafe(
                     snapshot.root,
                     snapshot.view,
                     snapshot.navigation,
                   );
+                  if (res.status === "conflict") {
+                    setLocalConflict(res);
+                    throw Error("发现多页签冲突，请先解决冲突");
+                  }
                   if (
                     latestWorkspace.current.root !== snapshot.root ||
                     latestWorkspace.current.view !== snapshot.view
@@ -5450,7 +5508,11 @@ function App({
               if (currentLockRequest.current !== request) return;
               if (latestWorkspace.current.root !== snapshot.root)
                 throw Error("组件已更改，请重试");
-              await saveBoard(updated, snapshot.view, snapshot.navigation);
+              const adopted = await localSyncCoordinator.writeAdoptedBoard(
+                updated,
+                snapshot.view,
+                snapshot.navigation,
+              );
               if (
                 currentLockRequest.current !== request ||
                 latestWorkspace.current.root !== snapshot.root
@@ -5468,7 +5530,7 @@ function App({
               // A security boundary must not be undone into an unauthenticated plaintext snapshot.
               if (request.mode === "unlock" || request.mode === "copy")
                 workspace.updateRoot(updated, { preserveLayout: true });
-              else restore(updated, snapshot.view, snapshot.navigation);
+              else restore(adopted.board, snapshot.view, snapshot.navigation);
             } finally {
               setLockBusy(false);
             }
@@ -5740,15 +5802,15 @@ function App({
                   setImportBusy(true);
                   try {
                     if (imported.workspace) {
+                      const adopted = await localSyncCoordinator.writeAdoptedBoard(
+                        imported.board,
+                        imported.workspace.view,
+                        imported.workspace.navigation,
+                      );
                       const snapshot = {
-                        board: imported.board,
+                        board: adopted.board,
                         ...imported.workspace,
                       };
-                      await saveBoard(
-                        snapshot.board,
-                        snapshot.view,
-                        snapshot.navigation,
-                      );
                       clearCanvasUI();
                       workspace.importSnapshot(snapshot);
                       notify("工作区已完整还原");
@@ -5900,6 +5962,35 @@ function App({
             : undefined
         }
         onClose={() => setMatterDraft(undefined)}
+      />
+    ),
+    localConflict && (
+      <ConflictResolver
+        key="local-conflict-resolver"
+        localBoard={localConflict.localBoard}
+        remoteBoard={localConflict.remoteBoard}
+        baseMerged={localConflict.baseMerged}
+        conflicts={localConflict.conflicts}
+        autoMergedCount={localConflict.autoMergedCount}
+        remoteRevision={localConflict.targetVersion}
+        remoteUpdatedAt={null}
+        busy={false}
+        onCancel={() => setLocalConflict(null)}
+        onApply={async (resolvedBoard) => {
+          const { board: saved } = await localSyncCoordinator.writeAdoptedBoard(
+            resolvedBoard,
+            latestWorkspace.current.view,
+            latestWorkspace.current.navigation,
+          );
+          setLocalConflict(null);
+          restore(
+            saved,
+            latestWorkspace.current.view,
+            latestWorkspace.current.navigation,
+          );
+          setSaveStatus("已保存至本地");
+          notify("已解决多页签冲突");
+        }}
       />
     ),
     toast && (

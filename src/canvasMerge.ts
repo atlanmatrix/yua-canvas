@@ -3,7 +3,7 @@ import { pruneConnections } from "./connections";
 import { locateBoard } from "./canvasHierarchy";
 import type { ScheduleItem, ScheduleState } from "./scheduleData";
 import type { Board, Card } from "./storage";
-import { MAX_TOMBSTONES_CLIENT, semanticMergeEqual } from "./canvasMergeHelpers";
+import { MAX_TOMBSTONES_CLIENT, diff3Lines, semanticMergeEqual } from "./canvasMergeHelpers";
 
 export type ConflictEntityType =
   | "card"
@@ -100,24 +100,32 @@ const CARD_GROUPS: [string, string[]][] = [
       "contentAspectRatio",
     ],
   ],
-  [
-    "text",
-    [
-      "text",
-      "textRuns",
-      "textStyle",
-      "textMode",
-      "markdownMode",
-      "linkDisabled",
-      "textAutoHeight",
-    ],
-  ],
+  ["text", ["text", "textRuns"]],
   [
     "attachment",
-    ["blob", "mime", "blobType", "blobName", "blobLastModified", "editableFile", "miniatureView", "pdfPage", "slidePage"],
+    ["blob", "mime", "blobType", "blobName", "blobLastModified"],
   ],
 ];
-const CARD_SCALARS = ["title", "color", "remark", "masked", "pin", "pinColor", "group", "strokesHidden", "galleryViewMode"];
+const CARD_SCALARS = [
+  "title",
+  "color",
+  "remark",
+  "masked",
+  "pin",
+  "pinColor",
+  "group",
+  "strokesHidden",
+  "galleryViewMode",
+  "textStyle",
+  "textMode",
+  "markdownMode",
+  "linkDisabled",
+  "textAutoHeight",
+  "editableFile",
+  "miniatureView",
+  "pdfPage",
+  "slidePage",
+];
 const CARD_SUBITEMS = ["tasks", "anchors", "strokes", "gallery"] as const;
 
 function cardPreview(card: Card | undefined): Record<string, unknown> | null {
@@ -211,9 +219,27 @@ function mergeKeyed<T extends { id: string }>(
     if (!r && !l) continue;
     if (!r) { if (semanticMergeEqual(b, l, blobs)) auto++; else { merged.push(l!); conflicted = true; } continue; }
     if (!l) { if (semanticMergeEqual(b, r, blobs)) auto++; else { merged.push(r); conflicted = true; } continue; }
-    if (semanticMergeEqual(r, b, blobs)) { merged.push(l); if (!semanticMergeEqual(l, b, blobs)) auto++; }
-    else if (semanticMergeEqual(l, b, blobs) || semanticMergeEqual(l, r, blobs)) merged.push(r);
-    else { merged.push(l); conflicted = true; }
+    if (semanticMergeEqual(r, b, blobs)) { merged.push(l); if (!semanticMergeEqual(l, b, blobs)) auto++; continue; }
+    if (semanticMergeEqual(l, b, blobs) || semanticMergeEqual(l, r, blobs)) { merged.push(r); continue; }
+    const item: Record<string, unknown> = { id };
+    let itemConflicted = false;
+    let itemAuto = 0;
+    for (const k of new Set([...Object.keys(b), ...Object.keys(r), ...Object.keys(l)])) {
+      if (k === "id" || k === "updatedAt") continue;
+      const res = threeWay((b as any)[k], (r as any)[k], (l as any)[k], blobs);
+      if (res.conflicted) itemConflicted = true;
+      else if (res.auto) itemAuto++;
+      if (res.value !== undefined) item[k] = res.value;
+    }
+    const ts = Math.max((r as any).updatedAt || 0, (l as any).updatedAt || 0);
+    if (ts > 0) item.updatedAt = ts;
+    if (itemConflicted) {
+      merged.push(l);
+      conflicted = true;
+    } else {
+      merged.push(item as T);
+      auto += itemAuto || 1;
+    }
   }
   return { merged, conflicted, auto };
 }
@@ -251,7 +277,30 @@ function mergeCard(
   for (const [gname, keys] of CARD_GROUPS) {
     keys.forEach((k) => handled.add(k));
     const slice = (src: Card) => Object.fromEntries(keys.filter((k) => (src as any)[k] !== undefined).map((k) => [k, (src as any)[k]]));
-    const res = threeWay(slice(b), slice(r), slice(l), blobs);
+    let res = threeWay(slice(b), slice(r), slice(l), blobs);
+    if (res.conflicted && gname === "text") {
+      const canDiff3 =
+        (l.kind === "file" ||
+          l.kind === "mermaid" ||
+          (l.kind as string) === "text") &&
+        typeof b.text === "string" &&
+        typeof r.text === "string" &&
+        typeof l.text === "string";
+      const runsRes = threeWay(b.textRuns, r.textRuns, l.textRuns, blobs);
+      if (canDiff3 && !runsRes.conflicted) {
+        const lineMerge = diff3Lines(b.text, r.text, l.text);
+        if (!lineMerge.conflicted) {
+          res = {
+            value: {
+              text: lineMerge.text,
+              ...(runsRes.value !== undefined ? { textRuns: runsRes.value } : {}),
+            },
+            conflicted: false,
+            auto: true,
+          };
+        }
+      }
+    }
     if (res.conflicted) cfields.push(gname);
     else if (res.auto) counter.auto++;
     Object.assign(merged, res.value);
@@ -313,8 +362,20 @@ function mergeScheduleThreeWay(
   conflicts: CanvasConflict[],
   counter: { auto: number },
 ): ScheduleState | undefined {
-  if (!b) return r || l;
   if (!r && !l) return undefined;
+  if (!b) {
+    if (r && !l) return r;
+    if (l && !r) {
+      counter.auto++;
+      return l;
+    }
+    b = {
+      version: 1,
+      month: r!.month || l!.month,
+      selectedDate: r!.selectedDate || l!.selectedDate,
+      items: [],
+    };
+  }
   const bMap = new Map((b?.items || []).map((x) => [x.id, x]));
   const rMap = new Map((r?.items || []).map((x) => [x.id, x]));
   const lMap = new Map((l?.items || []).map((x) => [x.id, x]));
@@ -491,10 +552,327 @@ function mergeBoardThreeWay(
   return pruned;
 }
 
+function mergeNoBaseBoards(
+  r: Board,
+  l: Board,
+  path: string[],
+  pathNames: string[],
+  blobs: WeakMap<Blob, string>,
+  conflicts: CanvasConflict[],
+  counter: { auto: number },
+): Board {
+  const out: Board = {
+    version: 1,
+    ...(l.id || r.id ? { id: l.id || r.id } : {}),
+    cards: [],
+    groups: [],
+  };
+  const rTombs = r.sync?.tombstones || {};
+  const lTombs = l.sync?.tombstones || {};
+
+  for (const prop of [
+    "parentCreated",
+    "strokesHidden",
+    "lockProfile",
+    "protection",
+  ] as const) {
+    const rv = r[prop];
+    const lv = l[prop];
+    if (semanticMergeEqual(rv, lv, blobs)) {
+      if (lv !== undefined) (out as any)[prop] = lv;
+    } else if (lv === undefined) {
+      if (rv !== undefined) (out as any)[prop] = rv;
+    } else if (rv === undefined) {
+      (out as any)[prop] = lv;
+      counter.auto++;
+    } else {
+      (out as any)[prop] = lv;
+      conflicts.push(
+        makeConflict(
+          "board",
+          prop,
+          path,
+          pathNames,
+          "board_property",
+          [prop],
+          `画布属性 ${prop} 冲突`,
+          { [prop]: lv },
+          { [prop]: rv },
+          undefined,
+          prop,
+          "board",
+        ),
+      );
+    }
+  }
+
+  const rc = new Map(r.cards.map((c) => [c.id, c]));
+  const lc = new Map(l.cards.map((c) => [c.id, c]));
+  for (const id of new Set([...rc.keys(), ...lc.keys()])) {
+    const rItem = rc.get(id);
+    const lItem = lc.get(id);
+    if (rItem && !lItem) {
+      const tombTs = lTombs[`card:${id}`];
+      if (tombTs !== undefined) {
+        if (tombTs >= (rItem.updatedAt || 0)) {
+          counter.auto++;
+        } else {
+          out.cards.push(rItem);
+          conflicts.push(
+            makeConflict(
+              "card",
+              id,
+              path,
+              pathNames,
+              "delete_modify",
+              [],
+              "本地删除了云端已修改的卡片",
+              undefined,
+              rItem,
+              undefined,
+            ),
+          );
+        }
+      } else {
+        out.cards.push(rItem);
+      }
+      continue;
+    }
+    if (lItem && !rItem) {
+      const tombTs = rTombs[`card:${id}`];
+      if (tombTs !== undefined) {
+        if (tombTs >= (lItem.updatedAt || 0)) {
+          counter.auto++;
+        } else {
+          out.cards.push(lItem);
+          conflicts.push(
+            makeConflict(
+              "card",
+              id,
+              path,
+              pathNames,
+              "modify_delete",
+              [],
+              "本地修改了云端已删除的卡片",
+              lItem,
+              undefined,
+              undefined,
+            ),
+          );
+        }
+      } else {
+        out.cards.push(lItem);
+        counter.auto++;
+      }
+      continue;
+    }
+    if (rItem && lItem) {
+      if (semanticMergeEqual(rItem, lItem, blobs)) {
+        out.cards.push(lItem);
+        continue;
+      }
+      if (rItem.kind === "canvas" && lItem.kind === "canvas" && rItem.canvas && lItem.canvas) {
+        const mergedSub = mergeNoBaseBoards(
+          rItem.canvas,
+          lItem.canvas,
+          [...path, lItem.id],
+          [...pathNames, entityTitle("card", lItem, rItem, undefined)],
+          blobs,
+          conflicts,
+          counter,
+        );
+        const rNoCanvas = { ...rItem, canvas: undefined };
+        const lNoCanvas = { ...lItem, canvas: undefined };
+        if (semanticMergeEqual(rNoCanvas, lNoCanvas, blobs)) {
+          out.cards.push({ ...lItem, canvas: mergedSub });
+          continue;
+        }
+        out.cards.push({ ...lItem, canvas: mergedSub });
+        conflicts.push(
+          makeConflict(
+            "card",
+            id,
+            path,
+            pathNames,
+            "add_add",
+            [],
+            "卡片在两端均有新增",
+            lItem,
+            rItem,
+            undefined,
+          ),
+        );
+        continue;
+      }
+      out.cards.push(lItem);
+      conflicts.push(
+        makeConflict(
+          "card",
+          id,
+          path,
+          pathNames,
+          "add_add",
+          [],
+          "卡片在两端均有新增",
+          lItem,
+          rItem,
+          undefined,
+        ),
+      );
+    }
+  }
+
+  const mergeNoBaseGeneric = <T extends { id: string; updatedAt?: number }>(
+    etype: ConflictEntityType,
+    prefix: string,
+    rList: T[],
+    lList: T[],
+  ): T[] => {
+    const rm = new Map(rList.map((x) => [x.id, x]));
+    const lm = new Map(lList.map((x) => [x.id, x]));
+    const resList: T[] = [];
+    for (const id of new Set([...rm.keys(), ...lm.keys()])) {
+      const ri = rm.get(id);
+      const li = lm.get(id);
+      if (ri && !li) {
+        const tombTs = lTombs[`${prefix}:${id}`];
+        if (tombTs !== undefined) {
+          if (tombTs >= (ri.updatedAt || 0)) counter.auto++;
+          else {
+            resList.push(ri);
+            conflicts.push(
+              makeConflict(
+                etype,
+                id,
+                path,
+                pathNames,
+                "delete_modify",
+                [],
+                "本地删除但云端已修改",
+                undefined,
+                ri as any,
+                undefined,
+              ),
+            );
+          }
+        } else {
+          resList.push(ri);
+        }
+        continue;
+      }
+      if (li && !ri) {
+        const tombTs = rTombs[`${prefix}:${id}`];
+        if (tombTs !== undefined) {
+          if (tombTs >= (li.updatedAt || 0)) counter.auto++;
+          else {
+            resList.push(li);
+            conflicts.push(
+              makeConflict(
+                etype,
+                id,
+                path,
+                pathNames,
+                "modify_delete",
+                [],
+                "本地修改但云端已删除",
+                li as any,
+                undefined,
+                undefined,
+              ),
+            );
+          }
+        } else {
+          resList.push(li);
+          counter.auto++;
+        }
+        continue;
+      }
+      if (ri && li) {
+        resList.push(li);
+        if (!semanticMergeEqual(ri, li, blobs)) {
+          conflicts.push(
+            makeConflict(
+              etype,
+              id,
+              path,
+              pathNames,
+              "add_add",
+              [],
+              `${etype} 在两端均有新增`,
+              li as any,
+              ri as any,
+              undefined,
+            ),
+          );
+        }
+      }
+    }
+    return resList;
+  };
+
+  out.groups = mergeNoBaseGeneric("group", "group", r.groups, l.groups);
+  if (r.connections || l.connections) {
+    out.connections = mergeNoBaseGeneric(
+      "connection",
+      "connection",
+      r.connections || [],
+      l.connections || [],
+    );
+  }
+  if (r.strokes || l.strokes) {
+    out.strokes = mergeNoBaseGeneric(
+      "stroke",
+      "stroke",
+      r.strokes || [],
+      l.strokes || [],
+    );
+  }
+  if (!path.length && (r.schedule || l.schedule)) {
+    const s = mergeScheduleThreeWay(
+      undefined,
+      r.schedule,
+      l.schedule,
+      blobs,
+      conflicts,
+      counter,
+    );
+    if (s) out.schedule = s;
+  }
+  const pruned = pruneConnections(out);
+  const tombs: Record<string, number> = { ...lTombs };
+  for (const [k, ts] of Object.entries(rTombs)) {
+    if (ts > (tombs[k] || 0)) tombs[k] = ts;
+  }
+  const live = new Set<string>([
+    ...pruned.cards.map((c) => `card:${c.id}`),
+    ...pruned.groups.map((g) => `group:${g.id}`),
+    ...(pruned.connections || []).map((c) => `connection:${c.id}`),
+    ...(pruned.strokes || []).map((s) => `stroke:${s.id}`),
+    ...(pruned.schedule?.items || []).map((it) => `schedule:${it.id}`),
+  ]);
+  const cleanTombs = Object.fromEntries(
+    Object.entries(tombs)
+      .filter(([k]) => !live.has(k))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, MAX_TOMBSTONES_CLIENT)
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
+  const updatedAt = Math.max(r.sync?.updatedAt || 0, l.sync?.updatedAt || 0) || undefined;
+  if (Object.keys(cleanTombs).length || updatedAt) {
+    pruned.sync = {
+      schema: 2,
+      ...(updatedAt ? { updatedAt } : {}),
+      ...(Object.keys(cleanTombs).length ? { tombstones: cleanTombs } : {}),
+    };
+  }
+  return pruned;
+}
+
 export async function diffAndMergeBoards(
   base: Board | undefined,
   remote: Board,
   local: Board,
+  options: { autoMergeDisjoint?: boolean } = {},
 ): Promise<{ merged: Board; conflicts: CanvasConflict[]; autoMergedCount: number }> {
   const blobs = await hashBoardBlobs(local);
   await hashBoardBlobs(remote, blobs);
@@ -504,6 +882,11 @@ export async function diffAndMergeBoards(
   if (!base) {
     if (semanticMergeEqual(remote, local, blobs)) {
       return { merged: remote, conflicts: [], autoMergedCount: 0 };
+    }
+    if (options.autoMergeDisjoint !== false) {
+      const counter = { auto: 0 };
+      const merged = mergeNoBaseBoards(remote, local, [], [], blobs, conflicts, counter);
+      return { merged, conflicts, autoMergedCount: counter.auto };
     }
     const pushDiff = <T extends { id: string }>(etype: ConflictEntityType, rList: T[], lList: T[]) => {
       const rm = new Map(rList.map((x) => [x.id, x]));
@@ -519,7 +902,27 @@ export async function diffAndMergeBoards(
     pushDiff("group", remote.groups, local.groups);
     pushDiff("connection", remote.connections || [], local.connections || []);
     pushDiff("stroke", remote.strokes || [], local.strokes || []);
-    if (!conflicts.length) {
+    for (const prop of ["parentCreated", "strokesHidden", "lockProfile", "protection"] as const) {
+      if (!semanticMergeEqual(remote[prop], local[prop], blobs)) {
+        conflicts.push(
+          makeConflict(
+            "board",
+            prop,
+            [],
+            [],
+            "board_property",
+            [prop],
+            "画布属性存在差异",
+            { [prop]: local[prop] },
+            { [prop]: remote[prop] },
+            undefined,
+            prop,
+            "board",
+          ),
+        );
+      }
+    }
+    if (!semanticMergeEqual(remote.schedule, local.schedule, blobs)) {
       conflicts.push(makeConflict("board", "schedule", [], [], "board_property", ["schedule"], "日程或画布设置存在差异", { schedule: local.schedule }, { schedule: remote.schedule }, undefined, "画布", "board"));
     }
     return { merged: local, conflicts, autoMergedCount: 0 };
@@ -587,6 +990,7 @@ export function applyConflictResolutions({
 }): Board {
   let root = baseMerged;
   const sorted = [...conflicts].sort((a, b) => a.boardPath.length - b.boardPath.length);
+  const cardGroupFields = Object.fromEntries(CARD_GROUPS);
 
   for (const conflict of sorted) {
     const choice = choices[conflict.id] || "local";
@@ -640,12 +1044,37 @@ export function applyConflictResolutions({
           return { ...board, cards: board.cards.filter((c) => c.id !== conflict.entityId) };
         }
         const current = board.cards.find((c) => c.id === conflict.entityId);
-        const preserveInnerCanvas =
-          current?.canvas &&
-          chosen.kind === "canvas" &&
-          !conflict.fields.includes("canvas") &&
-          !conflict.fields.includes("lock");
-        const finalCard: Card = preserveInnerCanvas ? { ...chosen, canvas: current.canvas } : chosen;
+        const isPartialFieldModify =
+          conflict.conflictType === "modify_modify" &&
+          conflict.fields.length > 0 &&
+          !!current &&
+          !conflict.fields.includes("lock") &&
+          !conflict.fields.includes("kind");
+        let finalCard: Card;
+        if (isPartialFieldModify && current) {
+          const nextCard: Record<string, unknown> = { ...current };
+          for (const field of conflict.fields) {
+            if (field === "canvas") {
+              if (chosen.canvas === undefined) delete nextCard.canvas;
+              else nextCard.canvas = chosen.canvas;
+              continue;
+            }
+            const keys = cardGroupFields[field] || [field];
+            for (const key of keys) {
+              const val = (chosen as Record<string, unknown>)[key];
+              if (val === undefined) delete nextCard[key];
+              else nextCard[key] = val;
+            }
+          }
+          finalCard = nextCard as Card;
+        } else {
+          const preserveInnerCanvas =
+            current?.canvas &&
+            chosen.kind === "canvas" &&
+            !conflict.fields.includes("canvas") &&
+            !conflict.fields.includes("lock");
+          finalCard = preserveInnerCanvas ? { ...chosen, canvas: current.canvas } : chosen;
+        }
         return {
           ...board,
           cards: current

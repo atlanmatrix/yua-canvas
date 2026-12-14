@@ -98,11 +98,9 @@ test("Escape inside FlowchartEditor, MindMapEditor and TextFileEditor never dest
 test("context menu ArrowDown moves past submenus, menu blocks Delete shortcut, and CloudPanel logout Tab cycles cleanly", async ({
   page,
 }) => {
-  await page.route("https://yua-worker.atlanmatrix.workers.dev/api/**", (r) => {
-    if (r.request().url().endsWith("/shares"))
-      return r.fulfill({ json: { shares: [] } });
+  await page.route("https://yua.im/api/canvas-sync/**", (r) => {
     return r.fulfill({
-      json: { user: { owner_id: "owner", name: "Audit User" } },
+      json: { data: { user: { owner_id: "owner", name: "Audit User" } } },
     });
   });
 
@@ -150,7 +148,7 @@ test("context menu ArrowDown moves past submenus, menu blocks Delete shortcut, a
   // CloudPanel logout confirm dialog Tab cycling + Escape closes CloudPanel
   await openSettings(page);
   await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Yua Cloud", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
   const cloud = page.getByRole("dialog", { name: "云同步与分享", exact: true });
   await expect(cloud).toBeVisible();
   await cloud.getByRole("button", { name: "退出登录" }).click();

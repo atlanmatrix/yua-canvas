@@ -2,44 +2,60 @@ import { ModalBackdrop } from "./ModalBackdrop";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { ContextSubmenu } from "./CanvasContextMenu";
-import { Cloud, Plus, X } from "./icons";
+import { Cloud, Pencil, Plus, Trash2, X } from "./icons";
 import { CloudPanel } from "./CloudPanel";
 import { OFFICIAL_ORIGIN, serverOrigin } from "./cloud";
-import { hasOfficialCallback, OFFICIAL_SERVER_ID } from "./officialAuth";
+import {
+  OFFICIAL_SERVER_ID,
+  pendingCallbackServerId,
+  serverTokenKey,
+} from "./officialAuth";
 import { t as tr } from "./i18n";
-import type { Board } from "./storage";
-type Server = { id: string; name: string; origin: string; selected: boolean };
-const KEY = "yua-cloud-servers";
-const DEFAULT_SERVER: Server = {
-  id: "default",
-  name: "Yua Cloud",
-  origin: "https://yua-worker.atlanmatrix.workers.dev",
-  selected: false,
+import { clearSyncState, type Board } from "./storage";
+
+export type CloudServer = {
+  id: string;
+  name: string;
+  origin: string;
+  selected: boolean;
 };
-const OFFICIAL_SERVER: Server = {
+
+const KEY = "yua-cloud-servers";
+const LEGACY_WORKER_ORIGIN = "https://yua-worker.atlanmatrix.workers.dev";
+const OFFICIAL_SERVER: CloudServer = {
   id: OFFICIAL_SERVER_ID,
   name: "Official",
   origin: OFFICIAL_ORIGIN,
   selected: false,
 };
-function read(): Server[] {
-  let servers: Server[] = [
-    { id: "local", name: "当前站点", origin: "", selected: false },
-  ];
+
+function read(): CloudServer[] {
+  let servers: CloudServer[] = [];
   try {
     const stored = JSON.parse(localStorage.getItem(KEY) || "null");
     if (Array.isArray(stored))
-      servers = stored.filter(
-        (s) =>
-          s &&
-          typeof s.id === "string" &&
-          typeof s.name === "string" &&
-          typeof s.selected === "boolean" &&
-          (s.origin === "" || serverOrigin(s.origin) === s.origin),
-      );
+      servers = stored.filter((s): s is CloudServer => {
+        if (
+          !s ||
+          typeof s.id !== "string" ||
+          typeof s.name !== "string" ||
+          typeof s.selected !== "boolean" ||
+          typeof s.origin !== "string"
+        )
+          return false;
+        if (
+          !s.origin ||
+          s.id === "local" ||
+          s.origin === LEGACY_WORKER_ORIGIN
+        )
+          return false;
+        try {
+          return serverOrigin(s.origin) === s.origin;
+        } catch {
+          return false;
+        }
+      });
   } catch {}
-  if (!servers.some((s) => s.origin === DEFAULT_SERVER.origin))
-    servers = [{ ...DEFAULT_SERVER }, ...servers];
   // The Official server is built in and always listed first.
   const official = servers.find(
     (s) => s.id === OFFICIAL_SERVER_ID || s.origin === OFFICIAL_ORIGIN,
@@ -51,6 +67,7 @@ function read(): Server[] {
     ),
   ];
 }
+
 export function CloudServers(props: {
   board: Board;
   ready: boolean;
@@ -61,20 +78,25 @@ export function CloudServers(props: {
   const [servers, setServers] = useState(read);
   const [alerts, setAlerts] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<string | null>(
-    hasOfficialCallback()
-      ? OFFICIAL_SERVER_ID
-      : location.hash === "#cloud"
-        ? "local"
-        : null,
+    () =>
+      pendingCallbackServerId() ??
+      (location.hash === "#cloud" ? OFFICIAL_SERVER_ID : null),
   );
-  const [adding, setAdding] = useState(false),
-    [name, setName] = useState(""),
+  const [serverForm, setServerForm] = useState<
+    | null
+    | { mode: "add" }
+    | { mode: "edit"; server: CloudServer }
+  >(null);
+  const [confirmDelete, setConfirmDelete] = useState<CloudServer | null>(null);
+  const [name, setName] = useState(""),
     [address, setAddress] = useState(""),
     [error, setError] = useState("");
-  function save(next: Server[]) {
+
+  function save(next: CloudServer[]) {
     localStorage.setItem(KEY, JSON.stringify(next));
     setServers(next);
   }
+
   const reportAttention = (id: string, alert: boolean) => {
     setAlerts((current) => {
       if (!!current[id] === alert) return current;
@@ -83,6 +105,43 @@ export function CloudServers(props: {
       return next;
     });
   };
+
+  function openAddDialog() {
+    setName("");
+    setAddress("");
+    setError("");
+    setServerForm({ mode: "add" });
+    props.onOpen();
+  }
+
+  function openEditDialog(server: CloudServer) {
+    setName(server.name);
+    setAddress(server.origin);
+    setError("");
+    setServerForm({ mode: "edit", server });
+    props.onOpen();
+  }
+
+  async function deleteServer(target: CloudServer) {
+    const next = servers.filter((v) => v.id !== target.id);
+    save(next);
+    if (!next.some((v) => v.origin === target.origin)) {
+      try {
+        localStorage.removeItem(serverTokenKey(target.origin));
+      } catch {}
+    }
+    await clearSyncState(target.id).catch(() => {});
+    setAlerts((current) => {
+      if (!(target.id in current)) return current;
+      const updated = { ...current };
+      delete updated[target.id];
+      props.onAttentionChange?.(Object.values(updated).some(Boolean));
+      return updated;
+    });
+    if (editing === target.id) setEditing(null);
+    setConfirmDelete(null);
+  }
+
   return (
     <>
       <ContextSubmenu
@@ -93,23 +152,48 @@ export function CloudServers(props: {
         buttonRole="button"
       >
         {servers.map((s) => {
-          const label = s.id === "local" ? tr(s.name) : s.name;
+          const isCustom = s.id !== OFFICIAL_SERVER_ID;
           return (
             <div key={s.id} className="cloud-server-row">
               <button
                 role="menuitem"
-                aria-label={label}
+                aria-label={s.name}
                 onClick={() => {
                   setEditing(s.id);
                   props.onOpen();
                 }}
               >
-                <span>{label}</span>
+                <span>{s.name}</span>
               </button>
+              {isCustom && (
+                <>
+                  <button
+                    type="button"
+                    className="cloud-row-icon"
+                    aria-label={tr("编辑服务器：{0}", s.name)}
+                    title={tr("编辑服务器")}
+                    onClick={() => openEditDialog(s)}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="cloud-row-icon"
+                    aria-label={tr("删除服务器：{0}", s.name)}
+                    title={tr("删除服务器")}
+                    onClick={() => {
+                      setConfirmDelete(s);
+                      props.onOpen();
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </>
+              )}
               <button
                 role="switch"
                 className="cloud-switch"
-                aria-label={tr("自动同步：{0}", label)}
+                aria-label={tr("自动同步：{0}", s.name)}
                 aria-checked={s.selected}
                 onClick={() =>
                   save(
@@ -125,13 +209,7 @@ export function CloudServers(props: {
           );
         })}
         <div role="separator" className="cloud-menu-divider" />
-        <button
-          role="menuitem"
-          onClick={() => {
-            setAdding(true);
-            props.onOpen();
-          }}
-        >
+        <button role="menuitem" onClick={openAddDialog}>
           <Plus size={16} />
           {tr("新增服务器")}
         </button>
@@ -154,21 +232,31 @@ export function CloudServers(props: {
           visible={editing === s.id}
           onClose={() => setEditing(null)}
           onAttention={(alert) => reportAttention(s.id, alert)}
+          onEdit={
+            s.id !== OFFICIAL_SERVER_ID ? () => openEditDialog(s) : undefined
+          }
+          onDelete={
+            s.id !== OFFICIAL_SERVER_ID ? () => setConfirmDelete(s) : undefined
+          }
         />
       ))}
-      {adding &&
+      {serverForm &&
         createPortal(
           <ModalBackdrop className="modal-backdrop">
             <form
               className="modal compact cloud-panel"
               role="dialog"
               aria-modal="true"
-              aria-label={tr("新增服务器")}
+              aria-label={
+                serverForm.mode === "edit"
+                  ? tr("编辑服务器")
+                  : tr("新增服务器")
+              }
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
-                  setAdding(false);
+                  setServerForm(null);
                 }
               }}
               onSubmit={(e) => {
@@ -176,36 +264,65 @@ export function CloudServers(props: {
                 try {
                   const origin = serverOrigin(address);
                   if (!name.trim()) throw Error("请输入服务器名称");
-                  if (
-                    servers.some(
-                      (s) => (s.origin || location.origin) === origin,
+                  if (serverForm.mode === "add") {
+                    if (servers.some((s) => s.origin === origin))
+                      throw Error("服务器已存在");
+                    const server: CloudServer = {
+                      id: crypto.randomUUID(),
+                      name: name.trim(),
+                      origin,
+                      selected: false,
+                    };
+                    save([...servers, server]);
+                    setServerForm(null);
+                    setName("");
+                    setAddress("");
+                    setError("");
+                    setEditing(server.id);
+                  } else {
+                    const target = serverForm.server;
+                    if (
+                      servers.some(
+                        (s) => s.id !== target.id && s.origin === origin,
+                      )
                     )
-                  )
-                    throw Error("服务器已存在");
-                  const server = {
-                    id: crypto.randomUUID(),
-                    name: name.trim(),
-                    origin,
-                    selected: false,
-                  };
-                  save([...servers, server]);
-                  setAdding(false);
-                  setName("");
-                  setAddress("");
-                  setError("");
-                  setEditing(server.id);
+                      throw Error("服务器已存在");
+                    const originChanged = target.origin !== origin;
+                    const next = servers.map((s) =>
+                      s.id === target.id
+                        ? { ...s, name: name.trim(), origin }
+                        : s,
+                    );
+                    save(next);
+                    if (originChanged) {
+                      if (!next.some((v) => v.origin === target.origin)) {
+                        try {
+                          localStorage.removeItem(serverTokenKey(target.origin));
+                        } catch {}
+                      }
+                      void clearSyncState(target.id).catch(() => {});
+                    }
+                    setServerForm(null);
+                    setName("");
+                    setAddress("");
+                    setError("");
+                  }
                 } catch (e) {
                   setError((e as Error).message);
                 }
               }}
             >
               <div className="modal-heading">
-                <h2>{tr("新增服务器")}</h2>
+                <h2>
+                  {serverForm.mode === "edit"
+                    ? tr("编辑服务器")
+                    : tr("新增服务器")}
+                </h2>
                 <button
                   type="button"
                   className="cloud-icon-button"
                   aria-label={tr("关闭")}
-                  onClick={() => setAdding(false)}
+                  onClick={() => setServerForm(null)}
                 >
                   <X size={18} />
                 </button>
@@ -216,7 +333,7 @@ export function CloudServers(props: {
                   required
                   type="url"
                   autoComplete="url"
-                  placeholder="https://yua-worker.example.workers.dev"
+                  placeholder="https://yua.example.com"
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
                 />
@@ -232,10 +349,49 @@ export function CloudServers(props: {
                 />
               </label>
               {error && <p role="alert">{tr(error)}</p>}
-              <button type="submit" className="cloud-primary" disabled={!name.trim() || !address.trim()}>
+              <button
+                type="submit"
+                className="cloud-primary"
+                disabled={!name.trim() || !address.trim()}
+              >
                 {tr("确认")}
               </button>
             </form>
+          </ModalBackdrop>,
+          document.body,
+        )}
+      {confirmDelete &&
+        createPortal(
+          <ModalBackdrop className="modal-backdrop cloud-confirm-backdrop">
+            <section
+              className="modal compact cloud-panel"
+              role="alertdialog"
+              aria-modal="true"
+              aria-label={tr("确认删除服务器？")}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setConfirmDelete(null);
+                }
+              }}
+            >
+              <h2>{tr("确认删除服务器？")}</h2>
+              <p>
+                {tr("将移除服务器「{0}」，本地画布内容保留不受影响。", confirmDelete.name)}
+              </p>
+              <div className="cloud-actions">
+                <button autoFocus onClick={() => setConfirmDelete(null)}>
+                  {tr("取消")}
+                </button>
+                <button
+                  className="cloud-primary"
+                  onClick={() => void deleteServer(confirmDelete)}
+                >
+                  {tr("确认删除")}
+                </button>
+              </div>
+            </section>
           </ModalBackdrop>,
           document.body,
         )}

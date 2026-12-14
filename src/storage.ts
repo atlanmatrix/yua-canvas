@@ -426,24 +426,78 @@ export function migrateLegacySchedule(
   return stripped;
 }
 
+export type LocalBoardMeta = {
+  localVersion: number;
+  updatedAt: number;
+  lastWriterTabId?: string;
+};
+
+export type ServerSyncState = {
+  serverId: string;
+  owner: string;
+  revision: number;
+  fingerprint: string;
+  manifestHash?: string;
+  syncedAt?: string;
+  baseBoard?: Board;
+  baseManifest?: Record<string, unknown>;
+  lastError?: string;
+};
+
+export type CachedSyncObject = {
+  hash: string;
+  entityType: string;
+  payload: string;
+  updatedAt: number;
+};
+
+export type RecoveryEntry = {
+  id: string;
+  createdAt: number;
+  reason: string;
+  serverId?: string;
+  board: Board;
+};
+
+export type RecoverySummary = {
+  id: string;
+  createdAt: number;
+  reason: string;
+  serverId?: string;
+  cardCount: number;
+};
+
 const database = new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open("yua-canvas", 1);
-  request.onupgradeneeded = () => request.result.createObjectStore("boards");
-  request.onsuccess = () => resolve(request.result);
+  const request = indexedDB.open("yua-canvas", 2);
+  request.onupgradeneeded = () => {
+    const db = request.result;
+    for (const store of [
+      "boards",
+      "sync_state",
+      "sync_objects",
+      "recovery_history",
+    ]) {
+      if (!db.objectStoreNames.contains(store)) db.createObjectStore(store);
+    }
+  };
+  request.onsuccess = () => {
+    const db = request.result;
+    db.onversionchange = () => db.close();
+    resolve(db);
+  };
   request.onerror = () => reject(request.error);
 });
-export async function readBoard(): Promise<Board | undefined> {
-  const db = await database;
-  let result = await new Promise<Board | undefined>((resolve, reject) => {
-    const request = db.transaction("boards").objectStore("boards").get("main");
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+
+async function runBoardMigrations(
+  db: IDBDatabase,
+  initial: Board | undefined,
+): Promise<Board | undefined> {
   const needsMigration = (b: Board): boolean =>
     !!b.groups.length ||
     hasLegacySchedule(b) ||
     hasLegacyText(b) ||
     b.cards.some((c) => c.canvas && needsMigration(c.canvas));
+  let result = initial;
   if (result && needsMigration(result))
     result = await new Promise<Board | undefined>((resolve, reject) => {
       // Re-read under the write lock so another tab's newer save cannot be overwritten.
@@ -483,6 +537,51 @@ export async function readBoard(): Promise<Board | undefined> {
     await protectPreviewCaches();
   return result;
 }
+
+export async function readBoard(): Promise<Board | undefined> {
+  const db = await database;
+  const result = await new Promise<Board | undefined>((resolve, reject) => {
+    const request = db.transaction("boards").objectStore("boards").get("main");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return runBoardMigrations(db, result);
+}
+
+export async function readBoardWithMeta(): Promise<{
+  board: Board | undefined;
+  meta: LocalBoardMeta;
+}> {
+  const db = await database;
+  const raw = await new Promise<{
+    board: Board | undefined;
+    meta: LocalBoardMeta;
+  }>((resolve, reject) => {
+    const tx = db.transaction("boards");
+    const store = tx.objectStore("boards");
+    const boardReq = store.get("main");
+    const metaReq = store.get("main_meta");
+    let loaded = 0;
+    const done = () => {
+      if (++loaded < 2) return;
+      const m = metaReq.result as LocalBoardMeta | undefined;
+      resolve({
+        board: boardReq.result as Board | undefined,
+        meta:
+          m && typeof m.localVersion === "number"
+            ? m
+            : { localVersion: 0, updatedAt: 0 },
+      });
+    };
+    boardReq.onsuccess = done;
+    metaReq.onsuccess = done;
+    boardReq.onerror = metaReq.onerror = () =>
+      reject(boardReq.error || metaReq.error);
+  });
+  const migrated = await runBoardMigrations(db, raw.board);
+  return { board: migrated, meta: raw.meta };
+}
+
 export async function readView(): Promise<View | undefined> {
   const db = await database;
   return new Promise((resolve, reject) => {
@@ -498,6 +597,109 @@ export async function readView(): Promise<View | undefined> {
     request.onerror = () => reject(request.error);
   });
 }
+
+export async function writeBoardAtomic(params: {
+  board: Board;
+  view?: View;
+  navigation?: Navigation;
+  expectedLocalVersion?: number;
+  tabId?: string;
+  force?: boolean;
+}): Promise<
+  | { ok: true; localVersion: number; board: Board }
+  | { ok: false; currentBoard: Board | undefined; currentMeta: LocalBoardMeta }
+> {
+  const sealed = await sealBoard(params.board);
+  const navInfo = protectedNavigation(sealed, params.view, params.navigation);
+  const db = await database;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("boards", "readwrite");
+    const store = tx.objectStore("boards");
+    const metaReq = store.get("main_meta");
+    const boardReq = store.get("main");
+    let result:
+      | { ok: true; localVersion: number; board: Board }
+      | {
+          ok: false;
+          currentBoard: Board | undefined;
+          currentMeta: LocalBoardMeta;
+        }
+      | undefined;
+    const finish = () => {
+      const rawMeta = metaReq.result as LocalBoardMeta | undefined;
+      const currentMeta: LocalBoardMeta =
+        rawMeta && typeof rawMeta.localVersion === "number"
+          ? rawMeta
+          : { localVersion: 0, updatedAt: 0 };
+      const currentBoard = boardReq.result as Board | undefined;
+      if (
+        !params.force &&
+        params.expectedLocalVersion !== undefined &&
+        currentMeta.localVersion !== params.expectedLocalVersion
+      ) {
+        result = {
+          ok: false,
+          currentBoard: currentBoard
+            ? migrateGroups(
+                migrateLegacySchedule(migrateLegacyText(currentBoard)),
+              )
+            : undefined,
+          currentMeta,
+        };
+        return;
+      }
+      const nextVersion = currentMeta.localVersion + 1;
+      const nextMeta: LocalBoardMeta = {
+        localVersion: nextVersion,
+        updatedAt: Date.now(),
+        ...(params.tabId ? { lastWriterTabId: params.tabId } : {}),
+      };
+      store.put(sealed, "main");
+      store.put(nextMeta, "main_meta");
+      if (navInfo.view) store.put(navInfo.view, "view");
+      if (navInfo.navigation) store.put(navInfo.navigation, "navigation");
+      result = { ok: true, localVersion: nextVersion, board: sealed };
+    };
+    let loaded = 0;
+    const onBoth = () => {
+      if (++loaded < 2) return;
+      try {
+        finish();
+      } catch (err) {
+        tx.abort();
+        reject(err);
+      }
+    };
+    metaReq.onsuccess = onBoth;
+    boardReq.onsuccess = onBoth;
+    tx.oncomplete = () => resolve(result!);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => {
+      if (result) resolve(result);
+      else reject(tx.error);
+    };
+  });
+}
+
+export async function saveViewState(
+  board: Board,
+  view?: View,
+  navigation?: Navigation,
+) {
+  const navInfo = protectedNavigation(board, view, navigation);
+  if (!navInfo.view && !navInfo.navigation) return;
+  const db = await database;
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("boards", "readwrite");
+    const store = tx.objectStore("boards");
+    if (navInfo.view) store.put(navInfo.view, "view");
+    if (navInfo.navigation) store.put(navInfo.navigation, "navigation");
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
 let saveRevision = 0;
 export async function saveBoard(
   board: Board,
@@ -505,19 +707,9 @@ export async function saveBoard(
   navigation?: Navigation,
 ) {
   const revision = ++saveRevision;
-  board = await sealBoard(board);
-  ({ view, navigation } = protectedNavigation(board, view, navigation));
-  const db = await database;
+  const sealed = await sealBoard(board);
   if (revision !== saveRevision) return;
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("boards", "readwrite");
-    tx.objectStore("boards").put(board, "main");
-    if (view) tx.objectStore("boards").put(view, "view");
-    if (navigation) tx.objectStore("boards").put(navigation, "navigation");
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
-  });
+  await writeBoardAtomic({ board: sealed, view, navigation, force: true });
 }
 export const MIN_CANVAS_ZOOM = 0.1, MAX_CANVAS_ZOOM = 4;
 export function validView(view: any): view is View {
@@ -1275,16 +1467,108 @@ function validSyncMeta(value: unknown): BoardSyncMeta | undefined {
   return meta;
 }
 
-// Kept separately from the active workspace so adopting cloud content is recoverable.
-export async function saveRecovery(board: Board) {
-  board = await sealBoard(board);
+const SYNC_BASELINE_PREFIX = "yua-cloud-baseline:";
+const MAX_RECOVERY_SNAPSHOTS = 10;
+const MAX_CACHED_SYNC_OBJECTS = 5000;
+
+export async function saveRecoverySnapshot(
+  board: Board,
+  reason = "cloud-sync",
+  serverId?: string,
+): Promise<RecoveryEntry> {
+  const sealed = await sealBoard(board);
+  const entry: RecoveryEntry = {
+    id: `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+    createdAt: Date.now(),
+    reason,
+    ...(serverId ? { serverId } : {}),
+    board: sealed,
+  };
   const db = await database;
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("boards", "readwrite");
-    tx.objectStore("boards").put(board, "cloud-recovery");
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(["boards", "recovery_history"], "readwrite");
+    tx.objectStore("boards").put(sealed, "cloud-recovery");
+    const recStore = tx.objectStore("recovery_history");
+    recStore.put(entry, entry.id);
+    const allReq = recStore.getAll();
+    allReq.onsuccess = () => {
+      const all = (allReq.result as RecoveryEntry[])
+        .slice()
+        .sort((a, b) => b.createdAt - a.createdAt);
+      for (const stale of all.slice(MAX_RECOVERY_SNAPSHOTS)) {
+        recStore.delete(stale.id);
+      }
+    };
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
+  return entry;
+}
+
+export async function listRecoverySnapshots(): Promise<RecoverySummary[]> {
+  const db = await database;
+  return new Promise((resolve, reject) => {
+    const req = db
+      .transaction("recovery_history")
+      .objectStore("recovery_history")
+      .getAll();
+    req.onsuccess = () => {
+      const entries = (req.result as RecoveryEntry[])
+        .slice()
+        .sort((a, b) => b.createdAt - a.createdAt);
+      resolve(
+        entries.map((e) => ({
+          id: e.id,
+          createdAt: e.createdAt,
+          reason: e.reason,
+          ...(e.serverId ? { serverId: e.serverId } : {}),
+          cardCount: e.board?.cards?.length || 0,
+        })),
+      );
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function readRecoverySnapshot(
+  id: string,
+): Promise<RecoveryEntry | undefined> {
+  const db = await database;
+  return new Promise((resolve, reject) => {
+    const req = db
+      .transaction("recovery_history")
+      .objectStore("recovery_history")
+      .get(id);
+    req.onsuccess = () => {
+      const entry = req.result as RecoveryEntry | undefined;
+      resolve(
+        entry && {
+          ...entry,
+          board: migrateGroups(
+            migrateLegacySchedule(migrateLegacyText(entry.board)),
+          ),
+        },
+      );
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function deleteRecoverySnapshot(id: string): Promise<void> {
+  const db = await database;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("recovery_history", "readwrite");
+    tx.objectStore("recovery_history").delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+// Kept separately from the active workspace so adopting cloud content is recoverable.
+export async function saveRecovery(board: Board) {
+  await saveRecoverySnapshot(board, "cloud-sync");
 }
 export async function readRecovery(): Promise<Board | undefined> {
   const db = await database;
@@ -1336,6 +1620,181 @@ export async function clearSyncBase(serverId: string) {
     tx.objectStore("boards").delete("cloud-base:" + serverId);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function readSyncState(
+  serverId: string,
+): Promise<ServerSyncState | undefined> {
+  const db = await database;
+  const fromDb = await new Promise<ServerSyncState | undefined>(
+    (resolve, reject) => {
+      const r = db
+        .transaction("sync_state")
+        .objectStore("sync_state")
+        .get(serverId);
+      r.onsuccess = () => resolve(r.result as ServerSyncState | undefined);
+      r.onerror = () => reject(r.error);
+    },
+  );
+  if (fromDb) {
+    return {
+      ...fromDb,
+      ...(fromDb.baseBoard
+        ? {
+            baseBoard: migrateGroups(
+              migrateLegacySchedule(migrateLegacyText(fromDb.baseBoard)),
+            ),
+          }
+        : {}),
+    };
+  }
+  try {
+    const raw =
+      typeof localStorage !== "undefined"
+        ? localStorage.getItem(SYNC_BASELINE_PREFIX + serverId)
+        : null;
+    if (!raw) return undefined;
+    const legacy = JSON.parse(raw) as {
+      owner?: string;
+      revision?: number;
+      fingerprint?: string;
+      manifestHash?: string;
+      syncedAt?: string;
+    } | null;
+    if (!legacy || typeof legacy.owner !== "string" || typeof legacy.revision !== "number")
+      return undefined;
+    const legacyBase = await readSyncBase(serverId).catch(() => undefined);
+    const migrated: ServerSyncState = {
+      serverId,
+      owner: legacy.owner,
+      revision: legacy.revision,
+      fingerprint: legacy.fingerprint || "",
+      ...(legacy.manifestHash ? { manifestHash: legacy.manifestHash } : {}),
+      ...(legacy.syncedAt ? { syncedAt: legacy.syncedAt } : {}),
+      ...(legacyBase ? { baseBoard: legacyBase } : {}),
+    };
+    return migrated;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function saveSyncState(state: ServerSyncState): Promise<void> {
+  const baseBoard = state.baseBoard
+    ? await sealBoard(state.baseBoard)
+    : undefined;
+  const stored: ServerSyncState = {
+    ...state,
+    ...(baseBoard ? { baseBoard } : {}),
+  };
+  const db = await database;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(["sync_state", "boards"], "readwrite");
+    tx.objectStore("sync_state").put(stored, state.serverId);
+    if (baseBoard) {
+      tx.objectStore("boards").put(baseBoard, "cloud-base:" + state.serverId);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(
+        SYNC_BASELINE_PREFIX + state.serverId,
+        JSON.stringify({
+          owner: state.owner,
+          revision: state.revision,
+          fingerprint: state.fingerprint,
+          ...(state.manifestHash ? { manifestHash: state.manifestHash } : {}),
+          ...(state.syncedAt ? { syncedAt: state.syncedAt } : {}),
+        }),
+      );
+    }
+  } catch {}
+}
+
+export async function clearSyncState(serverId: string): Promise<void> {
+  const db = await database;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(["sync_state", "boards"], "readwrite");
+    tx.objectStore("sync_state").delete(serverId);
+    tx.objectStore("boards").delete("cloud-base:" + serverId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(SYNC_BASELINE_PREFIX + serverId);
+    }
+  } catch {}
+}
+
+export async function getCachedObjects(
+  hashes: string[],
+): Promise<Map<string, CachedSyncObject>> {
+  const out = new Map<string, CachedSyncObject>();
+  const unique = [...new Set(hashes.filter((h) => /^[a-f0-9]{64}$/.test(h)))];
+  if (!unique.length) return out;
+  const db = await database;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("sync_objects");
+    const store = tx.objectStore("sync_objects");
+    let remaining = unique.length;
+    for (const hash of unique) {
+      const req = store.get(hash);
+      req.onsuccess = () => {
+        const val = req.result as CachedSyncObject | undefined;
+        if (val && typeof val.payload === "string") out.set(hash, val);
+        if (--remaining === 0) resolve();
+      };
+      req.onerror = () => reject(req.error);
+    }
+  });
+  return out;
+}
+
+export async function putCachedObjects(
+  entries: CachedSyncObject[],
+): Promise<void> {
+  if (!entries.length) return;
+  const db = await database;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("sync_objects", "readwrite");
+    const store = tx.objectStore("sync_objects");
+    for (const entry of entries) {
+      if (/^[a-f0-9]{64}$/.test(entry.hash)) store.put(entry, entry.hash);
+    }
+    const countReq = store.count();
+    countReq.onsuccess = () => {
+      if (countReq.result <= MAX_CACHED_SYNC_OBJECTS) return;
+      const allReq = store.getAll();
+      allReq.onsuccess = () => {
+        const sorted = (allReq.result as CachedSyncObject[])
+          .slice()
+          .sort((a, b) => a.updatedAt - b.updatedAt);
+        const excess = sorted.length - MAX_CACHED_SYNC_OBJECTS;
+        for (let i = 0; i < excess; i++) {
+          store.delete(sorted[i].hash);
+        }
+      };
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+export async function clearCachedObjects(): Promise<void> {
+  const db = await database;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("sync_objects", "readwrite");
+    tx.objectStore("sync_objects").clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
