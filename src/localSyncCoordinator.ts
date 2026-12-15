@@ -52,6 +52,28 @@ type SyncSignalMessage =
       payload: unknown;
       ts: number;
       nonce?: string;
+    }
+  | {
+      type: "cloud-remote-head";
+      tabId: string;
+      serverId: string;
+      head: {
+        protocol_version?: number;
+        revision: number;
+        manifest_hash: string | null;
+        updated_at: string | null;
+        changed?: boolean;
+      };
+      ts: number;
+      nonce?: string;
+    }
+  | {
+      type: "cloud-ws-status";
+      tabId: string;
+      serverId: string;
+      connected: boolean;
+      ts: number;
+      nonce?: string;
     };
 
 let localQueue: Promise<unknown> = Promise.resolve();
@@ -105,21 +127,12 @@ class LocalSyncCoordinator {
     } catch {}
   }
 
-  broadcastCloudProgress(payload: unknown) {
-    this.emitSignal({
-      type: "cloud-progress",
-      tabId: TAB_ID,
-      payload,
-      ts: Date.now(),
-    });
-  }
-
-  subscribeCloudProgress(listener: (tabId: string, payload: unknown) => void): () => void {
+  private subscribeSignals(handler: (msg: SyncSignalMessage) => void): () => void {
     const handleRaw = (raw: unknown) => {
       if (!raw || typeof raw !== "object") return;
       const msg = raw as SyncSignalMessage;
-      if (msg.type === "cloud-progress" && msg.tabId !== TAB_ID) {
-        listener(msg.tabId, msg.payload);
+      if (msg.tabId !== TAB_ID) {
+        handler(msg);
       }
     };
     const onMessage = (e: MessageEvent) => handleRaw(e.data);
@@ -139,6 +152,81 @@ class LocalSyncCoordinator {
         window.removeEventListener("storage", onStorage);
       }
     };
+  }
+
+  broadcastCloudProgress(payload: unknown) {
+    this.emitSignal({
+      type: "cloud-progress",
+      tabId: TAB_ID,
+      payload,
+      ts: Date.now(),
+    });
+  }
+
+  subscribeCloudProgress(listener: (tabId: string, payload: unknown) => void): () => void {
+    return this.subscribeSignals((msg) => {
+      if (msg.type === "cloud-progress") {
+        listener(msg.tabId, msg.payload);
+      }
+    });
+  }
+
+  broadcastRemoteHead(
+    serverId: string,
+    head: {
+      protocol_version?: number;
+      revision: number;
+      manifest_hash: string | null;
+      updated_at: string | null;
+      changed?: boolean;
+    },
+  ) {
+    this.emitSignal({
+      type: "cloud-remote-head",
+      tabId: TAB_ID,
+      serverId,
+      head,
+      ts: Date.now(),
+    });
+  }
+
+  subscribeRemoteHead(
+    listener: (
+      serverId: string,
+      head: {
+        protocol_version?: number;
+        revision: number;
+        manifest_hash: string | null;
+        updated_at: string | null;
+        changed?: boolean;
+      },
+    ) => void,
+  ): () => void {
+    return this.subscribeSignals((msg) => {
+      if (msg.type === "cloud-remote-head" && msg.head) {
+        listener(msg.serverId, msg.head);
+      }
+    });
+  }
+
+  broadcastWsStatus(serverId: string, connected: boolean) {
+    this.emitSignal({
+      type: "cloud-ws-status",
+      tabId: TAB_ID,
+      serverId,
+      connected,
+      ts: Date.now(),
+    });
+  }
+
+  subscribeWsStatus(
+    listener: (serverId: string, connected: boolean) => void,
+  ): () => void {
+    return this.subscribeSignals((msg) => {
+      if (msg.type === "cloud-ws-status") {
+        listener(msg.serverId, Boolean(msg.connected));
+      }
+    });
   }
 
   init(board: Board | undefined, localVersion: number) {

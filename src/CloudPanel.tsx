@@ -37,10 +37,28 @@ import {
   syncPhaseLabel,
   SyncEngine,
   withCloudSyncLock,
+  type HeadResponse,
   type ResolverSessionData,
   type SyncBaseline,
   type SyncProgress,
 } from "./syncEngine";
+import { CanvasSyncRealtimeClient, type RemoteHeadEvent } from "./syncRealtime";
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (ms <= 0) return Promise.resolve(!signal?.aborted);
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 function linkedTimeoutSignal(parent: AbortSignal, ms: number) {
   if (
@@ -179,6 +197,15 @@ export function CloudPanel({
   progressRef.current = progress;
   const precomputedSession = useRef<ResolverSessionData | null>(null);
   const remoteWaitingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [protocol, setProtocol] = useState<"unknown" | "v1" | "v2">("unknown");
+  const remoteRevisionRef = useRef<number | null>(remoteRevision);
+  remoteRevisionRef.current = remoteRevision;
+  const wsConnectedRef = useRef(false);
+  const pollFailureStreakRef = useRef(0);
+  const userRef = useRef<OfficialUser | null>(user);
+  userRef.current = user;
+  const pendingHeadRef = useRef<HeadResponse | null>(null);
+  const reschedulePollRef = useRef<(() => void) | null>(null);
 
   function reportProgress(next: SyncProgress, broadcast = true) {
     progressRef.current = next;
@@ -348,6 +375,7 @@ export function CloudPanel({
           localStorage.setItem(META, JSON.stringify(b));
         },
         setRemoteMeta: (rev, updated, nextDataUrl) => {
+          remoteRevisionRef.current = rev;
           setRemoteRevision(rev);
           setRemoteUpdatedAt(updated);
           if (nextDataUrl) setDataUrl(nextDataUrl);
@@ -364,9 +392,13 @@ export function CloudPanel({
         clearConflictState: () => clearConflict(),
         clearErrorState: () => setSyncError(false),
         refreshRecoveries,
+        onProtocolDetected: (next) => setProtocol(next),
       }),
     [server.id, server.name, server.origin],
   );
+  useEffect(() => {
+    setProtocol("unknown");
+  }, [engine]);
 
   function error(e: unknown) {
     if (e instanceof DOMException && e.name === "AbortError") {
@@ -436,14 +468,15 @@ export function CloudPanel({
     );
   }
 
-  async function lock(fn: () => Promise<void>) {
-    if (state.current.busy) return;
+  async function lock(fn: () => Promise<void>): Promise<boolean> {
+    if (state.current.busy) return true;
     state.current.busy = true;
     setBusy(true);
     if (remoteWaitingTimer.current) {
       clearTimeout(remoteWaitingTimer.current);
       remoteWaitingTimer.current = null;
     }
+    let succeeded = false;
     try {
       await withCloudSyncLock(
         controller.current.signal,
@@ -461,12 +494,56 @@ export function CloudPanel({
         },
         fn,
       );
+      succeeded = true;
     } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") {
+        succeeded = true;
+      }
       error(e);
     } finally {
       state.current.busy = false;
       setBusy(false);
     }
+    const queued = pendingHeadRef.current;
+    const queuedUser = userRef.current;
+    if (queued) {
+      pendingHeadRef.current = null;
+      const knownRev = remoteRevisionRef.current ?? 0;
+      const stale =
+        queued.revision <= 0 ||
+        queued.revision < knownRev ||
+        (queued.changed === false && queued.revision <= knownRev);
+      if (
+        !stale &&
+        queuedUser &&
+        selection.current &&
+        !state.current.conflict &&
+        !controller.current.signal.aborted
+      ) {
+        queueMicrotask(() => {
+          const latestKnown = remoteRevisionRef.current ?? 0;
+          if (
+            !selection.current ||
+            state.current.conflict ||
+            state.current.busy ||
+            queued.revision <= 0 ||
+            queued.revision < latestKnown ||
+            (queued.changed === false && queued.revision <= latestKnown)
+          ) {
+            return;
+          }
+          void lock(() =>
+            engine.reconcileWithHead(
+              queuedUser.owner_id,
+              true,
+              state.current.conflict,
+              queued,
+            ),
+          );
+        });
+      }
+    }
+    return succeeded;
   }
 
   function applySessionMeta(d: any) {
@@ -484,9 +561,13 @@ export function CloudPanel({
         : d && "updated_at" in d
           ? (d.updated_at ?? null)
           : null;
-    if (rev !== null && rev > 0) setRemoteRevision(rev);
-    else if (d && "workspace" in d && d.workspace === null)
+    if (rev !== null && rev > 0) {
+      remoteRevisionRef.current = rev;
+      setRemoteRevision(rev);
+    } else if (d && "workspace" in d && d.workspace === null) {
+      remoteRevisionRef.current = null;
       setRemoteRevision(null);
+    }
     if (ws || (d && "updated_at" in d)) setRemoteUpdatedAt(updated);
     else if (d && "workspace" in d && d.workspace === null)
       setRemoteUpdatedAt(null);
@@ -646,7 +727,7 @@ export function CloudPanel({
           if (!online) throw Error("网络不可用，请联网后刷新连接状态");
           const { signal, cleanup } = linkedTimeoutSignal(
             controller.current.signal,
-            5000,
+            10000,
           );
           let d: any;
           try {
@@ -664,7 +745,15 @@ export function CloudPanel({
         } catch (e) {
           if (!active || (e instanceof DOMException && e.name === "AbortError"))
             return;
-          if (attempt === 2) setConnection("failed");
+          if (attempt === 2) {
+            setConnection("failed");
+            return;
+          }
+          const ok = await sleepAbortable(
+            attempt === 0 ? 600 : 1200,
+            controller.current.signal,
+          );
+          if (!active || !ok) return;
         }
       }
     }
@@ -677,29 +766,145 @@ export function CloudPanel({
   }, [selected, open, refreshVersion, online, server.id]);
   useEffect(() => {
     if (!selected || !user || !ready) return;
-    const run = () =>
-      void lock(() =>
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const clearTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const nextDelayMs = () => {
+      if (wsConnectedRef.current) return 120_000;
+      if (pollFailureStreakRef.current > 0) {
+        return Math.min(120_000, 15_000 * 2 ** pollFailureStreakRef.current);
+      }
+      return 15_000;
+    };
+    const scheduleNext = () => {
+      clearTimer();
+      if (!active) return;
+      timer = setTimeout(() => {
+        void run(false);
+      }, nextDelayMs());
+    };
+    reschedulePollRef.current = scheduleNext;
+    const run = async (resetStreak: boolean) => {
+      if (!active) return;
+      clearTimer();
+      if (resetStreak) {
+        pollFailureStreakRef.current = 0;
+      }
+      const ok = await lock(() =>
         engine.reconcile(user.owner_id, true, state.current.conflict),
       );
-    run();
-    const timer = setInterval(run, 15000);
-    window.addEventListener("focus", run);
-    window.addEventListener("online", run);
+      if (!active) return;
+      pollFailureStreakRef.current = ok
+        ? 0
+        : Math.min(pollFailureStreakRef.current + 1, 4);
+      scheduleNext();
+    };
+    const onWake = () => {
+      void run(true);
+    };
+    void run(true);
+    window.addEventListener("focus", onWake);
+    window.addEventListener("online", onWake);
     return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", run);
-      window.removeEventListener("online", run);
+      active = false;
+      reschedulePollRef.current = null;
+      clearTimer();
+      window.removeEventListener("focus", onWake);
+      window.removeEventListener("online", onWake);
     };
   }, [selected, user, ready, engine]);
   useEffect(() => {
-    if (!selected || !user || !ready) return;
-    const timer = setTimeout(
-      () =>
+    wsConnectedRef.current = false;
+    reschedulePollRef.current?.();
+    if (!selected || !user || !ready || !online || protocol !== "v2") {
+      return;
+    }
+    const client = new CanvasSyncRealtimeClient({
+      serverId: server.id,
+      origin: server.origin,
+      getToken: () => localStorage.getItem(authKey),
+      getKnownHead: () => ({
+        revision: remoteRevisionRef.current ?? undefined,
+      }),
+      onHead: (head: RemoteHeadEvent) => {
+        const incoming: HeadResponse = {
+          protocol_version: head.protocol_version ?? 2,
+          revision: head.revision,
+          manifest_hash: head.manifest_hash ?? null,
+          updated_at: head.updated_at ?? null,
+          changed: head.changed,
+        };
+        if (!selection.current || state.current.conflict) return;
+        const knownRev = remoteRevisionRef.current ?? 0;
+        if (
+          incoming.revision <= 0 ||
+          incoming.revision < knownRev ||
+          (incoming.changed === false && incoming.revision <= knownRev)
+        ) {
+          return;
+        }
+        if (state.current.busy) {
+          if (
+            !pendingHeadRef.current ||
+            incoming.revision >= pendingHeadRef.current.revision
+          ) {
+            pendingHeadRef.current = incoming;
+          }
+          return;
+        }
         void lock(() =>
-          engine.reconcile(user.owner_id, false, state.current.conflict),
-        ),
-      1500,
-    );
+          engine.reconcileWithHead(
+            user.owner_id,
+            true,
+            state.current.conflict,
+            incoming,
+          ),
+        );
+      },
+      onStatusChange: (connected) => {
+        wsConnectedRef.current = connected;
+        if (connected) {
+          pollFailureStreakRef.current = 0;
+        }
+        reschedulePollRef.current?.();
+      },
+    });
+    const onOnline = () => {
+      client.notifyOnline();
+    };
+    window.addEventListener("online", onOnline);
+    client.start();
+    return () => {
+      window.removeEventListener("online", onOnline);
+      client.stop();
+      wsConnectedRef.current = false;
+      pendingHeadRef.current = null;
+      reschedulePollRef.current?.();
+    };
+  }, [
+    selected,
+    user,
+    ready,
+    online,
+    protocol,
+    server.id,
+    server.origin,
+    authKey,
+    engine,
+  ]);
+  useEffect(() => {
+    if (!selected || !user || !ready) return;
+    const timer = setTimeout(() => {
+      pollFailureStreakRef.current = 0;
+      void lock(() =>
+        engine.reconcile(user.owner_id, false, state.current.conflict),
+      );
+    }, 1500);
     return () => clearTimeout(timer);
   }, [board, selected, user, ready, engine]);
   const download = async (b: Board, name: string) => {

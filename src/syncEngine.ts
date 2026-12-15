@@ -78,7 +78,7 @@ export type SyncBaseline = {
   syncedAt?: string;
 };
 
-type HeadResponse = {
+export type HeadResponse = {
   protocol_version?: number;
   revision: number;
   manifest_hash: string | null;
@@ -109,6 +109,7 @@ export type SyncEngineHost = {
   clearConflictState: () => void;
   clearErrorState: () => void;
   refreshRecoveries: () => void;
+  onProtocolDetected?: (protocol: "v1" | "v2") => void;
 };
 
 const CLOUD_SYNC_LOCK_NAME = "yua-canvas:cloud-sync";
@@ -257,6 +258,17 @@ export class SyncEngine {
 
   constructor(private readonly host: SyncEngineHost) {}
 
+  getProtocol(): "unknown" | "v2" | "v1" {
+    return this.protocol;
+  }
+
+  private setProtocol(next: "v1" | "v2") {
+    if (this.protocol !== next) {
+      this.protocol = next;
+      this.host.onProtocolDetected?.(next);
+    }
+  }
+
   private client() {
     return cloudClient(this.host.server.origin, this.host.signal, {
       apiBase: serverApiBase(this.host.server.origin),
@@ -357,18 +369,15 @@ export class SyncEngine {
 
     // When protocol capability is not yet detected, fail fast on unmocked/v1 endpoints.
     const parentSignal = this.host.signal();
-    let probeCtrl: AbortController | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const onParentAbort = () => probeCtrl?.abort(parentSignal.reason);
-    if (this.protocol === "unknown") {
-      probeCtrl = new AbortController();
-      if (parentSignal.aborted) probeCtrl.abort(parentSignal.reason);
-      else parentSignal.addEventListener("abort", onParentAbort, { once: true });
-      timer = setTimeout(
-        () => probeCtrl?.abort(new DOMException("ProbeTimeout", "TimeoutError")),
-        4000,
-      );
-    }
+    const probeTimeoutMs = this.protocol === "unknown" ? 10000 : 15000;
+    const probeCtrl = new AbortController();
+    const onParentAbort = () => probeCtrl.abort(parentSignal.reason);
+    if (parentSignal.aborted) probeCtrl.abort(parentSignal.reason);
+    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    const timer = setTimeout(
+      () => probeCtrl.abort(new DOMException("ProbeTimeout", "TimeoutError")),
+      probeTimeoutMs,
+    );
 
     try {
       const apiBase = serverApiBase(this.host.server.origin);
@@ -376,7 +385,7 @@ export class SyncEngine {
         this.host.server.origin &&
         localStorage.getItem("yua-cloud-token:" + this.host.server.origin);
       const res = await fetch(apiBase + path, {
-        signal: probeCtrl ? probeCtrl.signal : parentSignal,
+        signal: probeCtrl.signal,
         headers: token ? { Authorization: "Bearer " + token } : undefined,
       });
       if (!res.headers.get("Content-Type")?.includes("application/json")) {
@@ -393,11 +402,11 @@ export class SyncEngine {
       }
       const head = payload?.data as HeadResponse | undefined;
       if (head && head.protocol_version === 2) {
-        this.protocol = "v2";
+        this.setProtocol("v2");
         return head;
       }
       if (this.protocol === "unknown") {
-        this.protocol = "v1";
+        this.setProtocol("v1");
         return null;
       }
       throw new CloudError(502, "云端协议响应无效");
@@ -413,14 +422,14 @@ export class SyncEngine {
           err instanceof TypeError ||
           (err instanceof DOMException && err.name === "TimeoutError");
         if (isV1Unsupported) {
-          this.protocol = "v1";
+          this.setProtocol("v1");
           return null;
         }
       }
       throw err;
     } finally {
-      if (timer) clearTimeout(timer);
-      if (probeCtrl) parentSignal.removeEventListener("abort", onParentAbort);
+      clearTimeout(timer);
+      parentSignal.removeEventListener("abort", onParentAbort);
     }
   }
 
@@ -1242,6 +1251,54 @@ export class SyncEngine {
       if (initial) this.host.setStatus("已与云端同步");
       this.emitPhase("synced");
     }
+  }
+
+  async reconcileWithHead(
+    owner: string,
+    initial: boolean,
+    hasConflict: boolean,
+    head: HeadResponse,
+  ): Promise<void> {
+    if (!this.host.isAllowed(false) || hasConflict) return;
+    if (!navigator.onLine) {
+      this.emitPhase("offline");
+      return;
+    }
+    if (head.protocol_version === 2 || head.protocol_version === undefined) {
+      this.setProtocol("v2");
+    }
+    const valid = await this.loadValidState(owner);
+    if (head.revision <= 0 || (valid && head.revision < valid.revision)) {
+      return;
+    }
+    const unchanged =
+      Boolean(valid) &&
+      head.revision === valid!.revision &&
+      (!head.manifest_hash ||
+        !valid!.manifestHash ||
+        head.manifest_hash === valid!.manifestHash);
+    const normalizedHead: HeadResponse = {
+      ...head,
+      changed: !unchanged,
+    };
+    if (
+      unchanged &&
+      valid &&
+      valid.baseBoard &&
+      this.host.getBoard() === valid.baseBoard
+    ) {
+      if (typeof head.revision === "number") {
+        this.host.setRemoteMeta(
+          head.revision > 0 ? head.revision : null,
+          head.updated_at ?? null,
+        );
+      }
+      this.host.clearErrorState();
+      if (initial) this.host.setStatus("已与云端同步");
+      this.emitPhase("synced");
+      return;
+    }
+    await this.reconcileV2(owner, initial, normalizedHead, valid);
   }
 
   async reconcile(

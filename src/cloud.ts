@@ -39,8 +39,8 @@ export function cloudClient(
   const requestSignal = () => {
     const current = signal?.();
     return current
-      ? AbortSignal.any([current, AbortSignal.timeout(30000)])
-      : AbortSignal.timeout(30000);
+      ? AbortSignal.any([current, AbortSignal.timeout(45000)])
+      : AbortSignal.timeout(45000);
   };
   const headers = (): Record<string, string> =>
     origin && localStorage.getItem(authKey)
@@ -51,10 +51,11 @@ export function cloudClient(
       signal: requestSignal(),
       ...init,
       headers: (() => {
-        const h = new Headers({
-          "Content-Type": "application/json",
-          ...headers(),
-        });
+        const defaults: Record<string, string> = { ...headers() };
+        if (init.body !== undefined) {
+          defaults["Content-Type"] = "application/json";
+        }
+        const h = new Headers(defaults);
         new Headers(init.headers).forEach((v, k) => h.set(k, v));
         return h;
       })(),
