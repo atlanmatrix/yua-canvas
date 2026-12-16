@@ -639,6 +639,7 @@
     white-space: nowrap;
     padding: 3px;
     scrollbar-width: thin;
+    pointer-events: none;
   }
 
   .pin-bar > svg {
@@ -659,6 +660,7 @@
     justify-content: flex-end;
     overflow: hidden;
     text-overflow: ellipsis;
+    pointer-events: auto;
   }
 
   .pin-bar input {

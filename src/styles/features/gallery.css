@@ -551,6 +551,12 @@
   }
 
   main[data-gallery-mode]:not([data-gallery-mode="exiting"])
+    .pin-bar
+    :is(button, input) {
+    pointer-events: none;
+  }
+
+  main[data-gallery-mode]:not([data-gallery-mode="exiting"])
     .canvas-top-actions {
     position: absolute;
     right: 0;

@@ -66,6 +66,10 @@
     transition: visibility 0s linear 700ms;
   }
 
+  .app.viewing-schedule .pin-bar :is(button, input) {
+    pointer-events: none;
+  }
+
   /* Schedule Entry Pill left of Settings */
   .schedule-entry-button {
     position: relative;

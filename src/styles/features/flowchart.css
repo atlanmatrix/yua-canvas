@@ -60,6 +60,12 @@
     pointer-events: none;
   }
 
+  main[data-flowchart-mode]:not([data-flowchart-mode="exiting"])
+    .pin-bar
+    :is(button, input) {
+    pointer-events: none;
+  }
+
   .flow-inline-stage {
     position: absolute;
     width: 1px;

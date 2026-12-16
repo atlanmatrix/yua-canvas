@@ -3859,6 +3859,7 @@ function App({
           board={board}
           path={path}
           schedulePins={schedulePins}
+          inert={focusModeActive}
           onJump={jumpToPin}
           onRename={updatePin}
           onColorChange={(pin, color) =>

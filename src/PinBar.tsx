@@ -20,6 +20,7 @@ export function PinBar({
   board,
   path,
   schedulePins = [],
+  inert = false,
   onJump,
   onRename,
   onColorChange,
@@ -29,6 +30,7 @@ export function PinBar({
   board: Board;
   path: string[];
   schedulePins?: ScheduleReminderPin[];
+  inert?: boolean;
   onJump: (pin: PinnedItem) => void;
   onRename: (pin: PinnedItem, name: string) => void;
   onColorChange: (pin: PinnedItem, color: PinColor) => void;
@@ -67,7 +69,12 @@ export function PinBar({
     pins.find((pin) => pin.id === menu.pinId && pin.kind === menu.pinKind);
   return (
     <>
-      <nav className="pin-bar" aria-label={tr("Pin 定位")}>
+      <nav
+        className="pin-bar"
+        aria-label={tr("Pin 定位")}
+        inert={inert}
+        aria-hidden={inert || undefined}
+      >
         <Pin size={13} aria-hidden="true" />
         {schedulePins.map((pin) => (
           <button
