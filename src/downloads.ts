@@ -1,4 +1,6 @@
 import { zipSync } from "fflate";
+import { flowchartExportBaseName } from "./flowchartDrawio";
+import { t as tr } from "./i18n";
 import type { Card } from "./storage";
 import { isToolKind } from "./tools";
 export function textDownloadName(now = new Date()): string {
@@ -41,7 +43,7 @@ export function cardDownload(card: Card): { blob: Blob; name: string } {
   if (card.kind === "flowchart")
     return {
       blob: new Blob([card.text], { type: "application/json" }),
-      name: "flowchart.json",
+      name: `${flowchartExportBaseName(card.title, tr("流程图"))}.json`,
     };
   if (card.kind === "agent") return { blob: new Blob([card.text], { type: "application/json" }), name: "agent.json" };
   if (card.kind === "matter") return { blob: new Blob([card.text], { type: "application/json" }), name: "matter.json" };

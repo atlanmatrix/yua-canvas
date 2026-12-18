@@ -100,4 +100,14 @@
   .pdf-export .agent-readonly {
     display: none;
   }
+
+  .pdf-export .pdf-flowchart-title {
+    margin-top: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--ink);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
 }

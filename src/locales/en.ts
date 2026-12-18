@@ -525,6 +525,7 @@ export const english: Record<string, string> = {
   画布: "Canvas",
   待办名称: "TODO name",
   画布名称: "Canvas name",
+  流程图名称: "Flowchart name",
   返回父画布: "Back to parent canvas",
   父画布: "Parent canvas",
   子画布: "Child canvas",

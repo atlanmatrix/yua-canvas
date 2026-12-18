@@ -21,7 +21,8 @@
     [data-menu-open="true"],
     :has(> .card-toolbar:is(:hover, :focus-within)),
     :has(> .connection-port:is(:hover, :focus-within)),
-    :has(> .component-remark:hover)
+    :has(> .component-remark:hover),
+    :has(> .flowchart-card-title:is(:hover, :focus-within))
   ) {
     z-index: var(--z-card-elevated);
   }

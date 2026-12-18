@@ -706,7 +706,7 @@ export function useFlowchartMode({
 
     const nextSession: FlowchartSession = {
       cardId: card.id,
-      title: card.title || tr("流程图"),
+      title: card.title || "",
       phase: reduced ? "active" : "preparing",
       origin,
       stageOrigin: boundsCenter,
@@ -2601,12 +2601,15 @@ export function useFlowchartMode({
     if (!active) return;
     commitActiveEditing();
     try {
-      const xml = exportFlowchartDrawio(latestData.current, active.title);
+      const xml = exportFlowchartDrawio(
+        latestData.current,
+        active.title || tr("流程图"),
+      );
       const blob = new Blob([xml], { type: "application/xml;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = drawioDownloadName(active.title);
+      a.download = drawioDownloadName(active.title, tr("流程图"));
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setDrawioMenuOpen(false);

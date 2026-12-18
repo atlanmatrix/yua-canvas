@@ -4,9 +4,13 @@ export function GroupNameEditor({
   onSave,
   onCancel,
   label = "分组名称",
+  placeholder,
+  allowEmpty = false,
 }: {
   name: string;
   label?: string;
+  placeholder?: string;
+  allowEmpty?: boolean;
   onSave: (name: string) => void;
   onCancel: () => void;
 }) {
@@ -15,13 +19,15 @@ export function GroupNameEditor({
   const save = () => {
     if (finished.current) return;
     finished.current = true;
-    if (value.trim()) onSave(value.trim());
+    const trimmed = value.trim();
+    if (trimmed || allowEmpty) onSave(trimmed);
     else onCancel();
   };
   return (
     <input
       className="group-name-editor"
       aria-label={label}
+      placeholder={placeholder}
       autoFocus
       maxLength={200}
       value={value}

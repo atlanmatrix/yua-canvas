@@ -111,7 +111,7 @@ export async function cardsFromFiles(
               id: crypto.randomUUID(),
               kind: "flowchart",
               displayMode: "medium",
-              title: drawioCardTitle(file.name, tr("流程图")),
+              title: drawioCardTitle(file.name, ""),
               text: serializeFlowchart(parsed),
               x: point.x,
               y: point.y,

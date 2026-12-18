@@ -40,13 +40,43 @@ export function isDrawioContent(text: string): boolean {
   );
 }
 
-export function drawioDownloadName(title?: string): string {
-  const cleaned = (title || "")
+export function formatExportTimestamp(now = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+}
+
+export function cleanFlowchartName(title?: string): string {
+  return (title || "")
     .replace(/[\\/:*?"<>|]+/g, "-")
     .trim()
     .replace(/\.(?:drawio\.xml|drawio\.svg|drawio|xml|svg)$/i, "")
     .trim();
-  return `${cleaned || "flowchart"}.drawio`;
+}
+
+export function flowchartExportBaseName(
+  title?: string,
+  typeLabel = "流程图",
+  now = new Date(),
+): string {
+  const type = cleanFlowchartName(typeLabel) || "流程图";
+  const name = cleanFlowchartName(title);
+  const normalizedName =
+    name &&
+    name.toLowerCase() !== type.toLowerCase() &&
+    name !== "流程图" &&
+    name.toLowerCase() !== "flowchart"
+      ? name
+      : "";
+  const stamp = formatExportTimestamp(now);
+  return normalizedName ? `${type}-${normalizedName}-${stamp}` : `${type}-${stamp}`;
+}
+
+export function drawioDownloadName(
+  title?: string,
+  typeLabel = "流程图",
+  now = new Date(),
+): string {
+  return `${flowchartExportBaseName(title, typeLabel, now)}.drawio`;
 }
 
 export function drawioCardTitle(fileName: string, fallback: string): string {

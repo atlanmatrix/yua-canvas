@@ -104,10 +104,19 @@ export function TypeIcon({
     matter: CalendarCheck,
     ...TOOL_ICONS,
   }[card.kind];
+  const typeIconLabel =
+    card.title || (card.kind === "flowchart" ? tr("流程图") : "");
   return (
-    <div className="component-type-icon" aria-label={tr("{0} 组件", card.kind)}>
+    <div
+      className="component-type-icon"
+      aria-label={
+        card.kind === "flowchart" ? tr("流程图") : tr("{0} 组件", card.kind)
+      }
+    >
       <Icon size={24} />
-      {showName && card.title && <span title={card.title}>{card.title}</span>}
+      {showName && typeIconLabel && (
+        <span title={typeIconLabel}>{typeIconLabel}</span>
+      )}
     </div>
   );
 }

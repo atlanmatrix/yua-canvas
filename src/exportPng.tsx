@@ -344,6 +344,12 @@ export async function withExportScene(
                       </PreviewFrame>
                     )}
                     <CardStrokeLayer card={c} rect={r} />
+                    {!c.masked &&
+                      c.kind === "flowchart" &&
+                      c.displayMode !== "small" &&
+                      c.title && (
+                        <div className="flowchart-card-title">{c.title}</div>
+                      )}
                     {!c.masked && <Remark text={c.remark} />}
                   </div>
                 );
@@ -369,7 +375,7 @@ export async function withExportScene(
       right = width,
       bottom = height;
     for (const annotation of scene.querySelectorAll(
-      ".component-remark,svg text",
+      ".component-remark,.flowchart-card-title,svg text",
     )) {
       const r = annotation.getBoundingClientRect();
       left = Math.min(left, r.left - bounds.left - 24);

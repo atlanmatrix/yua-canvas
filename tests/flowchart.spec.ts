@@ -516,7 +516,9 @@ test("uploads .drawio and .xml onto the main canvas as flowchart cards and expor
   const dlPromise = page.waitForEvent("download");
   await drawioOption.click();
   const downloaded = await dlPromise;
-  expect(downloaded.suggestedFilename()).toBe("order-flow.drawio");
+  expect(downloaded.suggestedFilename()).toMatch(
+    /^流程图-order-flow-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.drawio$/,
+  );
   const downloadedXml = (await readDownload(downloaded)).toString("utf8");
   expect(downloadedXml).toContain("<mxfile");
   expect(downloadedXml).toContain("下单节点");
@@ -1521,5 +1523,159 @@ test("multi-select edges and bulk connection property editing in flowchart mode"
     beforeReverse0!,
   );
 });
+
+test("flowchart right-click naming displays container-free below card and names exports by type+name+time", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator(".canvas").click({
+    button: "right",
+    position: { x: 160, y: 150 },
+  });
+  await page.getByRole("menuitem", { name: "新建图表", exact: true }).hover();
+  await page.getByRole("menuitem", { name: "流程图", exact: true }).click();
+
+  const card = page.locator(".card-flowchart");
+  await expect(card).toBeVisible();
+  const titleLabel = card.locator("> .flowchart-card-title");
+  await expect(titleLabel).toHaveCount(0);
+
+  // Unnamed flowchart export uses 类型-时间 without duplicate "流程图-流程图"
+  await card.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "导出", exact: true }).click();
+  const unnamedDrawioDl = page.waitForEvent("download");
+  await page
+    .getByRole("menu", { name: "导出格式", exact: true })
+    .getByRole("menuitem", { name: "draw.io (.drawio)", exact: true })
+    .click();
+  expect((await unnamedDrawioDl).suggestedFilename()).toMatch(
+    /^流程图-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.drawio$/,
+  );
+
+  // Right-click rename + blur commit
+  await card.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
+  const nameInput = page.getByRole("textbox", { name: "流程图名称" });
+  await expect(nameInput).toBeFocused();
+  await nameInput.fill("初版流程");
+  await page.locator(".canvas").click({ position: { x: 40, y: 40 } });
+  await expect(titleLabel).toBeVisible();
+  await expect(titleLabel).toHaveText("初版流程");
+
+  // Double-click bottom title to re-edit + Enter commit, then Undo reverts rename
+  await titleLabel.dblclick();
+  await expect(nameInput).toBeFocused();
+  await nameInput.fill("订单审批");
+  await nameInput.press("Enter");
+  await expect(titleLabel).toHaveText("订单审批");
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(titleLabel).toHaveText("初版流程");
+
+  // Clear name removes caption, then rename back to 订单审批 for reload + exports
+  await titleLabel.dblclick();
+  await nameInput.fill("");
+  await nameInput.press("Enter");
+  await expect(titleLabel).toHaveCount(0);
+
+  await card.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
+  await nameInput.fill("订单审批");
+  await nameInput.press("Enter");
+  await expect(titleLabel).toHaveText("订单审批");
+
+  // Verify container-free styling and bottom-centered placement outside card frame
+  const layout = await page.evaluate(() => {
+    const cardEl = document.querySelector(".card-flowchart") as HTMLElement | null;
+    const titleEl = cardEl?.querySelector(
+      ":scope > .flowchart-card-title",
+    ) as HTMLElement | null;
+    if (!cardEl || !titleEl) return null;
+    const cs = getComputedStyle(titleEl);
+    const cr = cardEl.getBoundingClientRect();
+    const tr = titleEl.getBoundingClientRect();
+    return {
+      inViewport: !!titleEl.closest(".component-viewport"),
+      bg: cs.backgroundColor,
+      borderTop: cs.borderTopWidth,
+      boxShadow: cs.boxShadow,
+      belowCard: tr.top > cr.bottom,
+      centerDelta: Math.abs(tr.left + tr.width / 2 - (cr.left + cr.width / 2)),
+    };
+  });
+  expect(layout).not.toBeNull();
+  expect(layout!.inViewport).toBe(false);
+  expect(layout!.bg).toBe("rgba(0, 0, 0, 0)");
+  expect(layout!.borderTop).toBe("0px");
+  expect(layout!.boxShadow).toBe("none");
+  expect(layout!.belowCard).toBe(true);
+  expect(layout!.centerDelta).toBeLessThan(2);
+
+  // Reload persistence
+  await expect(page.locator(".save-indicator")).toHaveAttribute(
+    "data-state",
+    "已保存至本地",
+  );
+  await page.reload();
+  const reloadedCard = page.locator(".card-flowchart");
+  const reloadedTitle = reloadedCard.locator("> .flowchart-card-title");
+  await expect(reloadedTitle).toHaveText("订单审批");
+
+  // JSON card download filename
+  await reloadedCard.hover();
+  const jsonDl = page.waitForEvent("download");
+  await reloadedCard.locator(".card-download").click();
+  expect((await jsonDl).suggestedFilename()).toMatch(
+    /^流程图-订单审批-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.json$/,
+  );
+
+  // Context menu exports: draw.io, PNG, HTML
+  await reloadedCard.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "导出", exact: true }).click();
+  const drawioMenuDl = page.waitForEvent("download");
+  await page
+    .getByRole("menu", { name: "导出格式", exact: true })
+    .getByRole("menuitem", { name: "draw.io (.drawio)", exact: true })
+    .click();
+  expect((await drawioMenuDl).suggestedFilename()).toMatch(
+    /^流程图-订单审批-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.drawio$/,
+  );
+
+  await reloadedCard.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "导出", exact: true }).click();
+  const pngDl = page.waitForEvent("download");
+  await page
+    .getByRole("menu", { name: "导出格式", exact: true })
+    .getByRole("menuitem", { name: "PNG 图像", exact: true })
+    .click();
+  expect((await pngDl).suggestedFilename()).toMatch(
+    /^流程图-订单审批-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.png$/,
+  );
+
+  await reloadedCard.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "导出", exact: true }).click();
+  const htmlDlPromise = page.waitForEvent("download");
+  await page
+    .getByRole("menu", { name: "导出格式", exact: true })
+    .getByRole("menuitem", { name: "HTML 网页", exact: true })
+    .click();
+  const htmlDl = await htmlDlPromise;
+  expect(htmlDl.suggestedFilename()).toMatch(
+    /^流程图-订单审批-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.html$/,
+  );
+  const htmlText = (await readDownload(htmlDl)).toString("utf8");
+  expect(htmlText).toContain('<div class="export-flowchart-title">订单审批</div>');
+
+  // Inside flowchart editor: draw.io export filename
+  await reloadedCard.dblclick();
+  const editor = page.locator("main[data-flowchart-mode]");
+  await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
+  const editorDrawioDl = page.waitForEvent("download");
+  await editor.getByRole("button", { name: "导出 draw.io", exact: true }).click();
+  expect((await editorDrawioDl).suggestedFilename()).toMatch(
+    /^流程图-订单审批-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.drawio$/,
+  );
+});
+
 
 

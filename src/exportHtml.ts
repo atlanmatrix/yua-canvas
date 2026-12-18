@@ -95,7 +95,7 @@ async function previewImage(frame: HTMLElement) {
         !(
           n instanceof Element &&
           n.matches(
-            ".component-remark,.card-paint-strokes,.pdf-navigation,.agent-readonly,button:not(.canvas-card-preview button),input,textarea,select",
+            ".component-remark,.flowchart-card-title,.card-paint-strokes,.pdf-navigation,.agent-readonly,button:not(.canvas-card-preview button),input,textarea,select",
           )
         ),
     });
@@ -217,6 +217,17 @@ export function exportHtml(board: Board) {
       }
       const cardStrokesSvg = frame.querySelector(":scope > .card-paint-strokes");
       if (cardStrokesSvg) article.append(cardStrokesSvg.cloneNode(true));
+      if (
+        !card.masked &&
+        card.kind === "flowchart" &&
+        card.displayMode !== "small" &&
+        card.title
+      ) {
+        const title = doc.createElement("div");
+        title.className = "export-flowchart-title";
+        title.textContent = card.title;
+        article.append(title);
+      }
       if (!card.masked && !card.locked && card.remark) {
         const aside = doc.createElement("aside");
         aside.textContent = card.remark;

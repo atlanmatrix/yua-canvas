@@ -54,7 +54,7 @@
   }
 
   /* Guarantee card chrome stacking order above Layer 0 (.component-viewport). */
-  .card > :is(.card-paint-strokes, .component-remark, .card-resize) {
+  .card > :is(.card-paint-strokes, .component-remark, .flowchart-card-title, .card-resize) {
     z-index: var(--z-card-handle);
   }
 

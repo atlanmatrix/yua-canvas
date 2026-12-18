@@ -178,6 +178,7 @@ import { newFlowchart, parseFlowchart } from "./flowchartData";
 import {
   drawioDownloadName,
   exportFlowchartDrawio,
+  flowchartExportBaseName,
   isDrawioContent,
   isDrawioFileName,
   parseDrawioFlowchart,
@@ -1428,11 +1429,7 @@ function App({
         kind,
         createdAt: Date.now(),
         displayMode: mind ? "large" : "medium",
-        title: mind
-          ? tr("思维导图")
-          : kind === "flowchart"
-            ? tr("流程图")
-            : "",
+        title: mind ? tr("思维导图") : "",
         text: mind
           ? JSON.stringify(mind)
           : kind === "mermaid"
@@ -2850,7 +2847,7 @@ function App({
         );
         download(
           new Blob([xml], { type: "application/xml;charset=utf-8" }),
-          drawioDownloadName(card.title || tr("流程图")),
+          drawioDownloadName(card.title, tr("流程图")),
         );
         return;
       }
@@ -2859,7 +2856,15 @@ function App({
         : scope === "workspace" && format === "archive"
           ? latestWorkspace.current.root
           : board;
-      const name = `yua-canvas-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      const singleFlowchart =
+        Array.isArray(scope) && scope.length === 1
+          ? board.cards.find(
+              (card) => card.id === scope[0] && card.kind === "flowchart",
+            )
+          : undefined;
+      const name = singleFlowchart
+        ? flowchartExportBaseName(singleFlowchart.title, tr("流程图"))
+        : `yua-canvas-${new Date().toISOString().replace(/[:.]/g, "-")}`;
       if (format === "canvas") {
         download(
           new Blob([await exportBoard(snapshot)], { type: "application/json" }),
@@ -3790,7 +3795,7 @@ function App({
           focused instanceof HTMLInputElement &&
           focused !== e.target &&
           focused.matches(
-            ".mind-edge-editor,.mind-label-editor,.todo-title .group-name-editor,.connection-label-editor",
+            ".mind-edge-editor,.mind-label-editor,.todo-title .group-name-editor,.flowchart-card-title .group-name-editor,.connection-label-editor",
           )
         )
           focused.blur();
@@ -5293,7 +5298,9 @@ function App({
                           ? undefined
                           : (
                               menuCard.title ||
-                              menuCard.text ||
+                              (menuCard.kind === "flowchart"
+                                ? tr("流程图")
+                                : menuCard.text) ||
                               (menuCard.kind === "todo" ? "任务" : "组件")
                             )
                               .slice(0, 100)
@@ -5305,7 +5312,10 @@ function App({
                     <Pin size={14} />
                     {menuCard.pin ? tr("取消 Pin") : "Pin"}
                   </button>
-                  {menuCard.kind === "canvas" && (
+                  {(menuCard.kind === "canvas" ||
+                    (menuCard.kind === "flowchart" &&
+                      !menuCard.locked &&
+                      !menuCard.masked)) && (
                     <button
                       role="menuitem"
                       onClick={() => {

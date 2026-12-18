@@ -520,6 +520,9 @@ export function ReadOnlyBoardSurface({
                   </PreviewFrame>
                 )}
                 <CardStrokeLayer card={c} rect={r} />
+                {!c.masked && c.kind === "flowchart" && c.displayMode !== "small" && c.title && (
+                  <div className="flowchart-card-title">{c.title}</div>
+                )}
                 {!c.masked && <Remark text={c.remark} />}
               </article>
             );

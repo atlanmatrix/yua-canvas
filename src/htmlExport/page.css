@@ -132,3 +132,17 @@ aside {
   border-left: 2px solid var(--border);
   font: 12px/1.7 system-ui;
 }
+.export-flowchart-title {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 16px);
+  transform: translateX(-50%);
+  max-width: min(max(100%, 240px), 420px);
+  font: 600 13px/1.35 system-ui;
+  color: var(--ink);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}

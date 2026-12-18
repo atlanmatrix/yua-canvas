@@ -271,7 +271,15 @@ export const CanvasCard = memo(function CanvasCard({
   const nameEditor = renaming && (
     <GroupNameEditor
       name={displayedName}
-      label={tr(c.kind === "todo" ? "待办名称" : "画布名称")}
+      label={tr(
+        c.kind === "todo"
+          ? "待办名称"
+          : c.kind === "flowchart"
+            ? "流程图名称"
+            : "画布名称",
+      )}
+      placeholder={c.kind === "flowchart" ? tr("流程图名称") : undefined}
+      allowEmpty={c.kind === "flowchart"}
       onCancel={() => setRenamingCard(undefined)}
       onSave={(title) => {
         if (title !== displayedName)
@@ -333,13 +341,18 @@ export const CanvasCard = memo(function CanvasCard({
         c.masked
           ? tr("已遮罩组件")
           : c.displayMode === "small"
-            ? c.title || tr("{0} 组件", c.kind)
+            ? c.title ||
+              (c.kind === "flowchart"
+                ? tr("流程图")
+                : tr("{0} 组件", c.kind))
             : c.kind === "mermaid"
               ? tr("Mermaid 图表")
-              : c.kind === "gallery"
-                ? c.title || tr("图库")
-                : c.title ||
-                  (c.kind === "matter" ? tr("事项") : tr("任务"))
+              : c.kind === "flowchart"
+                ? c.title || tr("流程图")
+                : c.kind === "gallery"
+                  ? c.title || tr("图库")
+                  : c.title ||
+                    (c.kind === "matter" ? tr("事项") : tr("任务"))
       }
       data-group-name={groupName || ""}
       data-flowchart-source={flowchartSource ? "true" : undefined}
@@ -401,12 +414,20 @@ export const CanvasCard = memo(function CanvasCard({
         }
         if (c.kind === "vscode") return;
         if (
-          (c.kind === "canvas" || c.kind === "todo") &&
+          (c.kind === "canvas" ||
+            c.kind === "todo" ||
+            c.kind === "flowchart") &&
           !e.ctrlKey &&
           !e.metaKey &&
           document
             .elementFromPoint(e.clientX, e.clientY)
-            ?.closest(c.kind === "todo" ? ".todo-title" : ".attachment-title")
+            ?.closest(
+              c.kind === "todo"
+                ? ".todo-title"
+                : c.kind === "flowchart"
+                  ? ".flowchart-card-title"
+                  : ".attachment-title",
+            )
         ) {
           setRenamingCard(c.id);
           return;
@@ -761,6 +782,23 @@ export const CanvasCard = memo(function CanvasCard({
         </PreviewFrame>
       )}
       <CardStrokeLayer card={c} rect={rect} />
+      {!c.masked &&
+        c.kind === "flowchart" &&
+        (renaming || (c.displayMode !== "small" && c.title)) && (
+          <div
+            className="flowchart-card-title"
+            title={c.title || undefined}
+            onPointerDown={(e) => {
+              if (renaming) e.stopPropagation();
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              if (!c.locked && !renaming) setRenamingCard(c.id);
+            }}
+          >
+            {renaming ? nameEditor : c.title}
+          </div>
+        )}
       {!c.masked && <Remark text={c.remark} />}
       {(() => {
         const imageBox =
@@ -963,7 +1001,9 @@ export const CanvasCard = memo(function CanvasCard({
                           ? tr("事项")
                           : c.kind === "mermaid"
                             ? "Mermaid"
-                            : tr("文件")),
+                            : c.kind === "flowchart"
+                              ? tr("流程图")
+                              : tr("文件")),
                   )}
                   data-tooltip={tr("下载")}
                   onPointerDown={(e) => {

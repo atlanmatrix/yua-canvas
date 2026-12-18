@@ -90,6 +90,15 @@ async function content(
   if (card.kind === "iterm2" || card.kind === "vscode")
     return <pre>{card.text}</pre>;
   if (card.kind === "file" || card.kind === "canvas") return card.title;
+  if (card.kind === "flowchart")
+    return (
+      <>
+        <StaticContent card={card} />
+        {!card.masked && card.displayMode !== "small" && card.title && (
+          <div className="pdf-flowchart-title">{card.title}</div>
+        )}
+      </>
+    );
   return <StaticContent card={card} />;
 }
 

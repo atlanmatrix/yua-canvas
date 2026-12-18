@@ -82,7 +82,8 @@
 
   .share-card:has(.vscode-pill),
   .share-card:has(.app-terminal),
-  .share-card:has(.component-remark) {
+  .share-card:has(.component-remark),
+  .share-card:has(.flowchart-card-title) {
     overflow: visible;
   }
 
