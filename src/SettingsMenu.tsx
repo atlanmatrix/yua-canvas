@@ -1,6 +1,6 @@
 import { navigateMenu } from "./menuKeyboard";
 import { useEffect, useId, useRef, useState } from "react";
-import { Settings, Upload, X, LockKeyhole } from "./icons";
+import { Settings, Upload, Users, X, LockKeyhole } from "./icons";
 import { CloudServers } from "./CloudServers";
 import { PreferencesControls } from "./PreferencesControls";
 import { PwaControls } from "./PwaControls";
@@ -20,6 +20,7 @@ export function SettingsMenu({
   onExport,
   exporting,
   onPassword,
+  onPersonalCenter,
 }: {
   board: Board;
   ready: boolean;
@@ -30,6 +31,7 @@ export function SettingsMenu({
   onExport: (format: ExportFormat) => void;
   exporting?: boolean;
   onPassword: () => void;
+  onPersonalCenter: () => void;
 }) {
   const id = useId(),
     panel = useRef<HTMLDivElement>(null),
@@ -154,6 +156,17 @@ export function SettingsMenu({
           </button>
         </div>
         <PreferencesControls showLabels />
+        <button
+          className="settings-action"
+          disabled={!ready}
+          onClick={() => {
+            close();
+            onPersonalCenter();
+          }}
+        >
+          <Users size={18} />
+          <span>{tr("个人中心")}</span>
+        </button>
         <button
           className="settings-action"
           disabled={!ready}

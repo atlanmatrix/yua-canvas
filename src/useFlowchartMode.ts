@@ -11,6 +11,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
+import type { CanvasToastTone } from "./CanvasToast";
 import {
   connectionGeometry,
   connectionIntersectsRect,
@@ -291,6 +292,7 @@ export function useFlowchartMode({
   end,
   zoom,
   onSyncCard,
+  onNotify,
 }: {
   board: Board;
   surface: RefObject<HTMLDivElement | null>;
@@ -310,6 +312,7 @@ export function useFlowchartMode({
   end: () => void;
   zoom: (delta: number | "reset") => void;
   onSyncCard: (cardId: string, text: string) => void;
+  onNotify?: (text: string, tone?: CanvasToastTone) => void;
 }) {
   const arrowId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [session, setSession] = useState<FlowchartSession | null>(null);
@@ -403,6 +406,15 @@ export function useFlowchartMode({
   };
 
   const showNotice = (text: string, tone: "ok" | "error" = "ok") => {
+    if (onNotify) {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
+      setNotice(null);
+      onNotify(text, tone === "error" ? "error" : "default");
+      return;
+    }
     if (noticeTimerRef.current !== null) {
       window.clearTimeout(noticeTimerRef.current);
     }

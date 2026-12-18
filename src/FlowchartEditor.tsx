@@ -17,6 +17,7 @@ import {
   ConnectionStyleMenu,
   RoutingGlyph,
 } from "./ConnectionStyleMenu";
+import { CanvasToast } from "./CanvasToast";
 import { ConnectionView } from "./ConnectionView";
 import { FlowNodeCard } from "./FlowNodeCard";
 import { FlowShapeView, flowNodeVisual, flowPalette } from "./Flowchart";
@@ -1393,19 +1394,11 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
       )}
 
       {flow.notice && (
-        <div
-          className={`toast flow-notice ${flow.notice.tone === "error" ? "toast-error" : ""}`}
-          role={flow.notice.tone === "error" ? "alert" : "status"}
-        >
-          <span>{flow.notice.text}</span>
-          <button
-            type="button"
-            aria-label={tr("关闭提示")}
-            onClick={flow.dismissNotice}
-          >
-            <X size={14} />
-          </button>
-        </div>
+        <CanvasToast
+          message={flow.notice.text}
+          tone={flow.notice.tone === "error" ? "error" : "default"}
+          onClose={flow.dismissNotice}
+        />
       )}
     </>
   );

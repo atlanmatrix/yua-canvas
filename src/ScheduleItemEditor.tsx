@@ -15,12 +15,12 @@ import {
   SUNDAY_FIRST_WEEKDAY_INDICES,
   normalizeAdvanceValue,
   normalizeRepeatWeekdays,
+  SCHEDULE_IMPORTANCE_OPTIONS,
   SCHEDULE_REMINDER_UNIT_LABELS,
   SCHEDULE_REMINDER_UNITS,
   SCHEDULE_REPEAT_LABELS,
   SCHEDULE_REPEAT_MODES,
   SCHEDULE_TONE_LABELS,
-  SCHEDULE_TONES,
   WEEKDAY_NAMES_EN,
   WEEKDAY_NAMES_ZH,
   weekdayIndexIso,
@@ -42,6 +42,7 @@ export type ScheduleItemDraftInput = {
   endDate?: string;
   time: string;
   title: string;
+  details?: string;
   tone?: ScheduleTone;
   repeat?: ScheduleRepeat;
   repeatWeekdays?: number[];
@@ -56,6 +57,7 @@ export type ScheduleItemSavePayload = {
   endDate?: string;
   time: string;
   title: string;
+  details?: string;
   tone: ScheduleTone;
   repeat?: ScheduleRepeat;
   repeatWeekdays?: number[];
@@ -71,6 +73,7 @@ type ItemDraftState = {
   endDate: string;
   time: string;
   title: string;
+  details: string;
   tone: ScheduleTone;
   repeat: ScheduleRepeat;
   repeatWeekdays: number[];
@@ -81,6 +84,11 @@ type ItemDraftState = {
   autoAppliedLabel?: string;
 };
 
+function normalizeDraftTone(tone?: ScheduleTone): ScheduleTone {
+  if (!tone || tone === "muted") return tone === "muted" ? "note" : "normal";
+  return tone;
+}
+
 function createInitialDraft(
   mode: "schedule" | "matter",
   initial: ScheduleItemDraftInput | undefined,
@@ -89,7 +97,8 @@ function createInitialDraft(
   now: Date,
 ): ItemDraftState {
   if (initial) {
-    const existingCandidates = parseDateTimeCandidates(initial.title, now);
+    const parseSource = [initial.title, initial.details].filter(Boolean).join("\n");
+    const existingCandidates = parseDateTimeCandidates(parseSource, now);
     const hasCrossDay = !!(initial.endDate && initial.endDate > initial.date);
     return {
       id: initial.id,
@@ -98,7 +107,8 @@ function createInitialDraft(
       endDate: hasCrossDay ? initial.endDate! : "",
       time: initial.time,
       title: initial.title,
-      tone: initial.tone || "normal",
+      details: initial.details || "",
+      tone: normalizeDraftTone(initial.tone),
       repeat: initial.repeat || "none",
       repeatWeekdays: initial.repeatWeekdays?.length
         ? [...initial.repeatWeekdays]
@@ -126,6 +136,7 @@ function createInitialDraft(
     endDate: hasDraggedRange ? defaultEndDate! : "",
     time: hasDraggedRange ? tr("全天") : defaultTimeRange(openedAt),
     title: "",
+    details: "",
     tone: "normal",
     repeat: "none",
     repeatWeekdays: [weekdayIndexIso(initialDate)],
@@ -182,14 +193,16 @@ export function ScheduleItemEditor({
   );
   const dateAriaLabel = tr(isMatter ? "事项日期" : "日程日期");
   const endDateAriaLabel = tr(isMatter ? "事项结束日期" : "日程结束日期");
-  const toneAriaLabel = tr(isMatter ? "事项样式" : "日程样式");
-  const contentLabel = tr(isMatter ? "事项内容" : "日程内容");
-  const contentPlaceholder = tr(
+  const toneAriaLabel = tr(isMatter ? "事项重要性" : "日程重要性");
+  const titleLabel = tr("标题");
+  const detailsLabel = tr("详情");
+  const titlePlaceholder = tr(
     isMatter
-      ? "输入或粘贴任务事项（支持自动识别日期和时间）"
-      : "输入或粘贴日程事项（支持自动识别日期和时间）",
+      ? "输入事项标题（支持自动识别日期和时间）"
+      : "输入日程标题（支持自动识别日期和时间）",
   );
-  const emptyTitleError = tr(isMatter ? "请输入事项内容" : "请输入日程内容");
+  const detailsPlaceholder = tr("可选详情描述或链接（点击详情气泡复制或 ⌘/Ctrl + 点击打开）");
+  const emptyTitleError = tr(isMatter ? "请输入事项标题" : "请输入日程标题");
   const deleteLabel = tr(isMatter ? "删除事项" : "删除日程");
   const saveLabel = tr(isMatter ? "保存事项" : "保存日程");
 
@@ -232,32 +245,52 @@ export function ScheduleItemEditor({
     };
   };
 
+  const applySmartDetection = (
+    prev: ItemDraftState,
+    nextTitle: string,
+    nextDetails: string,
+  ): ItemDraftState => {
+    const updated: ItemDraftState = {
+      ...prev,
+      title: nextTitle,
+      details: nextDetails,
+    };
+    const combined = [nextTitle, nextDetails].filter(Boolean).join("\n");
+    const candidates = parseDateTimeCandidates(combined, now);
+    if (candidates.length === 1) {
+      const only = candidates[0];
+      if (only.key !== prev.appliedCandidateKey) {
+        return applyCandidateToDraft(updated, only, true);
+      }
+      return updated;
+    }
+    if (candidates.length === 0) {
+      return {
+        ...updated,
+        appliedCandidateKey: undefined,
+        autoAppliedLabel: undefined,
+      };
+    }
+    return { ...updated, autoAppliedLabel: undefined };
+  };
+
   const handleTitleChange = (nextTitle: string) => {
     setDraftError(null);
-    setDraft((prev) => {
-      const updated: ItemDraftState = { ...prev, title: nextTitle };
-      const candidates = parseDateTimeCandidates(nextTitle, now);
-      if (candidates.length === 1) {
-        const only = candidates[0];
-        if (only.key !== prev.appliedCandidateKey) {
-          return applyCandidateToDraft(updated, only, true);
-        }
-        return updated;
-      }
-      if (candidates.length === 0) {
-        return {
-          ...updated,
-          appliedCandidateKey: undefined,
-          autoAppliedLabel: undefined,
-        };
-      }
-      return { ...updated, autoAppliedLabel: undefined };
-    });
+    setDraft((prev) => applySmartDetection(prev, nextTitle, prev.details));
+  };
+
+  const handleDetailsChange = (nextDetails: string) => {
+    setDraftError(null);
+    setDraft((prev) => applySmartDetection(prev, prev.title, nextDetails));
   };
 
   const parsedCandidates = useMemo(
-    () => parseDateTimeCandidates(draft.title, now),
-    [draft.title, now],
+    () =>
+      parseDateTimeCandidates(
+        [draft.title, draft.details].filter(Boolean).join("\n"),
+        now,
+      ),
+    [draft.title, draft.details, now],
   );
 
   const handleSubmit = async () => {
@@ -281,6 +314,7 @@ export function ScheduleItemEditor({
         return;
       }
     }
+    const detailsTrimmed = draft.details.trim();
     const itemReminder: ScheduleReminderRules = {
       enabled: draft.reminder.enabled,
       advanceValue: normalizeAdvanceValue(draft.reminder.advanceValue),
@@ -294,6 +328,7 @@ export function ScheduleItemEditor({
         : {}),
       time: draft.time.trim(),
       title,
+      ...(detailsTrimmed ? { details: detailsTrimmed } : {}),
       tone: draft.tone,
       ...(repeat
         ? {
@@ -382,12 +417,12 @@ export function ScheduleItemEditor({
             }}
           />
           <SelectField
-            label={tr("样式")}
+            label={tr("重要性")}
             ariaLabel={toneAriaLabel}
             compact
             placement="popover"
             value={draft.tone}
-            options={SCHEDULE_TONES.map((tone) => ({
+            options={SCHEDULE_IMPORTANCE_OPTIONS.map((tone) => ({
               value: tone,
               label: tr(SCHEDULE_TONE_LABELS[tone]),
             }))}
@@ -507,15 +542,26 @@ export function ScheduleItemEditor({
           </div>
         )}
         <label>
-          {contentLabel}
-          <textarea
-            aria-label={contentLabel}
+          {titleLabel}
+          <input
+            type="text"
+            aria-label={titleLabel}
             required
             autoFocus
             maxLength={2000}
-            placeholder={contentPlaceholder}
+            placeholder={titlePlaceholder}
             value={draft.title}
             onChange={(e) => handleTitleChange(e.target.value)}
+          />
+        </label>
+        <label>
+          {detailsLabel}
+          <textarea
+            aria-label={detailsLabel}
+            maxLength={4000}
+            placeholder={detailsPlaceholder}
+            value={draft.details}
+            onChange={(e) => handleDetailsChange(e.target.value)}
           />
         </label>
         {parsedCandidates.length === 1 && draft.autoAppliedLabel && (

@@ -94,7 +94,14 @@ import {
   Underline as BaseUnderline,
   Undo2 as BaseUndo2,
   Unlink as BaseUnlink,
+  Briefcase as BaseBriefcase,
+  Building2 as BaseBuilding2,
+  ListChecks as BaseListChecks,
+  NotebookPen as BaseNotebookPen,
   Upload as BaseUpload,
+  User as BaseUser,
+  UserPlus as BaseUserPlus,
+  Users as BaseUsers,
   WifiOff as BaseWifiOff,
   WrapText as BaseWrapText,
   X as BaseX,
@@ -223,7 +230,14 @@ export const Type = animatedIcon("Type", BaseType);
 export const Underline = animatedIcon("Underline", BaseUnderline);
 export const Undo2 = animatedIcon("Undo2", BaseUndo2);
 export const Unlink = animatedIcon("Unlink", BaseUnlink);
+export const Briefcase = animatedIcon("Briefcase", BaseBriefcase);
+export const Building2 = animatedIcon("Building2", BaseBuilding2);
+export const ListChecks = animatedIcon("ListChecks", BaseListChecks);
+export const NotebookPen = animatedIcon("NotebookPen", BaseNotebookPen);
 export const Upload = animatedIcon("Upload", BaseUpload);
+export const User = animatedIcon("User", BaseUser);
+export const UserPlus = animatedIcon("UserPlus", BaseUserPlus);
+export const Users = animatedIcon("Users", BaseUsers);
 export const WifiOff = animatedIcon("WifiOff", BaseWifiOff);
 export const WrapText = animatedIcon("WrapText", BaseWrapText);
 export const X = animatedIcon("X", BaseX);

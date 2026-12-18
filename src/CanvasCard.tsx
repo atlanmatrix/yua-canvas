@@ -16,10 +16,12 @@ import {
   Play,
   ArrowUpRight,
   Paintbrush,
+  ListChecks,
 } from "./icons";
 import { cardContentBox, supportsCardPaint } from "./cardPaint";
 import { CardStrokeLayer } from "./CardPaintOverlay";
 import type { Card, Task } from "./storage";
+import type { ContactEntry } from "./contactsData";
 import { replaceBoard, type useCanvasWorkspace } from "./workspace";
 import { cardRect } from "./geometry";
 import { isTextFile, isMarkdownFile, isPdfFile } from "./clipboard";
@@ -38,6 +40,10 @@ import {
   InlineFileEditor,
   type FileEditorPatch,
 } from "./TextFileEditor";
+import {
+  capturePreviewActivationPoint,
+  type MarkdownActivationPoint,
+} from "./markdownCursor";
 import { toggleMarkdownTaskLine } from "./markdownTasks";
 import { TodoEditor } from "./TodoEditor";
 import { GroupNameEditor } from "./GroupNameEditor";
@@ -88,6 +94,7 @@ export type CanvasCardActions = {
     task?: string,
     offset?: number,
     append?: boolean,
+    activation?: MarkdownActivationPoint,
   ) => void;
   updateToolText: (card: Card, text: string) => void;
   updateCards: (fn: (cards: Card[]) => Card[]) => void;
@@ -105,6 +112,19 @@ export type CanvasCardActions = {
   openMatterEditor: (cardId: string, path: string[]) => void;
   openGalleryPreview: (cardId: string, imageId?: string) => void;
   addGalleryFiles: (cardId: string, files: File[]) => Promise<void>;
+  updateMeetingMeta?: (
+    cardId: string,
+    patch: {
+      topic?: string;
+      attendees?: string[];
+      attendeeIds?: string[];
+      newContacts?: ContactEntry[];
+    },
+  ) => void;
+  generateMeetingTodos?: (cardId: string, markdown: string) => void;
+  generateMeetingTodosFromCard?: (card: Card) => void;
+  syncAttachedTodosFromMarkdown?: (cardId: string, markdown: string) => void;
+  toggleTodoTask?: (cardId: string, taskId: string) => void;
 };
 function CopyCommandButton({ copy }: { copy: () => Promise<boolean> }) {
   const [copiedAt, setCopiedAt] = useState(0);
@@ -136,6 +156,7 @@ export const CanvasCard = memo(function CanvasCard({
   editing,
   editingTask,
   editingTaskOffset,
+  editingFileActivation,
   renaming,
   miniatureActive,
   flowchartSource = false,
@@ -147,6 +168,7 @@ export const CanvasCard = memo(function CanvasCard({
   taskOffsets = emptyOffsets,
   lastPointerMoved,
   scheduleNow,
+  contacts,
   actions,
 }: {
   card: Card;
@@ -158,6 +180,7 @@ export const CanvasCard = memo(function CanvasCard({
   editing: boolean;
   editingTask?: string;
   editingTaskOffset?: number;
+  editingFileActivation?: MarkdownActivationPoint;
   renaming: boolean;
   miniatureActive: boolean;
   flowchartSource?: boolean;
@@ -169,6 +192,7 @@ export const CanvasCard = memo(function CanvasCard({
   taskOffsets?: Record<string, { y: number; visible: boolean }>;
   lastPointerMoved: React.RefObject<boolean>;
   scheduleNow?: Date;
+  contacts?: ContactEntry[];
   actions: CanvasCardActions;
 }) {
   previewMetrics.cardRenders++;
@@ -225,6 +249,9 @@ export const CanvasCard = memo(function CanvasCard({
               : card,
           ),
         );
+        if (c.meeting) {
+          actions.syncAttachedTodosFromMarkdown?.(cardId, nextText);
+        }
       } catch {
         // Ignore undecodable binary blobs
       }
@@ -451,13 +478,23 @@ export const CanvasCard = memo(function CanvasCard({
             return;
           }
         }
-        if (!e.ctrlKey && !e.metaKey)
-          openCard(
-            c,
-            document
-              .elementFromPoint(e.clientX, e.clientY)
-              ?.closest<HTMLElement>("[data-task-id]")?.dataset.taskId,
-          );
+        if (!e.ctrlKey && !e.metaKey) {
+          if (isMarkdownFile(c)) {
+            const activation = capturePreviewActivationPoint(
+              e.currentTarget,
+              e.clientX,
+              e.clientY,
+            );
+            openCard(c, undefined, undefined, false, activation);
+          } else {
+            openCard(
+              c,
+              document
+                .elementFromPoint(e.clientX, e.clientY)
+                ?.closest<HTMLElement>("[data-task-id]")?.dataset.taskId,
+            );
+          }
+        }
       }}
     >
       {c.locked ? (
@@ -664,10 +701,22 @@ export const CanvasCard = memo(function CanvasCard({
               key={c.id}
               card={c}
               toolbarHost={fileToolbarHost}
+              activationPoint={editingFileActivation}
+              contacts={contacts}
               onRegisterFlush={actions.registerEditorFlush}
               onChange={(patch, meta) => changeFile(c.id, patch, meta)}
               onFinish={(cancelled) => finishEditing(c.id, cancelled)}
               onDownload={() => void downloadCard(c)}
+              onUpdateMeetingMeta={
+                c.meeting
+                  ? (patch) => actions.updateMeetingMeta?.(c.id, patch)
+                  : undefined
+              }
+              onGenerateMeetingTodos={
+                c.meeting
+                  ? (md) => actions.generateMeetingTodos?.(c.id, md)
+                  : undefined
+              }
             />
           ) : c.kind === "todo" ? (
             editing ? (
@@ -696,7 +745,11 @@ export const CanvasCard = memo(function CanvasCard({
                       type="checkbox"
                       aria-label={task.text}
                       checked={task.done}
-                      onChange={() =>
+                      onChange={() => {
+                        if (actions.toggleTodoTask) {
+                          actions.toggleTodoTask(c.id, task.id);
+                          return;
+                        }
                         updateCards((cards) =>
                           cards.map((card) =>
                             card.id === c.id
@@ -710,8 +763,8 @@ export const CanvasCard = memo(function CanvasCard({
                                 }
                               : card,
                           ),
-                        )
-                      }
+                        );
+                      }}
                     />
                     <span data-task-text>{task.text}</span>
                   </div>
@@ -965,6 +1018,26 @@ export const CanvasCard = memo(function CanvasCard({
                     )}
                   </button>
                 </>
+              )}
+            {!c.masked &&
+              !c.locked &&
+              c.displayMode !== "small" &&
+              c.meeting &&
+              actions.generateMeetingTodosFromCard && (
+                <button
+                  type="button"
+                  className="card-meeting-todo"
+                  aria-label={tr("生成 TODO")}
+                  data-tooltip={tr("生成 TODO")}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    actions.generateMeetingTodosFromCard?.(c);
+                  }}
+                >
+                  <ListChecks size={17} />
+                </button>
               )}
             {!c.masked &&
               !c.locked &&

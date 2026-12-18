@@ -230,6 +230,8 @@ export async function createArchive(fragment: Fragment): Promise<Blob> {
             card.blob instanceof File ? card.blob.lastModified : undefined,
           pin: card.pin,
           pinColor: card.pinColor,
+          meeting: card.meeting,
+          meetingTodo: card.meetingTodo,
           createdAt: card.createdAt,
           taskIds: card.tasks?.map((t) => t.id),
         };
@@ -245,12 +247,17 @@ export async function createArchive(fragment: Fragment): Promise<Blob> {
     };
   };
   const packed = await pack(fragment);
+  const contacts =
+    "contacts" in fragment && Array.isArray(fragment.contacts)
+      ? fragment.contacts
+      : undefined;
   entries[METADATA] = strToU8(
     JSON.stringify(
       {
         format: "yua-canvas",
         version: 1,
         ...(fragment.schedule ? { schedule: fragment.schedule } : {}),
+        ...(contacts?.length ? { contacts } : {}),
         ...packed,
       },
       null,
@@ -419,6 +426,7 @@ export async function readArchive(
       JSON.stringify({
         version: 1,
         ...(data.schedule !== undefined ? { schedule: data.schedule } : {}),
+        ...(data.contacts !== undefined ? { contacts: data.contacts } : {}),
         cards,
         groups: data.groups,
         strokes: data.strokes,

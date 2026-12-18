@@ -25,7 +25,7 @@ async function openSchedule(page: Page) {
 
 async function closeSchedule(page: Page) {
   const schedulePage = page.locator(".schedule-page");
-  await schedulePage.getByRole("button", { name: "返回画布" }).click();
+  await schedulePage.getByRole("button", { name: "关闭日程" }).click();
   await expect(schedulePage).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => location.hash)).toBe("");
 }
@@ -121,9 +121,9 @@ test("standalone schedule page shows full-month time-range grid with day popup, 
   await expect(form.getByLabel("时间段", { exact: true })).toHaveValue(
     "09:00-10:00",
   );
-  await form.getByRole("combobox", { name: "日程样式" }).click();
-  await form.getByRole("option", { name: "重点", exact: true }).click();
-  await form.getByLabel("日程内容").fill("同行评审启动会 (Kick-off Meeting)");
+  await form.getByRole("combobox", { name: "日程重要性" }).click();
+  await form.getByRole("option", { name: "重要", exact: true }).click();
+  await form.getByLabel("标题", { exact: true }).fill("同行评审启动会 (Kick-off Meeting)");
   await form.getByRole("button", { name: "保存日程" }).click();
 
   await expect(dayDialog).toContainText("09:00-10:00");
@@ -184,7 +184,7 @@ test("standalone schedule page shows full-month time-range grid with day popup, 
   await expect(form2.getByLabel("时间段", { exact: true })).toHaveValue(
     "14:00-15:00",
   );
-  await form2.getByLabel("日程内容").fill("架构评审会");
+  await form2.getByLabel("标题", { exact: true }).fill("架构评审会");
   await form2.getByRole("button", { name: "保存日程" }).click();
 
   await expect(todayCell.locator(".schedule-item-time")).toHaveCount(0);
@@ -223,7 +223,7 @@ test("standalone schedule page shows full-month time-range grid with day popup, 
   await expect(editBubble).toBeVisible();
   await editBubble.getByRole("button", { name: "编辑日程" }).click();
   const editForm = page.getByRole("form", { name: "编辑日程" });
-  await editForm.getByLabel("日程内容").fill("更新后的启动会");
+  await editForm.getByLabel("标题", { exact: true }).fill("更新后的启动会");
   await editForm.getByRole("button", { name: "保存日程" }).click();
   await expect(reloadedSchedule).toContainText("更新后的启动会");
 
@@ -286,7 +286,7 @@ test("reminder rules default to 1 day in advance, request permission on creation
   ).toContainText("天");
   await form.getByLabel("日程日期").fill(today);
   await form.getByLabel("时间段", { exact: true }).fill("10:00-11:00");
-  await form.getByLabel("日程内容").fill("今日晨会");
+  await form.getByLabel("标题", { exact: true }).fill("今日晨会");
   await form.getByRole("button", { name: "保存日程" }).click();
 
   expect(
@@ -299,14 +299,14 @@ test("reminder rules default to 1 day in advance, request permission on creation
   const form2 = page.getByRole("form", { name: "新建日程" });
   await form2.getByLabel("日程日期").fill(tomorrow);
   await form2.getByLabel("时间段", { exact: true }).fill("14:00-15:00");
-  await form2.getByLabel("日程内容").fill("次日评审");
+  await form2.getByLabel("标题", { exact: true }).fill("次日评审");
   await form2.getByRole("button", { name: "保存日程" }).click();
 
   await openNewScheduleForm(schedule);
   const form3 = page.getByRole("form", { name: "新建日程" });
   await form3.getByLabel("日程日期").fill(inTwoDays);
   await form3.getByLabel("时间段", { exact: true }).fill("16:00-17:00");
-  await form3.getByLabel("日程内容").fill("后日发布");
+  await form3.getByLabel("标题", { exact: true }).fill("后日发布");
   await form3.getByRole("button", { name: "保存日程" }).click();
 
   // Return to canvas: entry button marks permission missing and PinBar shows permission warning
@@ -419,7 +419,7 @@ test("red now-line overlays inside in-progress event, updates HUD summary, and f
   const form = page.getByRole("form", { name: "新建日程" });
   await form.getByLabel("日程日期").fill("2026-12-03");
   await form.getByLabel("时间段", { exact: true }).fill("11:39-13:00");
-  await form.getByLabel("日程内容").fill("吃饭");
+  await form.getByLabel("标题", { exact: true }).fill("吃饭");
   await form.getByRole("button", { name: "保存日程" }).click();
 
   const lunchItem = schedule.locator(".schedule-item", { hasText: "吃饭" });
@@ -443,11 +443,15 @@ test("red now-line overlays inside in-progress event, updates HUD summary, and f
   const todayCellBox = await schedule
     .locator('.schedule-month-cell[data-date="2026-12-03"]')
     .boundingBox();
+  const leadBox = await rail.locator(".schedule-now-lead").boundingBox();
   const barBox = await rail.locator(".schedule-now-bar").boundingBox();
   expect(todayCellBox).not.toBeNull();
+  expect(leadBox).not.toBeNull();
   expect(barBox).not.toBeNull();
-  expect(barBox!.x).toBeLessThanOrEqual(pageBox!.x + 1);
-  expect(Math.abs(barBox!.x + barBox!.width - todayCellBox!.x)).toBeLessThanOrEqual(2);
+  expect(leadBox!.x).toBeLessThanOrEqual(pageBox!.x + 1);
+  expect(Math.abs(leadBox!.x + leadBox!.width - todayCellBox!.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(barBox!.x - todayCellBox!.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(barBox!.width - todayCellBox!.width)).toBeLessThanOrEqual(2);
   const barMidY = barBox!.y + barBox!.height / 2;
   expect(barMidY).toBeGreaterThan(todayCellBox!.y);
   expect(barMidY).toBeLessThan(todayCellBox!.y + todayCellBox!.height);
@@ -479,7 +483,7 @@ test("red now-line overlays inside in-progress event, updates HUD summary, and f
   const form2 = page.getByRole("form", { name: "新建日程" });
   await form2.getByLabel("日程日期").fill("2026-12-03");
   await form2.getByLabel("时间段", { exact: true }).fill("12:22-12:40");
-  await form2.getByLabel("日程内容").fill("下午茶提醒");
+  await form2.getByLabel("标题", { exact: true }).fill("下午茶提醒");
   await form2.getByRole("button", { name: "保存日程" }).click();
 
   expect(
@@ -531,7 +535,7 @@ test("schedule supports configuring recurrence frequencies, custom weekdays, end
   await form.getByRole("option", { name: "每天", exact: true }).click();
 
   await form.getByLabel("重复结束日期").fill("2026-12-02");
-  await form.getByLabel("日程内容").fill("晨间打卡");
+  await form.getByLabel("标题", { exact: true }).fill("晨间打卡");
   await form.getByLabel("允许勾选完成").check();
   await form.getByRole("button", { name: "保存日程" }).click();
   await expect(form.getByRole("alert")).toHaveText(
@@ -576,7 +580,7 @@ test("schedule supports configuring recurrence frequencies, custom weekdays, end
     weekdayGroup.getByRole("button", { name: "周一", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await weekdayGroup.getByRole("button", { name: "周三", exact: true }).click();
-  await weeklyForm.getByLabel("日程内容").fill("双周同步会");
+  await weeklyForm.getByLabel("标题", { exact: true }).fill("双周同步会");
   await expect(weeklyForm.getByLabel("允许勾选完成")).not.toBeChecked();
   await weeklyForm.getByRole("button", { name: "保存日程" }).click();
 
@@ -597,7 +601,7 @@ test("schedule supports configuring recurrence frequencies, custom weekdays, end
   await monthlyForm.getByLabel("日程日期").fill("2026-12-31");
   await monthlyForm.getByRole("combobox", { name: "重复频率" }).click();
   await monthlyForm.getByRole("option", { name: "每月", exact: true }).click();
-  await monthlyForm.getByLabel("日程内容").fill("月度结账");
+  await monthlyForm.getByLabel("标题", { exact: true }).fill("月度结账");
   await monthlyForm.getByRole("button", { name: "保存日程" }).click();
   await expect(cell("2026-12-31")).toContainText("月度结账");
 
@@ -680,7 +684,7 @@ test("recurring checkable schedule clears same-day reminder pin when completed a
   await form.getByLabel("时间段", { exact: true }).fill("10:00-10:30");
   await form.getByRole("combobox", { name: "重复频率" }).click();
   await form.getByRole("option", { name: "每天", exact: true }).click();
-  await form.getByLabel("日程内容").fill("每日站会");
+  await form.getByLabel("标题", { exact: true }).fill("每日站会");
   await form.getByLabel("允许勾选完成").check();
   await form.getByRole("button", { name: "保存日程" }).click();
 
@@ -747,13 +751,15 @@ test("schedule cells hide time, open detail bubble without stretching cell, supp
 
   await expect(schedule.locator(".schedule-rule-btn")).toHaveCount(0);
 
-  const longText =
-    "产品评审第一行超长标题内容需要单行截断展示\n第二行详细议程说明\n第三行参会人员列表\n第四行待确认事项";
+  const longTitle = "产品评审第一行超长标题内容需要单行截断展示";
+  const longDetails =
+    "第二行详细议程说明\n第三行参会人员列表\n第四行待确认事项";
   await openNewScheduleForm(schedule);
   const form = page.getByRole("form", { name: "新建日程" });
   await form.getByLabel("日程日期").fill("2026-12-03");
   await form.getByLabel("时间段", { exact: true }).fill("10:00-11:00");
-  await form.getByLabel("日程内容").fill(longText);
+  await form.getByLabel("标题", { exact: true }).fill(longTitle);
+  await form.getByLabel("详情", { exact: true }).fill(longDetails);
   await form.getByLabel("提前提醒数值").fill("15");
   await form.getByRole("combobox", { name: "提前提醒单位" }).click();
   await page.getByRole("option", { name: "分钟", exact: true }).click();
@@ -823,7 +829,7 @@ test("schedule cells hide time, open detail bubble without stretching cell, supp
       .fill(
         `${String(8 + i).padStart(2, "0")}:00-${String(9 + i).padStart(2, "0")}:00`,
       );
-    await f.getByLabel("日程内容").fill(`长列表事项 ${i}`);
+    await f.getByLabel("标题", { exact: true }).fill(`长列表事项 ${i}`);
     await f.getByRole("button", { name: "保存日程" }).click();
   }
 
@@ -914,9 +920,8 @@ test("wheel scrolling inside standalone schedule dialogs, detail bubble, and gri
   await page.mouse.wheel(120, -180);
 
   await editorForm.getByLabel("日程日期").fill("2026-12-03");
-  await editorForm
-    .getByLabel("日程内容")
-    .fill("滚动隔离测试事项\n第二行详情内容");
+  await editorForm.getByLabel("标题", { exact: true }).fill("滚动隔离测试事项");
+  await editorForm.getByLabel("详情", { exact: true }).fill("第二行详情内容");
   await editorForm.getByRole("button", { name: "保存日程" }).click();
 
   await schedule
@@ -996,7 +1001,7 @@ test("new schedule defaults to open date/time and auto-parses single or multiple
   );
 
   await form
-    .getByLabel("日程内容")
+    .getByLabel("标题", { exact: true })
     .fill("明天下午2点半-4点 与客户沟通上线方案");
   await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-04");
   await expect(form.getByLabel("时间段", { exact: true })).toHaveValue(
@@ -1010,13 +1015,13 @@ test("new schedule defaults to open date/time and auto-parses single or multiple
   );
 
   await form
-    .getByLabel("日程内容")
+    .getByLabel("标题", { exact: true })
     .fill("2026-12-15 至 2026-12-18 团队年度复盘会");
   await expect(form.getByLabel("日程日期")).toHaveValue("2026-12-15");
   await expect(form.getByLabel("日程结束日期")).toHaveValue("2026-12-18");
 
   await form
-    .getByLabel("日程内容")
+    .getByLabel("标题", { exact: true })
     .fill("方案A：12月10日 09:00-10:30；备选B：12月12日 14:00-15:30 评审会议");
   const suggestions = form.getByRole("group", { name: "识别到的日期与时间" });
   await expect(suggestions).toBeVisible();
@@ -1097,7 +1102,7 @@ test("press-and-drag across dates creates all-day cross-date tasks with live spa
 
   // Validate end-date check still rejects an end date earlier than start date
   await form.getByLabel("日程结束日期").fill("2026-12-02");
-  await form.getByLabel("日程内容").fill("华东区客户巡访");
+  await form.getByLabel("标题", { exact: true }).fill("华东区客户巡访");
   await form.getByRole("button", { name: "保存日程" }).click();
   await expect(form.getByRole("alert")).toHaveText(
     "结束日期不能早于开始日期",
@@ -1155,7 +1160,7 @@ test("press-and-drag across dates creates all-day cross-date tasks with live spa
   await expect(form2.getByLabel("日程日期")).toHaveValue("2026-12-05");
   await expect(form2.getByLabel("日程结束日期")).toHaveValue("2026-12-08");
   await expect(form2.getByLabel("时间段", { exact: true })).toHaveValue("全天");
-  await form2.getByLabel("日程内容").fill("跨周项目驻场");
+  await form2.getByLabel("标题", { exact: true }).fill("跨周项目驻场");
   await form2.getByRole("button", { name: "保存日程" }).click();
 
   const crossWeekBars = schedule.locator(".schedule-span-bar", {
@@ -1201,7 +1206,7 @@ test("press-and-drag across dates creates all-day cross-date tasks with live spa
   const form3 = page.getByRole("form", { name: "新建日程" });
   await form3.getByLabel("日程日期").fill("2026-12-05");
   await form3.getByLabel("时间段", { exact: true }).fill("19:00-20:00");
-  await form3.getByLabel("日程内容").fill("周六晚间复盘");
+  await form3.getByLabel("标题", { exact: true }).fill("周六晚间复盘");
   await form3.getByRole("button", { name: "保存日程" }).click();
 
   const singleItem = cell("2026-12-05").locator(".schedule-cell-item", {
@@ -1233,7 +1238,7 @@ test("press-and-drag across dates creates all-day cross-date tasks with live spa
   await expect(backForm.getByLabel("时间段", { exact: true })).toHaveValue(
     "全天",
   );
-  await backForm.getByLabel("日程内容").fill("倒推排期任务");
+  await backForm.getByLabel("标题", { exact: true }).fill("倒推排期任务");
   await backForm.getByRole("button", { name: "保存日程" }).click();
 
   const backTaskBar = schedule.locator(".schedule-span-bar", {
@@ -1574,7 +1579,7 @@ test("standalone matter component supports smart parsing, updates HUD summary, a
   const matterForm = page.getByRole("form", { name: "新建事项" });
   await expect(matterForm).toBeVisible();
   await matterForm
-    .getByLabel("事项内容")
+    .getByLabel("标题", { exact: true })
     .fill("2026-12-03 14:30-16:00 评审需求文档");
   await expect(matterForm.locator(".schedule-parse-hint")).toContainText(
     "2026-12-03",
@@ -1689,7 +1694,7 @@ test("standalone matter component supports smart parsing, updates HUD summary, a
   await editForm.getByLabel("跨日期").check();
   await editForm.getByLabel("事项日期").fill("2026-12-03");
   await editForm.getByLabel("事项结束日期").fill("2026-12-05");
-  await editForm.getByLabel("事项内容").fill("跨天需求评审方案");
+  await editForm.getByLabel("标题", { exact: true }).fill("跨天需求评审方案");
   await editForm.getByRole("button", { name: "保存事项" }).click();
 
   const spanBar = schedule.locator(".schedule-span-bar", {
@@ -1770,7 +1775,7 @@ test("entry button sits left of Settings, summarizes live today schedule states 
   const form1 = page.getByRole("form", { name: "新建日程" });
   await form1.getByLabel("日程日期").fill("2026-12-03");
   await form1.getByLabel("时间段", { exact: true }).fill("11:00-12:00");
-  await form1.getByLabel("日程内容").fill("例行同步");
+  await form1.getByLabel("标题", { exact: true }).fill("例行同步");
   await form1.getByLabel("允许勾选完成").check();
   await form1.getByRole("button", { name: "保存日程" }).click();
 
@@ -1784,9 +1789,9 @@ test("entry button sits left of Settings, summarizes live today schedule states 
   const form2 = page.getByRole("form", { name: "新建日程" });
   await form2.getByLabel("日程日期").fill("2026-12-03");
   await form2.getByLabel("时间段", { exact: true }).fill("14:00-15:00");
-  await form2.getByRole("combobox", { name: "日程样式" }).click();
-  await form2.getByRole("option", { name: "重点", exact: true }).click();
-  await form2.getByLabel("日程内容").fill("版本方案确认");
+  await form2.getByRole("combobox", { name: "日程重要性" }).click();
+  await form2.getByRole("option", { name: "重要", exact: true }).click();
+  await form2.getByLabel("标题", { exact: true }).fill("版本方案确认");
   await form2.getByRole("button", { name: "保存日程" }).click();
 
   await closeSchedule(page);
@@ -1803,12 +1808,12 @@ test("entry button sits left of Settings, summarizes live today schedule states 
     .getByRole("menuitem", { name: "事项", exact: true })
     .click();
   const matterForm = page.getByRole("form", { name: "新建事项" });
-  await matterForm.getByRole("combobox", { name: "事项样式" }).click();
+  await matterForm.getByRole("combobox", { name: "事项重要性" }).click();
   await matterForm
-    .getByRole("option", { name: "紧急提醒", exact: true })
+    .getByRole("option", { name: "紧急", exact: true })
     .click();
   await matterForm
-    .getByLabel("事项内容")
+    .getByLabel("标题", { exact: true })
     .fill("2026-12-03 15:00-16:00 紧急线上故障复核");
   await matterForm.getByRole("button", { name: "保存事项" }).click();
 
@@ -2071,7 +2076,7 @@ test("schedule uses Sunday-first weeks, omits top-right import/add buttons, cent
     .getByRole("gridcell", { name: "2026-12-03", exact: true })
     .click();
   await expect(datePopover).toHaveCount(0);
-  await form.getByLabel("日程内容").fill("居中校验日程");
+  await form.getByLabel("标题", { exact: true }).fill("居中校验日程");
   await form.getByRole("button", { name: "保存日程" }).click();
   await expect(header.locator(".schedule-permission-btn")).toBeVisible();
   await expectCentered();
@@ -2085,11 +2090,15 @@ test("schedule uses Sunday-first weeks, omits top-right import/add buttons, cent
   expect(returnBox.x).toBeGreaterThanOrEqual(navBoxOff.x + navBoxOff.width);
   await expectCentered();
 
-  // "返回画布" flanks the year/month control on the left; both side buttons
-  // share the control's background/foreground and hover treatment.
-  const backBtn = header.getByRole("button", { name: "返回画布" });
+  // "关闭日程" sits at the top-right corner of the header while year/month
+  // navigation remains centered; both side buttons share the nav surface/ink and hover treatment.
+  const backBtn = header
+    .locator(".schedule-header-right")
+    .getByRole("button", { name: "关闭日程" });
+  const headerBox = (await header.boundingBox())!;
   const backBox = (await backBtn.boundingBox())!;
-  expect(backBox.x + backBox.width).toBeLessThanOrEqual(navBoxOff.x);
+  expect(backBox.x).toBeGreaterThanOrEqual(navBoxOff.x + navBoxOff.width);
+  expect(headerBox.x + headerBox.width - (backBox.x + backBox.width)).toBeLessThanOrEqual(48);
   expect(Math.abs(backBox.y + backBox.height / 2 - (returnBox.y + returnBox.height / 2))).toBeLessThanOrEqual(2);
   const colorsOf = (loc: ReturnType<Page["locator"]>) =>
     loc.evaluate((el) => {
@@ -3006,7 +3015,7 @@ test("dragging schedule items moves single-day, multi-day, cross-month, and link
   const singleForm = page.getByRole("form", { name: "新建日程" });
   await expect(singleForm).toBeVisible();
   await singleForm
-    .getByLabel("日程内容")
+    .getByLabel("标题", { exact: true })
     .fill("2026-12-03 10:00-11:00 评审需求会议");
   await expect(singleForm.locator(".schedule-parse-hint")).toContainText(
     "10:00-11:00",
@@ -3072,7 +3081,7 @@ test("dragging schedule items moves single-day, multi-day, cross-month, and link
   );
   const crossForm = page.getByRole("form", { name: "新建跨日期任务" });
   await expect(crossForm).toBeVisible();
-  await crossForm.getByLabel("日程内容").fill("三天团建");
+  await crossForm.getByLabel("标题", { exact: true }).fill("三天团建");
   await crossForm.getByRole("button", { name: "保存日程" }).click();
   await expect(crossForm).toHaveCount(0);
 
@@ -3201,7 +3210,7 @@ test("dragging schedule items moves single-day, multi-day, cross-month, and link
   const matterForm = page.getByRole("form", { name: "新建事项" });
   await expect(matterForm).toBeVisible();
   await matterForm
-    .getByLabel("事项内容")
+    .getByLabel("标题", { exact: true })
     .fill("2026-12-03 14:30-16:00 拖拽联动事项");
   await matterForm.getByRole("button", { name: "保存事项" }).click();
   await expect(matterForm).toHaveCount(0);
@@ -3307,3 +3316,301 @@ test("dragging schedule items moves single-day, multi-day, cross-month, and link
     }),
   ).toBeVisible();
 });
+
+test("imports workspace JSON containing schedule updatedAt, details, sortOrder, and meetingCardId without invalid data error", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 10, 0, 0) });
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+
+  await page.getByTestId("import").setInputFiles({
+    name: "schedule-sync.canvas.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        version: 1,
+        groups: [],
+        cards: [],
+        schedule: {
+          version: 1,
+          items: [
+            {
+              id: "imported-sync-item",
+              date: "2026-12-03",
+              time: "09:30-10:30",
+              title: "云端同步导入日程",
+              details: "查看纪要 https://example.com/notes",
+              tone: "info",
+              checkable: true,
+              sortOrder: 1,
+              meetingCardId: "meeting-card-1",
+              updatedAt: 1733200000000,
+            },
+          ],
+        },
+      }),
+    ),
+  });
+
+  await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(page.getByText("日程数据无效")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  const schedule = await openSchedule(page);
+  const dec3Cell = schedule.locator(
+    '.schedule-month-cell[data-date="2026-12-03"]',
+  );
+  const importedItem = dec3Cell.locator(".schedule-cell-item", {
+    hasText: "云端同步导入日程",
+  });
+  await expect(importedItem).toBeVisible();
+  await importedItem.getByRole("button", { name: "查看详情" }).click();
+  await expect(page.getByRole("dialog", { name: "详情内容" })).toContainText(
+    "https://example.com/notes",
+  );
+  await page.keyboard.press("Escape");
+
+  await page.reload();
+  const reloadedSchedule = page.locator(".schedule-page");
+  await expect(
+    reloadedSchedule.locator(
+      '.schedule-month-cell[data-date="2026-12-03"] .schedule-cell-item',
+      { hasText: "云端同步导入日程" },
+    ),
+  ).toBeVisible();
+});
+
+test("displays importance options, header overdue and important summary pills, and quick-confirms items from summary modal", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 12, 0, 0) });
+  await page.goto("/");
+  const schedule = await openSchedule(page);
+
+  const overduePill = schedule.getByTestId("schedule-summary-overdue");
+  const importantPill = schedule.getByTestId("schedule-summary-important");
+  await expect(overduePill).toHaveText("0 条未完成事项");
+  await expect(importantPill).toHaveText("本日 0 条重要事项");
+
+  await openNewScheduleForm(schedule, "2026-12-03");
+  const form = page.getByRole("form", { name: "新建日程" });
+  await form.getByRole("combobox", { name: "日程重要性" }).click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox.getByRole("option")).toHaveText([
+    "备注",
+    "一般",
+    "重要",
+    "紧急",
+  ]);
+  await listbox.getByRole("option", { name: "重要", exact: true }).click();
+  await form.getByLabel("时间段", { exact: true }).fill("09:00-10:00");
+  await form.getByLabel("标题", { exact: true }).fill("上午重要事项");
+  await form.getByLabel("允许勾选完成").check();
+  await form.getByRole("button", { name: "保存日程" }).click();
+
+  await openNewScheduleForm(schedule, "2026-12-03");
+  const form2 = page.getByRole("form", { name: "新建日程" });
+  await form2.getByRole("combobox", { name: "日程重要性" }).click();
+  await page
+    .getByRole("listbox")
+    .getByRole("option", { name: "紧急", exact: true })
+    .click();
+  await form2.getByLabel("时间段", { exact: true }).fill("15:00-16:00");
+  await form2.getByLabel("标题", { exact: true }).fill("下午紧急发布");
+  await form2.getByLabel("允许勾选完成").check();
+  await form2.getByRole("button", { name: "保存日程" }).click();
+
+  await openNewScheduleForm(schedule, "2026-12-03");
+  const form3 = page.getByRole("form", { name: "新建日程" });
+  await form3.getByLabel("时间段", { exact: true }).fill("08:00-09:00");
+  await form3.getByLabel("标题", { exact: true }).fill("晨间例行核对");
+  await form3.getByLabel("允许勾选完成").check();
+  await form3.getByRole("button", { name: "保存日程" }).click();
+
+  await expect(overduePill).toHaveText("2 条未完成事项");
+  await expect(importantPill).toHaveText("本日 2 条重要事项");
+
+  await overduePill.click();
+  const summaryModal = page.locator(".schedule-summary-modal");
+  await expect(summaryModal).toBeVisible();
+  await expect(summaryModal).toContainText("上午重要事项");
+  await expect(summaryModal).toContainText("09:00-10:00");
+  await expect(summaryModal).toContainText("晨间例行核对");
+  await expect(summaryModal).toContainText("08:00-09:00");
+
+  const importantRow = summaryModal.locator(".schedule-summary-row", {
+    hasText: "上午重要事项",
+  });
+  await importantRow.getByRole("button", { name: "确认完成" }).click();
+
+  await expect(overduePill).toHaveText("1 条未完成事项");
+  await expect(importantRow).toHaveCount(0);
+
+  await summaryModal.getByRole("tab", { name: /本日重要事项/ }).click();
+  await expect(summaryModal).toContainText("上午重要事项");
+  await expect(summaryModal).toContainText("下午紧急发布");
+  await summaryModal.getByRole("button", { name: "关闭" }).click();
+  await expect(summaryModal).toHaveCount(0);
+
+  const dec3Cell = schedule.locator(
+    '.schedule-month-cell[data-date="2026-12-03"]',
+  );
+  const confirmedItem = dec3Cell.locator(".schedule-cell-item", {
+    hasText: "上午重要事项",
+  });
+  await expect(confirmedItem).toHaveAttribute("data-completed", "true");
+  await expect(confirmedItem.locator(".schedule-item-check")).toBeChecked();
+});
+
+test("renders details info button with Cmd/Ctrl+click link navigation and copy actions", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 10, 0, 0) });
+  await page.addInitScript(() => {
+    (window as unknown as { __openedUrls?: string[] }).__openedUrls = [];
+    window.open = ((url?: string | URL) => {
+      (window as unknown as { __openedUrls: string[] }).__openedUrls.push(
+        String(url || ""),
+      );
+      return null;
+    }) as typeof window.open;
+    let clipboardValue = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          clipboardValue = text;
+        },
+        readText: async () => clipboardValue,
+      },
+    });
+  });
+  await page.goto("/");
+  const schedule = await openSchedule(page);
+
+  await openNewScheduleForm(schedule, "2026-12-03");
+  const form = page.getByRole("form", { name: "新建日程" });
+  await form.getByLabel("时间段", { exact: true }).fill("10:00-11:00");
+  await form.getByLabel("标题", { exact: true }).fill("客户评审会");
+  await form
+    .getByLabel("详情", { exact: true })
+    .fill("会议链接 https://example.com/meet 请提前 5 分钟加入");
+  await form.getByRole("button", { name: "保存日程" }).click();
+
+  const item = schedule.locator(
+    '.schedule-month-cell[data-date="2026-12-03"] .schedule-cell-item',
+    { hasText: "客户评审会" },
+  );
+  await expect(item).toBeVisible();
+  await expect(item).not.toContainText("https://example.com/meet");
+
+  const infoBtn = item.getByRole("button", { name: "查看详情" });
+  await expect(infoBtn).toBeVisible();
+  await infoBtn.click();
+
+  const bubble = page.getByRole("dialog", { name: "详情内容" });
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toContainText("请提前 5 分钟加入");
+  const link = bubble.locator("a.schedule-details-link");
+  await expect(link).toHaveText("https://example.com/meet");
+
+  await link.click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __openedUrls: string[] }).__openedUrls,
+      ),
+    )
+    .toEqual([]);
+  await expect(page.getByTestId("canvas-toast")).toContainText(
+    "按住 ⌘/Ctrl 点击即可打开链接",
+  );
+
+  await link.click({ modifiers: ["ControlOrMeta"] });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __openedUrls: string[] }).__openedUrls,
+      ),
+    )
+    .toEqual(["https://example.com/meet"]);
+
+  await bubble.getByRole("button", { name: "复制链接" }).click();
+  await expect(page.getByTestId("canvas-toast")).toContainText("已复制链接");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "https://example.com/meet",
+  );
+
+  await bubble.getByRole("button", { name: "复制详情" }).click();
+  await expect(page.getByTestId("canvas-toast")).toContainText("已复制详情");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "会议链接 https://example.com/meet 请提前 5 分钟加入",
+  );
+});
+
+test("supports same-day drag-to-reorder on schedule cells and persists across reload", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 3, 10, 0, 0) });
+  await page.goto("/");
+  const schedule = await openSchedule(page);
+
+  await openNewScheduleForm(schedule, "2026-12-03");
+  const form1 = page.getByRole("form", { name: "新建日程" });
+  await form1.getByLabel("时间段", { exact: true }).fill("09:00-10:00");
+  await form1.getByLabel("标题", { exact: true }).fill("排序第一项");
+  await form1.getByRole("button", { name: "保存日程" }).click();
+
+  await openNewScheduleForm(schedule, "2026-12-03");
+  const form2 = page.getByRole("form", { name: "新建日程" });
+  await form2.getByLabel("时间段", { exact: true }).fill("10:00-11:00");
+  await form2.getByLabel("标题", { exact: true }).fill("排序第二项");
+  await form2.getByRole("button", { name: "保存日程" }).click();
+
+  const cell = schedule.locator('.schedule-month-cell[data-date="2026-12-03"]');
+  const itemTitles = () =>
+    cell
+      .locator(".schedule-cell-item .schedule-item-title")
+      .allTextContents();
+  await expect.poll(itemTitles).toEqual(["排序第一项", "排序第二项"]);
+
+  const firstItem = cell.locator(".schedule-cell-item", {
+    hasText: "排序第一项",
+  });
+  const secondItem = cell.locator(".schedule-cell-item", {
+    hasText: "排序第二项",
+  });
+  const firstBox = (await firstItem.boundingBox())!;
+  const secondBox = (await secondItem.boundingBox())!;
+
+  const startX = secondBox.x + secondBox.width / 2;
+  const startY = secondBox.y + secondBox.height / 2;
+  const targetX = firstBox.x + firstBox.width / 2;
+  const targetY = firstBox.y + 4;
+
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX, startY - 8, { steps: 3 });
+  await page.mouse.move(targetX, targetY, { steps: 8 });
+  await expect(firstItem).toHaveAttribute("data-reorder-before", "true");
+  await page.mouse.up();
+
+  await expect.poll(itemTitles).toEqual(["排序第二项", "排序第一项"]);
+  await waitScheduleSaved(page);
+
+  await page.reload();
+  const reloadedCell = page
+    .locator(".schedule-page")
+    .locator('.schedule-month-cell[data-date="2026-12-03"]');
+  await expect
+    .poll(() =>
+      reloadedCell
+        .locator(".schedule-cell-item .schedule-item-title")
+        .allTextContents(),
+    )
+    .toEqual(["排序第二项", "排序第一项"]);
+});
+

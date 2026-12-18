@@ -22,8 +22,6 @@ for (const viewport of [
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
     await expect(toolbar).toBeVisible();
-    const editor = page.getByRole("textbox", { name: "文件内容", exact: true });
-    await expect(editor).toBeFocused();
     const expectFixedVerticalChrome = (
       a: NonNullable<typeof toolbarBefore>,
       b: NonNullable<typeof toolbarBefore>,
@@ -32,19 +30,24 @@ for (const viewport of [
       expect(Math.abs(a.height - b.height)).toBeLessThan(1.5);
     };
     const toolbarBefore = (await toolbar.boundingBox())!;
+    const wysiwygShell = card.locator(".md-wysiwyg-shell");
+    await expect(wysiwygShell).toBeVisible();
+    await wysiwygShell.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    expect(await wysiwygShell.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    const toolbarAfterWysiwygScroll = (await toolbar.boundingBox())!;
+    expectFixedVerticalChrome(toolbarAfterWysiwygScroll, toolbarBefore);
+    expect(
+      Math.abs(toolbarAfterWysiwygScroll.x - toolbarBefore.x),
+    ).toBeLessThan(1.5);
+    expect(
+      Math.abs(toolbarAfterWysiwygScroll.width - toolbarBefore.width),
+    ).toBeLessThan(1.5);
+
+    await page.keyboard.press("ControlOrMeta+/");
+    const editor = page.getByRole("textbox", { name: "文件内容", exact: true });
+    await expect(editor).toBeFocused();
     await editor.evaluate((el) => (el.scrollTop = el.scrollHeight));
     expect(await editor.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-    const toolbarAfterEditorScroll = (await toolbar.boundingBox())!;
-    expectFixedVerticalChrome(toolbarAfterEditorScroll, toolbarBefore);
-    expect(Math.abs(toolbarAfterEditorScroll.x - toolbarBefore.x)).toBeLessThan(1.5);
-    expect(Math.abs(toolbarAfterEditorScroll.width - toolbarBefore.width)).toBeLessThan(1.5);
-    await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
-    const preview = card.locator(".inline-file-preview .markdown-file-preview");
-    await expect(
-      preview.getByRole("heading", { name: "文档", exact: true }),
-    ).toBeVisible();
-    await preview.evaluate((el) => (el.scrollTop = el.scrollHeight));
-    expect(await preview.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     expectFixedVerticalChrome((await toolbar.boundingBox())!, toolbarBefore);
     await toolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
   });
@@ -115,7 +118,6 @@ test("filename edits on click and file types jump to typed names or extensions a
   await card.dblclick();
   await expect(filename).toHaveText("新名.md");
   await expect(type).toContainText(".md");
-  await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
   await expect(
     card.getByRole("heading", { name: "标题", exact: true }),
   ).toBeVisible();

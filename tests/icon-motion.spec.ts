@@ -96,6 +96,7 @@ test("all interface icons animate their own geometry while control dimensions an
       name: "demo " + name,
       exact: true,
     });
+    await button.scrollIntoViewIfNeeded();
     const before = await button.boundingBox();
     await button.hover();
     const result = await svg(page, name).evaluate((node) => ({

@@ -1,4 +1,5 @@
 import "./styles/index.css";
+import { CanvasToast, inferToastTone, type CanvasToastTone } from "./CanvasToast";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { findCardPath, moveIntoCanvas } from "./canvasHierarchy";
 import { useCanvasTouch } from "./useCanvasTouch";
@@ -6,6 +7,7 @@ import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
 import { defaultAgent } from "./agent";
 import {
   effectiveItemReminder,
+  formatClockTime,
   formatIsoDate,
   hasActiveReminderRules,
   isRecurringItem,
@@ -19,6 +21,7 @@ import {
   summarizeTodaySchedule,
   toggleMatterCompleted as toggleMatterItemCompleted,
   type MatterState,
+  type ScheduleItem,
   type ScheduleState,
 } from "./scheduleData";
 import {
@@ -137,7 +140,10 @@ import {
   Unlink,
   CalendarCheck,
   CalendarDays,
+  ListChecks,
+  NotebookPen,
   Sparkles,
+  Users,
 } from "./icons";
 import {
   type Board,
@@ -155,6 +161,20 @@ import {
   readNavigation,
   exportBoard,
 } from "./storage";
+import { PersonalCenterDialog } from "./PersonalCenterDialog";
+import {
+  matchContact,
+  normalizeContacts,
+  type ContactEntry,
+} from "./contactsData";
+import {
+  applyTasksToMarkdownGroup,
+  buildDefaultMeetingMarkdown,
+  extractMarkdownTaskGroups,
+  extractMeetingTopicFromMarkdown,
+  formatMeetingScheduleDetails,
+  syncTasksPreserveIds,
+} from "./meetingMinutes";
 import {
   exportWorkspace,
   readCanvasImport,
@@ -166,7 +186,12 @@ function openLink(href: string) {
   else window.open(href, "_blank", "noopener,noreferrer");
 }
 import { TodoEditor } from "./TodoEditor";
-import { InlineFileEditor, type FileEditorPatch } from "./TextFileEditor";
+import {
+  decodeTextFile,
+  InlineFileEditor,
+  type FileEditorPatch,
+} from "./TextFileEditor";
+import type { MarkdownActivationPoint } from "./markdownCursor";
 import {
   FlowchartBottomDock,
   FlowchartModeOverlays,
@@ -423,13 +448,19 @@ function App({
     [editingCard, setEditingCard] = useState<string>(),
     [editingTask, setEditingTask] = useState<string>(),
     [editingTaskOffset, setEditingTaskOffset] = useState<number>(),
+    [editingFileActivation, setEditingFileActivation] =
+      useState<MarkdownActivationPoint>(),
+    [personalCenterOpen, setPersonalCenterOpen] = useState(false),
     [createPreview, setCreatePreview] = useState<{
       kind: Card["kind"];
       x: number;
       y: number;
     } | null>(null),
     [copyFiles, setCopyFiles] = useState<Card[]>([]),
-    [toast, setToast] = useState(""),
+    [toastState, setToastState] = useState<{
+      message: string;
+      tone: CanvasToastTone;
+    } | null>(null),
     [confirmImport, setConfirmImport] = useState<CanvasImport | null>(null),
     [importBusy, setImportBusy] = useState(false),
     [marquee, setMarquee] = useState<{
@@ -663,15 +694,18 @@ function App({
       el.removeEventListener("scroll", measure, true);
     };
   }, [board.cards, view.z]);
-  const notify = (message: string) => {
+  const notify = (message: string, tone?: CanvasToastTone) => {
     setCopyFiles([]);
-    setToast(message);
+    setToastState({ message, tone: tone ?? inferToastTone(message) });
   };
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(""), copyFiles.length ? 15000 : 4000);
+    if (!toastState) return;
+    const t = setTimeout(
+      () => setToastState(null),
+      copyFiles.length ? 15000 : 4000,
+    );
     return () => clearTimeout(t);
-  }, [toast, copyFiles.length]);
+  }, [toastState, copyFiles.length]);
   useEffect(() => {
     Promise.all([
       readBoardWithMeta(),
@@ -788,15 +822,36 @@ function App({
     const connIds = extraConnectionIds?.length
       ? new Set(extraConnectionIds)
       : undefined;
+    const isDeletedCard = (card: Card) =>
+      cardIds.has(card.id) || (!!card.group && !!family?.has(card.group));
+    const deletedMeetingIds = new Set<string>();
+    const deletedScheduleIds = new Set<string>();
+    for (const card of board.cards) {
+      if (isDeletedCard(card) && card.meeting) {
+        deletedMeetingIds.add(card.id);
+        meetingMarkdownCacheRef.current.delete(card.id);
+        if (card.meeting.scheduleItemId) {
+          deletedScheduleIds.add(card.meeting.scheduleItemId);
+        }
+      }
+    }
     setBoard((b) => ({
       ...b,
       groups: family
         ? b.groups.filter((group) => !family.has(group.id))
         : b.groups,
-      cards: b.cards.filter(
-        (card) =>
-          !cardIds.has(card.id) && (!card.group || !family?.has(card.group)),
-      ),
+      cards: b.cards
+        .filter((card) => !isDeletedCard(card))
+        .map((card) => {
+          if (
+            card.meetingTodo &&
+            deletedMeetingIds.has(card.meetingTodo.meetingCardId)
+          ) {
+            const { meetingTodo: _detached, ...standalone } = card;
+            return standalone;
+          }
+          return card;
+        }),
       ...(connIds
         ? {
             connections: b.connections?.filter(
@@ -805,6 +860,22 @@ function App({
           }
         : {}),
     }));
+    if (deletedMeetingIds.size > 0 || deletedScheduleIds.size > 0) {
+      workspace.updateRoot(
+        (r) => {
+          if (!r.schedule?.items?.length) return r;
+          const nextItems = r.schedule.items.filter(
+            (it) =>
+              !deletedScheduleIds.has(it.id) &&
+              (!it.meetingCardId || !deletedMeetingIds.has(it.meetingCardId)),
+          );
+          return nextItems.length === r.schedule.items.length
+            ? r
+            : { ...r, schedule: { ...r.schedule, items: nextItems } };
+        },
+        { preserveLayout: true, recordHistory: false },
+      );
+    }
     setSelection([]);
     setSelectedGroup(undefined);
     setSelectedConnections([]);
@@ -1134,6 +1205,7 @@ function App({
     if (!finalSession) return;
     editSession.current = null;
     setEditingCard(undefined);
+    setEditingFileActivation(undefined);
     const tasks = finalSession.tasks
       ?.filter((task) => task.text.trim())
       .map((task) => ({ ...task, text: task.text.trim() }));
@@ -1149,10 +1221,12 @@ function App({
       cancel();
       if (finalSession.fresh) setSelection([]);
     } else {
-      if (tasks)
+      if (tasks) {
         updateCards((cards) =>
           cards.map((card) => (card.id === id ? { ...card, tasks } : card)),
         );
+        void syncMeetingMarkdownFromTodo(id, tasks);
+      }
       end();
     }
   };
@@ -1163,6 +1237,7 @@ function App({
     offset?: number,
     appendTask = false,
     keepEmpty = false,
+    activation?: MarkdownActivationPoint,
   ) => {
     if (editSession.current) finishEditing(editSession.current.id);
     begin();
@@ -1203,6 +1278,7 @@ function App({
       };
     }
     setEditingCard(card.id);
+    setEditingFileActivation(card.kind === "file" ? activation : undefined);
     if (appendTask && tasks) {
       const next = { id: uid(), text: "", done: false };
       changeTodo(card.id, [...tasks, next]);
@@ -1245,6 +1321,449 @@ function App({
       !!options?.keepEmpty,
     );
   };
+  const meetingMarkdownCacheRef = useRef(new Map<string, string>());
+
+  const syncAttachedTodosFromMarkdown = (
+    meetingCardId: string,
+    markdownText: string,
+  ) => {
+    meetingMarkdownCacheRef.current.set(meetingCardId, markdownText);
+    const extractedTopic = extractMeetingTopicFromMarkdown(markdownText);
+    const rawGroups = extractMarkdownTaskGroups(markdownText);
+    const itemsByGroup = new Map(
+      rawGroups.map((g) => [
+        g.groupIndex,
+        g.items.filter((it) => it.text.trim()),
+      ]),
+    );
+    const snapshot = latestWorkspace.current;
+    const currentBoardNow = locateBoard(snapshot.root, path).board;
+    const meetingCard = currentBoardNow.cards.find(
+      (c) => c.id === meetingCardId,
+    );
+    const attachedTodos = currentBoardNow.cards.filter(
+      (c) => c.kind === "todo" && c.meetingTodo?.meetingCardId === meetingCardId,
+    );
+
+    const todosNeedUpdate = attachedTodos.some((todoCard) => {
+      const groupItems =
+        itemsByGroup.get(todoCard.meetingTodo!.groupIndex) ?? [];
+      const nextTasks = syncTasksPreserveIds(todoCard.tasks, groupItems, uid);
+      return JSON.stringify(nextTasks) !== JSON.stringify(todoCard.tasks || []);
+    });
+
+    const topicChanged =
+      !!extractedTopic &&
+      !!meetingCard?.meeting &&
+      extractedTopic !== meetingCard.meeting.topic;
+
+    if (todosNeedUpdate) {
+      updateCards((cards) =>
+        cards.map((card) => {
+          if (
+            card.kind === "todo" &&
+            card.meetingTodo?.meetingCardId === meetingCardId
+          ) {
+            const groupItems =
+              itemsByGroup.get(card.meetingTodo.groupIndex) ?? [];
+            const nextTasks = syncTasksPreserveIds(
+              card.tasks,
+              groupItems,
+              uid,
+            );
+            return JSON.stringify(nextTasks) !== JSON.stringify(card.tasks || [])
+              ? { ...card, tasks: nextTasks }
+              : card;
+          }
+          if (card.id === meetingCardId && topicChanged && card.meeting) {
+            return {
+              ...card,
+              meeting: { ...card.meeting, topic: extractedTopic },
+            };
+          }
+          return card;
+        }),
+      );
+    } else if (topicChanged && meetingCard?.meeting) {
+      updateCards((cards) =>
+        cards.map((card) =>
+          card.id === meetingCardId && card.meeting
+            ? { ...card, meeting: { ...card.meeting, topic: extractedTopic } }
+            : card,
+        ),
+      );
+    }
+
+    if (topicChanged && meetingCard?.meeting) {
+      const targetSchId = meetingCard.meeting.scheduleItemId;
+      workspace.updateRoot(
+        (r) => {
+          if (!r.schedule?.items?.length) return r;
+          let hit = false;
+          const nextItems = r.schedule.items.map((it) => {
+            if (
+              (targetSchId && it.id === targetSchId) ||
+              it.meetingCardId === meetingCardId
+            ) {
+              hit = true;
+              return { ...it, title: extractedTopic };
+            }
+            return it;
+          });
+          return hit
+            ? { ...r, schedule: { ...r.schedule, items: nextItems } }
+            : r;
+        },
+        { preserveLayout: true, recordHistory: false },
+      );
+    }
+  };
+
+  const syncMeetingMarkdownFromTodo = async (
+    todoCardId: string,
+    nextTasks: Task[],
+  ) => {
+    const cardsNow = locateBoard(latestWorkspace.current.root, path).board.cards;
+    const todoCard = cardsNow.find((c) => c.id === todoCardId);
+    const link = todoCard?.meetingTodo;
+    if (!link) return;
+    const parentCard = cardsNow.find((c) => c.id === link.meetingCardId);
+    if (!parentCard) return;
+
+    let currentMd = meetingMarkdownCacheRef.current.get(parentCard.id);
+    if (currentMd === undefined && parentCard.blob) {
+      try {
+        currentMd = (await decodeTextFile(parentCard.blob)).text;
+      } catch {
+        return;
+      }
+    }
+    if (currentMd === undefined) return;
+
+    const cleanTasks = nextTasks
+      .filter((t) => t.text.trim())
+      .map((t) => ({ text: t.text, done: t.done }));
+    const nextMd = applyTasksToMarkdownGroup(
+      currentMd,
+      link.groupIndex,
+      cleanTasks,
+    );
+    if (nextMd === currentMd) return;
+
+    meetingMarkdownCacheRef.current.set(parentCard.id, nextMd);
+    const mime = parentCard.mime || "text/markdown";
+    const nextBlob = new Blob([nextMd], { type: mime });
+    updateCards((cards) =>
+      cards.map((card) =>
+        card.id === parentCard.id ? { ...card, blob: nextBlob } : card,
+      ),
+    );
+  };
+
+  const updateMeetingMeta = (
+    cardId: string,
+    patch: {
+      topic?: string;
+      attendees?: string[];
+      attendeeIds?: string[];
+      newContacts?: ContactEntry[];
+    },
+  ) => {
+    const curPath = [...path];
+    workspace.updateRoot(
+      (r) => {
+        const { board: targetBoard, path: resolvedPath } = locateBoard(
+          r,
+          curPath,
+        );
+        const targetCard = targetBoard.cards.find((c) => c.id === cardId);
+        if (!targetCard?.meeting) return r;
+        const curMeeting = targetCard.meeting;
+        const nextTopic =
+          patch.topic !== undefined
+            ? patch.topic.trim() || tr("会议纪要")
+            : curMeeting.topic;
+        const nextAttendees =
+          patch.attendees !== undefined
+            ? patch.attendees
+            : curMeeting.attendees;
+        const nextAttendeeIds =
+          patch.attendeeIds !== undefined
+            ? patch.attendeeIds
+            : curMeeting.attendeeIds;
+        const nextMeeting = {
+          ...curMeeting,
+          topic: nextTopic,
+          attendees: nextAttendees,
+          ...(nextAttendeeIds !== undefined
+            ? { attendeeIds: nextAttendeeIds }
+            : {}),
+        };
+        const nextBoard: Board = {
+          ...targetBoard,
+          cards: targetBoard.cards.map((c) =>
+            c.id === cardId
+              ? {
+                  ...c,
+                  ...(patch.topic !== undefined
+                    ? { title: `${nextTopic}.md` }
+                    : {}),
+                  meeting: nextMeeting,
+                }
+              : c,
+          ),
+        };
+        let nextRoot = replaceBoard(r, resolvedPath, () => nextBoard);
+
+        if (patch.newContacts?.length) {
+          const existing = [...(nextRoot.contacts || [])];
+          for (const candidate of patch.newContacts) {
+            if (!matchContact(existing, candidate.name)) {
+              existing.push(candidate);
+            }
+          }
+          nextRoot = {
+            ...nextRoot,
+            contacts: normalizeContacts(existing),
+          };
+        }
+
+        if (nextRoot.schedule?.items?.length) {
+          const nextDetails = formatMeetingScheduleDetails(nextAttendees);
+          const nextItems = nextRoot.schedule.items.map((it) => {
+            if (
+              (curMeeting.scheduleItemId && it.id === curMeeting.scheduleItemId) ||
+              it.meetingCardId === cardId
+            ) {
+              const updated: ScheduleItem = {
+                ...it,
+                title: nextTopic,
+              };
+              if (nextDetails) updated.details = nextDetails;
+              else delete updated.details;
+              return updated;
+            }
+            return it;
+          });
+          nextRoot = {
+            ...nextRoot,
+            schedule: { ...nextRoot.schedule, items: nextItems },
+          };
+        }
+        return nextRoot;
+      },
+      { preserveLayout: true },
+    );
+  };
+
+  const generateMeetingTodos = (cardId: string, markdownText: string) => {
+    meetingMarkdownCacheRef.current.set(cardId, markdownText);
+    const rawGroups = extractMarkdownTaskGroups(markdownText);
+    const groups = rawGroups
+      .map((g) => ({
+        ...g,
+        items: g.items.filter((it) => it.text.trim()),
+      }))
+      .filter((g) => g.items.length > 0);
+    if (groups.length === 0) {
+      notify(tr("文档中未找到待办事项"));
+      return;
+    }
+    setBoard((b) => {
+      const meetingCard = b.cards.find((c) => c.id === cardId);
+      if (!meetingCard) return b;
+      const mRect = cardRect(meetingCard);
+      const validGroupIndices = new Set(groups.map((g) => g.groupIndex));
+      const existingByGroup = new Map<number, Card>();
+      const removedIds = new Set<string>();
+      for (const c of b.cards) {
+        if (c.kind === "todo" && c.meetingTodo?.meetingCardId === cardId) {
+          if (validGroupIndices.has(c.meetingTodo.groupIndex)) {
+            existingByGroup.set(c.meetingTodo.groupIndex, c);
+          } else {
+            removedIds.add(c.id);
+          }
+        }
+      }
+      const topicLabel = meetingCard.meeting?.topic || tr("会议纪要");
+      const updatedExisting = new Map<string, Card>();
+      const createdCards: Card[] = [];
+      const newConnections = [...(b.connections || [])].filter(
+        (conn) => !removedIds.has(conn.from.card) && !removedIds.has(conn.to.card),
+      );
+
+      groups.forEach((group, slot) => {
+        const existing = existingByGroup.get(group.groupIndex);
+        const nextTitle =
+          group.title ||
+          (groups.length > 1
+            ? `${topicLabel} · TODO ${slot + 1}`
+            : `${topicLabel} · TODO`);
+        const nextTasks = syncTasksPreserveIds(
+          existing?.tasks,
+          group.items,
+          uid,
+        );
+        if (existing) {
+          updatedExisting.set(existing.id, {
+            ...existing,
+            title: nextTitle,
+            tasks: nextTasks,
+          });
+        } else {
+          const offsetX = mRect.width + 24;
+          const offsetY = slot * 196;
+          const todoId = uid();
+          const newCard: Card = {
+            id: todoId,
+            kind: "todo",
+            createdAt: Date.now(),
+            displayMode: "medium",
+            title: nextTitle,
+            text: "",
+            tasks: nextTasks,
+            color: colors[0],
+            width: 280,
+            x: meetingCard.x + offsetX,
+            y: meetingCard.y + offsetY,
+            group: meetingCard.group,
+            meetingTodo: {
+              meetingCardId: cardId,
+              groupIndex: group.groupIndex,
+              offsetX,
+              offsetY,
+            },
+          };
+          createdCards.push(newCard);
+          newConnections.push({
+            id: uid(),
+            from: { card: cardId, side: "e" },
+            to: { card: todoId, side: "w" },
+          });
+        }
+      });
+
+      const nextCards = [
+        ...b.cards
+          .filter((c) => !removedIds.has(c.id))
+          .map((c) => updatedExisting.get(c.id) ?? c),
+        ...createdCards,
+      ];
+      return {
+        ...b,
+        cards: nextCards,
+        connections: newConnections,
+      };
+    });
+    notify(tr("已生成 {0} 组待办事项", String(groups.length)));
+  };
+
+  const generateMeetingTodosFromCard = async (card: Card) => {
+    let md = meetingMarkdownCacheRef.current.get(card.id);
+    if (md === undefined && card.blob) {
+      try {
+        md = (await decodeTextFile(card.blob)).text;
+      } catch {
+        md = "";
+      }
+    }
+    generateMeetingTodos(card.id, md || "");
+  };
+
+  const toggleTodoTask = (cardId: string, taskId: string) => {
+    const curCard = locateBoard(
+      latestWorkspace.current.root,
+      path,
+    ).board.cards.find((c) => c.id === cardId);
+    if (!curCard?.tasks) return;
+    const nextTasks = curCard.tasks.map((t) =>
+      t.id === taskId ? { ...t, done: !t.done } : t,
+    );
+    updateCards((cards) =>
+      cards.map((card) =>
+        card.id === cardId ? { ...card, tasks: nextTasks } : card,
+      ),
+    );
+    void syncMeetingMarkdownFromTodo(cardId, nextTasks);
+  };
+
+  const addMeetingMinutes = (point = center()) => {
+    const nowDate = new Date();
+    const date = formatIsoDate(nowDate);
+    const time = formatClockTime(nowDate);
+    const topic = tr("会议纪要");
+    const cardId = uid();
+    const scheduleItemId = `sch-${uid()}`;
+    const md = buildDefaultMeetingMarkdown(topic, []);
+    meetingMarkdownCacheRef.current.set(cardId, md);
+    const card: Card = {
+      id: cardId,
+      kind: "file",
+      createdAt: Date.now(),
+      displayMode: "medium",
+      title: `${topic}.md`,
+      text: "",
+      color: colors[0],
+      width: 540,
+      height: 440,
+      mime: "text/markdown",
+      blob: new Blob([md], { type: "text/markdown" }),
+      editableFile: true,
+      textMode: "wrap",
+      markdownMode: "wysiwyg",
+      meeting: {
+        scheduleItemId,
+        topic,
+        attendees: [],
+        date,
+        time,
+      },
+      ...point,
+    };
+    const scheduleItem: ScheduleItem = {
+      id: scheduleItemId,
+      date,
+      time,
+      title: topic,
+      tone: "normal",
+      reminder: { enabled: false, advanceValue: 1, advanceUnit: "day" },
+      meetingCardId: cardId,
+    };
+    const curPath = [...path];
+    let createdCard = card;
+    workspace.updateRoot((r) => {
+      const { board: targetBoard, path: resolvedPath } = locateBoard(
+        r,
+        curPath,
+      );
+      createdCard = {
+        ...card,
+        group: containingGroup(card, targetBoard.groups),
+      };
+      const curSchedule = normalizeScheduleState(
+        r.schedule || {
+          version: 1,
+          month: date.slice(0, 7),
+          selectedDate: date,
+          items: [],
+        },
+      );
+      const nextBoard: Board = {
+        ...targetBoard,
+        cards: [...targetBoard.cards, createdCard],
+      };
+      const withBoard = replaceBoard(r, resolvedPath, () => nextBoard);
+      return {
+        ...withBoard,
+        schedule: {
+          ...curSchedule,
+          items: [...curSchedule.items, scheduleItem],
+        },
+      };
+    });
+    editCard(createdCard, false);
+  };
+
   const changeFile = (
     id: string,
     patch: FileEditorPatch,
@@ -1253,9 +1772,19 @@ function App({
     if (editSession.current?.id !== id) return;
     editSession.current.changed = meta.changed;
     editSession.current.hasContent = meta.hasContent;
+    const { plainText, ...cardPatch } = patch;
     updateCards((cards) =>
-      cards.map((card) => (card.id === id ? { ...card, ...patch } : card)),
+      cards.map((card) => (card.id === id ? { ...card, ...cardPatch } : card)),
     );
+    if (plainText !== undefined) {
+      const targetCard = locateBoard(
+        latestWorkspace.current.root,
+        path,
+      ).board.cards.find((c) => c.id === id);
+      if (targetCard?.meeting) {
+        syncAttachedTodosFromMarkdown(id, plainText);
+      }
+    }
   };
   const changeTodo = (id: string, tasks: Task[]) => {
     if (editSession.current?.id !== id) return;
@@ -1265,6 +1794,7 @@ function App({
     updateCards((cards) =>
       cards.map((card) => (card.id === id ? { ...card, tasks } : card)),
     );
+    void syncMeetingMarkdownFromTodo(id, tasks);
   };
   const clearCanvasUI = () => {
     latestFlowMode.current?.forceClose();
@@ -1272,6 +1802,8 @@ function App({
     setConnectionPicker(undefined);
     cancelViewAnimation();
     if (editSession.current) finishEditing(editSession.current.id);
+    setEditingFileActivation(undefined);
+    setPersonalCenterOpen(false);
     cancelGesture();
     setSelection([]);
     setSelectedGroup(undefined);
@@ -1288,7 +1820,7 @@ function App({
     setRenamingCurrentCanvas(false);
 
     setConfirmImport(null);
-    setToast("");
+    setToastState(null);
     setRemarkDraft(undefined);
     setMatterDraft(undefined);
     setPaintingCardId(undefined);
@@ -1356,7 +1888,9 @@ function App({
       ),
     );
   };
-  const createFromMenu = (kind: Card["kind"] | "xlsx" | OfficeKind) => {
+  const createFromMenu = (
+    kind: Card["kind"] | "xlsx" | OfficeKind | "meeting",
+  ) => {
     if (!menu || !ready || !surface.current) return;
     const rect = surface.current.getBoundingClientRect();
     const point = {
@@ -1372,7 +1906,8 @@ function App({
       }
       return;
     }
-    if (kind === "todo") addTodo(point);
+    if (kind === "meeting") addMeetingMinutes(point);
+    else if (kind === "todo") addTodo(point);
     else if (kind === "matter") {
       setMatterDraft({ path: [...path], x: point.x, y: point.y });
     } else if (kind === "file") {
@@ -1520,6 +2055,7 @@ function App({
     task?: string,
     offset?: number,
     appendTask = false,
+    activation?: MarkdownActivationPoint,
   ) => {
     if (card.locked) {
       setLockRequest({ id: card.id, path: [...path], mode: "unlock" });
@@ -1530,7 +2066,7 @@ function App({
       presentationHidden(board, card.group) &&
       (card.kind === "todo" || isInlineEditableFile(card))
     ) {
-      editCard(card, false, task, offset, appendTask);
+      editCard(card, false, task, offset, appendTask, false, activation);
       setDetail(card.id);
       return;
     }
@@ -1580,7 +2116,7 @@ function App({
       }
       return;
     } else if (card.kind === "todo" || isInlineEditableFile(card))
-      editCard(card, false, task, offset, appendTask);
+      editCard(card, false, task, offset, appendTask, false, activation);
     else {
       setGalleryPreview(undefined);
       setDetail(card.id);
@@ -1805,6 +2341,7 @@ function App({
         endDate: parsed.endDate,
         time: parsed.time,
         title: parsed.title,
+        details: parsed.details,
         tone: parsed.tone,
         repeat: parsed.repeat,
         repeatWeekdays: parsed.repeatWeekdays,
@@ -1828,6 +2365,9 @@ function App({
         checkable: payload.checkable,
         reminder: payload.reminder,
       };
+      if (payload.details && payload.details.trim()) {
+        next.details = payload.details.trim();
+      }
       if (payload.endDate && payload.endDate > payload.date) {
         next.endDate = payload.endDate;
       }
@@ -1857,6 +2397,14 @@ function App({
         if (completedDates.length > 0) {
           next.completedDates = completedDates;
         }
+      }
+      if (
+        prev &&
+        prev.date === payload.date &&
+        typeof prev.sortOrder === "number" &&
+        Number.isFinite(prev.sortOrder)
+      ) {
+        next.sortOrder = prev.sortOrder;
       }
       return next;
     };
@@ -1973,6 +2521,28 @@ function App({
       })),
     );
   };
+  const reorderMatters = (
+    updates: Array<{ cardId: string; path: string[]; sortOrder: number }>,
+  ) => {
+    if (!updates.length) return;
+    workspace.updateRoot((r) => {
+      let nextRoot = r;
+      for (const u of updates) {
+        nextRoot = replaceBoard(nextRoot, u.path, (b) => ({
+          ...b,
+          cards: b.cards.map((c) => {
+            if (c.id !== u.cardId || c.kind !== "matter" || c.locked) return c;
+            const prev = parseMatterState(c.text, scheduleNow);
+            return {
+              ...c,
+              text: JSON.stringify({ ...prev, sortOrder: u.sortOrder }),
+            };
+          }),
+        }));
+      }
+      return nextRoot;
+    });
+  };
   const zoom = (delta: number | "reset") => {
     const r = surface.current!.getBoundingClientRect();
     setView((v) => {
@@ -1995,6 +2565,7 @@ function App({
     end,
     zoom,
     onSyncCard: syncFlowchartCard,
+    onNotify: (text, tone) => notify(text, tone),
   });
   latestFlowMode.current = flowMode;
   const galleryMode = useGalleryMode({
@@ -2462,13 +3033,20 @@ function App({
       });
     }
     if (g.kind === "move" && g.moved) {
-      setDropTarget(canvasUnderPointer(e.clientX, e.clientY, g.ids));
+      const movedSet = new Set(g.ids);
+      for (const orig of g.cards) {
+        if (orig.meetingTodo && movedSet.has(orig.meetingTodo.meetingCardId)) {
+          movedSet.add(orig.id);
+        }
+      }
+      const movedAllIds = [...movedSet];
+      setDropTarget(canvasUnderPointer(e.clientX, e.clientY, movedAllIds));
       setBoard((b) => {
         const proposed: Board = {
           ...b,
           cards: b.cards.map((c) => {
             const original = g.cards.find((a) => a.id === c.id);
-            return g.ids.includes(c.id) && original
+            return movedSet.has(c.id) && original
               ? {
                   ...c,
                   x: original.x + dx / g.view.z,
@@ -2617,6 +3195,41 @@ function App({
       if (target) {
         setBoard((b) => moveIntoCanvas(b, g.ids, target));
         setSelection([target]);
+      } else {
+        const movedSet = new Set(g.ids);
+        const hasStandaloneAttached = g.cards.some(
+          (c) =>
+            movedSet.has(c.id) &&
+            c.meetingTodo &&
+            !movedSet.has(c.meetingTodo.meetingCardId),
+        );
+        if (hasStandaloneAttached) {
+          setBoard((b) => {
+            const byId = new Map(b.cards.map((c) => [c.id, c]));
+            return {
+              ...b,
+              cards: b.cards.map((c) => {
+                if (
+                  !movedSet.has(c.id) ||
+                  !c.meetingTodo ||
+                  movedSet.has(c.meetingTodo.meetingCardId)
+                ) {
+                  return c;
+                }
+                const parent = byId.get(c.meetingTodo.meetingCardId);
+                if (!parent) return c;
+                return {
+                  ...c,
+                  meetingTodo: {
+                    ...c.meetingTodo,
+                    offsetX: Math.round(c.x - parent.x),
+                    offsetY: Math.round(c.y - parent.y),
+                  },
+                };
+              }),
+            };
+          });
+        }
       }
     }
     if (g && g.kind !== "create") end();
@@ -3253,7 +3866,7 @@ function App({
     const perm = await requestNotificationPermission();
     setNotificationPermission(perm);
     if (fromPin) {
-      setToast(
+      notify(
         perm === "granted"
           ? "已开启日程提醒权限"
           : "未开启提醒权限，请在浏览器设置中允许通知后重试",
@@ -3689,6 +4302,11 @@ function App({
       },
       addGalleryFiles: (cardId: string, files: File[]) =>
         addGalleryFiles(cardId, files),
+      updateMeetingMeta,
+      generateMeetingTodos,
+      generateMeetingTodosFromCard,
+      syncAttachedTodosFromMarkdown,
+      toggleTodoTask,
     },
     (board.id || "") + JSON.stringify(path),
   );
@@ -3949,6 +4567,7 @@ function App({
                 board={root}
                 ready={ready && !lockBusy}
                 onPassword={() => setPasswordAction("manage")}
+                onPersonalCenter={() => setPersonalCenterOpen(true)}
                 restore={restore}
                 saveStatus={saveStatus}
                 onImport={() => importInput.current?.click()}
@@ -4334,6 +4953,9 @@ function App({
                 editingTaskOffset={
                   editingCard === c.id ? editingTaskOffset : undefined
                 }
+                editingFileActivation={
+                  editingCard === c.id ? editingFileActivation : undefined
+                }
                 renaming={renamingCard === c.id}
                 miniatureActive={activeMiniature === c.id}
                 flowchartSource={flowMode.cardId === c.id}
@@ -4349,6 +4971,9 @@ function App({
                 taskOffsets={c.kind === "todo" ? taskOffsets : undefined}
                 lastPointerMoved={lastPointerMoved}
                 scheduleNow={c.kind === "matter" ? scheduleNow : undefined}
+                contacts={
+                  c.kind === "file" && c.meeting ? root.contacts : undefined
+                }
                 actions={cardActions}
               />
             ))}
@@ -4944,6 +5569,14 @@ function App({
                     <FileText size={14} />
                     {tr("文件")}
                   </MenuButton>
+                  <button
+                    role="menuitem"
+                    disabled={!ready}
+                    onClick={() => createFromMenu("meeting")}
+                  >
+                    <NotebookPen size={14} />
+                    {tr("会议纪要")}
+                  </button>
                   <MenuButton
                     shortcut="image"
                     role="menuitem"
@@ -5787,15 +6420,18 @@ function App({
                   tasks={current.tasks || []}
                   initialTask={editingTask}
                   initialOffset={editingTaskOffset}
-                  onChange={(tasks) =>
-                    editSession.current?.id === current.id
-                      ? changeTodo(current.id, tasks)
-                      : updateCards((cards) =>
-                          cards.map((c) =>
-                            c.id === current.id ? { ...c, tasks } : c,
-                          ),
-                        )
-                  }
+                  onChange={(tasks) => {
+                    if (editSession.current?.id === current.id) {
+                      changeTodo(current.id, tasks);
+                    } else {
+                      updateCards((cards) =>
+                        cards.map((c) =>
+                          c.id === current.id ? { ...c, tasks } : c,
+                        ),
+                      );
+                      void syncMeetingMarkdownFromTodo(current.id, tasks);
+                    }
+                  }}
                   onFinish={(cancelled) => {
                     finishEditing(current.id, cancelled);
                     setDetail(undefined);
@@ -5836,17 +6472,36 @@ function App({
                 card={current}
                 toolbarHost={null}
                 inlineToolbar
+                contacts={current.meeting ? root.contacts || [] : undefined}
                 onRegisterFlush={(fn) => {
                   flushActiveEditor.current = fn;
                 }}
-                onChange={(patch, meta) =>
-                  editSession.current?.id === current.id
-                    ? changeFile(current.id, patch, meta)
-                    : updateCards((cards) =>
-                        cards.map((card) =>
-                          card.id === current.id ? { ...card, ...patch } : card,
-                        ),
-                      )
+                onChange={(patch, meta) => {
+                  const { plainText, ...cardPatch } = patch;
+                  if (editSession.current?.id === current.id) {
+                    changeFile(current.id, patch, meta);
+                  } else {
+                    updateCards((cards) =>
+                      cards.map((card) =>
+                        card.id === current.id
+                          ? { ...card, ...cardPatch }
+                          : card,
+                      ),
+                    );
+                    if (plainText !== undefined && current.meeting) {
+                      syncAttachedTodosFromMarkdown(current.id, plainText);
+                    }
+                  }
+                }}
+                onUpdateMeetingMeta={
+                  current.meeting
+                    ? (patch) => updateMeetingMeta(current.id, patch)
+                    : undefined
+                }
+                onGenerateMeetingTodos={
+                  current.meeting
+                    ? (md) => generateMeetingTodos(current.id, md)
+                    : undefined
                 }
                 onFinish={(cancelled) => {
                   finishEditing(current.id, cancelled);
@@ -6083,6 +6738,8 @@ function App({
           onDeleteMatter={deleteMatter}
           onToggleMatterCompleted={toggleMatterCompleted}
           onMoveMatter={moveMatter}
+          onReorderMatters={reorderMatters}
+          onNotify={notify}
           onBeforeOpenLink={flushSave}
           revealFrom={scheduleRevealRef.current}
         />
@@ -6091,6 +6748,19 @@ function App({
           {tr("正在读取工作区…")}
         </section>
       )),
+    personalCenterOpen && (
+      <PersonalCenterDialog
+        key="personal-center"
+        contacts={root.contacts || []}
+        onChange={(contacts) =>
+          workspace.updateRoot(
+            (r) => ({ ...r, contacts }),
+            { preserveLayout: true },
+          )
+        }
+        onClose={() => setPersonalCenterOpen(false)}
+      />
+    ),
     matterDraft && (
       <ScheduleItemEditor
         key={
@@ -6139,45 +6809,29 @@ function App({
         }}
       />
     ),
-    toast && (
-      <div
+    toastState && (
+      <CanvasToast
         key="toast"
-        className={
-          "toast" +
-          (/失败|无法|无效|不可用|缺少|错误|failed|invalid|cannot|unavailable|missing|error/i.test(
-            toast,
-          )
-            ? " toast-error"
-            : "")
+        message={toastState.message}
+        tone={toastState.tone}
+        action={
+          copyFiles.length > 0 ? (
+            <button
+              className="copy-download"
+              onClick={() => {
+                copyFiles.forEach((c) => {
+                  if (c.blob) download(c.blob, c.title);
+                });
+                setCopyFiles([]);
+                setToastState(null);
+              }}
+            >
+              {tr("下载原文件")}
+            </button>
+          ) : undefined
         }
-        role="status"
-      >
-        {/失败|无法|无效|不可用|缺少|错误|failed|invalid|cannot|unavailable|missing|error/i.test(
-          toast,
-        ) ? (
-          <CircleAlert size={16} />
-        ) : (
-          <Check size={16} />
-        )}
-        {tr(toast)}
-        {copyFiles.length > 0 && (
-          <button
-            className="copy-download"
-            onClick={() => {
-              copyFiles.forEach((c) => {
-                if (c.blob) download(c.blob, c.title);
-              });
-              setCopyFiles([]);
-              setToast("");
-            }}
-          >
-            {tr("下载原文件")}
-          </button>
-        )}
-        <button aria-label={tr("关闭提示")} onClick={() => setToast("")}>
-          <X size={14} />
-        </button>
-      </div>
+        onClose={() => setToastState(null)}
+      />
     ),
   ];
 }

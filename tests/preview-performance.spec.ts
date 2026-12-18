@@ -215,6 +215,10 @@ test("long Markdown virtualizes blocks without reparsing on scroll and preserves
   expect(await card.locator("h2").count()).toBeLessThan(40);
   await card.dblclick({ position: { x: 20, y: 20 } });
   await card
+    .locator(".card-toolbar.file-edit-toolbar")
+    .getByRole("button", { name: "编辑文件", exact: true })
+    .click();
+  await card
     .getByRole("textbox", { name: "文件内容" })
     .fill("# Replacement\n\nFresh content");
   await page.getByRole("button", { name: "完成编辑", exact: true }).click();

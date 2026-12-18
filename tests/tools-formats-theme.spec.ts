@@ -508,7 +508,7 @@ test("standalone schedule month and selected date persist and all tools support 
   await expect(
     page.getByRole("gridcell", { name: date!, exact: true }),
   ).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("button", { name: "返回画布" }).click();
+  await page.getByRole("button", { name: "关闭日程" }).click();
   await expect(page.locator(".schedule-page")).toHaveCount(0);
 
   const card = await tool(page, "天气");

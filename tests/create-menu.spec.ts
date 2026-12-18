@@ -70,7 +70,9 @@ test("hover and click open all component types; text is created at zoomed right-
   const submenu = page.getByRole("menu", { name: "新建组件", exact: true });
   await expect(submenu.getByRole("menuitem")).toHaveText([
     /^文件N$/,
+    "会议纪要",
     /^图片I$/,
+    "图库",
     "Excel 表格",
     "Word 文档",
     "PPT 演示文稿",
@@ -195,6 +197,10 @@ test("submenu stays in viewport near edges and supports keyboard navigation and 
   expect(bounds!.x).toBeGreaterThanOrEqual(8);
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(382);
   expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(836);
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    submenu.getByRole("menuitem", { name: "会议纪要", exact: true }),
+  ).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(
     submenu.getByRole("menuitem", { name: "图片", exact: true }),

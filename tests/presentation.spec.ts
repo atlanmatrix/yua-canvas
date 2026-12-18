@@ -182,6 +182,7 @@ test("double-click blank canvas creates an inline file, switches to Markdown too
   await editor.fill("重点内容");
   await toolbar.getByRole("combobox", { name: "文件类型" }).click();
   await page.getByRole("option", { name: "markdown (.md)", exact: true }).click();
+  await toolbar.getByRole("button", { name: "编辑文件", exact: true }).click();
   await editor.selectText();
   await toolbar.getByRole("button", { name: "加粗", exact: true }).click();
   await expect(editor).toHaveValue("**重点内容**");

@@ -468,8 +468,10 @@ test("imports compressed draw.io XML, multi-KB .drawio.svg, and rejects invalid 
     mimeType: "application/xml",
     buffer: Buffer.from("<not-drawio/>", "utf8"),
   });
-  const alert = editor.getByRole("alert");
+  const alert = page.getByTestId("canvas-toast");
   await expect(alert).toBeVisible();
+  await expect(alert).toHaveAttribute("role", "status");
+  await expect(alert).toHaveAttribute("data-tone", "error");
   await expect(alert).toContainText("无法解析 draw.io 文件");
   await expect(nodes).toHaveCount(2);
   await expect(node("SVG起点")).toBeVisible();
@@ -1325,7 +1327,8 @@ test("flowchart fixes: default edge style, curve draft preview, marquee edges, c
   await node("开始").click();
   await node("处理步骤").click({ modifiers: ["Shift"] });
   await page.keyboard.press("ControlOrMeta+c");
-  await expect(editor.locator(".flow-notice")).toContainText("已复制");
+  await expect(page.getByTestId("canvas-toast")).toContainText("已复制");
+  await expect(page.getByTestId("canvas-toast")).toHaveClass(/\btoast\b/);
   await page.keyboard.press("ControlOrMeta+v");
   await expect(nodes).toHaveCount(7);
   await expect(edges).toHaveCount(7);
@@ -1336,7 +1339,7 @@ test("flowchart fixes: default edge style, curve draft preview, marquee edges, c
   // Cut via node context menu and paste via canvas context menu
   await node("返回修改").click({ button: "right" });
   await editor.getByRole("menuitem", { name: /剪切/ }).click();
-  await expect(editor.locator(".flow-notice")).toContainText("已剪切");
+  await expect(page.getByTestId("canvas-toast")).toContainText("已剪切");
   await expect(nodes).toHaveCount(4);
   await canvas.click({ button: "right", position: { x: 24, y: 120 } });
   await editor.getByRole("menuitem", { name: /粘贴/ }).click();

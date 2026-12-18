@@ -210,15 +210,15 @@ test("ordinary ZIP uploads unpack nested files, infer image and Markdown types a
     page.locator('.card[aria-label=".env"] .file-content-thumbnail'),
   ).toContainText("TOKEN=local");
   await page.locator('.card[aria-label="说明.md"]').dblclick();
+  await expect(
+    page
+      .getByRole("textbox", { name: "所见即所得编辑器" })
+      .getByRole("heading", { name: "压缩包内的 Markdown" }),
+  ).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+/");
   await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(
     "# 压缩包内的 Markdown\n",
   );
-  await page.getByRole("button", { name: "预览文件", exact: true }).click();
-  await expect(
-    page
-      .locator(".inline-file-preview .markdown-file-preview")
-      .getByRole("heading", { name: "压缩包内的 Markdown" }),
-  ).toBeVisible();
   await page.keyboard.press("Escape");
   const board = JSON.parse((await download(page, "导出画布")).bytes.toString());
   expect(board.cards.find((c: any) => c.title === "原图.png").blob).toBe(

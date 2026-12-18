@@ -17,8 +17,11 @@ import {
   Bell,
   BellOff,
   CalendarDays,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Info,
   Pencil,
   Plus,
   RotateCcw,
@@ -26,6 +29,7 @@ import {
   X,
 } from "./icons";
 import { locale, t as tr, usePreferences } from "./i18n";
+import type { CanvasToastTone } from "./CanvasToast";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { ScheduleCellContextMenu } from "./ScheduleCellContextMenu";
 import {
@@ -37,6 +41,7 @@ import {
   addDaysIso,
   buildMonthWeekLayouts,
   buildPresetScheduleItem,
+  collectScheduleHeaderSummary,
   diffDaysIso,
   effectiveItemReminder,
   formatClockTime,
@@ -65,11 +70,13 @@ import {
   SCHEDULE_TONE_LABELS,
   schedulePanDeltaMonths,
   shiftIsoMonthChecked,
+  sortScheduleItems,
   toggleScheduleItemCompleted,
   type ScheduleHalfDay,
   type ScheduleItem,
   type SchedulePresetKind,
   type ScheduleState,
+  type ScheduleSummaryEntry,
   type ScheduleTone,
   type WeekRowLayout,
   type WeekSpanBar,
@@ -123,6 +130,173 @@ type DetailPopoverState = {
   dateIso: string;
   rect: AnchorRect;
 };
+
+type DetailsBubbleState = {
+  itemId: string;
+  dateIso: string;
+  rect: AnchorRect;
+};
+
+type ReorderTargetState = {
+  date: string;
+  targetItemId: string;
+  position: "before" | "after";
+};
+
+function tokenizeDetailsUrls(
+  text: string,
+): Array<
+  { kind: "text"; value: string } | { kind: "url"; label: string; href: string }
+> {
+  const re = /((?:https?:\/\/|www\.)[^\s<>()]+)/gi;
+  const segments: Array<
+    { kind: "text"; value: string } | { kind: "url"; label: string; href: string }
+  > = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({
+        kind: "text",
+        value: text.slice(lastIndex, match.index),
+      });
+    }
+    let rawUrl = match[0];
+    let trailing = "";
+    while (/[.,;:!?'"\])}，。；：！？）】」』]$/.test(rawUrl)) {
+      trailing = rawUrl.slice(-1) + trailing;
+      rawUrl = rawUrl.slice(0, -1);
+    }
+    const href = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    segments.push({ kind: "url", label: rawUrl, href });
+    if (trailing) {
+      segments.push({ kind: "text", value: trailing });
+    }
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    segments.push({ kind: "text", value: text.slice(lastIndex) });
+  }
+  return segments;
+}
+
+async function copyScheduleText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  if (typeof document === "undefined") return false;
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
+
+function renderScheduleDetailsBody(
+  details: string,
+  options: {
+    onNotify?: (msg: string, tone?: CanvasToastTone) => void;
+    onBeforeOpenLink?: () => void;
+  },
+) {
+  const segments = tokenizeDetailsUrls(details);
+  return segments.map((seg, idx) =>
+    seg.kind === "text" ? (
+      <span key={idx}>{seg.value}</span>
+    ) : (
+      <span key={idx} className="schedule-details-link-wrap">
+        <a
+          className="schedule-details-link"
+          href={seg.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={tr("按住 ⌘/Ctrl 点击跳转")}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.metaKey || e.ctrlKey) {
+              options.onBeforeOpenLink?.();
+              window.open(seg.href, "_blank", "noopener,noreferrer");
+              e.preventDefault();
+              return;
+            }
+            e.preventDefault();
+            options.onNotify?.(tr("按住 ⌘/Ctrl 点击即可打开链接"));
+          }}
+        >
+          {seg.label}
+        </a>
+        <button
+          type="button"
+          className="schedule-details-link-copy"
+          aria-label={tr("复制链接")}
+          title={tr("复制链接")}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            void copyScheduleText(seg.href).then((ok) =>
+              options.onNotify?.(
+                ok ? tr("已复制链接") : tr("复制失败"),
+                ok ? "default" : "error",
+              ),
+            );
+          }}
+        >
+          <Copy size={12} aria-hidden="true" />
+        </button>
+      </span>
+    ),
+  );
+}
+
+function computeSameDayReorderTarget(
+  grid: HTMLElement | null,
+  dateIso: string,
+  draggedItemId: string,
+  clientY: number,
+): ReorderTargetState | null {
+  if (!grid) return null;
+  const cell = grid.querySelector<HTMLElement>(
+    `.schedule-month-cell[data-date="${dateIso}"]`,
+  );
+  if (!cell) return null;
+  const siblings = Array.from(
+    cell.querySelectorAll<HTMLElement>(".schedule-cell-item[data-item-id]"),
+  ).filter((el) => el.dataset.itemId && el.dataset.itemId !== draggedItemId);
+  if (siblings.length === 0) return null;
+  for (const el of siblings) {
+    const r = el.getBoundingClientRect();
+    const mid = r.top + r.height / 2;
+    if (clientY < mid) {
+      return {
+        date: dateIso,
+        targetItemId: el.dataset.itemId!,
+        position: "before",
+      };
+    }
+  }
+  const last = siblings[siblings.length - 1];
+  return {
+    date: dateIso,
+    targetItemId: last.dataset.itemId!,
+    position: "after",
+  };
+}
 
 type CellContextMenuState = {
   dateIso: string;
@@ -256,6 +430,7 @@ type ItemDragState = {
   linkedMatter: boolean;
   anchorDate: string;
   hoveredDate: string | null;
+  reorderTarget?: ReorderTargetState | null;
   startX: number;
   startY: number;
   grabOffsetX: number;
@@ -427,9 +602,16 @@ type DayItemsStackContext = {
   mattersByItemId: Map<string, LinkedMatterItem>;
   hasToggleMatterCompleted: boolean;
   draggingItemId?: string | null;
+  reorderTarget?: ReorderTargetState | null;
   suppressNextClickRef?: RefObject<boolean>;
   detailPopover?: DetailPopoverState | null;
+  detailsBubble?: DetailsBubbleState | null;
   onTogglePopover?: (itemId: string, dateIso: string, rect: AnchorRect) => void;
+  onToggleDetailsBubble?: (
+    itemId: string,
+    dateIso: string,
+    rect: AnchorRect,
+  ) => void;
   onToggleItemCompleted?: (itemId: string, dateIso: string) => void;
   onStartItemDrag?: (
     e: ReactPointerEvent<HTMLElement>,
@@ -517,9 +699,46 @@ function renderDayItemsStackView(
           variant === "cell" &&
           ctx.detailPopover?.itemId === item.id &&
           ctx.detailPopover?.dateIso === dateIso;
+        const isDetailsOpen =
+          ctx.interactive &&
+          ctx.detailsBubble?.itemId === item.id &&
+          ctx.detailsBubble?.dateIso === occStart;
+        const reorderPos =
+          ctx.interactive &&
+          variant === "cell" &&
+          ctx.reorderTarget?.date === dateIso &&
+          ctx.reorderTarget?.targetItemId === item.id
+            ? ctx.reorderTarget.position
+            : undefined;
         const linkedMatter = ctx.mattersByItemId.get(item.id);
         const checkboxDisabled =
           !ctx.editable || (!!linkedMatter && !ctx.hasToggleMatterCompleted);
+        const hasDetails = Boolean(item.details?.trim());
+        const detailsBtnEl =
+          hasDetails && ctx.interactive ? (
+            <button
+              type="button"
+              className="schedule-item-info-btn"
+              data-details-trigger="true"
+              aria-label={tr("查看详情")}
+              title={tr("查看详情")}
+              aria-expanded={isDetailsOpen}
+              aria-haspopup="dialog"
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                ctx.onToggleDetailsBubble?.(
+                  item.id,
+                  occStart,
+                  toAnchorRect(e.currentTarget),
+                );
+              }}
+            >
+              <Info size={12} aria-hidden="true" />
+            </button>
+          ) : null;
         const checkEl = item.checkable ? (
           ctx.interactive ? (
             <input
@@ -569,6 +788,7 @@ function renderDayItemsStackView(
                   ? "schedule-item schedule-modal-item"
                   : "schedule-item schedule-cell-item"
               }
+              data-item-id={item.id}
               data-tone={item.tone || "normal"}
               data-source={linkedMatter ? "matter" : undefined}
               data-matter-card-id={linkedMatter?.cardId}
@@ -576,6 +796,8 @@ function renderDayItemsStackView(
               data-dragging-source={
                 ctx.draggingItemId === item.id ? "true" : undefined
               }
+              data-reorder-before={reorderPos === "before" ? "true" : undefined}
+              data-reorder-after={reorderPos === "after" ? "true" : undefined}
               data-in-progress={inProgress ? "true" : undefined}
               data-checkable={item.checkable ? "true" : undefined}
               data-completed={completed ? "true" : undefined}
@@ -660,6 +882,7 @@ function renderDayItemsStackView(
                   <div className="schedule-modal-item-main">
                     <div className="schedule-modal-item-title-row">
                       <span className="schedule-item-title">{item.title}</span>
+                      {detailsBtnEl}
                       {linkedMatter && (
                         <a
                           className="schedule-item-jump-link"
@@ -713,6 +936,7 @@ function renderDayItemsStackView(
                 <>
                   {checkEl}
                   <span className="schedule-item-title">{item.title}</span>
+                  {detailsBtnEl}
                 </>
               )}
               {overlayTopPct !== undefined &&
@@ -747,6 +971,11 @@ function renderWeekSpanBarView(
     ctx.interactive &&
     ctx.detailPopover?.itemId === item.id &&
     ctx.detailPopover?.dateIso === occStart;
+  const isDetailsOpen =
+    ctx.interactive &&
+    ctx.detailsBubble?.itemId === item.id &&
+    ctx.detailsBubble?.dateIso === occStart;
+  const hasDetails = Boolean(item.details?.trim());
   const openBarPopover = (el: HTMLElement, clickX?: number) => {
     const r = el.getBoundingClientRect();
     const anchorLeft =
@@ -887,6 +1116,30 @@ function renderWeekSpanBarView(
           />
         ))}
       <span className="schedule-item-title">{item.title}</span>
+      {hasDetails && ctx.interactive && !bar.endsAfterWeek && (
+        <button
+          type="button"
+          className="schedule-item-info-btn"
+          data-details-trigger="true"
+          aria-label={tr("查看详情")}
+          title={tr("查看详情")}
+          aria-expanded={isDetailsOpen}
+          aria-haspopup="dialog"
+          onPointerDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            ctx.onToggleDetailsBubble?.(
+              item.id,
+              occStart,
+              toAnchorRect(e.currentTarget),
+            );
+          }}
+        >
+          <Info size={12} aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 }
@@ -909,7 +1162,9 @@ type ScheduleMonthGridProps = {
   dragSelection?: { start: string; end: string } | null;
   itemDropPreview?: ItemDropPreview | null;
   draggingItemId?: string | null;
+  reorderTarget?: ReorderTargetState | null;
   detailPopover?: DetailPopoverState | null;
+  detailsBubble?: DetailsBubbleState | null;
   collapsedPopover?: CollapsedPopoverState | null;
   contextMenuDate?: string;
   suppressNextClickRef?: RefObject<boolean>;
@@ -922,6 +1177,11 @@ type ScheduleMonthGridProps = {
   onOpenDayModal?: (dateIso: string) => void;
   onOpenNewDraft?: (date?: string, endDate?: string) => void;
   onTogglePopover?: (itemId: string, dateIso: string, rect: AnchorRect) => void;
+  onToggleDetailsBubble?: (
+    itemId: string,
+    dateIso: string,
+    rect: AnchorRect,
+  ) => void;
   onToggleCollapsed?: (payload: CollapsedPayload, rect: AnchorRect) => void;
   onToggleItemCompleted?: (itemId: string, dateIso: string) => void;
   onOpenEditDraft?: (item: ScheduleItem) => void;
@@ -1085,7 +1345,9 @@ function ScheduleMonthGrid({
   dragSelection,
   itemDropPreview,
   draggingItemId,
+  reorderTarget,
   detailPopover,
+  detailsBubble,
   collapsedPopover,
   contextMenuDate,
   suppressNextClickRef,
@@ -1095,6 +1357,7 @@ function ScheduleMonthGrid({
   onOpenDayModal,
   onOpenNewDraft,
   onTogglePopover,
+  onToggleDetailsBubble,
   onToggleCollapsed,
   onToggleItemCompleted,
   onOpenEditDraft,
@@ -1110,9 +1373,12 @@ function ScheduleMonthGrid({
     mattersByItemId,
     hasToggleMatterCompleted,
     draggingItemId,
+    reorderTarget,
     suppressNextClickRef,
     detailPopover,
+    detailsBubble,
     onTogglePopover,
+    onToggleDetailsBubble,
     onToggleItemCompleted,
     onStartItemDrag,
     onOpenEditDraft,
@@ -1807,6 +2073,8 @@ export function SchedulePage({
   onDeleteMatter,
   onToggleMatterCompleted,
   onMoveMatter,
+  onReorderMatters,
+  onNotify,
   onBeforeOpenLink,
   revealFrom,
 }: {
@@ -1833,6 +2101,10 @@ export function SchedulePage({
     dateIso: string,
   ) => void;
   onMoveMatter?: (cardId: string, path: string[], deltaDays: number) => void;
+  onReorderMatters?: (
+    updates: Array<{ cardId: string; path: string[]; sortOrder: number }>,
+  ) => void;
+  onNotify?: (message: string, tone?: CanvasToastTone) => void;
   onBeforeOpenLink?: () => void;
   /** When set, the page expands out of this element with a mask reveal. */
   revealFrom?: ScheduleRevealOrigin | null;
@@ -1875,6 +2147,10 @@ export function SchedulePage({
     () => [...state.items, ...workspaceEntries.matters.map((m) => m.item)],
     [state.items, workspaceEntries.matters],
   );
+  const headerSummary = useMemo(
+    () => collectScheduleHeaderSummary(combinedItems, now),
+    [combinedItems, now],
+  );
 
   // Local navigation overrides when viewing a read-only shared board.
   const [readonlyMonth, setReadonlyMonth] = useState<string | null>(null);
@@ -1886,6 +2162,12 @@ export function SchedulePage({
   const [detailPopover, setDetailPopover] = useState<DetailPopoverState | null>(
     null,
   );
+  const [detailsBubble, setDetailsBubble] = useState<DetailsBubbleState | null>(
+    null,
+  );
+  const [summaryModalTab, setSummaryModalTab] = useState<
+    "overdue" | "important" | null
+  >(null);
   const [dayModalDate, setDayModalDate] = useState<string | null>(null);
   const [editorDraft, setEditorDraft] = useState<ScheduleEditorState | null>(
     null,
@@ -1905,6 +2187,7 @@ export function SchedulePage({
   const gridWrapRef = useRef<HTMLDivElement>(null);
   const suppressNextClickRef = useRef(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const detailsBubbleRef = useRef<HTMLDivElement>(null);
   const collapsedRef = useRef<HTMLDivElement>(null);
   const cellMenuRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLElement>(null);
@@ -2401,6 +2684,8 @@ export function SchedulePage({
     if (closingRef.current) return;
     cancelActivePan();
     setDetailPopover(null);
+    setDetailsBubble(null);
+    setSummaryModalTab(null);
     setCollapsedPopover(null);
     setCellMenu(null);
     const origin =
@@ -2453,6 +2738,8 @@ export function SchedulePage({
         panSession ||
         panGestureRef.current?.moved ||
         detailPopover ||
+        detailsBubble ||
+        summaryModalTab ||
         collapsedPopover ||
         cellMenu ||
         dayModalDate ||
@@ -2470,6 +2757,8 @@ export function SchedulePage({
     itemDrag?.active,
     panSession,
     detailPopover,
+    detailsBubble,
+    summaryModalTab,
     collapsedPopover,
     cellMenu,
     dayModalDate,
@@ -2499,6 +2788,31 @@ export function SchedulePage({
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [detailPopover]);
+
+  // Dismiss item details info bubble on outside click or Escape
+  useEffect(() => {
+    if (!detailsBubble) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (detailsBubbleRef.current?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-details-trigger]"))
+        return;
+      setDetailsBubble(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setDetailsBubble(null);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [detailsBubble]);
 
   // Dismiss collapsed-content bubble on outside click or Escape
   useEffect(() => {
@@ -3212,8 +3526,65 @@ export function SchedulePage({
     if (detailPopover?.itemId === itemId) setDetailPopover(null);
   };
 
+  const reorderDayItems = (
+    dateIso: string,
+    draggedId: string,
+    target: ReorderTargetState,
+  ) => {
+    const nav = latestNavRef.current;
+    if (!nav.editable) return;
+    const allDaySingles = getScheduleItemsForDate(
+      [...nav.state.items, ...workspaceEntries.matters.map((m) => m.item)],
+      dateIso,
+    ).filter((it) => itemSpanDays(it) === 0);
+    const dragged = allDaySingles.find((it) => it.id === draggedId);
+    if (!dragged) return;
+    const remaining = allDaySingles.filter((it) => it.id !== draggedId);
+    let targetIdx = remaining.findIndex((it) => it.id === target.targetItemId);
+    if (targetIdx === -1) return;
+    if (target.position === "after") targetIdx += 1;
+    const reordered = [
+      ...remaining.slice(0, targetIdx),
+      dragged,
+      ...remaining.slice(targetIdx),
+    ];
+    if (!reordered.some((it, i) => it.id !== allDaySingles[i]?.id)) return;
+
+    const orderMap = new Map<string, number>();
+    reordered.forEach((it, idx) => orderMap.set(it.id, idx));
+
+    const matterUpdates: Array<{
+      cardId: string;
+      path: string[];
+      sortOrder: number;
+    }> = [];
+    let touchedState = false;
+    const nextStateItems = nav.state.items.map((it) => {
+      const ord = orderMap.get(it.id);
+      if (ord === undefined) return it;
+      touchedState = true;
+      return { ...it, sortOrder: ord };
+    });
+    for (const [itemId, ord] of orderMap.entries()) {
+      const lm = workspaceEntries.mattersByItemId.get(itemId);
+      if (lm) {
+        matterUpdates.push({ cardId: lm.cardId, path: lm.path, sortOrder: ord });
+      }
+    }
+    if (touchedState) {
+      nav.commit({
+        ...nav.state,
+        items: sortScheduleItems(nextStateItems),
+      });
+    }
+    if (matterUpdates.length > 0) {
+      onReorderMatters?.(matterUpdates);
+    }
+  };
+
   const latestItemMoveRef = useRef({
     moveItemByDays,
+    reorderDayItems,
     shiftNavMonth: (deltaMonths: number) => {
       const fromMonth = latestNavRef.current.activeMonth;
       const nextMonth = shiftIsoMonthChecked(fromMonth, deltaMonths);
@@ -3224,6 +3595,7 @@ export function SchedulePage({
   });
   latestItemMoveRef.current = {
     moveItemByDays,
+    reorderDayItems,
     shiftNavMonth: (deltaMonths: number) => {
       const fromMonth = latestNavRef.current.activeMonth;
       const nextMonth = shiftIsoMonthChecked(fromMonth, deltaMonths);
@@ -3382,10 +3754,26 @@ export function SchedulePage({
       const nextHovered = nextNavKey
         ? null
         : dateAtPoint(e.clientX, e.clientY, { clampX: false });
-      if (!cur.active || nextHovered !== cur.hoveredDate) {
+      const nextReorder =
+        cur.spanDays === 0 && nextHovered === cur.anchorDate
+          ? computeSameDayReorderTarget(
+              gridRef.current,
+              cur.anchorDate,
+              cur.itemId,
+              e.clientY,
+            )
+          : null;
+      const reorderChanged =
+        (nextReorder?.date ?? null) !== (cur.reorderTarget?.date ?? null) ||
+        (nextReorder?.targetItemId ?? null) !==
+          (cur.reorderTarget?.targetItemId ?? null) ||
+        (nextReorder?.position ?? null) !==
+          (cur.reorderTarget?.position ?? null);
+      if (!cur.active || nextHovered !== cur.hoveredDate || reorderChanged) {
         const next: ItemDragState = {
           ...cur,
           hoveredDate: nextHovered,
+          reorderTarget: nextReorder,
           active: true,
         };
         itemDragRef.current = next;
@@ -3401,6 +3789,7 @@ export function SchedulePage({
       )
         return;
       const wasActive = cur.active;
+      const pendingReorder = cur.reorderTarget;
       cancelDrag();
       if (!wasActive) return;
       suppressTrailingClick();
@@ -3412,6 +3801,12 @@ export function SchedulePage({
           cur.itemId,
           deltaDays,
           dropDate,
+        );
+      } else if (cur.spanDays === 0 && pendingReorder?.date === cur.anchorDate) {
+        latestItemMoveRef.current.reorderDayItems(
+          cur.anchorDate,
+          cur.itemId,
+          pendingReorder,
         );
       }
     };
@@ -3475,6 +3870,7 @@ export function SchedulePage({
         endDate: item.endDate,
         time: item.time,
         title: item.title,
+        details: item.details,
         tone: item.tone || "normal",
         repeat: item.repeat || "none",
         repeatWeekdays: item.repeatWeekdays,
@@ -3521,12 +3917,34 @@ export function SchedulePage({
     commit({ ...state, items: nextItems });
   };
 
+  const quickConfirmSummaryEntry = (entry: ScheduleSummaryEntry) => {
+    if (!editable) return;
+    const linkedMatter = workspaceEntries.mattersByItemId.get(entry.item.id);
+    if (linkedMatter) {
+      if (entry.item.checkable) {
+        onToggleMatterCompleted?.(
+          linkedMatter.cardId,
+          linkedMatter.path,
+          entry.occurrenceDate,
+        );
+      }
+      return;
+    }
+    const nextItems = state.items.map((item) => {
+      if (item.id !== entry.item.id) return item;
+      const checkableItem = item.checkable ? item : { ...item, checkable: true };
+      return toggleScheduleItemCompleted(checkableItem, entry.occurrenceDate);
+    });
+    commit({ ...state, items: nextItems });
+  };
+
   const deleteItemById = (itemId: string) => {
     if (!editable) return;
     const linkedMatter = workspaceEntries.mattersByItemId.get(itemId);
     if (linkedMatter) {
       onDeleteMatter?.(linkedMatter.cardId, linkedMatter.path);
       setDetailPopover((prev) => (prev?.itemId === itemId ? null : prev));
+      setDetailsBubble((prev) => (prev?.itemId === itemId ? null : prev));
       return;
     }
     commit({
@@ -3534,6 +3952,7 @@ export function SchedulePage({
       items: state.items.filter((i) => i.id !== itemId),
     });
     setDetailPopover((prev) => (prev?.itemId === itemId ? null : prev));
+    setDetailsBubble((prev) => (prev?.itemId === itemId ? null : prev));
     if (editorDraft?.initial?.id === itemId) {
       setEditorDraft(null);
     }
@@ -3551,6 +3970,9 @@ export function SchedulePage({
       tone: payload.tone,
       reminder: payload.reminder,
     };
+    if (payload.details && payload.details.trim()) {
+      entry.details = payload.details.trim();
+    }
     if (payload.endDate && payload.endDate > payload.date) {
       entry.endDate = payload.endDate;
     }
@@ -3588,6 +4010,17 @@ export function SchedulePage({
       if (completedDates.length > 0) {
         entry.completedDates = completedDates;
       }
+    }
+    if (
+      existing &&
+      existing.date === entry.date &&
+      typeof existing.sortOrder === "number" &&
+      Number.isFinite(existing.sortOrder)
+    ) {
+      entry.sortOrder = existing.sortOrder;
+    }
+    if (existing?.meetingCardId) {
+      entry.meetingCardId = existing.meetingCardId;
     }
     const nextItems = existing
       ? state.items.map((i) => (i.id === entry.id ? entry : i))
@@ -3696,7 +4129,22 @@ export function SchedulePage({
     rect: AnchorRect,
   ) => {
     setCellMenu(null);
+    setDetailsBubble(null);
     setDetailPopover((prev) =>
+      prev && prev.itemId === itemId && prev.dateIso === dateIso
+        ? null
+        : { itemId, dateIso, rect },
+    );
+  };
+
+  const toggleDetailsBubble = (
+    itemId: string,
+    dateIso: string,
+    rect: AnchorRect,
+  ) => {
+    setCellMenu(null);
+    setDetailPopover(null);
+    setDetailsBubble((prev) =>
       prev && prev.itemId === itemId && prev.dateIso === dateIso
         ? null
         : { itemId, dateIso, rect },
@@ -3706,6 +4154,7 @@ export function SchedulePage({
   const toggleCollapsed = (payload: CollapsedPayload, rect: AnchorRect) => {
     setCellMenu(null);
     setDetailPopover(null);
+    setDetailsBubble(null);
     setCollapsedPopover((prev) =>
       isSameCollapsed(prev, payload) ? null : { ...payload, rect },
     );
@@ -3721,7 +4170,9 @@ export function SchedulePage({
     mattersByItemId: workspaceEntries.mattersByItemId,
     hasToggleMatterCompleted: !!onToggleMatterCompleted,
     detailPopover,
+    detailsBubble,
     onTogglePopover: toggleDetailPopover,
+    onToggleDetailsBubble: toggleDetailsBubble,
     onToggleItemCompleted: toggleItemCompleted,
     onOpenEditDraft: openEditDraft,
     onBeforeOpenLink,
@@ -3748,6 +4199,9 @@ export function SchedulePage({
 
   const activePopoverItem = detailPopover
     ? combinedItems.find((i) => i.id === detailPopover.itemId)
+    : undefined;
+  const activeDetailsItem = detailsBubble
+    ? combinedItems.find((i) => i.id === detailsBubble.itemId)
     : undefined;
 
   const collapsedBubble = (() => {
@@ -4023,6 +4477,15 @@ export function SchedulePage({
                 >
                   {item.title}
                 </div>
+
+                {item.details && (
+                  <div className="schedule-popover-details">
+                    {renderScheduleDetailsBody(item.details, {
+                      onNotify,
+                      onBeforeOpenLink,
+                    })}
+                  </div>
+                )}
 
                 <div className="schedule-popover-meta">
                   <div className="schedule-popover-meta-row">
@@ -4361,6 +4824,217 @@ export function SchedulePage({
             </div>,
             document.body,
           )}
+        {detailsBubble &&
+          activeDetailsItem?.details &&
+          (() => {
+            const { style, placement } = computeBubbleLayout(
+              detailsBubble.rect,
+              320,
+            );
+            const detailsText = activeDetailsItem.details;
+            return createPortal(
+              <div
+                ref={detailsBubbleRef}
+                className="schedule-details-bubble"
+                role="dialog"
+                aria-label={tr("详情内容")}
+                data-placement={placement}
+                style={style}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setDetailsBubble(null);
+                  }
+                }}
+              >
+                <div className="schedule-details-bubble-head">
+                  <span className="schedule-details-bubble-title">
+                    {activeDetailsItem.title}
+                  </span>
+                  <div className="schedule-details-bubble-actions">
+                    <button
+                      type="button"
+                      className="schedule-details-icon-btn"
+                      aria-label={tr("复制详情")}
+                      title={tr("复制详情")}
+                      onClick={() => {
+                        void copyScheduleText(detailsText).then((ok) =>
+                          onNotify?.(
+                            ok ? tr("已复制详情") : tr("复制失败"),
+                            ok ? "default" : "error",
+                          ),
+                        );
+                      }}
+                    >
+                      <Copy size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="schedule-details-icon-btn"
+                      aria-label={tr("关闭")}
+                      title={tr("关闭")}
+                      onClick={() => setDetailsBubble(null)}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                </div>
+                <div className="schedule-details-text">
+                  {renderScheduleDetailsBody(detailsText, {
+                    onNotify,
+                    onBeforeOpenLink,
+                  })}
+                </div>
+              </div>,
+              document.body,
+            );
+          })()}
+        {summaryModalTab &&
+          createPortal(
+            <ModalBackdrop
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setSummaryModalTab(null);
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setSummaryModalTab(null);
+                }
+              }}
+            >
+              <div
+                className="modal schedule-summary-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label={
+                  summaryModalTab === "overdue"
+                    ? tr("未完成事项")
+                    : tr("本日重要事项")
+                }
+                onPointerDown={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+              >
+                <div className="modal-heading">
+                  <h2>
+                    {summaryModalTab === "overdue"
+                      ? tr("未完成事项")
+                      : tr("本日重要事项")}
+                  </h2>
+                  <button
+                    type="button"
+                    aria-label={tr("关闭")}
+                    onClick={() => setSummaryModalTab(null)}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="schedule-summary-tabs" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    className="schedule-summary-tab"
+                    aria-selected={summaryModalTab === "overdue"}
+                    onClick={() => setSummaryModalTab("overdue")}
+                  >
+                    {tr(
+                      "未完成事项 ({0})",
+                      String(headerSummary.overduePending.length),
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    className="schedule-summary-tab"
+                    aria-selected={summaryModalTab === "important"}
+                    onClick={() => setSummaryModalTab("important")}
+                  >
+                    {tr(
+                      "本日重要事项 ({0})",
+                      String(headerSummary.todayImportant.length),
+                    )}
+                  </button>
+                </div>
+                <div className="schedule-summary-list">
+                  {(() => {
+                    const entries =
+                      summaryModalTab === "overdue"
+                        ? headerSummary.overduePending
+                        : headerSummary.todayImportant;
+                    if (entries.length === 0) {
+                      return (
+                        <p className="schedule-summary-empty">
+                          {summaryModalTab === "overdue"
+                            ? tr("暂无未完成事项")
+                            : tr("本日暂无重要事项")}
+                        </p>
+                      );
+                    }
+                    return entries.map((entry) => {
+                      const linkedMatter =
+                        workspaceEntries.mattersByItemId.get(entry.item.id);
+                      const confirmDisabled =
+                        !editable ||
+                        (!!linkedMatter &&
+                          (!onToggleMatterCompleted || !entry.item.checkable));
+                      const tone = entry.item.tone || "normal";
+                      const toneLabel =
+                        SCHEDULE_TONE_LABELS[tone] ||
+                        SCHEDULE_TONE_LABELS.normal;
+                      return (
+                        <div
+                          key={entry.key}
+                          className="schedule-summary-row"
+                          data-completed={entry.completed ? "true" : undefined}
+                        >
+                          <div className="schedule-summary-row-main">
+                            <div className="schedule-summary-row-top">
+                              <span
+                                className="schedule-popover-tone"
+                                data-tone={tone}
+                              >
+                                {tr(toneLabel)}
+                              </span>
+                              <span className="schedule-summary-row-title">
+                                {entry.item.title}
+                              </span>
+                            </div>
+                            <div className="schedule-summary-row-meta">
+                              <span>
+                                {formatFullDate(entry.displayDate, lang)}
+                              </span>
+                              <span>
+                                {formatDisplayTime(entry.timeLabel) ||
+                                  tr("全天")}
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="schedule-summary-confirm-btn"
+                            data-completed={
+                              entry.completed ? "true" : undefined
+                            }
+                            disabled={confirmDisabled}
+                            onClick={() => quickConfirmSummaryEntry(entry)}
+                          >
+                            <Check size={13} />
+                            {entry.completed ? tr("已确认") : tr("确认完成")}
+                          </button>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+            </ModalBackdrop>,
+            document.body,
+          )}
       </>
     ) : null;
 
@@ -4393,18 +5067,41 @@ export function SchedulePage({
               <CalendarDays size={17} aria-hidden="true" />
               <h1>{tr("日程")}</h1>
             </div>
+            <div
+              className="schedule-header-summary"
+              aria-label={tr("日程摘要")}
+            >
+              <button
+                type="button"
+                className="schedule-summary-pill"
+                data-testid="schedule-summary-overdue"
+                data-has-items={
+                  headerSummary.overduePending.length > 0 ? "true" : undefined
+                }
+                onClick={() => setSummaryModalTab("overdue")}
+              >
+                {tr(
+                  "{0} 条未完成事项",
+                  String(headerSummary.overduePending.length),
+                )}
+              </button>
+              <button
+                type="button"
+                className="schedule-summary-pill is-important"
+                data-testid="schedule-summary-important"
+                data-has-items={
+                  headerSummary.todayImportant.length > 0 ? "true" : undefined
+                }
+                onClick={() => setSummaryModalTab("important")}
+              >
+                {tr(
+                  "本日 {0} 条重要事项",
+                  String(headerSummary.todayImportant.length),
+                )}
+              </button>
+            </div>
           </div>
           <div className="schedule-header-center">
-            <button
-              type="button"
-              className="schedule-nav-side-btn schedule-back-btn"
-              aria-label={tr("关闭日程")}
-              title={tr("关闭日程")}
-              onClick={requestClose}
-            >
-              <X size={14} aria-hidden="true" />
-              <span className="schedule-nav-side-label">{tr("关闭日程")}</span>
-            </button>
             <div
               className="schedule-week-nav"
               role="group"
@@ -4488,6 +5185,16 @@ export function SchedulePage({
                 <span>{tr("开启提醒权限")}</span>
               </button>
             )}
+            <button
+              type="button"
+              className="schedule-back-btn"
+              aria-label={tr("关闭日程")}
+              title={tr("关闭日程")}
+              onClick={requestClose}
+            >
+              <X size={14} aria-hidden="true" />
+              <span className="schedule-nav-side-label">{tr("关闭日程")}</span>
+            </button>
           </div>
         </header>
 
@@ -4560,7 +5267,9 @@ export function SchedulePage({
                 dragSelection={dragSelection}
                 itemDropPreview={itemDropPreview}
                 draggingItemId={itemDrag?.active ? itemDrag.itemId : null}
+                reorderTarget={itemDrag?.active ? itemDrag.reorderTarget : null}
                 detailPopover={detailPopover}
+                detailsBubble={detailsBubble}
                 collapsedPopover={collapsedPopover}
                 contextMenuDate={cellMenu?.dateIso}
                 suppressNextClickRef={suppressNextClickRef}
@@ -4573,6 +5282,7 @@ export function SchedulePage({
                 }}
                 onOpenNewDraft={openNewDraft}
                 onTogglePopover={toggleDetailPopover}
+                onToggleDetailsBubble={toggleDetailsBubble}
                 onToggleCollapsed={toggleCollapsed}
                 onToggleItemCompleted={toggleItemCompleted}
                 onOpenEditDraft={openEditDraft}

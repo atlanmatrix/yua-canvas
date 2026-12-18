@@ -34,6 +34,9 @@ async function createInlineFile(page: Page, filename?: string) {
       await page
         .getByRole("option", { name: new RegExp(`\\(\\.${ext}\\)$`) })
         .click();
+      if (ext === "md") {
+        await card.getByRole("button", { name: "编辑文件", exact: true }).click();
+      }
     }
   }
   const editor = page.getByRole("textbox", { name: "文件内容", exact: true });
@@ -306,14 +309,18 @@ test.describe("inline file creation, double-click activation, and active toolbar
       toolbar.getByRole("button", { name: "文件名", exact: true }),
     ).toHaveText("note.txt");
 
-    // Switch type via SelectField
+    // Switch type via SelectField (auto-switches .md into WYSIWYG; switch to Source to inspect/edit raw text)
     await toolbar.getByRole("combobox", { name: "文件类型" }).click();
     await page.getByRole("option", { name: "markdown (.md)", exact: true }).click();
     await expect(
       toolbar.getByRole("button", { name: "文件名", exact: true }),
     ).toHaveText("note.md");
+    await expect(
+      toolbar.getByRole("button", { name: "预览文件", exact: true }),
+    ).toHaveCount(0);
+    await toolbar.getByRole("button", { name: "编辑文件", exact: true }).click();
 
-    // Edit content & test Preview toggle, Wrap toggle, Copy, Download, Done
+    // Edit content & test WYSIWYG/Source toggle, Wrap toggle, Copy, Download, Done
     const inlineArea = page.getByRole("textbox", { name: "文件内容", exact: true });
     await inlineArea.fill("# 测试文档\n\n**内容加粗**");
     await toolbar.getByRole("button", { name: "复制文件内容", exact: true }).click();
@@ -321,7 +328,7 @@ test.describe("inline file creation, double-click activation, and active toolbar
       "# 测试文档\n\n**内容加粗**",
     );
 
-    await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
+    await toolbar.getByRole("button", { name: "所见即所得", exact: true }).click();
     await expect(
       savedCard.getByRole("heading", { name: "测试文档", exact: true }),
     ).toBeVisible();

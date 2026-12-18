@@ -1,10 +1,16 @@
+import { useLayoutEffect, useRef } from "react";
 import { Markdown, Diagram } from "./Markdown";
 import { CodePreview } from "./CodePreview";
+import {
+  getPreviewScrollTop,
+  savePreviewScrollTop,
+} from "./markdownCursor";
 import { languageForFile } from "./textFormats";
 import { t as tr } from "./i18n";
 
 // Saved attachments and unsaved file drafts use the same format renderer.
 export function TextFilePreview({
+  cardId,
   source,
   name,
   mime,
@@ -13,6 +19,7 @@ export function TextFilePreview({
   wrap = false,
   onToggleTask,
 }: {
+  cardId?: string;
   source: string;
   name: string;
   mime?: string;
@@ -21,12 +28,30 @@ export function TextFilePreview({
   wrap?: boolean;
   onToggleTask?: (line: number, checked: boolean) => void;
 }) {
+  const mdPreviewRef = useRef<HTMLDivElement>(null);
   const language = languageForFile(name);
-  if (language === "markdown" || (!language && mime === "text/markdown"))
+  const isMd = language === "markdown" || (!language && mime === "text/markdown");
+
+  useLayoutEffect(() => {
+    const el = mdPreviewRef.current;
+    if (!isMd || !el || !cardId || loading) return;
+    const saved = getPreviewScrollTop(cardId);
+    if (saved > 0) {
+      el.scrollTop = saved;
+    }
+  }, [isMd, cardId, loading, source]);
+
+  if (isMd)
     return (
       <div
+        ref={mdPreviewRef}
         className={thumbnail ? "markdown-file-preview" : undefined}
         data-file-preview-state={loading ? "loading" : "ready"}
+        onScroll={(e) => {
+          if (cardId && !loading) {
+            savePreviewScrollTop(cardId, e.currentTarget.scrollTop);
+          }
+        }}
         onWheel={(e) => {
           if (
             !e.ctrlKey &&

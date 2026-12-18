@@ -563,7 +563,7 @@ test("touch tap selects and double-tap opens a scrollable Markdown card without 
   await page.touchscreen.tap(box.x + 80, box.y + 80);
   await expect(card).toHaveClass(/\bcanvas-editing\b/);
   await expect(
-    card.getByRole("textbox", { name: "文件内容" }),
+    card.getByRole("textbox", { name: "所见即所得编辑器", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await context.close();

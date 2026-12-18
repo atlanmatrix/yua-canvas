@@ -249,11 +249,11 @@ test("offline reload restores IndexedDB and lazy diagrams while APIs never enter
       offlineMd.locator('[data-diagram-state="ready"] svg'),
     ).toBeVisible({ timeout: 20000 });
     await offlineMd.dblclick();
-    await offlineMd
-      .locator(".card-toolbar.file-edit-toolbar")
-      .getByRole("button", { name: "预览文件", exact: true })
-      .click();
-    await expect(offlineMd.locator(".inline-file-preview svg")).toBeVisible({
+    await expect(
+      offlineMd.getByRole("textbox", { name: "所见即所得编辑器" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(offlineMd.locator('[data-diagram-state="ready"] svg')).toBeVisible({
       timeout: 20000,
     });
   } finally {

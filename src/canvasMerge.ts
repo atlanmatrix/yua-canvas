@@ -1,6 +1,7 @@
 import { digest } from "./cloud";
 import { pruneConnections } from "./connections";
 import { locateBoard } from "./canvasHierarchy";
+import type { ContactEntry } from "./contactsData";
 import type { ScheduleItem, ScheduleState } from "./scheduleData";
 import type { Board, Card } from "./storage";
 import { MAX_TOMBSTONES_CLIENT, diff3Lines, semanticMergeEqual } from "./canvasMergeHelpers";
@@ -125,6 +126,8 @@ const CARD_SCALARS = [
   "miniatureView",
   "pdfPage",
   "slidePage",
+  "meeting",
+  "meetingTodo",
 ];
 const CARD_SUBITEMS = ["tasks", "anchors", "strokes", "gallery"] as const;
 
@@ -417,10 +420,66 @@ function mergeScheduleThreeWay(
     if (cfields.length) {
       conflicts.push(makeConflict("schedule_item", id, [], [], "modify_modify", cfields, `日程字段冲突 (${cfields.join(", ")})`, li as any, ri as any, bi as any));
     }
+    const ts = Math.max(ri.updatedAt || 0, li.updatedAt || 0);
+    if (ts > 0) out.updatedAt = ts;
     items.push(out as ScheduleItem);
   }
   const tpl = l || r || b!;
   return { ...tpl, version: 1, items };
+}
+
+function mergeContacts(
+  base: ContactEntry[] | undefined,
+  remote: ContactEntry[] | undefined,
+  local: ContactEntry[] | undefined,
+): ContactEntry[] | undefined {
+  if (!base?.length && !remote?.length && !local?.length) return undefined;
+  const bMap = new Map((base || []).map((c) => [c.id, c]));
+  const rMap = new Map((remote || []).map((c) => [c.id, c]));
+  const lMap = new Map((local || []).map((c) => [c.id, c]));
+  const order: string[] = [];
+  const seen = new Set<string>();
+  for (const list of [local || [], remote || [], base || []]) {
+    for (const c of list) {
+      if (!seen.has(c.id)) {
+        seen.add(c.id);
+        order.push(c.id);
+      }
+    }
+  }
+  const merged: ContactEntry[] = [];
+  for (const id of order) {
+    const bc = bMap.get(id);
+    const rc = rMap.get(id);
+    const lc = lMap.get(id);
+    if (!bc) {
+      if (rc && lc) {
+        merged.push((lc.updatedAt || 0) >= (rc.updatedAt || 0) ? lc : rc);
+      } else if (lc) {
+        merged.push(lc);
+      } else if (rc) {
+        merged.push(rc);
+      }
+      continue;
+    }
+    if (!rc && !lc) continue;
+    if (!rc) {
+      if (JSON.stringify(bc) !== JSON.stringify(lc)) merged.push(lc!);
+      continue;
+    }
+    if (!lc) {
+      if (JSON.stringify(bc) !== JSON.stringify(rc)) merged.push(rc);
+      continue;
+    }
+    if (JSON.stringify(rc) === JSON.stringify(bc)) {
+      merged.push(lc);
+    } else if (JSON.stringify(lc) === JSON.stringify(bc)) {
+      merged.push(rc);
+    } else {
+      merged.push((lc.updatedAt || 0) >= (rc.updatedAt || 0) ? lc : rc);
+    }
+  }
+  return merged.length > 0 ? merged : undefined;
 }
 
 function mergeBoardThreeWay(
@@ -521,6 +580,10 @@ function mergeBoardThreeWay(
   if (!path.length && (b.schedule || r.schedule || l.schedule)) {
     const s = mergeScheduleThreeWay(b.schedule, r.schedule, l.schedule, blobs, conflicts, counter);
     if (s) out.schedule = s;
+  }
+  if (!path.length && (b.contacts || r.contacts || l.contacts)) {
+    const c = mergeContacts(b.contacts, r.contacts, l.contacts);
+    if (c) out.contacts = c;
   }
   const pruned = pruneConnections(out);
   const tombs: Record<string, number> = { ...(r.sync?.tombstones || {}), ...(l.sync?.tombstones || {}) };
@@ -837,6 +900,10 @@ function mergeNoBaseBoards(
       counter,
     );
     if (s) out.schedule = s;
+  }
+  if (!path.length && (r.contacts || l.contacts)) {
+    const c = mergeContacts(undefined, r.contacts, l.contacts);
+    if (c) out.contacts = c;
   }
   const pruned = pruneConnections(out);
   const tombs: Record<string, number> = { ...lTombs };

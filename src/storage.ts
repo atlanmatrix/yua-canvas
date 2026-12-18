@@ -29,6 +29,17 @@ import { miniatureUrl, miniatureViewUrl } from "./miniatureScene";
 import { isApplicationKind, validApplicationText } from "./appAssociations";
 import { TOOL_KINDS, isToolKind, validToolText, type ToolKind } from "./tools";
 import {
+  normalizeContacts,
+  validContacts,
+  type ContactEntry,
+} from "./contactsData";
+import {
+  validMeetingMeta,
+  validMeetingTodoLink,
+  type MeetingMeta,
+  type MeetingTodoLink,
+} from "./meetingMinutes";
+import {
   isCalendarKind,
   mergeScheduleStates,
   normalizeScheduleState,
@@ -104,6 +115,8 @@ export type Card = {
   strokes?: CardStroke[];
   strokesHidden?: boolean;
   anchors?: ImageAnchor[];
+  meeting?: MeetingMeta;
+  meetingTodo?: MeetingTodoLink;
   createdAt?: number;
   updatedAt?: number;
 };
@@ -225,6 +238,7 @@ export type Board = {
   parentCreated?: boolean;
   id?: string;
   schedule?: ScheduleState;
+  contacts?: ContactEntry[];
   cards: Card[];
   groups: Group[];
   strokes?: Stroke[];
@@ -837,6 +851,15 @@ export async function importBoard(
     throw Error("父画布状态无效");
   if (data.schedule !== undefined && !validScheduleState(data.schedule))
     throw Error("日程数据无效");
+  if (
+    data.contacts !== undefined &&
+    (depth > 0 || !validContacts(data.contacts))
+  )
+    throw Error("通讯录数据无效");
+  const normalizedContacts =
+    depth === 0 && data.contacts !== undefined
+      ? normalizeContacts(data.contacts)
+      : undefined;
   const normalizedSchedule =
     data.schedule !== undefined
       ? normalizeScheduleState(data.schedule)
@@ -963,6 +986,8 @@ export async function importBoard(
               c.mime !== undefined ||
               c.textStyle !== undefined ||
               c.linkDisabled !== undefined ||
+              c.meeting !== undefined ||
+              c.meetingTodo !== undefined ||
               c.createdAt !== undefined
             )
               throw Error("加密组件数据无效");
@@ -976,6 +1001,16 @@ export async function importBoard(
             throw Error("Agent 配置无效");
           if (c.kind === "matter" && !validMatterText(c.text))
             throw Error("事项数据无效");
+          if (
+            c.meeting !== undefined &&
+            (c.kind !== "file" || !validMeetingMeta(c.meeting))
+          )
+            throw Error("会议纪要元数据无效");
+          if (
+            c.meetingTodo !== undefined &&
+            (c.kind !== "todo" || !validMeetingTodoLink(c.meetingTodo))
+          )
+            throw Error("会议待办关联数据无效");
           ids.add(c.id);
       if (
         isApplicationKind(c.kind as string) &&
@@ -1309,6 +1344,10 @@ export async function importBoard(
         ...(c.strokesHidden !== undefined
           ? { strokesHidden: c.strokesHidden as boolean }
           : {}),
+        ...(c.meeting !== undefined ? { meeting: c.meeting as MeetingMeta } : {}),
+        ...(c.meetingTodo !== undefined
+          ? { meetingTodo: c.meetingTodo as MeetingTodoLink }
+          : {}),
         title: c.title,
         text: c.text,
         x: c.x as number,
@@ -1424,6 +1463,9 @@ export async function importBoard(
       ? { parentCreated: data.parentCreated }
       : {}),
     ...(mergedSchedule ? { schedule: mergedSchedule } : {}),
+    ...(normalizedContacts && normalizedContacts.length > 0
+      ? { contacts: normalizedContacts }
+      : {}),
     cards,
     groups,
     ...(data.connections !== undefined ? { connections } : {}),

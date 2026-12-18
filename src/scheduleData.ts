@@ -10,6 +10,13 @@ export const SCHEDULE_TONES = [
 ] as const;
 export type ScheduleTone = (typeof SCHEDULE_TONES)[number];
 
+export const SCHEDULE_IMPORTANCE_OPTIONS = [
+  "note",
+  "normal",
+  "info",
+  "danger",
+] as const satisfies readonly ScheduleTone[];
+
 export const SCHEDULE_REPEAT_MODES = [
   "none",
   "daily",
@@ -50,6 +57,7 @@ export type ScheduleItem = {
   endDate?: string; // Optional inclusive YYYY-MM-DD end date for multi-day items (> date)
   time: string; // Time range, e.g. "08:30-12:00", "全天", ""
   title: string;
+  details?: string;
   tone?: ScheduleTone;
   period?: SchedulePeriod; // Optional legacy field kept for backwards compatibility
   repeat?: ScheduleRepeat;
@@ -58,6 +66,8 @@ export type ScheduleItem = {
   checkable?: boolean; // Whether the schedule item can be checked off as completed
   completedDates?: string[]; // YYYY-MM-DD occurrence start dates marked completed
   reminder?: ScheduleReminderRules; // Per-item advance reminder policy
+  sortOrder?: number; // Manual intra-day ordering index
+  meetingCardId?: string; // Linked meeting minutes file card ID
   updatedAt?: number;
 };
 
@@ -71,10 +81,10 @@ export type ScheduleState = {
 };
 
 export const SCHEDULE_TONE_LABELS: Record<ScheduleTone, string> = {
-  normal: "普通",
-  info: "重点",
-  danger: "紧急提醒",
-  muted: "休息 / 活动",
+  normal: "一般",
+  info: "重要",
+  danger: "紧急",
+  muted: "备注",
   note: "备注",
 };
 
@@ -412,12 +422,27 @@ export function parseEndMinutes(time: string): number | undefined {
 
 export function sortScheduleItems(items: ScheduleItem[]): ScheduleItem[] {
   return [...items].sort((a, b) => {
-    if (a.tone === "note" && b.tone !== "note") return 1;
-    if (b.tone === "note" && a.tone !== "note") return -1;
     const aSpan = itemSpanDays(a);
     const bSpan = itemSpanDays(b);
     if (aSpan > 0 && bSpan === 0) return -1;
     if (bSpan > 0 && aSpan === 0) return 1;
+    const aOrder =
+      typeof a.sortOrder === "number" && Number.isFinite(a.sortOrder)
+        ? a.sortOrder
+        : undefined;
+    const bOrder =
+      typeof b.sortOrder === "number" && Number.isFinite(b.sortOrder)
+        ? b.sortOrder
+        : undefined;
+    if (aOrder !== undefined && bOrder !== undefined) {
+      if (aOrder !== bOrder) return aOrder - bOrder;
+    } else if (aOrder !== undefined) {
+      return -1;
+    } else if (bOrder !== undefined) {
+      return 1;
+    }
+    if (a.tone === "note" && b.tone !== "note") return 1;
+    if (b.tone === "note" && a.tone !== "note") return -1;
     const am = parseStartMinutes(a.time);
     const bm = parseStartMinutes(b.time);
     if (am !== undefined && bm !== undefined && am !== bm) return am - bm;
@@ -956,6 +981,9 @@ export function normalizeScheduleState(
           title: item.title,
           tone,
         };
+        if (typeof item.details === "string" && item.details.trim()) {
+          parsed.details = item.details.trim().slice(0, 4000);
+        }
         if (endDate) parsed.endDate = endDate;
         if (repeat) parsed.repeat = repeat;
         if (repeatWeekdays) parsed.repeatWeekdays = repeatWeekdays;
@@ -965,6 +993,18 @@ export function normalizeScheduleState(
           parsed.completedDates = completedDates;
         }
         if (reminder) parsed.reminder = reminder;
+        if (
+          typeof item.sortOrder === "number" &&
+          Number.isFinite(item.sortOrder)
+        ) {
+          parsed.sortOrder = item.sortOrder;
+        }
+        if (
+          typeof item.meetingCardId === "string" &&
+          item.meetingCardId.trim()
+        ) {
+          parsed.meetingCardId = item.meetingCardId.trim().slice(0, 128);
+        }
         if (
           typeof item.updatedAt === "number" &&
           Number.isFinite(item.updatedAt) &&
@@ -993,7 +1033,7 @@ export function normalizeScheduleState(
     version: 1,
     month,
     selectedDate,
-    baseDate: isValidIsoDate(obj.baseDate) ? obj.baseDate : undefined,
+    ...(isValidIsoDate(obj.baseDate) ? { baseDate: obj.baseDate } : {}),
     items,
     ...(legacyGlobal ? { reminderRules: legacyGlobal } : {}),
   };
@@ -1047,6 +1087,7 @@ export function validScheduleState(data: unknown): boolean {
         "period",
         "time",
         "title",
+        "details",
         "tone",
         "repeat",
         "repeatWeekdays",
@@ -1054,12 +1095,15 @@ export function validScheduleState(data: unknown): boolean {
         "checkable",
         "completedDates",
         "reminder",
+        "sortOrder",
+        "meetingCardId",
+        "updatedAt",
       ]);
       if (Object.keys(item).some((k) => !itemKeys.has(k))) return false;
       if (
         typeof item.id !== "string" ||
         !item.id ||
-        item.id.length > 120 ||
+        item.id.length > 128 ||
         seen.has(item.id)
       )
         return false;
@@ -1074,11 +1118,20 @@ export function validScheduleState(data: unknown): boolean {
         !SCHEDULE_PERIODS.includes(item.period as SchedulePeriod)
       )
         return false;
-      if (typeof item.time !== "string" || item.time.length > 80) return false;
+      if (
+        item.time !== undefined &&
+        (typeof item.time !== "string" || item.time.length > 80)
+      )
+        return false;
       if (
         typeof item.title !== "string" ||
         !item.title.trim() ||
         item.title.length > 2000
+      )
+        return false;
+      if (
+        item.details !== undefined &&
+        (typeof item.details !== "string" || item.details.length > 4000)
       )
         return false;
       if (
@@ -1128,6 +1181,24 @@ export function validScheduleState(data: unknown): boolean {
       }
       if (item.reminder !== undefined && !validReminderObject(item.reminder))
         return false;
+      if (
+        item.sortOrder !== undefined &&
+        (typeof item.sortOrder !== "number" || !Number.isFinite(item.sortOrder))
+      )
+        return false;
+      if (
+        item.meetingCardId !== undefined &&
+        (typeof item.meetingCardId !== "string" ||
+          item.meetingCardId.length > 128)
+      )
+        return false;
+      if (
+        item.updatedAt !== undefined &&
+        (typeof item.updatedAt !== "number" ||
+          !Number.isFinite(item.updatedAt) ||
+          item.updatedAt < 0)
+      )
+        return false;
     }
   }
   try {
@@ -1169,6 +1240,7 @@ export type MatterState = {
   endDate?: string; // Optional inclusive YYYY-MM-DD end date (> date)
   time: string; // Time range, e.g. "08:30-12:00", "全天", ""
   title: string;
+  details?: string;
   tone?: ScheduleTone;
   repeat?: ScheduleRepeat;
   repeatWeekdays?: number[];
@@ -1176,6 +1248,7 @@ export type MatterState = {
   checkable?: boolean;
   completedDates?: string[];
   reminder?: ScheduleReminderRules;
+  sortOrder?: number;
 };
 
 export function defaultMatterState(now = new Date()): MatterState {
@@ -1242,6 +1315,10 @@ export function parseMatterState(
       obj.reminder !== undefined
         ? normalizeReminderRules(obj.reminder)
         : { ...DEFAULT_SCHEDULE_REMINDER_RULES };
+    const details =
+      typeof obj.details === "string" && obj.details.trim()
+        ? obj.details.trim().slice(0, 4000)
+        : undefined;
     const parsed: MatterState = {
       version: 1,
       date,
@@ -1251,12 +1328,19 @@ export function parseMatterState(
       checkable,
       reminder,
     };
+    if (details) parsed.details = details;
     if (endDate) parsed.endDate = endDate;
     if (repeat) parsed.repeat = repeat;
     if (repeatWeekdays) parsed.repeatWeekdays = repeatWeekdays;
     if (repeatUntil) parsed.repeatUntil = repeatUntil;
     if (completedDates && completedDates.length > 0) {
       parsed.completedDates = completedDates;
+    }
+    if (
+      typeof obj.sortOrder === "number" &&
+      Number.isFinite(obj.sortOrder)
+    ) {
+      parsed.sortOrder = obj.sortOrder;
     }
     return parsed;
   } catch {
@@ -1280,6 +1364,7 @@ export function validMatterText(text: unknown): boolean {
     "endDate",
     "time",
     "title",
+    "details",
     "tone",
     "repeat",
     "repeatWeekdays",
@@ -1287,6 +1372,7 @@ export function validMatterText(text: unknown): boolean {
     "checkable",
     "completedDates",
     "reminder",
+    "sortOrder",
   ]);
   if (Object.keys(item).some((k) => !allowedKeys.has(k))) return false;
   if (item.version !== undefined && item.version !== 1) return false;
@@ -1294,11 +1380,20 @@ export function validMatterText(text: unknown): boolean {
   if (item.endDate !== undefined) {
     if (!isValidIsoDate(item.endDate) || item.endDate < item.date) return false;
   }
-  if (typeof item.time !== "string" || item.time.length > 80) return false;
+  if (
+    item.time !== undefined &&
+    (typeof item.time !== "string" || item.time.length > 80)
+  )
+    return false;
   if (
     typeof item.title !== "string" ||
     !item.title.trim() ||
     item.title.length > 2000
+  )
+    return false;
+  if (
+    item.details !== undefined &&
+    (typeof item.details !== "string" || item.details.length > 4000)
   )
     return false;
   if (
@@ -1348,6 +1443,11 @@ export function validMatterText(text: unknown): boolean {
   }
   if (item.reminder !== undefined && !validReminderObject(item.reminder))
     return false;
+  if (
+    item.sortOrder !== undefined &&
+    (typeof item.sortOrder !== "number" || !Number.isFinite(item.sortOrder))
+  )
+    return false;
   return true;
 }
 
@@ -1362,6 +1462,9 @@ export function matterToScheduleItem(
     title: matter.title,
     tone: matter.tone || "normal",
   };
+  if (matter.details && matter.details.trim()) {
+    item.details = matter.details.trim().slice(0, 4000);
+  }
   if (matter.endDate && matter.endDate > matter.date) {
     item.endDate = matter.endDate;
   }
@@ -1380,6 +1483,12 @@ export function matterToScheduleItem(
   }
   if (matter.reminder) {
     item.reminder = { ...matter.reminder };
+  }
+  if (
+    typeof matter.sortOrder === "number" &&
+    Number.isFinite(matter.sortOrder)
+  ) {
+    item.sortOrder = matter.sortOrder;
   }
   return item;
 }
@@ -1707,6 +1816,7 @@ export function moveScheduleItemByDays(
   const nextDate = addDaysIso(item.date, deltaDays);
   if (!isValidIsoDate(nextDate)) return item;
   const next: ScheduleItem = { ...item, date: nextDate };
+  delete next.sortOrder;
 
   if (item.endDate && item.endDate > item.date) {
     const nextEnd = addDaysIso(item.endDate, deltaDays);
@@ -1765,6 +1875,7 @@ export function moveMatterStateByDays(
     ...matter,
     date: moved.date,
   };
+  delete next.sortOrder;
   if (moved.endDate) next.endDate = moved.endDate;
   else delete next.endDate;
 
@@ -1778,6 +1889,155 @@ export function moveMatterStateByDays(
   else delete next.completedDates;
 
   return next;
+}
+
+export type ScheduleSummaryEntry = {
+  key: string;
+  item: ScheduleItem;
+  occurrenceDate: string;
+  displayDate: string;
+  timeLabel: string;
+  completed: boolean;
+};
+
+export type ScheduleHeaderSummary = {
+  overduePending: ScheduleSummaryEntry[];
+  todayImportant: ScheduleSummaryEntry[];
+};
+
+function isOccurrenceEndedBeforeNow(
+  item: ScheduleItem,
+  occStart: string,
+  todayIso: string,
+  nowMinutes: number,
+): boolean {
+  const span = itemSpanDays(item);
+  const occEndDate = span > 0 ? addDaysIso(occStart, span) : occStart;
+  if (occEndDate < todayIso) return true;
+  if (occEndDate > todayIso) return false;
+  if (span > 0) {
+    const start = parseStartMinutes(item.time);
+    const rawEnd = parseEndMinutes(item.time);
+    if (
+      rawEnd !== undefined &&
+      start !== undefined &&
+      start >= 0 &&
+      rawEnd > start
+    ) {
+      return nowMinutes >= rawEnd;
+    }
+    return false;
+  }
+  const start = parseStartMinutes(item.time);
+  const rawEnd = parseEndMinutes(item.time);
+  const effectiveEnd =
+    rawEnd !== undefined && start !== undefined && start >= 0
+      ? rawEnd > start
+        ? rawEnd
+        : 24 * 60
+      : undefined;
+  if (start === undefined || start < 0) return false;
+  return effectiveEnd !== undefined
+    ? nowMinutes >= effectiveEnd
+    : nowMinutes > start;
+}
+
+export function collectScheduleHeaderSummary(
+  items: ScheduleItem[],
+  now = new Date(),
+): ScheduleHeaderSummary {
+  const todayIso = formatIsoDate(now);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const recurringLookbackStart = addDaysIso(todayIso, -60);
+
+  const overduePending: ScheduleSummaryEntry[] = [];
+  const todayImportant: ScheduleSummaryEntry[] = [];
+
+  for (const item of items) {
+    if (item.checkable) {
+      if (!isRecurringItem(item)) {
+        if (
+          item.date <= todayIso &&
+          isOccurrenceEndedBeforeNow(item, item.date, todayIso, nowMinutes) &&
+          !isScheduleItemCompleted(item, item.date)
+        ) {
+          overduePending.push({
+            key: `${item.id}@${item.date}`,
+            item,
+            occurrenceDate: item.date,
+            displayDate: item.date,
+            timeLabel: item.time,
+            completed: false,
+          });
+        }
+      } else {
+        const scanStart =
+          item.date > recurringLookbackStart
+            ? item.date
+            : recurringLookbackStart;
+        const maxDays = Math.min(
+          90,
+          Math.max(0, diffDaysIso(scanStart, todayIso)),
+        );
+        for (let offset = 0; offset <= maxDays; offset++) {
+          const occStart =
+            offset === 0 ? scanStart : addDaysIso(scanStart, offset);
+          if (occStart > todayIso) break;
+          if (!startsOnDate(item, occStart)) continue;
+          if (
+            isOccurrenceEndedBeforeNow(item, occStart, todayIso, nowMinutes) &&
+            !isScheduleItemCompleted(item, occStart)
+          ) {
+            overduePending.push({
+              key: `${item.id}@${occStart}`,
+              item,
+              occurrenceDate: occStart,
+              displayDate: occStart,
+              timeLabel: item.time,
+              completed: false,
+            });
+          }
+        }
+      }
+    }
+
+    if (item.tone === "info" || item.tone === "danger") {
+      const occStart = occurrenceStartOnDate(item, todayIso);
+      if (occStart) {
+        todayImportant.push({
+          key: `${item.id}@${occStart}`,
+          item,
+          occurrenceDate: occStart,
+          displayDate: occStart,
+          timeLabel: item.time,
+          completed: isScheduleItemCompleted(item, occStart),
+        });
+      }
+    }
+  }
+
+  overduePending.sort((a, b) => {
+    if (a.occurrenceDate !== b.occurrenceDate) {
+      return a.occurrenceDate.localeCompare(b.occurrenceDate);
+    }
+    const am = parseStartMinutes(a.timeLabel) ?? 9999;
+    const bm = parseStartMinutes(b.timeLabel) ?? 9999;
+    if (am !== bm) return am - bm;
+    return a.item.title.localeCompare(b.item.title);
+  });
+
+  todayImportant.sort((a, b) => {
+    if (a.completed !== b.completed) return a.completed ? 1 : -1;
+    if (a.item.tone !== b.item.tone) {
+      return a.item.tone === "danger" ? -1 : 1;
+    }
+    const am = parseStartMinutes(a.timeLabel) ?? 9999;
+    const bm = parseStartMinutes(b.timeLabel) ?? 9999;
+    if (am !== bm) return am - bm;
+    return a.item.title.localeCompare(b.item.title);
+  });
+
+  return { overduePending, todayImportant };
 }
 
 

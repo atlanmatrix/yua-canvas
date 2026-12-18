@@ -18,19 +18,10 @@ test("Markdown renders Mermaid and both flowchart syntaxes, with readable invali
     mimeType: "text/markdown",
     buffer: Buffer.from(markdown),
   });
-  await expect(
-    page.locator('.card-file .markdown-diagram[data-diagram-state="ready"]'),
-  ).toHaveCount(3, { timeout: 20000 });
-  await page.getByTestId("card").dblclick();
-  await expect(page.getByRole("textbox", { name: "文件内容" })).toBeVisible();
-  await page.getByRole("button", { name: "预览文件", exact: true }).click();
-  const preview = page.locator(".inline-file-preview .markdown-file-preview");
+  const preview = page.locator(".card-file .markdown-file-preview");
   await expect(
     preview.locator('.markdown-diagram[data-diagram-state="ready"]'),
   ).toHaveCount(3, { timeout: 20000 });
-  await expect(
-    preview.locator('.markdown-diagram[data-diagram-state="error"]'),
-  ).toHaveCount(1);
   await expect(preview.locator(".markdown-diagram svg")).toHaveCount(3);
   await expect(preview.locator(".markdown-diagram").first()).toContainText(
     "开始",
@@ -41,6 +32,10 @@ test("Markdown renders Mermaid and both flowchart syntaxes, with readable invali
   await expect(preview.locator(".markdown-diagram").nth(2)).toContainText(
     "输入",
   );
+  await preview.locator(".preview-boundary").last().scrollIntoViewIfNeeded();
+  await expect(
+    preview.locator('.markdown-diagram[data-diagram-state="error"]'),
+  ).toHaveCount(1);
   await expect(
     preview.locator('.markdown-diagram[data-diagram-state="error"] pre'),
   ).toHaveText("this is not a valid diagram");
@@ -57,9 +52,13 @@ test("Markdown renders Mermaid and both flowchart syntaxes, with readable invali
   ).toBeUndefined();
   await expect(page.locator(".diagram-staging")).toHaveCount(0);
   await page.screenshot({ path: "/tmp/yua-diagrams.png" });
-  await page.keyboard.press("Escape");
   await page.getByTestId("card").dblclick();
-  await page.getByRole("button", { name: "预览文件", exact: true }).click();
+  await expect(
+    page.getByRole("textbox", { name: "所见即所得编辑器" }),
+  ).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+/");
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(
     preview.locator('.markdown-diagram[data-diagram-state="ready"]'),
   ).toHaveCount(3);

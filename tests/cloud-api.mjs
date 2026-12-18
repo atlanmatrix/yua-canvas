@@ -794,3 +794,120 @@ test("encrypted components validate as opaque ciphertext assets and shares keep 
   assert.equal(response.status, 200);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
 });
+
+test("schedule updatedAt/details/sortOrder, contacts book, and meeting minutes sync and validate", async () => {
+  const revision = (await request("/canvas")).data.revision;
+  const meetingBytes = new TextEncoder().encode("# 周会同步\n\n## 会议纪要\n- ");
+  const archiveFile = hash(meetingBytes);
+  const uploadRes = await fetch(origin + "/api/assets/" + archiveFile, {
+    method: "PUT",
+    headers: { Origin: origin, Cookie: "yua_session=" + token },
+    body: meetingBytes,
+  });
+  assert.equal(uploadRes.status, 200);
+  const validSnapshot = {
+    version: 1,
+    groups: [],
+    contacts: [
+      {
+        id: "ct-1",
+        organization: "研发中心",
+        name: "张三",
+        englishName: "San Zhang",
+        title: "架构师",
+        email: "zhangsan@example.com",
+        remark: "核心联系人",
+        updatedAt: 1766000000000,
+      },
+    ],
+    schedule: {
+      version: 1,
+      month: "2026-12",
+      selectedDate: "2026-12-18",
+      items: [
+        {
+          id: "sch-meeting-1",
+          date: "2026-12-18",
+          time: "10:00-11:00",
+          title: "周会同步",
+          details: "参会人员：张三 (San Zhang)",
+          tone: "info",
+          sortOrder: 0,
+          meetingCardId: "card-meeting-1",
+          updatedAt: 1766000000100,
+          reminder: { enabled: false, advanceValue: 1, advanceUnit: "day" },
+        },
+      ],
+    },
+    cards: [
+      {
+        id: "card-meeting-1",
+        kind: "file",
+        title: "周会同步.md",
+        text: "",
+        archiveFile,
+        x: 100,
+        y: 120,
+        markdownMode: "wysiwyg",
+        meeting: {
+          scheduleItemId: "sch-meeting-1",
+          topic: "周会同步",
+          attendees: ["张三 (San Zhang)"],
+          attendeeIds: ["ct-1"],
+          date: "2026-12-18",
+          time: "10:00-11:00",
+        },
+      },
+      {
+        id: "card-todo-1",
+        kind: "todo",
+        title: "后续计划",
+        text: "",
+        x: 680,
+        y: 120,
+        tasks: [{ id: "t-1", text: "跟进测试", done: false }],
+        meetingTodo: {
+          meetingCardId: "card-meeting-1",
+          groupIndex: 0,
+          offsetX: 580,
+          offsetY: 0,
+        },
+      },
+    ],
+  };
+
+  for (const mutate of [
+    (s) => {
+      s.contacts = [{ id: "ct-bad", name: "" }];
+    },
+    (s) => {
+      s.cards[0].locked = true;
+    },
+    (s) => {
+      s.cards[1].meetingTodo.groupIndex = -1;
+    },
+  ]) {
+    const invalid = structuredClone(validSnapshot);
+    mutate(invalid);
+    assert.equal(
+      (
+        await request("/canvas", "PUT", {
+          baseRevision: revision,
+          snapshot: invalid,
+        })
+      ).status,
+      400,
+    );
+  }
+
+  const savedRes = await request("/canvas", "PUT", {
+    baseRevision: revision,
+    snapshot: validSnapshot,
+  });
+  assert.equal(savedRes.status, 200);
+  const fetched = await request("/canvas");
+  assert.equal(fetched.status, 200);
+  assert.deepEqual(fetched.data.snapshot.contacts, validSnapshot.contacts);
+  assert.deepEqual(fetched.data.snapshot.schedule, validSnapshot.schedule);
+  assert.deepEqual(fetched.data.snapshot.cards, validSnapshot.cards);
+});

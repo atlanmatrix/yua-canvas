@@ -21,13 +21,27 @@ import {
   Italic,
   Link2,
   List,
+  ListChecks,
   ListTodo,
+  NotebookPen,
   Pencil,
   Sparkles,
   Type,
+  Users,
   WrapText,
+  X,
 } from "./icons";
 import type { Card } from "./storage";
+import {
+  createContactFromManualInput,
+  formatContactLabel,
+  matchContact,
+  type ContactEntry,
+} from "./contactsData";
+import {
+  applyMeetingHeaderToMarkdown,
+  type MeetingMeta,
+} from "./meetingMinutes";
 import { fileMime } from "./files";
 import { TextFilePreview } from "./TextFilePreview";
 import { SelectField } from "./SelectField";
@@ -40,6 +54,14 @@ import {
   type ActiveMarkdownState,
   type MarkdownCommand,
 } from "./markdownWysiwyg";
+import {
+  getMarkdownCursor,
+  plainOffsetToSourceOffset,
+  saveMarkdownCursor,
+  savePreviewScrollTop,
+  sourceOffsetToPlainOffset,
+  type MarkdownActivationPoint,
+} from "./markdownCursor";
 import {
   fileExtension,
   languageForFile,
@@ -77,7 +99,9 @@ export type FileEditorPatch = Partial<
     | "markdownMode"
     | "contentAspectRatio"
   >
->;
+> & {
+  plainText?: string;
+};
 
 export async function decodeTextFile(blob: Blob) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -237,14 +261,20 @@ export function InlineFileEditor({
   card,
   toolbarHost,
   inlineToolbar = false,
+  activationPoint,
+  contacts = [],
   onRegisterFlush,
   onChange,
   onFinish,
   onDownload,
+  onUpdateMeetingMeta,
+  onGenerateMeetingTodos,
 }: {
   card: Card;
   toolbarHost: HTMLElement | null;
   inlineToolbar?: boolean;
+  activationPoint?: MarkdownActivationPoint | null;
+  contacts?: ContactEntry[];
   onRegisterFlush?: (fn: (() => void) | null) => void;
   onChange: (
     patch: FileEditorPatch,
@@ -252,15 +282,32 @@ export function InlineFileEditor({
   ) => void;
   onFinish: (cancelled?: boolean) => void;
   onDownload: () => void;
+  onUpdateMeetingMeta?: (patch: {
+    topic?: string;
+    attendees?: string[];
+    attendeeIds?: string[];
+    newContacts?: ContactEntry[];
+  }) => void;
+  onGenerateMeetingTodos?: (markdown: string) => void;
 }) {
   const emptyInitial = !!card.blob && card.blob.size === 0;
   type EditorMode = "source" | "wysiwyg" | "preview";
   const initialLang = languageForFile(card.title || "") || "plaintext";
+  const savedCursorSnapshot = useMemo(
+    () => getMarkdownCursor(card.id),
+    [card.id],
+  );
+  const initialMdMode: Card["markdownMode"] | undefined =
+    initialLang === "markdown"
+      ? card.markdownMode === "source"
+        ? "source"
+        : "wysiwyg"
+      : card.markdownMode;
   const [markdownMode, setMarkdownMode] = useState<Card["markdownMode"]>(
-    card.markdownMode,
+    initialMdMode,
   );
   const [mode, setMode] = useState<EditorMode>(() =>
-    initialLang === "markdown" && card.markdownMode === "wysiwyg"
+    initialLang === "markdown" && card.markdownMode !== "source"
       ? "wysiwyg"
       : "source",
   );
@@ -309,6 +356,9 @@ export function InlineFileEditor({
   const renamingRef = useRef(false);
   const composingRef = useRef(false);
   const initialFocusAppliedRef = useRef(emptyInitial);
+  const initialActivationRef = useRef<MarkdownActivationPoint | null>(
+    activationPoint ?? null,
+  );
 
   const originalBlobRef = useRef<Blob | undefined>(card.blob);
   const originalTextRef = useRef("");
@@ -351,7 +401,7 @@ export function InlineFileEditor({
     text: "",
     name: card.title || "未命名.txt",
     wrap: defaultWrapFor(card.textMode, card.title, card.mime),
-    markdownMode: card.markdownMode as Card["markdownMode"],
+    markdownMode: initialMdMode as Card["markdownMode"],
   });
   latestDraftRef.current = {
     text,
@@ -363,9 +413,64 @@ export function InlineFileEditor({
   const pendingSelectionRef = useRef<{
     start: number;
     end: number;
+    scrollTop?: number;
     trigger?: boolean;
     lang?: string;
   } | null>(null);
+  const [wysiwygRestore, setWysiwygRestore] = useState<{
+    sourceOffset?: number;
+    scrollTop?: number;
+    activation?: MarkdownActivationPoint | null;
+    seq: number;
+  }>(() => ({
+    activation: activationPoint ?? null,
+    sourceOffset: activationPoint ? undefined : savedCursorSnapshot?.sourceOffset,
+    scrollTop:
+      activationPoint?.previewScrollTop ?? savedCursorSnapshot?.scrollTop,
+    seq: 0,
+  }));
+  const persistMarkdownCursorRef = useRef<() => void>(() => {});
+  const focusActiveEditorRef = useRef<() => void>(() => {});
+  const meetingPopoverRef = useRef<HTMLDivElement>(null);
+  const [meetingPopover, setMeetingPopover] = useState<{
+    kind: "topic" | "attendees";
+    left: number;
+    top: number;
+  } | null>(null);
+  const [topicDraft, setTopicDraft] = useState(
+    () => card.meeting?.topic || "",
+  );
+  const [attendeeInput, setAttendeeInput] = useState("");
+  const [attendeeQuery, setAttendeeQuery] = useState("");
+
+  useEffect(() => {
+    if (!meetingPopover) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (meetingPopoverRef.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest("[data-meeting-popover-trigger]")
+      ) {
+        return;
+      }
+      setMeetingPopover(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setMeetingPopover(null);
+        focusActiveEditorRef.current();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [meetingPopover]);
 
   useEffect(() => {
     if (!card.blob) return;
@@ -398,9 +503,27 @@ export function InlineFileEditor({
         }
         if (!initialFocusAppliedRef.current) {
           initialFocusAppliedRef.current = true;
+          const act = initialActivationRef.current;
+          const saved = getMarkdownCursor(card.id);
+          let startOffset = result.text.length;
+          let targetScrollTop: number | undefined;
+          if (act && act.plainOffset !== undefined) {
+            startOffset = plainOffsetToSourceOffset(
+              result.text,
+              act.plainOffset,
+            );
+            targetScrollTop = act.previewScrollTop;
+          } else if (saved) {
+            startOffset = Math.max(
+              0,
+              Math.min(result.text.length, saved.sourceOffset),
+            );
+            targetScrollTop = saved.scrollTop;
+          }
           pendingSelectionRef.current = {
-            start: result.text.length,
-            end: result.text.length,
+            start: startOffset,
+            end: startOffset,
+            scrollTop: targetScrollTop,
           };
         }
       })
@@ -410,7 +533,7 @@ export function InlineFileEditor({
     return () => {
       active = false;
     };
-  }, [card.blob]);
+  }, [card.blob, card.id]);
 
   useEffect(() => {
     if (!copiedAt) return;
@@ -426,6 +549,7 @@ export function InlineFileEditor({
 
   useEffect(() => {
     return () => {
+      persistMarkdownCursorRef.current();
       if (pendingEmitTimerRef.current !== undefined) {
         window.clearTimeout(pendingEmitTimerRef.current);
       }
@@ -479,6 +603,7 @@ export function InlineFileEditor({
           textMode: nextMode,
           markdownMode: nextMarkdownMode,
           contentAspectRatio: undefined,
+          plainText: nextText,
           ...(renamed && declaredMime === "application/octet-stream"
             ? { editableFile: true }
             : {}),
@@ -635,6 +760,9 @@ export function InlineFileEditor({
     const el = textareaRef.current;
     el.focus({ preventScroll: true });
     el.setSelectionRange(pending.start, pending.end);
+    if (pending.scrollTop !== undefined) {
+      el.scrollTop = Math.max(0, pending.scrollTop);
+    }
     if (pending.trigger) {
       refreshCompletions(
         el.value,
@@ -644,6 +772,105 @@ export function InlineFileEditor({
       );
     }
   }, [text, format, mode, language, editTick, refreshCompletions]);
+
+  const persistMarkdownCursor = useCallback(
+    (targetMode?: "wysiwyg" | "source") => {
+      if (language !== "markdown") return;
+      if (mode === "wysiwyg") {
+        const info = wysiwygRef.current?.getCursorInfo();
+        if (!info) return;
+        saveMarkdownCursor(card.id, {
+          sourceOffset: info.sourceOffset,
+          scrollTop: info.scrollTop,
+          plainOffset: info.plainOffset,
+          mode: targetMode ?? "wysiwyg",
+        });
+        savePreviewScrollTop(card.id, info.scrollTop);
+      } else if (mode === "source") {
+        const el = textareaRef.current;
+        if (!el) return;
+        const sourceOffset =
+          el.selectionStart ?? latestDraftRef.current.text.length;
+        const scrollTop = el.scrollTop || 0;
+        saveMarkdownCursor(card.id, {
+          sourceOffset,
+          scrollTop,
+          mode: targetMode ?? "source",
+        });
+        savePreviewScrollTop(card.id, scrollTop);
+      }
+    },
+    [card.id, language, mode],
+  );
+  persistMarkdownCursorRef.current = () => persistMarkdownCursor();
+
+  const switchMarkdownMode = useCallback(
+    (next: "wysiwyg" | "source") => {
+      if (language !== "markdown" || !format || mode === next) return;
+      flushEmit();
+      setCompletions([]);
+      setPopupPos(undefined);
+      if (next === "source") {
+        const info = wysiwygRef.current?.getCursorInfo();
+        const sourceOffset = info?.sourceOffset ?? 0;
+        const scrollTop = info?.scrollTop ?? 0;
+        saveMarkdownCursor(card.id, {
+          sourceOffset,
+          scrollTop,
+          plainOffset: info?.plainOffset,
+          mode: "source",
+        });
+        savePreviewScrollTop(card.id, scrollTop);
+        pendingSelectionRef.current = {
+          start: sourceOffset,
+          end: sourceOffset,
+          scrollTop,
+        };
+      } else {
+        const el = textareaRef.current;
+        const currentText = latestDraftRef.current.text;
+        const sourceOffset = el
+          ? (el.selectionStart ?? currentText.length)
+          : (getMarkdownCursor(card.id)?.sourceOffset ?? 0);
+        const scrollTop = el
+          ? el.scrollTop || 0
+          : (getMarkdownCursor(card.id)?.scrollTop ?? 0);
+        saveMarkdownCursor(card.id, {
+          sourceOffset,
+          scrollTop,
+          mode: "wysiwyg",
+        });
+        savePreviewScrollTop(card.id, scrollTop);
+        initialActivationRef.current = null;
+        setWysiwygRestore((prev) => ({
+          sourceOffset,
+          scrollTop,
+          activation: null,
+          seq: prev.seq + 1,
+        }));
+      }
+      setMarkdownMode(next);
+      latestDraftRef.current = {
+        ...latestDraftRef.current,
+        markdownMode: next,
+      };
+      setMode(next);
+      emitNow(
+        latestDraftRef.current.text,
+        latestDraftRef.current.name,
+        latestDraftRef.current.wrap,
+        next,
+      );
+      if (next === "source") {
+        requestAnimationFrame(() =>
+          textareaRef.current?.focus({ preventScroll: true }),
+        );
+      } else {
+        requestAnimationFrame(() => wysiwygRef.current?.focus());
+      }
+    },
+    [card.id, emitNow, flushEmit, format, language, mode],
+  );
 
   useEffect(() => {
     if (!completions.length) return;
@@ -791,24 +1018,168 @@ export function InlineFileEditor({
       );
     }
   };
+  focusActiveEditorRef.current = focusActiveEditor;
+
+  const closeMeetingPopover = () => {
+    setMeetingPopover(null);
+    focusActiveEditor();
+  };
 
   const handleRenameCommit = (candidate: string, refocusTextarea: boolean) => {
     if (!renamingRef.current) return;
     renamingRef.current = false;
-    const next = resolveDraftFileName(
+    const rawNext = resolveDraftFileName(
       candidate,
       renameSuffixRef.current,
       previousNameRef.current,
     );
+    const next = card.meeting ? withFileExtension(rawNext, "md") : rawNext;
     latestDraftRef.current = { ...latestDraftRef.current, name: next };
     setName(next);
     setNameDraft("");
     setRenaming(false);
     setRenameWidths(undefined);
     emitNow(latestDraftRef.current.text, next, latestDraftRef.current.wrap);
+    if (card.meeting) {
+      const stem = splitFileName(next).stem.trim();
+      if (stem && stem !== card.meeting.topic) {
+        onUpdateMeetingMeta?.({ topic: stem });
+      }
+    }
     if (refocusTextarea && !previewing) {
       focusActiveEditor();
     }
+  };
+
+  const applyMeetingTextAndName = (nextMd: string, nextTitle?: string) => {
+    const resolvedTitle = nextTitle || latestDraftRef.current.name;
+    latestDraftRef.current = {
+      ...latestDraftRef.current,
+      text: nextMd,
+      name: resolvedTitle,
+    };
+    setText(nextMd);
+    if (nextTitle) {
+      setName(nextTitle);
+    }
+    emitNow(
+      nextMd,
+      resolvedTitle,
+      latestDraftRef.current.wrap,
+      latestDraftRef.current.markdownMode,
+    );
+  };
+
+  const openMeetingPopover = (
+    kind: "topic" | "attendees",
+    triggerEl: HTMLButtonElement,
+  ) => {
+    if (meetingPopover?.kind === kind) {
+      closeMeetingPopover();
+      return;
+    }
+    const r = triggerEl.getBoundingClientRect();
+    const width = 304;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const left = Math.max(8, Math.min(r.left, vw - width - 8));
+    const top = Math.max(8, r.bottom + 8);
+    if (kind === "topic") {
+      setTopicDraft(card.meeting?.topic || splitFileName(effectiveName).stem);
+    } else {
+      setAttendeeQuery("");
+    }
+    setMeetingPopover({ kind, left, top });
+  };
+
+  const commitMeetingTopic = () => {
+    if (!card.meeting) return;
+    const cleanTopic = topicDraft.trim() || tr("会议纪要");
+    const nextFileName = `${cleanTopic}.md`;
+    const nextMd = applyMeetingHeaderToMarkdown(latestDraftRef.current.text, {
+      topic: cleanTopic,
+    });
+    applyMeetingTextAndName(nextMd, nextFileName);
+    onUpdateMeetingMeta?.({ topic: cleanTopic });
+    closeMeetingPopover();
+  };
+
+  const commitMeetingAttendees = (
+    attendees: string[],
+    attendeeIds: string[],
+    newContacts?: ContactEntry[],
+  ) => {
+    if (!card.meeting) return;
+    const nextMd = applyMeetingHeaderToMarkdown(latestDraftRef.current.text, {
+      attendees,
+    });
+    applyMeetingTextAndName(nextMd);
+    onUpdateMeetingMeta?.({
+      attendees,
+      attendeeIds,
+      ...(newContacts?.length ? { newContacts } : {}),
+    });
+  };
+
+  const addManualAttendees = (rawInput: string) => {
+    if (!card.meeting) return;
+    const tokens = rawInput
+      .split(/[,，、;\n]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (!tokens.length) return;
+    const knownContacts: ContactEntry[] = [...contacts];
+    const newContacts: ContactEntry[] = [];
+    const nextAttendees = [...(card.meeting.attendees || [])];
+    const nextIds = [...(card.meeting.attendeeIds || [])];
+    for (const token of tokens) {
+      const existing = matchContact(knownContacts, token);
+      if (existing) {
+        const label = formatContactLabel(existing);
+        if (!nextAttendees.includes(label)) nextAttendees.push(label);
+        if (!nextIds.includes(existing.id)) nextIds.push(existing.id);
+      } else {
+        const created = createContactFromManualInput(token);
+        knownContacts.push(created);
+        newContacts.push(created);
+        const label = formatContactLabel(created);
+        if (!nextAttendees.includes(label)) nextAttendees.push(label);
+        if (!nextIds.includes(created.id)) nextIds.push(created.id);
+      }
+    }
+    setAttendeeInput("");
+    commitMeetingAttendees(nextAttendees, nextIds, newContacts);
+  };
+
+  const toggleContactAttendee = (contact: ContactEntry) => {
+    if (!card.meeting) return;
+    const label = formatContactLabel(contact);
+    const curNames = [...(card.meeting.attendees || [])];
+    const curIds = [...(card.meeting.attendeeIds || [])];
+    const hasContact =
+      curIds.includes(contact.id) ||
+      curNames.includes(label) ||
+      curNames.includes(contact.name);
+    if (hasContact) {
+      const nextNames = curNames.filter(
+        (n) => n !== label && n !== contact.name,
+      );
+      const nextIds = curIds.filter((id) => id !== contact.id);
+      commitMeetingAttendees(nextNames, nextIds);
+    } else {
+      if (!curNames.includes(label)) curNames.push(label);
+      if (!curIds.includes(contact.id)) curIds.push(contact.id);
+      commitMeetingAttendees(curNames, curIds);
+    }
+  };
+
+  const removeAttendeeChip = (label: string) => {
+    if (!card.meeting) return;
+    const matched = matchContact(contacts, label);
+    const nextNames = (card.meeting.attendees || []).filter((n) => n !== label);
+    const nextIds = matched
+      ? (card.meeting.attendeeIds || []).filter((id) => id !== matched.id)
+      : card.meeting.attendeeIds || [];
+    commitMeetingAttendees(nextNames, nextIds);
   };
 
   const handleRenameCancel = () => {
@@ -828,6 +1199,7 @@ export function InlineFileEditor({
   };
 
   const handleTypeChange = (nextExtension: string) => {
+    if (card.meeting) return;
     const nextName = withFileExtension(
       latestDraftRef.current.name,
       nextExtension,
@@ -838,13 +1210,13 @@ export function InlineFileEditor({
     if (nextLang !== "markdown" && mode === "wysiwyg") {
       nextEditorMode = "source";
       setMode("source");
-    } else if (
-      nextLang === "markdown" &&
-      mode === "source" &&
-      nextMarkdownMode === "wysiwyg"
-    ) {
-      nextEditorMode = "wysiwyg";
-      setMode("wysiwyg");
+    } else if (nextLang === "markdown" && mode !== "wysiwyg") {
+      const targetMdMode =
+        nextMarkdownMode === "source" ? "source" : "wysiwyg";
+      nextMarkdownMode = targetMdMode;
+      setMarkdownMode(targetMdMode);
+      nextEditorMode = targetMdMode;
+      setMode(targetMdMode);
     }
     latestDraftRef.current = {
       ...latestDraftRef.current,
@@ -932,43 +1304,91 @@ export function InlineFileEditor({
           </button>
         )}
       </div>
-      <SelectField
-        ariaLabel={tr("文件类型")}
-        hideLabel
-        compact
-        placement="portal"
-        className="file-toolbar-type"
-        menuClassName="canvas-editor"
-        value={extension}
-        options={types}
-        onChange={handleTypeChange}
-      />
+      {card.meeting ? (
+        <>
+          <span
+            className="meeting-md-badge"
+            aria-label={tr("会议纪要格式")}
+            title={tr("会议纪要固定为 Markdown 格式")}
+          >
+            .md
+          </span>
+          <button
+            type="button"
+            data-meeting-popover-trigger="topic"
+            className={
+              "file-toolbar-btn" +
+              (meetingPopover?.kind === "topic" ? " active" : "")
+            }
+            aria-label={tr("会议主题")}
+            data-tooltip={tr("会议主题")}
+            aria-pressed={meetingPopover?.kind === "topic"}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => openMeetingPopover("topic", e.currentTarget)}
+          >
+            <NotebookPen size={15} />
+          </button>
+          <button
+            type="button"
+            data-meeting-popover-trigger="attendees"
+            className={
+              "file-toolbar-btn" +
+              (meetingPopover?.kind === "attendees" ? " active" : "")
+            }
+            aria-label={tr("参会人员")}
+            data-tooltip={tr("参会人员")}
+            aria-pressed={meetingPopover?.kind === "attendees"}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => openMeetingPopover("attendees", e.currentTarget)}
+          >
+            <Users size={15} />
+          </button>
+          <button
+            type="button"
+            className="file-toolbar-btn"
+            aria-label={tr("生成 TODO")}
+            data-tooltip={tr("生成 TODO")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              flushEmit();
+              onGenerateMeetingTodos?.(latestDraftRef.current.text);
+            }}
+          >
+            <ListChecks size={15} />
+          </button>
+        </>
+      ) : (
+        <SelectField
+          ariaLabel={tr("文件类型")}
+          hideLabel
+          compact
+          placement="portal"
+          className="file-toolbar-type"
+          menuClassName="canvas-editor"
+          value={extension}
+          options={types}
+          onChange={handleTypeChange}
+        />
+      )}
       <span className="file-toolbar-sep" aria-hidden="true" />
       <button
         type="button"
         className={"file-toolbar-btn" + (mode === "source" ? " active" : "")}
         aria-label={tr("编辑文件")}
-        data-tooltip={language === "markdown" ? tr("源码编辑") : tr("编辑")}
+        data-tooltip={
+          language === "markdown" ? tr("源码编辑 (⌘/Ctrl + /)") : tr("编辑")
+        }
         aria-pressed={mode === "source"}
         disabled={!format}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
+          if (language === "markdown") {
+            switchMarkdownMode("source");
+            return;
+          }
           setCompletions([]);
           setPopupPos(undefined);
           setMode("source");
-          if (language === "markdown" && markdownMode !== undefined) {
-            setMarkdownMode("source");
-            latestDraftRef.current = {
-              ...latestDraftRef.current,
-              markdownMode: "source",
-            };
-            emitNow(
-              latestDraftRef.current.text,
-              latestDraftRef.current.name,
-              latestDraftRef.current.wrap,
-              "source",
-            );
-          }
           requestAnimationFrame(() =>
             textareaRef.current?.focus({ preventScroll: true }),
           );
@@ -983,49 +1403,36 @@ export function InlineFileEditor({
             "file-toolbar-btn" + (mode === "wysiwyg" ? " active" : "")
           }
           aria-label={tr("所见即所得")}
-          data-tooltip={tr("所见即所得")}
+          data-tooltip={tr("所见即所得 (⌘/Ctrl + /)")}
           aria-pressed={mode === "wysiwyg"}
+          disabled={!format}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => switchMarkdownMode("wysiwyg")}
+        >
+          <Type size={15} />
+        </button>
+      )}
+      {language !== "markdown" && (
+        <button
+          type="button"
+          className={
+            "file-toolbar-btn" + (mode === "preview" ? " active" : "")
+          }
+          aria-label={tr("预览文件")}
+          data-tooltip={tr("预览")}
+          aria-pressed={mode === "preview"}
           disabled={!format}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             flushEmit();
             setCompletions([]);
             setPopupPos(undefined);
-            setMarkdownMode("wysiwyg");
-            latestDraftRef.current = {
-              ...latestDraftRef.current,
-              markdownMode: "wysiwyg",
-            };
-            setMode("wysiwyg");
-            emitNow(
-              latestDraftRef.current.text,
-              latestDraftRef.current.name,
-              latestDraftRef.current.wrap,
-              "wysiwyg",
-            );
-            requestAnimationFrame(() => wysiwygRef.current?.focus());
+            setMode("preview");
           }}
         >
-          <Type size={15} />
+          <Eye size={15} />
         </button>
       )}
-      <button
-        type="button"
-        className={"file-toolbar-btn" + (mode === "preview" ? " active" : "")}
-        aria-label={tr("预览文件")}
-        data-tooltip={tr("预览")}
-        aria-pressed={mode === "preview"}
-        disabled={!format}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => {
-          flushEmit();
-          setCompletions([]);
-          setPopupPos(undefined);
-          setMode("preview");
-        }}
-      >
-        <Eye size={15} />
-      </button>
       {!previewing && language === "markdown" && (
         <>
           <span className="file-toolbar-sep" aria-hidden="true" />
@@ -1177,6 +1584,7 @@ export function InlineFileEditor({
         data-tooltip={tr("完成 (⌘/Ctrl + Enter)")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
+          persistMarkdownCursor();
           flushEmit();
           onFinishRef.current(false);
         }}
@@ -1197,6 +1605,9 @@ export function InlineFileEditor({
       }}
       onBlur={(e) => {
         const related = e.relatedTarget as HTMLElement | null;
+        if (!related || !related.closest(".canvas-editor")) {
+          persistMarkdownCursor();
+        }
         if (related && !related.closest(".canvas-editor")) {
           flushEmit();
           onFinishRef.current(false);
@@ -1206,8 +1617,21 @@ export function InlineFileEditor({
         if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
           e.preventDefault();
           e.stopPropagation();
+          persistMarkdownCursor();
           cancelPendingEmit();
           onFinishRef.current(true);
+        } else if (
+          language === "markdown" &&
+          format &&
+          (e.ctrlKey || e.metaKey) &&
+          !e.altKey &&
+          !e.nativeEvent.isComposing &&
+          e.keyCode !== 229 &&
+          (e.key === "/" || e.code === "Slash")
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          switchMarkdownMode(mode === "wysiwyg" ? "source" : "wysiwyg");
         } else if (e.key !== "Escape") {
           e.stopPropagation();
         }
@@ -1244,13 +1668,23 @@ export function InlineFileEditor({
         </div>
       ) : mode === "wysiwyg" && language === "markdown" ? (
         <MarkdownWysiwygEditor
+          key={wysiwygRestore.seq}
           editorRef={wysiwygRef}
           value={text}
           wrap={wrap}
           disabled={!format}
+          initialActivation={wysiwygRestore.activation}
+          initialSourceOffset={wysiwygRestore.sourceOffset}
+          initialScrollTop={wysiwygRestore.scrollTop}
           onChange={handleWysiwygChange}
           onActiveStateChange={setWysiwygActive}
+          onToggleMode={() => switchMarkdownMode("source")}
+          onCursorSnapshot={(snap) => {
+            saveMarkdownCursor(card.id, { ...snap, mode: "wysiwyg" });
+            savePreviewScrollTop(card.id, snap.scrollTop);
+          }}
           onFinish={(cancelled) => {
+            persistMarkdownCursor();
             if (!cancelled) flushEmit();
             else cancelPendingEmit();
             onFinishRef.current(cancelled);
@@ -1284,11 +1718,16 @@ export function InlineFileEditor({
               refreshCompletions(nextText, pos, language, false);
             }
           }}
+          onScroll={() => persistMarkdownCursor()}
+          onSelect={() => persistMarkdownCursor()}
+          onKeyUp={() => persistMarkdownCursor()}
+          onMouseUp={() => persistMarkdownCursor()}
           onClick={() => {
             if (completions.length) {
               setCompletions([]);
               setPopupPos(undefined);
             }
+            persistMarkdownCursor();
           }}
           onKeyDown={(e) => {
             if (
@@ -1372,6 +1811,18 @@ export function InlineFileEditor({
               e.preventDefault();
               e.stopPropagation();
               formatJson();
+              return;
+            }
+            if (
+              language === "markdown" &&
+              mod &&
+              !e.altKey &&
+              !e.shiftKey &&
+              (e.key === "/" || e.code === "Slash")
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              switchMarkdownMode("wysiwyg");
               return;
             }
             if (
@@ -1517,6 +1968,186 @@ export function InlineFileEditor({
                 )}
               </button>
             ))}
+          </div>,
+          document.body,
+        )}
+      {meetingPopover &&
+        card.meeting &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={meetingPopoverRef}
+            className="meeting-toolbar-popover canvas-editor"
+            role="dialog"
+            aria-label={
+              meetingPopover.kind === "topic"
+                ? tr("会议主题")
+                : tr("参会人员")
+            }
+            style={{ left: meetingPopover.left, top: meetingPopover.top }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onWheel={(e) => {
+              if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                closeMeetingPopover();
+              } else {
+                e.stopPropagation();
+              }
+            }}
+          >
+            <div className="meeting-popover-head">
+              <span>
+                {meetingPopover.kind === "topic"
+                  ? tr("设置会议主题")
+                  : tr("选择或添加参会人员")}
+              </span>
+              <button
+                type="button"
+                className="meeting-popover-close"
+                aria-label={tr("关闭")}
+                onClick={closeMeetingPopover}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            {meetingPopover.kind === "topic" ? (
+              <form
+                className="meeting-popover-row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  commitMeetingTopic();
+                }}
+              >
+                <input
+                  type="text"
+                  className="meeting-popover-input"
+                  aria-label={tr("会议主题")}
+                  placeholder={tr("输入会议主题")}
+                  value={topicDraft}
+                  autoFocus
+                  onChange={(e) => setTopicDraft(e.target.value)}
+                />
+                <button type="submit" className="meeting-popover-submit">
+                  {tr("应用")}
+                </button>
+              </form>
+            ) : (
+              <>
+                {(card.meeting.attendees || []).length > 0 && (
+                  <div className="meeting-attendee-chips">
+                    {(card.meeting.attendees || []).map((label) => (
+                      <span key={label} className="meeting-attendee-chip">
+                        <span>{label}</span>
+                        <button
+                          type="button"
+                          aria-label={tr("移除 {0}", label)}
+                          onClick={() => removeAttendeeChip(label)}
+                        >
+                          <X size={11} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <form
+                  className="meeting-popover-row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    addManualAttendees(attendeeInput);
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="meeting-popover-input"
+                    aria-label={tr("添加参会人员")}
+                    placeholder={tr("手动输入姓名或邮箱，回车添加")}
+                    value={attendeeInput}
+                    autoFocus
+                    onChange={(e) => setAttendeeInput(e.target.value)}
+                  />
+                  <button type="submit" className="meeting-popover-submit">
+                    {tr("添加")}
+                  </button>
+                </form>
+                {contacts.length > 0 && (
+                  <>
+                    <input
+                      type="search"
+                      className="meeting-popover-input"
+                      aria-label={tr("筛选通讯录联系人")}
+                      placeholder={tr("筛选通讯录...")}
+                      value={attendeeQuery}
+                      onChange={(e) => setAttendeeQuery(e.target.value)}
+                    />
+                    <div
+                      className="meeting-contact-picker"
+                      role="group"
+                      aria-label={tr("通讯录联系人")}
+                    >
+                      {contacts
+                        .filter((c) => {
+                          const q = attendeeQuery.trim().toLowerCase();
+                          if (!q) return true;
+                          return [
+                            c.name,
+                            c.englishName,
+                            c.organization,
+                            c.title,
+                            c.email,
+                          ]
+                            .filter(Boolean)
+                            .some((v) => v!.toLowerCase().includes(q));
+                        })
+                        .map((contact) => {
+                          const label = formatContactLabel(contact);
+                          const selected =
+                            (card.meeting?.attendeeIds || []).includes(
+                              contact.id,
+                            ) ||
+                            (card.meeting?.attendees || []).includes(label) ||
+                            (card.meeting?.attendees || []).includes(
+                              contact.name,
+                            );
+                          const sub = [
+                            contact.organization,
+                            contact.title,
+                            contact.email,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ");
+                          return (
+                            <button
+                              key={contact.id}
+                              type="button"
+                              className="meeting-contact-option"
+                              aria-pressed={selected}
+                              onClick={() => toggleContactAttendee(contact)}
+                            >
+                              <div className="meeting-contact-option-main">
+                                <span className="meeting-contact-option-name">
+                                  {label}
+                                </span>
+                                {sub && (
+                                  <span className="meeting-contact-option-sub">
+                                    {sub}
+                                  </span>
+                                )}
+                              </div>
+                              {selected && <Check size={14} />}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </>
+                )}
+              </>
+            )}
           </div>,
           document.body,
         )}

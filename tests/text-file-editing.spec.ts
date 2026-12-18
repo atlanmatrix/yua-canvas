@@ -111,7 +111,6 @@ test("file type and filename choose Markdown, Mermaid and code renderers before 
   await page
     .getByRole("option", { name: "markdown (.md)", exact: true })
     .click();
-  await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
   await expect(card.getByRole("heading", { name: "文档标题" })).toBeVisible();
   await toolbar.getByRole("button", { name: "完成编辑", exact: true }).click();
   await saved(page);
@@ -222,17 +221,25 @@ test("Markdown keeps rendered preview, previews unsaved edits, cancels without s
   const card = page.getByTestId("card");
   await card.dblclick();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
+  const wysiwyg = card.getByRole("textbox", {
+    name: "所见即所得编辑器",
+    exact: true,
+  });
+  await expect(wysiwyg).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+/");
   await page
     .getByRole("textbox", { name: "文件内容" })
     .fill("# 修改标题\n\n**加粗正文**\n");
-  await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
+  await page.keyboard.press("ControlOrMeta+/");
   await expect(card.getByRole("heading", { name: "修改标题" })).toBeVisible();
-  await expect(card.locator(".markdown strong")).toHaveText("加粗正文");
+  await expect(card.locator(".md-wysiwyg-editor strong")).toHaveText(
+    "加粗正文",
+  );
   await page.keyboard.press("Escape");
   await expect(card.getByRole("heading", { name: "原始标题" })).toBeVisible();
 
   await card.dblclick();
+  await page.keyboard.press("ControlOrMeta+/");
   await page.getByRole("textbox", { name: "文件内容" }).fill("");
   await page.keyboard.press("ControlOrMeta+Enter");
   await saved(page);

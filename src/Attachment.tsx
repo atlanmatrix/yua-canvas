@@ -119,6 +119,7 @@ const AttachmentContent = memo(function AttachmentContent({
       </div>
     ) : (
       <TextFilePreview
+        cardId={card.id}
         source={fileText}
         name={card.title}
         mime={card.mime}

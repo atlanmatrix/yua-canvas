@@ -103,7 +103,12 @@ export function MatterCard({
             }}
           />
         )}
-        <div className="matter-title">{matter.title}</div>
+        <div className="matter-body-text">
+          <div className="matter-title">{matter.title}</div>
+          {matter.details && (
+            <div className="matter-details">{matter.details}</div>
+          )}
+        </div>
       </div>
       <div className="matter-meta">
         <span className="matter-meta-pill">

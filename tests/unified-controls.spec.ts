@@ -248,7 +248,7 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
     .locator(".app-date-picker .app-picker-control")
     .boundingBox();
   const toneBox = await scheduleForm
-    .getByRole("combobox", { name: "日程样式" })
+    .getByRole("combobox", { name: "日程重要性" })
     .boundingBox();
   const timeBox = await scheduleForm
     .locator(".app-time-picker .app-picker-control")
@@ -403,18 +403,21 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
     exact: true,
   });
   const fileTypeCombo = fileToolbar.getByRole("combobox", { name: "文件类型" });
-  const previewBtn = fileToolbar.getByRole("button", {
-    name: "预览文件",
+  const wysiwygBtn = fileToolbar.getByRole("button", {
+    name: "所见即所得",
     exact: true,
   });
   const editBtn = fileToolbar.getByRole("button", {
     name: "编辑文件",
     exact: true,
   });
+  await expect(
+    fileToolbar.getByRole("button", { name: "预览文件", exact: true }),
+  ).toHaveCount(0);
   const fileRowBoxes = await Promise.all([
     fileNameBtn.boundingBox(),
     fileTypeCombo.boundingBox(),
-    previewBtn.boundingBox(),
+    wysiwygBtn.boundingBox(),
     editBtn.boundingBox(),
   ]);
   for (const box of fileRowBoxes) {
@@ -478,7 +481,7 @@ test.describe("touch pointer unified controls", () => {
       .locator(".app-date-picker .app-picker-control")
       .boundingBox();
     const toneBox = await form
-      .getByRole("combobox", { name: "日程样式" })
+      .getByRole("combobox", { name: "日程重要性" })
       .boundingBox();
     const timeBox = await form
       .locator(".app-time-picker .app-picker-control")

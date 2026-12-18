@@ -130,6 +130,7 @@ test("Markdown files render safe external and anchor links and support inserting
   // Double-click activates inline editing and toolbar "插入链接" wraps selection
   await card.dblclick();
   const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
+  await toolbar.getByRole("button", { name: "编辑文件", exact: true }).click();
   const editor = page.getByRole("textbox", { name: "文件内容" });
   await editor.fill("API 文档");
   await editor.selectText();

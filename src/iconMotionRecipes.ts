@@ -64,7 +64,7 @@ for (const [family, names] of Object.entries({
   settings: "Settings Settings2",
   appearance: "Sun Moon Monitor",
   transfer: "Upload Download FileUp FolderUp",
-  document: "Copy ClipboardPaste Scissors Save Package",
+  document: "Copy ClipboardPaste Scissors Save Package NotebookPen",
   viewport: "Plus Minus Maximize Square",
   navigation:
     "ArrowLeft ArrowUpRight Link2 LogOut ChevronUp ChevronDown ChevronLeft ChevronRight Hand MousePointer2",
@@ -75,13 +75,13 @@ for (const [family, names] of Object.entries({
   typography: "Type Bold Italic Underline Strikethrough",
   layout:
     "PanelsTopLeft PanelsLeftBottom LayoutGrid List AlignStartHorizontal AlignCenterHorizontal AlignEndHorizontal AlignStartVertical AlignCenterVertical AlignEndVertical",
-  tasks: "ListTodo Check MoreHorizontal WrapText ArrowLeftRight",
-  assistance: "Pin MessageSquare Mail CircleHelp Info Search",
+  tasks: "ListTodo ListChecks Check MoreHorizontal WrapText ArrowLeftRight",
+  assistance: "Pin MessageSquare Mail CircleHelp Info Search User UserPlus Users",
   agent: "Bot Send Play Terminal Code2 VSCodeIcon",
   spatial: "Box Network Workflow GitBranch Shapes Sparkles",
   files: "Image ImagePlus FileText Folder",
   tools:
-    "Calculator CalendarDays CalendarRange CalendarCheck Thermometer Ruler CloudSun",
+    "Calculator CalendarDays CalendarRange CalendarCheck Briefcase Building2 Thermometer Ruler CloudSun",
   status: "Cloud WifiOff CircleAlert FileWarning Bell BellOff",
 }))
   for (const name of names.split(" ")) iconMotionFamilies[name] = family;

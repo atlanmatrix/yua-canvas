@@ -2121,9 +2121,82 @@ export const handleEditorEnter: Command = (state, dispatch) => {
   return false;
 };
 
-export const handleEditorBackspace: Command = (state, dispatch) => {
+function joinParagraphBackward(
+  state: EditorState,
+  dispatch?: (tr: Transaction) => void,
+): boolean {
   const { $from, empty } = state.selection;
   if (!empty || $from.parentOffset !== 0) return false;
+  if ($from.parent.type.name !== "paragraph") return false;
+
+  const paraDepth = $from.depth;
+  const containerDepth = paraDepth - 1;
+  const paraIndex = $from.index(containerDepth);
+  if (paraIndex === 0) return false;
+
+  const container = $from.node(containerDepth);
+  const paraPos = $from.before(paraDepth);
+  const paraNode = $from.parent;
+  const prevSibling = container.child(paraIndex - 1);
+  const prevPos = paraPos - prevSibling.nodeSize;
+
+  if (prevSibling.type.name === "horizontal_rule") {
+    if (!dispatch) return true;
+    const tr = state.tr.delete(prevPos, paraPos);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(prevPos + 1)));
+    dispatch(tr.scrollIntoView());
+    return true;
+  }
+
+  let curNode = prevSibling;
+  let curEndPos = paraPos;
+  while (!curNode.isTextblock && curNode.lastChild) {
+    curNode = curNode.lastChild;
+    curEndPos -= 1;
+  }
+
+  if (curNode.type.name === "horizontal_rule") {
+    if (!dispatch) return true;
+    const hrStart = curEndPos - curNode.nodeSize;
+    const tr = state.tr.delete(hrStart, curEndPos);
+    dispatch(tr.scrollIntoView());
+    return true;
+  }
+
+  if (!curNode.isTextblock) return false;
+  if (!dispatch) return true;
+
+  const joinPos = curEndPos - 1;
+  const tr = state.tr.delete(paraPos, paraPos + paraNode.nodeSize);
+  if (curNode.type.name === "code_block") {
+    if (paraNode.textContent) {
+      tr.insertText(paraNode.textContent, joinPos);
+    }
+  } else if (paraNode.content.size > 0) {
+    tr.insert(joinPos, paraNode.content);
+  }
+  const safePos = Math.min(Math.max(1, joinPos), tr.doc.content.size);
+  tr.setSelection(TextSelection.create(tr.doc, safePos));
+  dispatch(tr.scrollIntoView());
+  return true;
+}
+
+export const handleEditorBackspace: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty) {
+    if (!dispatch) return true;
+    dispatch(state.tr.deleteSelection().scrollIntoView());
+    return true;
+  }
+
+  if ($from.parentOffset > 0) {
+    if ($from.nodeBefore?.type.name === "hard_break") {
+      if (!dispatch) return true;
+      dispatch(state.tr.delete($from.pos - 1, $from.pos).scrollIntoView());
+      return true;
+    }
+    return false;
+  }
 
   // At start of list/task item's first paragraph
   const anc = findEnclosingList($from);
@@ -2173,7 +2246,7 @@ export const handleEditorBackspace: Command = (state, dispatch) => {
     return true;
   }
 
-  return false;
+  return joinParagraphBackward(state, dispatch);
 };
 
 function handleTableTab(dir: 1 | -1): Command {

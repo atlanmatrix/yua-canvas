@@ -343,10 +343,7 @@ test("Markdown files open only on double-click and render safe GFM", async ({
   await card.click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator(".inline-file-editor")).toHaveCount(0);
-  await card.dblclick();
-  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(md);
-  await page.getByRole("button", { name: "预览文件", exact: true }).click();
-  const preview = card.locator(".inline-file-preview .markdown-file-preview");
+  const preview = card.locator(".markdown-file-preview");
   await expect(preview.getByRole("heading", { name: "项目记录" })).toBeVisible();
   await expect(preview.locator("strong")).toHaveText("重点");
   await expect(preview.locator("table")).toContainText("正常");
@@ -359,6 +356,12 @@ test("Markdown files open only on double-click and render safe GFM", async ({
     "href",
     /javascript:/,
   );
+  await card.dblclick();
+  await expect(
+    card.getByRole("textbox", { name: "所见即所得编辑器" }),
+  ).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+/");
+  await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveValue(md);
   await page.keyboard.press("Escape");
   await expect(card.locator(".inline-file-editor")).toHaveCount(0);
   await page.getByTestId("images").setInputFiles({

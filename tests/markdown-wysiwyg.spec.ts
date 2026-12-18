@@ -87,16 +87,23 @@ test.describe("Markdown - [ ] task lists and WYSIWYG mode", () => {
       page.getByTestId("card").first().locator('.markdown-file-preview input[type="checkbox"]').nth(0),
     ).toBeChecked();
 
-    // Double-click -> Preview mode toggle -> Source reflects exact markdown line change
+    // Double-click opens directly in WYSIWYG without Preview button -> Ctrl/Cmd+/ toggles to Source
     await card.dblclick();
     const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
-    await toolbar.getByRole("button", { name: "预览文件", exact: true }).click();
-    const editorCheckboxes = card.locator('.inline-file-preview input[type="checkbox"]');
+    await expect(
+      toolbar.getByRole("button", { name: "预览文件", exact: true }),
+    ).toHaveCount(0);
+    const wysiwygEditor = card.getByRole("textbox", {
+      name: "所见即所得编辑器",
+      exact: true,
+    });
+    await expect(wysiwygEditor).toBeVisible();
+    const editorCheckboxes = wysiwygEditor.locator('li.task-list-item input[type="checkbox"]');
     await expect(editorCheckboxes.nth(4)).not.toBeChecked();
     await editorCheckboxes.nth(4).click();
     await expect(editorCheckboxes.nth(4)).toBeChecked();
 
-    await toolbar.getByRole("button", { name: "编辑文件", exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+/");
     const sourceBox = card.getByRole("textbox", { name: "文件内容", exact: true });
     await expect(sourceBox).toHaveValue(/- \[x\] 未完成任务[\s\S]*  - \[x\] 子任务/);
   });
@@ -118,12 +125,13 @@ test.describe("Markdown - [ ] task lists and WYSIWYG mode", () => {
 
     const sourceBtn = toolbar.getByRole("button", { name: "编辑文件", exact: true });
     const wysiwygBtn = toolbar.getByRole("button", { name: "所见即所得", exact: true });
-    const previewBtn = toolbar.getByRole("button", { name: "预览文件", exact: true });
-    for (const btn of [sourceBtn, wysiwygBtn, previewBtn]) {
+    await expect(
+      toolbar.getByRole("button", { name: "预览文件", exact: true }),
+    ).toHaveCount(0);
+    for (const btn of [sourceBtn, wysiwygBtn]) {
       expect((await btn.boundingBox())!.height).toBeCloseTo(28, 1);
     }
 
-    await wysiwygBtn.click();
     await expect(wysiwygBtn).toHaveAttribute("aria-pressed", "true");
     const wysiwyg = card.getByRole("textbox", {
       name: "所见即所得编辑器",
@@ -364,5 +372,129 @@ test.describe("Markdown - [ ] task lists and WYSIWYG mode", () => {
     expect(metrics.taskIndentDx).toBeLessThanOrEqual(26);
     expect(metrics.nestedTaskStepDx).toBeGreaterThan(14);
     expect(metrics.nestedTaskStepDx).toBeLessThanOrEqual(26);
+  });
+
+  test("double-click places caret at clicked line, Cmd/Ctrl+/ and blur preserve cursor and scroll, and line-start Backspace joins previous line", async ({
+    page,
+  }) => {
+    await ready(page);
+
+    const lines = [
+      "# 标题首行",
+      "",
+      ...Array.from(
+        { length: 28 },
+        (_, i) => `第${i + 1}段：这是用于测试滚动定位的段落内容 ${i + 1}`,
+      ),
+      "",
+      "TARGET_CLICK_HERE 可点击的目标段落",
+      "",
+      "末尾收尾段落",
+    ];
+    await page.getByTestId("files").setInputFiles({
+      name: "cursor-scroll.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from(lines.join("\n"), "utf8"),
+    });
+
+    const card = page.getByTestId("card").first();
+    const preview = card.locator(".markdown-file-preview");
+    await expect(preview).toContainText("TARGET_CLICK_HERE");
+
+    // Scroll preview down before activating so the target line is visible inside card
+    await preview.evaluate((el) => {
+      const target = Array.from(el.querySelectorAll("p")).find((p) =>
+        p.textContent?.includes("TARGET_CLICK_HERE"),
+      );
+      if (target) {
+        el.scrollTop = Math.max(0, target.offsetTop - 40);
+      }
+    });
+    const scrollBeforeDblClick = await preview.evaluate((el) => el.scrollTop);
+    expect(scrollBeforeDblClick).toBeGreaterThan(50);
+
+    const targetParagraph = preview.locator("p", {
+      hasText: "TARGET_CLICK_HERE",
+    });
+    const targetBox = (await targetParagraph.boundingBox())!;
+    await page.mouse.dblclick(
+      targetBox.x + 28,
+      targetBox.y + targetBox.height / 2,
+    );
+
+    const wysiwyg = card.getByRole("textbox", {
+      name: "所见即所得编辑器",
+      exact: true,
+    });
+    await expect(wysiwyg).toBeVisible();
+    await expect(wysiwyg).toBeFocused();
+    const wysiwygScroll = await card
+      .locator(".md-wysiwyg-shell")
+      .evaluate((el) => el.scrollTop);
+    expect(wysiwygScroll).toBeGreaterThan(30);
+
+    // Typing immediately goes right at the clicked character position, never at document offset 0
+    await page.keyboard.type("MARK_W_");
+    const targetPText = await wysiwyg
+      .locator("p", { hasText: "可点击的目标段落" })
+      .textContent();
+    expect(targetPText).toContain("MARK_W_");
+    const headingText = await wysiwyg.locator("h1").textContent();
+    expect(headingText).toBe("标题首行");
+
+    // Cmd/Ctrl + / toggles to Source while preserving cursor offset & scrollTop
+    await page.keyboard.press("ControlOrMeta+/");
+    const sourceBox = card.getByRole("textbox", {
+      name: "文件内容",
+      exact: true,
+    });
+    await expect(sourceBox).toBeVisible();
+    await expect(sourceBox).toBeFocused();
+    const sourceMetrics = await sourceBox.evaluate((el: HTMLTextAreaElement) => ({
+      scrollTop: el.scrollTop,
+      selectionStart: el.selectionStart,
+      nearCaret: el.value.slice(
+        Math.max(0, el.selectionStart - 25),
+        el.selectionStart + 25,
+      ),
+    }));
+    expect(sourceMetrics.scrollTop).toBeGreaterThan(30);
+    expect(sourceMetrics.nearCaret).toContain("MARK_W_");
+
+    // Type in Source and toggle back to WYSIWYG via Cmd/Ctrl + /
+    await page.keyboard.type("MARK_S_");
+    await page.keyboard.press("ControlOrMeta+/");
+    await expect(wysiwyg).toBeVisible();
+    await expect(
+      wysiwyg.locator("p", { hasText: "可点击的目标段落" }),
+    ).toContainText("MARK_W_MARK_S_");
+
+    // Blur to deactivate (records position) then reopen via non-coordinate action ("更多" -> edit via double-click outside text)
+    await page.locator(".canvas").click({ position: { x: 20, y: 20 } });
+    await expect(card).not.toHaveClass(/\bcanvas-editing\b/);
+    await expect(preview).toBeVisible();
+    await expect(preview).toHaveAttribute("data-file-preview-state", "ready");
+    expect(await preview.evaluate((el) => el.scrollTop)).toBeGreaterThan(30);
+
+    // Verify Backspace at start of line joins into previous line in WYSIWYG
+    await page.getByTestId("files").setInputFiles({
+      name: "backspace-join.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("Alpha\n\nBeta", "utf8"),
+    });
+    const joinCard = page.getByTestId("card").nth(1);
+    await joinCard.dblclick();
+    const joinWysiwyg = joinCard.getByRole("textbox", {
+      name: "所见即所得编辑器",
+      exact: true,
+    });
+    await expect(joinWysiwyg.locator("p")).toHaveCount(2);
+    const secondP = joinWysiwyg.locator("p").nth(1);
+    const secondBox = (await secondP.boundingBox())!;
+    await page.mouse.click(secondBox.x + 2, secondBox.y + secondBox.height / 2);
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Backspace");
+    await expect(joinWysiwyg.locator("p")).toHaveCount(1);
+    await expect(joinWysiwyg.locator("p").first()).toHaveText("AlphaBeta");
   });
 });

@@ -9,7 +9,15 @@ import {
 import { t as tr } from "./i18n";
 import { Check, Unlink, X } from "./icons";
 import type { Node as PmNode } from "prosemirror-model";
+import { TextSelection } from "prosemirror-state";
 import { EditorView, type NodeView } from "prosemirror-view";
+import {
+  plainOffsetToPmPos,
+  pmPosToPlainOffset,
+  pmPosToSourceOffset,
+  sourceOffsetToPmPos,
+  type MarkdownActivationPoint,
+} from "./markdownCursor";
 import {
   createMarkdownClipboardProps,
   createMarkdownEditorState,
@@ -31,6 +39,19 @@ export type MarkdownWysiwygHandle = {
   focus: () => void;
   runCommand: (cmd: MarkdownCommand) => void;
   getMarkdown: () => string;
+  getCursorInfo: () => {
+    sourceOffset: number;
+    scrollTop: number;
+    plainOffset: number;
+  };
+  placeAtCoords: (
+    clientX: number,
+    clientY: number,
+    fallbackPlainOffset?: number,
+    scrollTop?: number,
+  ) => boolean;
+  placeAtSourceOffset: (sourceOffset: number, scrollTop?: number) => void;
+  getScrollElement: () => HTMLElement | null;
 };
 
 class TaskItemNodeView implements NodeView {
@@ -142,6 +163,11 @@ export function MarkdownWysiwygEditor({
   onChange,
   onActiveStateChange,
   onFinish,
+  onToggleMode,
+  initialActivation,
+  initialSourceOffset,
+  initialScrollTop,
+  onCursorSnapshot,
 }: {
   value: string;
   wrap?: boolean;
@@ -150,6 +176,15 @@ export function MarkdownWysiwygEditor({
   onChange: (markdown: string) => void;
   onActiveStateChange?: (state: ActiveMarkdownState) => void;
   onFinish?: (cancelled?: boolean) => void;
+  onToggleMode?: () => void;
+  initialActivation?: MarkdownActivationPoint | null;
+  initialSourceOffset?: number;
+  initialScrollTop?: number;
+  onCursorSnapshot?: (snap: {
+    sourceOffset: number;
+    scrollTop: number;
+    plainOffset: number;
+  }) => void;
 }) {
   const shellRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -168,11 +203,180 @@ export function MarkdownWysiwygEditor({
   onActiveStateChangeRef.current = onActiveStateChange;
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
+  const onToggleModeRef = useRef(onToggleMode);
+  onToggleModeRef.current = onToggleMode;
+  const onCursorSnapshotRef = useRef(onCursorSnapshot);
+  onCursorSnapshotRef.current = onCursorSnapshot;
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
 
   const lastRawValueRef = useRef(value);
   const lastSerializedRef = useRef("");
+  const pendingActivationRef = useRef<MarkdownActivationPoint | null>(
+    initialActivation ?? null,
+  );
+  const initialSourceOffsetRef = useRef<number | undefined>(initialSourceOffset);
+  const initialScrollTopRef = useRef<number | undefined>(initialScrollTop);
+  const lastLiveScrollTopRef = useRef<number>(
+    initialScrollTop ?? initialActivation?.previewScrollTop ?? 0,
+  );
+  const initialPlacementDoneRef = useRef(false);
+
+  const getCursorInfo = useCallback(() => {
+    const view = viewRef.current;
+    const shell = shellRef.current;
+    const scrollTop =
+      shell && shell.isConnected
+        ? shell.scrollTop
+        : lastLiveScrollTopRef.current;
+    if (shell && shell.isConnected) {
+      lastLiveScrollTopRef.current = scrollTop;
+    }
+    if (!view) {
+      return { sourceOffset: 0, scrollTop, plainOffset: 0 };
+    }
+    const md = serializeDocToMarkdown(view.state.doc);
+    const pmPos = view.state.selection.head;
+    return {
+      sourceOffset: pmPosToSourceOffset(view.state.doc, pmPos, md),
+      scrollTop,
+      plainOffset: pmPosToPlainOffset(view.state.doc, pmPos),
+    };
+  }, []);
+
+  const reportCursorSnapshot = useCallback(() => {
+    if (disabledRef.current || !viewRef.current) return;
+    onCursorSnapshotRef.current?.(getCursorInfo());
+  }, [getCursorInfo]);
+
+  const placeAtSourceOffset = useCallback(
+    (sourceOffset: number, scrollTop?: number) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const shell = shellRef.current;
+      if (shell && typeof scrollTop === "number" && Number.isFinite(scrollTop)) {
+        const clampedScroll = Math.max(0, scrollTop);
+        shell.scrollTop = clampedScroll;
+        lastLiveScrollTopRef.current = clampedScroll;
+      }
+      const md = serializeDocToMarkdown(view.state.doc);
+      const targetPos = sourceOffsetToPmPos(view.state.doc, sourceOffset, md);
+      const clamped = Math.max(0, Math.min(view.state.doc.content.size, targetPos));
+      (view.dom as HTMLElement).focus({ preventScroll: true });
+      const tr = view.state.tr.setSelection(
+        TextSelection.near(view.state.doc.resolve(clamped)),
+      );
+      view.dispatch(tr);
+      if (shell && typeof scrollTop === "number" && Number.isFinite(scrollTop)) {
+        const clampedScroll = Math.max(0, scrollTop);
+        shell.scrollTop = clampedScroll;
+        lastLiveScrollTopRef.current = shell.isConnected
+          ? shell.scrollTop
+          : clampedScroll;
+      }
+      reportCursorSnapshot();
+    },
+    [reportCursorSnapshot],
+  );
+
+  const placeAtCoords = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      fallbackPlainOffset?: number,
+      scrollTop?: number,
+    ): boolean => {
+      const view = viewRef.current;
+      if (!view) return false;
+      const shell = shellRef.current;
+      if (shell && typeof scrollTop === "number" && Number.isFinite(scrollTop)) {
+        const clampedScroll = Math.max(0, scrollTop);
+        shell.scrollTop = clampedScroll;
+        lastLiveScrollTopRef.current = clampedScroll;
+      }
+      let targetPos: number | undefined;
+      if (fallbackPlainOffset !== undefined) {
+        targetPos = plainOffsetToPmPos(view.state.doc, fallbackPlainOffset);
+      }
+      if (targetPos === undefined) {
+        try {
+          const hit = view.posAtCoords({ left: clientX, top: clientY });
+          if (hit && hit.pos >= 0 && hit.pos <= view.state.doc.content.size) {
+            targetPos = hit.pos;
+          }
+        } catch {
+          targetPos = undefined;
+        }
+      }
+      if (targetPos === undefined) {
+        targetPos = Math.min(1, view.state.doc.content.size);
+      }
+      const clamped = Math.max(
+        0,
+        Math.min(view.state.doc.content.size, targetPos),
+      );
+      (view.dom as HTMLElement).focus({ preventScroll: true });
+      const selection = TextSelection.near(view.state.doc.resolve(clamped));
+      const tr = view.state.tr.setSelection(selection);
+      view.dispatch(tr);
+      if (shell && typeof scrollTop === "number" && Number.isFinite(scrollTop)) {
+        const clampedScroll = Math.max(0, scrollTop);
+        shell.scrollTop = clampedScroll;
+        lastLiveScrollTopRef.current = shell.isConnected
+          ? shell.scrollTop
+          : clampedScroll;
+      }
+      if (shell && Number.isFinite(clientY) && clientY > 0) {
+        requestAnimationFrame(() => {
+          if (viewRef.current !== view || disabledRef.current) return;
+          try {
+            const caret = view.coordsAtPos(view.state.selection.head);
+            if (caret && Number.isFinite(caret.top)) {
+              const caretMid = (caret.top + caret.bottom) / 2;
+              const delta = caretMid - clientY;
+              if (Math.abs(delta) > 2) {
+                shell.scrollTop = Math.max(0, shell.scrollTop + delta);
+                if (shell.isConnected) {
+                  lastLiveScrollTopRef.current = shell.scrollTop;
+                }
+                reportCursorSnapshot();
+              }
+            }
+          } catch {
+            // Ignore coords lookup failures on unlaid nodes
+          }
+        });
+      }
+      reportCursorSnapshot();
+      return true;
+    },
+    [reportCursorSnapshot],
+  );
+
+  const applyInitialPlacementIfReady = useCallback(() => {
+    const view = viewRef.current;
+    if (!view || disabledRef.current || initialPlacementDoneRef.current) return;
+    initialPlacementDoneRef.current = true;
+    const activation = pendingActivationRef.current;
+    pendingActivationRef.current = null;
+    const savedOffset = initialSourceOffsetRef.current;
+    const savedScroll = initialScrollTopRef.current;
+    initialSourceOffsetRef.current = undefined;
+    initialScrollTopRef.current = undefined;
+
+    if (activation) {
+      placeAtCoords(
+        activation.clientX,
+        activation.clientY,
+        activation.plainOffset,
+        activation.previewScrollTop,
+      );
+    } else if (savedOffset !== undefined || savedScroll !== undefined) {
+      placeAtSourceOffset(savedOffset ?? 0, savedScroll);
+    } else {
+      (view.dom as HTMLElement).focus({ preventScroll: true });
+    }
+  }, [placeAtCoords, placeAtSourceOffset]);
 
   const openLinkBar = useCallback(() => {
     const view = viewRef.current;
@@ -234,8 +438,18 @@ export function MarkdownWysiwygEditor({
         viewRef.current
           ? serializeDocToMarkdown(viewRef.current.state.doc)
           : lastRawValueRef.current,
+      getCursorInfo,
+      placeAtCoords,
+      placeAtSourceOffset,
+      getScrollElement: () => shellRef.current,
     }),
-    [focusEditor, runCommand],
+    [
+      focusEditor,
+      getCursorInfo,
+      placeAtCoords,
+      placeAtSourceOffset,
+      runCommand,
+    ],
   );
 
   useEffect(() => {
@@ -271,6 +485,16 @@ export function MarkdownWysiwygEditor({
       },
       handleKeyDown(_pmView, event) {
         if (event.isComposing || event.keyCode === 229) return false;
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          !event.altKey &&
+          (event.key === "/" || event.code === "Slash")
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggleModeRef.current?.();
+          return true;
+        }
         if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
           event.preventDefault();
           event.stopPropagation();
@@ -291,23 +515,21 @@ export function MarkdownWysiwygEditor({
           lastRawValueRef.current = serialized;
           onChangeRef.current(serialized);
         }
+        if (!disabledRef.current && (tr.docChanged || tr.selectionSet)) {
+          reportCursorSnapshot();
+        }
       },
     });
 
     viewRef.current = view;
-    if (!disabledRef.current) {
-      requestAnimationFrame(() => {
-        if (viewRef.current === view && !disabledRef.current) {
-          (view.dom as HTMLElement).focus({ preventScroll: true });
-        }
-      });
-    }
+    applyInitialPlacementIfReady();
 
     return () => {
+      reportCursorSnapshot();
       viewRef.current = null;
       view.destroy();
     };
-  }, []);
+  }, [applyInitialPlacementIfReady, reportCursorSnapshot]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -330,13 +552,9 @@ export function MarkdownWysiwygEditor({
     if (!view) return;
     view.setProps({ editable: () => !disabled });
     if (!disabled) {
-      requestAnimationFrame(() => {
-        if (viewRef.current === view) {
-          (view.dom as HTMLElement).focus({ preventScroll: true });
-        }
-      });
+      applyInitialPlacementIfReady();
     }
-  }, [disabled]);
+  }, [disabled, value, applyInitialPlacementIfReady]);
 
   const applyLink = () => {
     const view = viewRef.current;
@@ -381,6 +599,12 @@ export function MarkdownWysiwygEditor({
     <div
       ref={shellRef}
       className={"md-wysiwyg-shell" + (wrap ? " is-wrap" : "")}
+      onScroll={(e) => {
+        if (e.currentTarget.isConnected) {
+          lastLiveScrollTopRef.current = e.currentTarget.scrollTop;
+          reportCursorSnapshot();
+        }
+      }}
       onPointerDown={(e) => {
         if (e.target === shellRef.current || e.target === hostRef.current) {
           requestAnimationFrame(focusEditor);

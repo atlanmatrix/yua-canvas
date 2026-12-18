@@ -1,0 +1,470 @@
+@layer features {
+  /* Personal Center (Contacts Book) Dialog */
+  .personal-center-modal {
+    width: min(680px, calc(100vw - 32px));
+    max-height: min(82dvh, 720px);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 20px;
+  }
+
+  .personal-center-title-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .personal-center-section-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent-strong);
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+
+  .personal-center-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .personal-center-search {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    color: var(--ink);
+    font-size: var(--text-sm);
+  }
+
+  .personal-center-search:focus {
+    outline: none;
+    border-color: var(--accent);
+    background: var(--surface);
+  }
+
+  .personal-center-add-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: var(--primary-ink);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .personal-center-add-btn:hover:enabled {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+  }
+
+  .personal-center-body {
+    flex: 1;
+    min-height: 200px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow: hidden;
+  }
+
+  .personal-center-list {
+    flex: 1;
+    min-height: 120px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-right: 2px;
+  }
+
+  .personal-center-empty {
+    margin: 28px 0;
+    text-align: center;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .personal-center-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+  }
+
+  .personal-center-row-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .personal-center-row-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .personal-center-row-name {
+    font-size: var(--text-md);
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .personal-center-row-en {
+    font-size: var(--text-xs);
+    color: var(--muted);
+  }
+
+  .personal-center-row-title {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-muted);
+    color: var(--ink);
+    font-size: var(--text-xs);
+  }
+
+  .personal-center-row-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: var(--text-xs);
+    color: var(--muted);
+    word-break: break-word;
+  }
+
+  .personal-center-row-meta span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .personal-center-row-remark {
+    font-size: var(--text-xs);
+    color: var(--muted);
+    word-break: break-word;
+  }
+
+  .personal-center-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .personal-center-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .personal-center-icon-btn:hover {
+    background: var(--surface-muted);
+    border-color: var(--border);
+    color: var(--ink);
+  }
+
+  .personal-center-icon-btn.is-danger:hover {
+    background: var(--danger-surface);
+    border-color: var(--danger-border);
+    color: var(--danger);
+  }
+
+  .personal-center-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--accent-border);
+    border-radius: var(--radius-md);
+    background: var(--surface-muted);
+  }
+
+  .personal-center-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 10px;
+  }
+
+  .personal-center-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: var(--text-xs);
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .personal-center-field.is-full {
+    grid-column: 1 / -1;
+  }
+
+  .personal-center-field input,
+  .personal-center-field textarea {
+    width: 100%;
+    padding: 6px 9px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-family: inherit;
+    resize: vertical;
+  }
+
+  .personal-center-field input:focus,
+  .personal-center-field textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  .personal-center-form-error {
+    margin: 0;
+    color: var(--danger);
+    font-size: var(--text-xs);
+  }
+
+  .personal-center-form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .personal-center-form-actions button {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .personal-center-form-actions button.is-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--primary-ink);
+    font-weight: 600;
+  }
+
+  /* Meeting Minutes Toolbar Badge & Popovers */
+  .meeting-md-badge {
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 7px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    user-select: none;
+  }
+
+  .meeting-toolbar-popover {
+    position: fixed;
+    z-index: calc(var(--z-modal) + 4);
+    width: 304px;
+    max-width: calc(100vw - 16px);
+    max-height: min(380px, calc(100vh - 24px));
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--panel-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .meeting-popover-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+
+  .meeting-popover-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .meeting-popover-close:hover {
+    background: var(--surface-muted);
+    color: var(--ink);
+  }
+
+  .meeting-popover-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .meeting-popover-input {
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    color: var(--ink);
+    font-size: var(--text-sm);
+  }
+
+  .meeting-popover-input:focus {
+    outline: none;
+    border-color: var(--accent);
+    background: var(--surface);
+  }
+
+  .meeting-popover-submit {
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: var(--primary-ink);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .meeting-attendee-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-height: 76px;
+    overflow-y: auto;
+  }
+
+  .meeting-attendee-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent-strong);
+    font-size: var(--text-xs);
+    font-weight: 500;
+  }
+
+  .meeting-attendee-chip button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .meeting-contact-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 156px;
+    overflow-y: auto;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
+
+  .meeting-contact-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--text-xs);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .meeting-contact-option:hover {
+    background: var(--surface-muted);
+  }
+
+  .meeting-contact-option[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-strong);
+  }
+
+  .meeting-contact-option-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .meeting-contact-option-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .meeting-contact-option-sub {
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

@@ -68,55 +68,88 @@ export function duplicateFragment(
       (c.anchors || []).map((a) => [`${c.id}:${a.id}`, crypto.randomUUID()]),
     ),
   );
-  const cards = fragment.cards.map((c) => ({
-    ...c,
-    id: cardIds.get(c.id)!,
-    createdAt: Date.now(),
-    x: c.x + delta.x,
-    y: c.y + delta.y,
-    group:
-      c.group && ids.has(c.group)
-        ? ids.get(c.group)
-        : preserveGroups
-          ? undefined
-          : containingGroup(
-              { ...c, x: c.x + delta.x, y: c.y + delta.y },
-              board.groups,
-            ),
-    canvas: c.canvas
-      ? {
-          ...c.canvas,
-          id: crypto.randomUUID(),
-          ...selectedFragmentDeep(c.canvas),
-        }
-      : undefined,
-    tasks: c.tasks?.map((t) => ({ ...t, id: taskIds.get(`${c.id}:${t.id}`)! })),
-    ...(c.gallery
-      ? {
-          gallery: c.gallery.map((item) => ({
-            ...item,
+  const cards = fragment.cards.map((c) => {
+    const mappedMeetingParent =
+      c.meetingTodo && cardIds.has(c.meetingTodo.meetingCardId)
+        ? cardIds.get(c.meetingTodo.meetingCardId)!
+        : undefined;
+    const {
+      meeting: _oldMeeting,
+      meetingTodo: _oldMeetingTodo,
+      ...baseCard
+    } = c;
+    return {
+      ...baseCard,
+      id: cardIds.get(c.id)!,
+      createdAt: Date.now(),
+      x: c.x + delta.x,
+      y: c.y + delta.y,
+      group:
+        c.group && ids.has(c.group)
+          ? ids.get(c.group)
+          : preserveGroups
+            ? undefined
+            : containingGroup(
+                { ...c, x: c.x + delta.x, y: c.y + delta.y },
+                board.groups,
+              ),
+      ...(c.meeting
+        ? (() => {
+            const { scheduleItemId: _sid, ...restMeeting } = c.meeting;
+            return {
+              meeting: {
+                ...restMeeting,
+                attendees: [...c.meeting.attendees],
+                ...(c.meeting.attendeeIds
+                  ? { attendeeIds: [...c.meeting.attendeeIds] }
+                  : {}),
+              },
+            };
+          })()
+        : {}),
+      ...(c.meetingTodo && mappedMeetingParent
+        ? {
+            meetingTodo: {
+              ...c.meetingTodo,
+              meetingCardId: mappedMeetingParent,
+            },
+          }
+        : {}),
+      canvas: c.canvas
+        ? {
+            ...c.canvas,
             id: crypto.randomUUID(),
-          })),
-        }
-      : {}),
-    ...(c.anchors
-      ? {
-          anchors: c.anchors.map((a) => ({
-            ...a,
-            id: anchorIds.get(`${c.id}:${a.id}`)!,
-          })),
-        }
-      : {}),
-    ...(c.strokes
-      ? {
-          strokes: c.strokes.map((s) => ({
-            ...s,
-            id: crypto.randomUUID(),
-            points: s.points.map((p) => ({ ...p })),
-          })),
-        }
-      : {}),
-  }));
+            ...selectedFragmentDeep(c.canvas),
+          }
+        : undefined,
+      tasks: c.tasks?.map((t) => ({ ...t, id: taskIds.get(`${c.id}:${t.id}`)! })),
+      ...(c.gallery
+        ? {
+            gallery: c.gallery.map((item) => ({
+              ...item,
+              id: crypto.randomUUID(),
+            })),
+          }
+        : {}),
+      ...(c.anchors
+        ? {
+            anchors: c.anchors.map((a) => ({
+              ...a,
+              id: anchorIds.get(`${c.id}:${a.id}`)!,
+            })),
+          }
+        : {}),
+      ...(c.strokes
+        ? {
+            strokes: c.strokes.map((s) => ({
+              ...s,
+              id: crypto.randomUUID(),
+              points: s.points.map((p) => ({ ...p })),
+            })),
+          }
+        : {}),
+    };
+  });
   return {
     board: {
       ...board,

@@ -47,6 +47,7 @@ test("text preserves preview width and formats only selected characters across r
   const width = (await card.boundingBox())!.width;
   await toolbar.getByRole("combobox", { name: "文件类型" }).click();
   await page.getByRole("option", { name: "markdown (.md)", exact: true }).click();
+  await toolbar.getByRole("button", { name: "编辑文件", exact: true }).click();
   await editor.fill("abcdef");
   await editor.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 3));
   await toolbar.getByRole("button", { name: "加粗", exact: true }).click();

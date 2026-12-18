@@ -10,6 +10,8 @@ import {
 import { TOOL_KINDS, isToolKind, validToolText } from "../src/tools";
 import { miniatureUrl, miniatureViewUrl } from "../src/miniatureScene";
 import { validEnvelope, validLockProfile } from "../src/encryptionSchema";
+import { validContacts } from "../src/contactsData";
+import { validMeetingMeta, validMeetingTodoLink } from "../src/meetingMinutes";
 import {
   isApplicationKind,
   validApplicationText,
@@ -123,6 +125,8 @@ function validateSnapshot(data: any): string[] {
       fail(400, "加密主密码配置无效");
     if (b.schedule !== undefined && !validScheduleState(b.schedule))
       fail(400, "日程数据无效");
+    if (b.contacts !== undefined && (depth > 0 || !validContacts(b.contacts)))
+      fail(400, "通讯录数据无效");
     for (const c of b.cards) {
       if (
         !c ||
@@ -175,6 +179,13 @@ function validateSnapshot(data: any): string[] {
         fail(400, "Agent 配置无效");
       if (c.kind === "matter" && !validMatterText(c.text))
         fail(400, "事项数据无效");
+      if (c.meeting !== undefined && (c.kind !== "file" || !validMeetingMeta(c.meeting)))
+        fail(400, "会议纪要元数据无效");
+      if (
+        c.meetingTodo !== undefined &&
+        (c.kind !== "todo" || !validMeetingTodoLink(c.meetingTodo))
+      )
+        fail(400, "会议待办关联数据无效");
       if (!validPresentation(c)) fail(400, "组件显示设置无效");
       if (!validImageAnchors(c.anchors, c.kind)) fail(400, "锚点数据无效");
       if (c.lock !== undefined || c.locked !== undefined) {
@@ -191,6 +202,8 @@ function validateSnapshot(data: any): string[] {
           c.pin !== undefined ||
           c.mime !== undefined ||
           c.textStyle !== undefined ||
+          c.meeting !== undefined ||
+          c.meetingTodo !== undefined ||
           c.createdAt !== undefined
         )
           fail(400, "加密组件数据无效");

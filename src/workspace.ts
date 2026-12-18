@@ -130,11 +130,18 @@ export function useCanvasWorkspace() {
               ...(b.schedule && !imported.schedule
                 ? { schedule: b.schedule }
                 : {}),
+              ...(b.contacts && !imported.contacts
+                ? { contacts: b.contacts }
+                : {}),
               ...(b.parentCreated ? { parentCreated: true } : {}),
             };
           } else {
             hoistedSchedule = imported.schedule;
-            const { schedule: _ignored, ...rest } = imported;
+            const {
+              schedule: _ignored,
+              contacts: _ignoredContacts,
+              ...rest
+            } = imported;
             next = {
               ...rest,
               ...(b.parentCreated ? { parentCreated: true } : {}),
@@ -159,11 +166,16 @@ export function useCanvasWorkspace() {
       ...newBoard(),
       parentCreated: true,
       ...(history.board.schedule ? { schedule: history.board.schedule } : {}),
+      ...(history.board.contacts ? { contacts: history.board.contacts } : {}),
     };
     let updated = history.board;
     history.setBoard((root) => {
       const current = locateBoard(root, active.path);
-      const { schedule: _childSchedule, ...childBoard } = current.board;
+      const {
+        schedule: _childSchedule,
+        contacts: _childContacts,
+        ...childBoard
+      } = current.board;
       parent.cards = [
         canvasCard(childBoard, current.names.at(-1) || "画布"),
       ];

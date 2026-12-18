@@ -129,6 +129,7 @@ test("new files edit inline via double-click, render Markdown and retain filenam
   await nameInput.press("Enter");
   await page.getByRole("combobox", { name: "文件类型", exact: true }).click();
   await page.getByRole("option", { name: "markdown (.md)", exact: true }).click();
+  await page.getByRole("button", { name: "编辑文件", exact: true }).click();
   const markdown = "# 画布上的文档\n\n- [x] 完成\n\n**直接渲染**";
   await page.getByRole("textbox", { name: "文件内容" }).fill(markdown);
   await page.getByRole("button", { name: "完成编辑", exact: true }).click();
