@@ -6,11 +6,12 @@ import type {
   ConnectionRouting,
   ConnectionSelectionEffect,
   ConnectionStyle,
+  MixedConnectionStyle,
 } from "./connections";
 import { t as tr } from "./i18n";
 import { ArrowLeftRight, Pencil, Trash2 } from "./icons";
 
-function RoutingGlyph({ routing }: { routing: ConnectionRouting }) {
+export function RoutingGlyph({ routing }: { routing: ConnectionRouting }) {
   return (
     <svg
       className="connection-style-glyph"
@@ -133,27 +134,17 @@ function onSegmentKeyDown(e: KeyboardEvent<HTMLDivElement>) {
   buttons[next]?.focus();
 }
 
-export function ConnectionStyleMenu({
+export function ConnectionStyleControls({
   routing = "curve",
   arrowheads = "end",
   selectionEffect = "highlight",
   alwaysFlow = false,
-  hasLabel = false,
-  canReverse = true,
   onChange,
-  onEditLabel,
-  onReverse,
-  onDelete,
-}: ConnectionStyle & {
-  hasLabel?: boolean;
-  canReverse?: boolean;
+}: Partial<MixedConnectionStyle> & {
   onChange: (style?: ConnectionStyle) => void;
-  onEditLabel: () => void;
-  onReverse: () => void;
-  onDelete: () => void;
 }) {
   return (
-    <div className="connection-style-menu">
+    <>
       <MenuSection label={tr("连线样式")}>
         <div className="connection-menu-heading" aria-hidden="true">
           {tr("连线样式")}
@@ -260,25 +251,66 @@ export function ConnectionStyleMenu({
           type="button"
           className="connection-style-toggle"
           role="menuitemcheckbox"
-          aria-checked={alwaysFlow}
+          aria-checked={alwaysFlow === "mixed" ? "mixed" : !!alwaysFlow}
           onClick={() =>
-            onChange({ alwaysFlow: alwaysFlow ? undefined : true })
+            onChange({ alwaysFlow: alwaysFlow === true ? undefined : true })
           }
         >
           <span>{tr("始终流动")}</span>
           <span className="connection-style-switch" aria-hidden="true" />
         </button>
       </MenuSection>
+    </>
+  );
+}
+
+export function ConnectionStyleMenu({
+  routing = "curve",
+  arrowheads = "end",
+  selectionEffect = "highlight",
+  alwaysFlow = false,
+  count = 1,
+  hasLabel = false,
+  canReverse = true,
+  onChange,
+  onEditLabel,
+  onReverse,
+  onDelete,
+}: Partial<MixedConnectionStyle> & {
+  count?: number;
+  hasLabel?: boolean;
+  canReverse?: boolean;
+  onChange: (style?: ConnectionStyle) => void;
+  onEditLabel: () => void;
+  onReverse: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <div className="connection-style-menu">
+      {count > 1 && (
+        <div className="connection-menu-selection-badge">
+          {tr("已选 {0} 条连线", String(count))}
+        </div>
+      )}
+      <ConnectionStyleControls
+        routing={routing}
+        arrowheads={arrowheads}
+        selectionEffect={selectionEffect}
+        alwaysFlow={alwaysFlow}
+        onChange={onChange}
+      />
       <MenuSection label={tr("连线操作")}>
-        <MenuButton
-          shortcut="editLabel"
-          type="button"
-          role="menuitem"
-          onClick={onEditLabel}
-        >
-          <Pencil size={14} />
-          {tr(hasLabel ? "编辑文字" : "添加文字")}
-        </MenuButton>
+        {count <= 1 && (
+          <MenuButton
+            shortcut="editLabel"
+            type="button"
+            role="menuitem"
+            onClick={onEditLabel}
+          >
+            <Pencil size={14} />
+            {tr(hasLabel ? "编辑文字" : "添加文字")}
+          </MenuButton>
+        )}
         <button
           type="button"
           role="menuitem"

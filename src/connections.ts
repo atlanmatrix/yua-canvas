@@ -786,3 +786,108 @@ export function connectionGeometry(
     bounds: routeBounds(points),
   };
 }
+
+function segmentIntersectsRect(
+  a: Point,
+  b: Point,
+  rect: { x: number; y: number; width: number; height: number },
+): boolean {
+  const minX = rect.x;
+  const maxX = rect.x + rect.width;
+  const minY = rect.y;
+  const maxY = rect.y + rect.height;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  let t0 = 0;
+  let t1 = 1;
+  const checks: [number, number][] = [
+    [-dx, a.x - minX],
+    [dx, maxX - a.x],
+    [-dy, a.y - minY],
+    [dy, maxY - a.y],
+  ];
+  for (const [p, q] of checks) {
+    if (Math.abs(p) <= 1e-9) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return t0 <= t1;
+}
+
+export function connectionIntersectsRect(
+  connection: Connection,
+  cards: Card[],
+  rect: { x: number; y: number; width: number; height: number },
+  offsets?: Parameters<typeof endpointPoint>[2],
+  resolver?: ConnectionGeometryResolver,
+): boolean {
+  const { elbow, points } = connectionRoute(
+    connection,
+    cards,
+    offsets,
+    resolver,
+  );
+  const polyline = elbow ? points : sampleCubic(points, 32);
+  const bounds = routeBounds(polyline);
+  if (
+    bounds.x > rect.x + rect.width ||
+    bounds.x + bounds.width < rect.x ||
+    bounds.y > rect.y + rect.height ||
+    bounds.y + bounds.height < rect.y
+  ) {
+    return false;
+  }
+  if (polyline.length === 1) {
+    return segmentIntersectsRect(polyline[0], polyline[0], rect);
+  }
+  for (let i = 0; i < polyline.length - 1; i++) {
+    if (segmentIntersectsRect(polyline[i], polyline[i + 1], rect)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export type MixedConnectionStyle = {
+  routing: ConnectionRouting | "mixed";
+  arrowheads: ConnectionArrowheads | "mixed";
+  selectionEffect: ConnectionSelectionEffect | "mixed";
+  alwaysFlow: boolean | "mixed";
+};
+
+export function summarizeConnectionStyles(
+  items: ConnectionStyle[],
+  defaults: {
+    routing: ConnectionRouting;
+    arrowheads: ConnectionArrowheads;
+    selectionEffect: ConnectionSelectionEffect;
+  } = { routing: "curve", arrowheads: "end", selectionEffect: "highlight" },
+): MixedConnectionStyle {
+  if (!items.length) {
+    return { ...defaults, alwaysFlow: false };
+  }
+  const routings = new Set(items.map((item) => item.routing ?? defaults.routing));
+  const arrows = new Set(
+    items.map((item) => item.arrowheads ?? defaults.arrowheads),
+  );
+  const effects = new Set(
+    items.map((item) => item.selectionEffect ?? defaults.selectionEffect),
+  );
+  const flows = new Set(items.map((item) => !!item.alwaysFlow));
+  return {
+    routing: routings.size === 1 ? [...routings][0] : "mixed",
+    arrowheads: arrows.size === 1 ? [...arrows][0] : "mixed",
+    selectionEffect: effects.size === 1 ? [...effects][0] : "mixed",
+    alwaysFlow: flows.size === 1 ? [...flows][0] : "mixed",
+  };
+}
+

@@ -126,7 +126,7 @@
 
   .flow-select-box {
     position: absolute;
-    z-index: var(--z-hud);
+    z-index: var(--z-marquee);
   }
 
   @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
@@ -256,6 +256,19 @@
     min-width: 176px;
   }
 
+  .flow-top-edge-style-popover {
+    width: 236px;
+  }
+
+  .flow-selection-edge-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: var(--z-menu);
+    width: 236px;
+  }
+
   .flow-notice {
     position: absolute;
     top: 68px;
@@ -266,12 +279,20 @@
     gap: 8px;
     max-width: min(380px, calc(100vw - 32px));
     padding: 8px 10px 8px 14px;
-    border: 1px solid var(--danger-border);
+    border: 1px solid var(--float-edge);
     border-radius: var(--radius-pill);
-    background: var(--danger-surface);
-    color: var(--danger);
+    background: var(--glass-surface);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    color: var(--ink);
     font-size: var(--text-sm);
     box-shadow: var(--control-shadow);
+  }
+
+  .flow-notice.toast-error {
+    border-color: var(--danger-border);
+    background: var(--danger-surface);
+    color: var(--danger);
   }
 
   .flow-notice > button {
@@ -282,13 +303,23 @@
     height: 22px;
     padding: 0;
     border-radius: 50%;
-    color: var(--danger);
+    color: var(--muted);
     background: transparent;
     flex-shrink: 0;
   }
 
   .flow-notice > button:enabled:hover {
+    background: var(--accent-tint);
+    color: var(--ink);
+  }
+
+  .flow-notice.toast-error > button {
+    color: var(--danger);
+  }
+
+  .flow-notice.toast-error > button:enabled:hover {
     background: var(--danger-tint);
+    color: var(--danger);
   }
 
   .flow-editor .flow-header-actions > .flow-exit-button {
@@ -474,8 +505,14 @@
   }
 
   .flow-editor
-    :is(.flow-bottom-toolbar, .flow-node-toolbar, .flow-selection-bar)
-    button:not(.flow-toolbar-swatch):not([aria-pressed="true"]):not(.flow-toolbar-danger) {
+    :is(
+      .flow-bottom-toolbar > button,
+      .flow-node-toolbar > button,
+      .flow-shape-picker-anchor > button,
+      .flow-style-picker-anchor > button,
+      .flow-selection-bar > button,
+      .flow-selection-style-anchor > button
+    ):not(.flow-toolbar-swatch):not([aria-pressed="true"]):not(.flow-toolbar-danger) {
     background: transparent;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -483,18 +520,34 @@
   }
 
   .flow-editor
-    :is(.flow-bottom-toolbar, .flow-node-toolbar, .flow-selection-bar)
-    button:not(.flow-toolbar-swatch):not(.flow-toolbar-danger):enabled:hover,
+    :is(
+      .flow-bottom-toolbar > button,
+      .flow-node-toolbar > button,
+      .flow-shape-picker-anchor > button,
+      .flow-style-picker-anchor > button,
+      .flow-selection-bar > button,
+      .flow-selection-style-anchor > button
+    ):not(.flow-toolbar-swatch):not(.flow-toolbar-danger):enabled:hover,
   .flow-editor
-    :is(.flow-bottom-toolbar, .flow-node-toolbar, .flow-selection-bar)
-    button:not(.flow-toolbar-swatch):not(.flow-toolbar-danger)[aria-expanded="true"] {
+    :is(
+      .flow-bottom-toolbar > button,
+      .flow-node-toolbar > button,
+      .flow-shape-picker-anchor > button,
+      .flow-style-picker-anchor > button,
+      .flow-selection-bar > button,
+      .flow-selection-style-anchor > button
+    ):not(.flow-toolbar-swatch):not(.flow-toolbar-danger)[aria-expanded="true"] {
     background: var(--accent-tint);
     color: var(--accent-strong);
   }
 
   .flow-editor
-    :is(.flow-bottom-toolbar, .flow-node-toolbar)
-    button[aria-pressed="true"]:not(.flow-toolbar-swatch) {
+    :is(
+      .flow-bottom-toolbar > button,
+      .flow-node-toolbar > button,
+      .flow-shape-picker-anchor > button,
+      .flow-style-picker-anchor > button
+    )[aria-pressed="true"]:not(.flow-toolbar-swatch) {
     background: var(--accent-soft);
     color: var(--accent-strong);
   }
@@ -831,7 +884,7 @@
     -webkit-backdrop-filter: var(--glass-filter);
     backdrop-filter: var(--glass-filter);
     border: 1px solid var(--float-edge);
-    border-radius: var(--radius-pill);
+    border-radius: 14px;
     box-shadow: var(--control-shadow);
     color: var(--ink);
   }

@@ -257,11 +257,13 @@ import {
   type Endpoint,
   type Reconnect,
   connectEndpoints,
+  connectionIntersectsRect,
   type MagneticTarget,
   type Side,
   endpointPoint,
   hasVisibleAnchor,
   sameEndpoint,
+  summarizeConnectionStyles,
 } from "./connections";
 import { useAutosave } from "./autosave";
 import {
@@ -379,11 +381,13 @@ function App({
       reconnect?: Reconnect;
       point: { x: number; y: number };
     } | null>(null),
-    [selectedConnection, setSelectedConnection] = useState<string>(),
+    [selectedConnections, setSelectedConnections] = useState<string[]>([]),
     [editingConnection, setEditingConnection] = useState<string>(),
     [taskOffsets, setTaskOffsets] = useState<
       Record<string, { y: number; visible: boolean }>
     >({});
+  const setSelectedConnection = (id?: string) =>
+    setSelectedConnections(id ? [id] : []);
   const [selectedGroup, setSelectedGroup] = useState<string>(),
     [connectionAnchorLayer, setConnectionAnchorLayer] =
       useState<SVGSVGElement | null>(null),
@@ -554,6 +558,7 @@ function App({
     importInput = useRef<HTMLInputElement>(null),
     pendingUpload = useRef<{ x: number; y: number } | undefined>(undefined),
     suppressToolbarClick = useRef(false),
+    suppressConnectionClick = useRef(false),
     gesture = useRef<{
       kind: "pan" | "move" | "select" | "resize" | "create" | "link";
       pointerId?: number;
@@ -563,6 +568,7 @@ function App({
       button?: number;
       link?: string;
       toggleCard?: string;
+      toggleConnection?: string;
       context?: {
         id: string;
         kind: "card" | "group" | "canvas" | "connection";
@@ -576,6 +582,7 @@ function App({
       view: typeof view;
       cards: Card[];
       ids: string[];
+      connectionIds?: string[];
       startX: number;
       startY: number;
       moved: boolean;
@@ -770,9 +777,16 @@ function App({
   }, [menu]);
   const updateCards = (fn: (cards: Card[]) => Card[]) =>
     setBoard((b) => ({ ...b, cards: fn(b.cards) }));
-  const deleteItems = (ids: string[], groupId?: string) => {
+  const deleteItems = (
+    ids: string[],
+    groupId?: string,
+    extraConnectionIds?: string[],
+  ) => {
     const family = groupId ? groupTreeIds(board.groups, groupId) : undefined;
     const cardIds = new Set(ids);
+    const connIds = extraConnectionIds?.length
+      ? new Set(extraConnectionIds)
+      : undefined;
     setBoard((b) => ({
       ...b,
       groups: family
@@ -782,24 +796,44 @@ function App({
         (card) =>
           !cardIds.has(card.id) && (!card.group || !family?.has(card.group)),
       ),
+      ...(connIds
+        ? {
+            connections: b.connections?.filter(
+              (connection) => !connIds.has(connection.id),
+            ),
+          }
+        : {}),
     }));
     setSelection([]);
     setSelectedGroup(undefined);
-    setSelectedConnection(undefined);
+    setSelectedConnections([]);
+    if (connIds) {
+      setEditingConnection((current) =>
+        current && connIds.has(current) ? undefined : current,
+      );
+    }
     setMenu(null);
   };
   const removeSelected = () => {
-    if (selectedConnection) {
+    const connIds = selectedConnections.filter((id) =>
+      (board.connections || []).some((connection) => connection.id === id),
+    );
+    if (selectedGroup || selection.length) {
+      deleteItems(selectedGroup ? [] : selection, selectedGroup, connIds);
+    } else if (connIds.length) {
+      const dead = new Set(connIds);
       setBoard((b) => ({
         ...b,
         connections: b.connections?.filter(
-          (connection) => connection.id !== selectedConnection,
+          (connection) => !dead.has(connection.id),
         ),
       }));
-      setSelectedConnection(undefined);
+      setSelectedConnections([]);
+      setEditingConnection((current) =>
+        current && dead.has(current) ? undefined : current,
+      );
       setMenu(null);
-    } else if (selectedGroup || selection.length)
-      deleteItems(selectedGroup ? [] : selection, selectedGroup);
+    }
   };
   const center = () => {
     const r = surface.current!.getBoundingClientRect();
@@ -2051,6 +2085,13 @@ function App({
   const visible = board.cards.filter(
     (c) => !presentationHidden(board, c.group),
   );
+  const visibleCardIds = new Set(visible.map((c) => c.id));
+  const visibleConnections = (board.connections || []).filter(
+    (c) =>
+      c.id !== linkDraft?.reconnect?.id &&
+      visibleCardIds.has(c.from.card) &&
+      visibleCardIds.has(c.to.card),
+  );
   const pointerDown = (e: React.PointerEvent, id?: string) => {
     if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
     const modifierPan =
@@ -2061,6 +2102,7 @@ function App({
       !(e.target as Element).closest(".canvas-enter")
     )
       return;
+    suppressConnectionClick.current = false;
     if (e.button === 1 || modifierPan) e.preventDefault();
     const r = surface.current!.getBoundingClientRect();
     const pan =
@@ -2070,7 +2112,7 @@ function App({
       modifierPan ||
       (e.pointerType === "touch" && !id);
     let ids = selection;
-    if (!pan) setSelectedConnection(undefined);
+    if (!pan && !e.shiftKey) setSelectedConnections([]);
     if (id && !pan) {
       setSelectedGroup(undefined);
       if (e.shiftKey) {
@@ -2108,6 +2150,16 @@ function App({
           target.closest(".canvas-enter"))
           ? cardTarget?.getAttribute("data-card-id") || undefined
           : undefined,
+      toggleConnection:
+        e.button === 0 &&
+        (e.ctrlKey || e.metaKey) &&
+        !link &&
+        tool !== "hand" &&
+        !space.current &&
+        !cardTarget &&
+        !target.closest("input,textarea,.connection-endpoint")
+          ? connectionTarget?.getAttribute("data-connection-id") || undefined
+          : undefined,
       context: cardTarget
         ? {
             id: (cardTarget.getAttribute("data-card-id") ||
@@ -2133,6 +2185,8 @@ function App({
       view,
       cards: board.cards,
       ids: pan ? [] : id ? ids : e.shiftKey ? selection : [],
+      connectionIds:
+        pan || id ? [] : e.shiftKey ? [...selectedConnectionIds] : [],
       startX: x,
       startY: y,
       moved: false,
@@ -2290,20 +2344,30 @@ function App({
       w = Math.abs(endX - g.startX),
       h = Math.abs(endY - g.startY);
     setMarquee({ x, y, w, h });
-    setSelection([
-      ...new Set([
-        ...g.ids,
-        ...visible
-          .filter(
-            (c) =>
-              c.x < x + w &&
-              c.x + cardRect(c).width > x &&
-              c.y < y + h &&
-              c.y + cardRect(c).height > y,
-          )
-          .map((c) => c.id),
-      ]),
-    ]);
+    const hitCards = visible
+      .filter(
+        (c) =>
+          c.x < x + w &&
+          c.x + cardRect(c).width > x &&
+          c.y < y + h &&
+          c.y + cardRect(c).height > y,
+      )
+      .map((c) => c.id);
+    const nextCards = [...new Set([...g.ids, ...hitCards])];
+    setSelection(nextCards);
+    if (nextCards.length === 0) {
+      const rect = { x, y, width: w, height: h };
+      const hitConnections = visibleConnections
+        .filter((c) =>
+          connectionIntersectsRect(c, board.cards, rect, taskOffsets),
+        )
+        .map((c) => c.id);
+      setSelectedConnections([
+        ...new Set([...(g.connectionIds ?? []), ...hitConnections]),
+      ]);
+    } else {
+      setSelectedConnections(g.connectionIds ?? []);
+    }
   };
   useLayoutEffect(() => {
     const g = gesture.current;
@@ -2349,7 +2413,10 @@ function App({
       suppressToolbarClick.current = true;
       setCreatePreview({ kind: g.createKind!, x: e.clientX, y: e.clientY });
     }
-    if (g.kind === "pan" && ((g.button !== 2 && !g.toggleCard) || g.moved))
+    if (
+      g.kind === "pan" &&
+      ((g.button !== 2 && !g.toggleCard && !g.toggleConnection) || g.moved)
+    )
       setView({ ...g.view, x: g.view.x + dx, y: g.view.y + dy });
     if (g.kind === "resize" && g.moved && g.cardId && g.bounds) {
       const original = g.cards.find((c) => c.id === g.cardId)!;
@@ -2448,6 +2515,16 @@ function App({
         ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
       );
     }
+    if (g?.toggleConnection) {
+      suppressConnectionClick.current = true;
+      if (
+        !g.moved &&
+        e.type !== "pointercancel" &&
+        Math.abs(e.clientX - g.x) + Math.abs(e.clientY - g.y) <= 4
+      ) {
+        selectConnection(g.toggleConnection, true);
+      }
+    }
     if (g?.kind === "link" && g.from) {
       setLinkDraft(null);
       if (e.type !== "pointercancel" && (!g.reconnect || g.moved)) {
@@ -2498,8 +2575,11 @@ function App({
       e.type !== "pointercancel" &&
       g.context
     ) {
-      if (g.context.kind === "connection") selectConnection(g.context.id);
-      else setSelectedConnection(undefined);
+      if (g.context.kind === "connection") {
+        if (!selectedConnectionIds.has(g.context.id)) {
+          selectConnection(g.context.id);
+        }
+      } else setSelectedConnection(undefined);
       if (g.context.kind === "group") {
         setSelectedGroup(g.context.id);
         setSelection([]);
@@ -2946,8 +3026,8 @@ function App({
           setMenu(null);
         } else if (key === "a") {
           e.preventDefault();
-          setSelectedConnection(undefined);
           setSelection(visible.map((c) => c.id));
+          setSelectedConnections(visibleConnections.map((c) => c.id));
           setSelectedGroup(undefined);
         } else if (key === "d") {
           e.preventDefault();
@@ -3317,11 +3397,52 @@ function App({
     surface.current?.querySelector<SVGPathElement>(
       `[data-connection-id="${CSS.escape(id)}"] > .connection-hit`,
     );
-  const selectConnection = (id: string) => {
-    setSelectedConnection(id);
-    setSelection([]);
+  const selectedConnectionIds = useMemo(() => {
+    const ids = new Set(
+      selectedFragment(board, selection, selectedGroup).cards.map(
+        (card) => card.id,
+      ),
+    );
+    const valid = new Set((board.connections || []).map((c) => c.id));
+    const result = new Set<string>();
+    if (ids.size > 1) {
+      for (const connection of board.connections || []) {
+        if (ids.has(connection.from.card) && ids.has(connection.to.card))
+          result.add(connection.id);
+      }
+    }
+    for (const id of selectedConnections) {
+      if (valid.has(id)) result.add(id);
+    }
+    return result;
+  }, [board, selection, selectedGroup, selectedConnections]);
+  const singleSelectedConnection =
+    selectedConnectionIds.size === 1 && !selection.length && !selectedGroup
+      ? [...selectedConnectionIds][0]
+      : undefined;
+  const selectConnection = (id: string, additive = false) => {
     setSelectedGroup(undefined);
+    if (additive) {
+      const valid = new Set((board.connections || []).map((c) => c.id));
+      const base = [...selectedConnectionIds].filter((cid) => valid.has(cid));
+      setSelectedConnections(
+        base.includes(id) ? base.filter((cid) => cid !== id) : [...base, id],
+      );
+      return;
+    }
+    setSelectedConnections([id]);
+    setSelection([]);
   };
+  const menuConnectionIds = menuConnection
+    ? selectedConnectionIds.has(menuConnection.id)
+      ? [...selectedConnectionIds]
+      : [menuConnection.id]
+    : [];
+  const menuConnectionSet = new Set(menuConnectionIds);
+  const menuConnections = (board.connections || []).filter((c) =>
+    menuConnectionSet.has(c.id),
+  );
+  const menuConnectionSummary = summarizeConnectionStyles(menuConnections);
   const menuCardIds = menuCard
     ? selection.includes(menuCard.id)
       ? selection
@@ -3333,21 +3454,6 @@ function App({
       board.cards
         .filter((c) => menuCardIds.includes(c.id))
         .every((c) => c.masked);
-  const selectedConnectionIds = useMemo(() => {
-    const ids = new Set(
-      selectedFragment(board, selection, selectedGroup).cards.map(
-        (card) => card.id,
-      ),
-    );
-    const result = new Set<string>();
-    if (ids.size > 1)
-      for (const connection of board.connections || []) {
-        if (ids.has(connection.from.card) && ids.has(connection.to.card))
-          result.add(connection.id);
-      }
-    if (selectedConnection) result.add(selectedConnection);
-    return result;
-  }, [board, selection, selectedGroup, selectedConnection]);
   const toggleMasked = (ids = selection, groupId = selectedGroup) => {
     const cards = board.cards.filter((card) => ids.includes(card.id));
     const group = board.groups.find((group) => group.id === groupId);
@@ -3636,8 +3742,11 @@ function App({
         );
         return;
       }
-      if (context.kind === "connection") selectConnection(context.id);
-      else setSelectedConnection(undefined);
+      if (context.kind === "connection") {
+        if (!selectedConnectionIds.has(context.id)) {
+          selectConnection(context.id);
+        }
+      } else setSelectedConnection(undefined);
       if (context.kind === "card") {
         setSelectedGroup(undefined);
         if (!selection.includes(context.id)) setSelection([context.id]);
@@ -3665,16 +3774,26 @@ function App({
       onPointerDownCapture={(e) => {
         pointer.current = { x: e.clientX, y: e.clientY };
         setTouchMode(e.pointerType === "touch");
-        if (flowMode.isActive) flowMode.clearExitArm();
+        if (flowMode.isActive) {
+          flowMode.clearExitArm();
+          if (
+            !(e.target as HTMLElement).closest(
+              ".flow-node-editor,.connection-label-editor",
+            )
+          ) {
+            flowMode.commitActiveEditing();
+          }
+        }
         // Commit inline text before a selection change can unmount its input.
         const focused = document.activeElement;
         if (
           focused instanceof HTMLInputElement &&
           focused !== e.target &&
           focused.matches(
-            ".mind-edge-editor,.mind-label-editor,.todo-title .group-name-editor",
+            ".mind-edge-editor,.mind-label-editor,.todo-title .group-name-editor,.connection-label-editor",
           )
-        ) focused.blur();
+        )
+          focused.blur();
         if (galleryMode.isActive) galleryMode.cancelViewAnimation();
         cancelViewAnimation();
         setLinkModifier(e.metaKey || e.ctrlKey);
@@ -3895,7 +4014,17 @@ function App({
           onPointerUpCapture={touch.up}
           onPointerCancelCapture={touch.up}
           onLostPointerCapture={touch.lostCapture}
-          onClickCapture={touch.click}
+          onClickCapture={(e) => {
+            if (suppressConnectionClick.current) {
+              suppressConnectionClick.current = false;
+              if (e.ctrlKey || e.metaKey) {
+                e.stopPropagation();
+                e.preventDefault();
+                return;
+              }
+            }
+            touch.click(e);
+          }}
           onDoubleClickCapture={touch.doubleClick}
           onPointerDownCapture={(e) => {
             if (flowMode.isActive || galleryMode.isActive) {
@@ -4084,14 +4213,7 @@ function App({
                   color="var(--accent)"
                 />
               </defs>
-              {(board.connections || [])
-                .filter(
-                  (c) =>
-                    c.id !== linkDraft?.reconnect?.id &&
-                    visible.some((card) => card.id === c.from.card) &&
-                    visible.some((card) => card.id === c.to.card),
-                )
-                .map((c) => {
+              {visibleConnections.map((c) => {
                   return (
                     <ConnectionView
                       key={c.id}
@@ -4106,7 +4228,7 @@ function App({
                         )
                       }
                       onReconnect={
-                        selectedConnection === c.id && !linkDraft
+                        singleSelectedConnection === c.id && !linkDraft
                           ? (e, end) =>
                               startConnection(
                                 e,
@@ -4124,9 +4246,11 @@ function App({
                       editorLayer={connectionEditors}
                       labelLayer={connectionLabels}
                       anchorLayer={connectionAnchorLayer}
-                      onSelect={() => selectConnection(c.id)}
+                      onSelect={(additive) => selectConnection(c.id, additive)}
                       onOpenMenu={({ x, y }) => {
-                        selectConnection(c.id);
+                        if (!selectedConnectionIds.has(c.id)) {
+                          selectConnection(c.id);
+                        }
                         setMenu({ kind: "connection", id: c.id, x, y });
                       }}
                       onLabelChange={(label) =>
@@ -4717,17 +4841,24 @@ function App({
             </button>
           ) : menuConnection ? (
             <ConnectionStyleMenu
-              routing={menuConnection.routing}
-              arrowheads={menuConnection.arrowheads}
-              selectionEffect={menuConnection.selectionEffect}
-              alwaysFlow={menuConnection.alwaysFlow}
-              hasLabel={!!menuConnection.label}
+              count={menuConnections.length}
+              routing={menuConnectionSummary.routing}
+              arrowheads={menuConnectionSummary.arrowheads}
+              selectionEffect={menuConnectionSummary.selectionEffect}
+              alwaysFlow={menuConnectionSummary.alwaysFlow}
+              hasLabel={
+                menuConnections.length === 1 && !!menuConnections[0].label
+              }
               canReverse={
-                !(board.connections || []).some(
-                  (other) =>
-                    other.id !== menuConnection.id &&
-                    sameEndpoint(other.from, menuConnection.to) &&
-                    sameEndpoint(other.to, menuConnection.from),
+                menuConnections.length > 0 &&
+                menuConnections.every(
+                  (conn) =>
+                    !(board.connections || []).some(
+                      (other) =>
+                        !menuConnectionSet.has(other.id) &&
+                        sameEndpoint(other.from, conn.to) &&
+                        sameEndpoint(other.to, conn.from),
+                    ),
                 )
               }
               onChange={(style) => {
@@ -4736,7 +4867,7 @@ function App({
                     (b) => ({
                       ...b,
                       connections: b.connections?.map((connection) =>
-                        connection.id === menuConnection.id
+                        menuConnectionSet.has(connection.id)
                           ? { ...connection, ...style }
                           : connection,
                       ),
@@ -4756,7 +4887,7 @@ function App({
                   (b) => ({
                     ...b,
                     connections: b.connections?.map((connection) =>
-                      connection.id === menuConnection.id
+                      menuConnectionSet.has(connection.id)
                         ? {
                             ...connection,
                             from: connection.to,
@@ -4781,12 +4912,16 @@ function App({
                 setBoard((b) => ({
                   ...b,
                   connections: b.connections?.filter(
-                    (connection) => connection.id !== menuConnection.id,
+                    (connection) => !menuConnectionSet.has(connection.id),
                   ),
                 }));
-                setSelectedConnection(undefined);
+                setSelectedConnections((current) =>
+                  current.filter((id) => !menuConnectionSet.has(id)),
+                );
                 setEditingConnection((current) =>
-                  current === menuConnection.id ? undefined : current,
+                  current && menuConnectionSet.has(current)
+                    ? undefined
+                    : current,
                 );
                 setMenu(null);
               }}

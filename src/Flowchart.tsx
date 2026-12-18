@@ -491,12 +491,36 @@ export type FlowEdgeLayout = NonNullable<
   edge: FlowEdge;
 };
 
-function labelPillWidth(label: string) {
-  const display = textLines(label.replaceAll("\n", " "), 128, 17)[0] || "";
-  return {
-    display,
-    width: Math.max(28, Math.min(148, Math.ceil(measureTextWidth(display, 12, 6.8)) + 16)),
-  };
+function edgeLabelLayout(label: string) {
+  const maxLineWidth = 220;
+  const lines: string[] = [];
+  let widest = 0;
+  for (const rawLine of label.replace(/\r\n?/g, "\n").split("\n")) {
+    if (!rawLine) {
+      lines.push("");
+      continue;
+    }
+    let current = "";
+    let used = 0;
+    for (const ch of rawLine) {
+      const adv = /[^\x00-\x7f]/.test(ch) ? 12 : 6.8;
+      if (current && used + adv > maxLineWidth) {
+        lines.push(current);
+        widest = Math.max(widest, used);
+        current = ch;
+        used = adv;
+      } else {
+        current += ch;
+        used += adv;
+      }
+    }
+    lines.push(current);
+    widest = Math.max(widest, used);
+  }
+  const lineHeight = 15;
+  const width = Math.max(28, Math.ceil(widest) + 16);
+  const height = Math.max(22, lines.length * lineHeight + 8);
+  return { lines, width, height, lineHeight };
 }
 
 export function flowLayout(data: FlowchartData) {
@@ -520,10 +544,12 @@ export function flowLayout(data: FlowchartData) {
         },
       ];
       if (edge.label) {
-        const halfW = labelPillWidth(edge.label).width / 2 + 4;
+        const pill = edgeLabelLayout(edge.label);
+        const halfW = pill.width / 2 + 4;
+        const halfH = pill.height / 2 + 4;
         box.push(
-          { x: midpoint.x - halfW, y: midpoint.y - 12 },
-          { x: midpoint.x + halfW, y: midpoint.y + 12 },
+          { x: midpoint.x - halfW, y: midpoint.y - halfH },
+          { x: midpoint.x + halfW, y: midpoint.y + halfH },
         );
       }
       return box;
@@ -560,7 +586,7 @@ export function FlowEdgeView({
     : dark
       ? "#94a3b8"
       : "#64748b";
-  const pill = edge.label ? labelPillWidth(edge.label) : undefined;
+  const pill = edge.label ? edgeLabelLayout(edge.label) : undefined;
   return (
     <>
       {hit && <path d={hitD} className="flow-edge-hit" />}
@@ -578,9 +604,9 @@ export function FlowEdgeView({
         <g pointerEvents="none">
           <rect
             x={midpoint.x - pill.width / 2}
-            y={midpoint.y - 11}
+            y={midpoint.y - pill.height / 2}
             width={pill.width}
-            height={22}
+            height={pill.height}
             rx={11}
             fill={dark ? "#1a253a" : "#ffffff"}
             stroke={selected ? ink : dark ? "#454e5e" : "#d5dae4"}
@@ -595,7 +621,18 @@ export function FlowEdgeView({
             fontWeight="600"
             fill={dark ? "#e2e8f0" : "#334155"}
           >
-            {pill.display}
+            {pill.lines.map((line, i) => (
+              <tspan
+                key={i}
+                x={midpoint.x}
+                y={
+                  midpoint.y +
+                  (i - (pill.lines.length - 1) / 2) * pill.lineHeight
+                }
+              >
+                {line || " "}
+              </tspan>
+            ))}
           </text>
         </g>
       )}

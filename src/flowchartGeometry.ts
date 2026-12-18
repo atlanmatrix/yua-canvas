@@ -555,6 +555,7 @@ export function autoLayoutFlowchart(
 
   return {
     version: 1,
+    ...(data.defaultEdgeStyle ? { defaultEdgeStyle: data.defaultEdgeStyle } : {}),
     nodes: nextNodes,
     edges: nextEdges,
   };

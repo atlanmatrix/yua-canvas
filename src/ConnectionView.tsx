@@ -1,5 +1,11 @@
 import { t as tr } from "./i18n";
-import { useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { type Card } from "./storage";
 import {
@@ -15,22 +21,38 @@ function ConnectionLabelEditor({
   initialValue,
   midpoint,
   maxLength = 1000,
+  editorFlushRef,
   onSave,
   onCancel,
 }: {
   initialValue: string;
   midpoint: { x: number; y: number };
   maxLength?: number;
+  editorFlushRef?: RefObject<(() => void) | null>;
   onSave: (value: string, restoreFocus: boolean) => void;
   onCancel: () => void;
 }) {
   const [value, setValue] = useState(initialValue);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
   const finished = useRef(false);
   const commit = (restoreFocus: boolean) => {
     if (finished.current) return;
     finished.current = true;
-    onSave(value.trim(), restoreFocus);
+    onSaveRef.current(valueRef.current.trim(), restoreFocus);
   };
+  useEffect(() => {
+    if (!editorFlushRef) return;
+    const flush = () => commit(false);
+    editorFlushRef.current = flush;
+    return () => {
+      if (editorFlushRef.current === flush) {
+        editorFlushRef.current = null;
+      }
+    };
+  }, [editorFlushRef]);
   return (
     <input
       className="connection-label-editor"
@@ -40,7 +62,11 @@ function ConnectionLabelEditor({
       maxLength={maxLength}
       value={value}
       onFocus={(e) => e.target.select()}
-      onChange={(e) => setValue(e.target.value)}
+      onChange={(e) => {
+        const next = e.target.value;
+        valueRef.current = next;
+        setValue(next);
+      }}
       onPointerDown={(e) => e.stopPropagation()}
       onBlur={() => commit(false)}
       onKeyDown={(e) => {
@@ -74,6 +100,7 @@ export function ConnectionView({
   arrowIdPrefix = "canvas-connection-arrow",
   maxLabelLength = 1000,
   hitAriaLabel,
+  editorFlushRef,
   onSelect,
   onOpenMenu,
   onReconnect,
@@ -98,7 +125,8 @@ export function ConnectionView({
   arrowIdPrefix?: string;
   maxLabelLength?: number;
   hitAriaLabel?: string;
-  onSelect: () => void;
+  editorFlushRef?: RefObject<(() => void) | null>;
+  onSelect: (additive?: boolean) => void;
   onOpenMenu: (point: { x: number; y: number }) => void;
   onReconnect?: (e: React.PointerEvent, end: "from" | "to") => void;
   onPathDragStart?: (e: React.PointerEvent) => void;
@@ -118,6 +146,8 @@ export function ConnectionView({
     else setLocalEditing(next);
   };
   const hit = useRef<SVGPathElement>(null);
+  const labelRef = useRef<HTMLDivElement>(null);
+  const [labelHostHeight, setLabelHostHeight] = useState(36);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const labelDrag = useRef<{
     pointerId: number;
@@ -202,12 +232,18 @@ export function ConnectionView({
             e.stopPropagation();
             if (e.repeat) return;
             if (e.key === "F2") edit();
-            else onSelect();
+            else onSelect(e.shiftKey);
           }
         }}
         onPointerDown={(e) => {
           e.stopPropagation();
-          if (canDragPath && e.button === 0 && !e.ctrlKey && !e.metaKey) {
+          if (
+            canDragPath &&
+            e.button === 0 &&
+            !e.ctrlKey &&
+            !e.metaKey &&
+            !e.shiftKey
+          ) {
             onPathDragStart(e);
           }
           touchStart.current =
@@ -230,9 +266,9 @@ export function ConnectionView({
             start &&
             Math.hypot(e.clientX - start.x, e.clientY - start.y) <= 6
           )
-            onSelect();
+            onSelect(e.shiftKey || e.ctrlKey || e.metaKey);
         }}
-        onClick={onSelect}
+        onClick={(e) => onSelect(e.shiftKey || e.ctrlKey || e.metaKey)}
         onDoubleClick={(e) => {
           e.stopPropagation();
           edit();
@@ -241,6 +277,13 @@ export function ConnectionView({
     </g>
   );
   const labelTarget = aboveCards ? anchorLayer : labelLayer.current;
+  useLayoutEffect(() => {
+    if (editing || !connection.label || !labelTarget) return;
+    const el = labelRef.current;
+    if (!el) return;
+    const nextHeight = Math.max(36, Math.ceil(el.offsetHeight + 8));
+    setLabelHostHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+  }, [connection.label, editing, labelTarget]);
   const finishLabelDrag = (cancelled: boolean) => {
     const drag = labelDrag.current;
     labelDrag.current = null;
@@ -291,6 +334,7 @@ export function ConnectionView({
             initialValue={connection.label || ""}
             midpoint={midpoint}
             maxLength={maxLabelLength}
+            editorFlushRef={editorFlushRef}
             onSave={(trimmed, restoreFocus) => {
               setEditing(false);
               if (trimmed !== (connection.label || "")) onLabelChange(trimmed);
@@ -309,108 +353,112 @@ export function ConnectionView({
         createPortal(
           <foreignObject
             className="connection-label-host"
-            x={midpoint.x - 130}
-            y={midpoint.y - 18}
-            width={260}
-            height={36}
+            x={midpoint.x - 150}
+            y={midpoint.y - labelHostHeight / 2}
+            width={300}
+            height={labelHostHeight}
           >
-            <div
-              className={[
-                "connection-label",
-                stateClass,
-                draggingLabel ? "dragging" : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              data-connection-id={connection.id}
-              onPointerEnter={() => setHovered(true)}
-              onPointerLeave={() => setHovered(false)}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                if (
-                  e.button !== 0 ||
-                  e.ctrlKey ||
-                  e.metaKey ||
-                  !onLabelPositionChange
-                )
-                  return;
-                suppressLabelClick.current = false;
-                labelDrag.current = {
-                  pointerId: e.pointerId,
-                  startX: e.clientX,
-                  startY: e.clientY,
-                  moved: false,
-                };
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {}
-              }}
-              onPointerMove={(e) => {
-                const drag = labelDrag.current;
-                if (
-                  !drag ||
-                  drag.pointerId !== e.pointerId ||
-                  !onLabelPositionChange
-                )
-                  return;
-                if (
-                  !drag.moved &&
-                  Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) <=
-                    4
-                )
-                  return;
-                if (!drag.moved) {
-                  drag.moved = true;
-                  onLabelDragStart?.();
-                  setDraggingLabel(true);
-                }
-                const svg = e.currentTarget.closest("svg");
-                const ctm = svg?.getScreenCTM();
-                if (!ctm) return;
-                const world = new DOMPoint(
-                  e.clientX,
-                  e.clientY,
-                ).matrixTransform(ctm.inverse());
-                onLabelPositionChange(
-                  projectConnectionLabelPosition(
-                    connection,
-                    cards,
-                    world,
-                    offsets,
-                    resolver,
-                  ),
-                );
-              }}
-              onPointerUp={(e) => {
-                if (labelDrag.current?.pointerId !== e.pointerId) return;
-                try {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                } catch {}
-                finishLabelDrag(false);
-              }}
-              onPointerCancel={(e) => {
-                if (labelDrag.current?.pointerId !== e.pointerId) return;
-                finishLabelDrag(true);
-              }}
-              onLostPointerCapture={() => finishLabelDrag(false)}
-              onClick={() => {
-                if (suppressLabelClick.current) {
+            <div className="connection-label-wrap">
+              <div
+                ref={labelRef}
+                className={[
+                  "connection-label",
+                  stateClass,
+                  draggingLabel ? "dragging" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                data-connection-id={connection.id}
+                onPointerEnter={() => setHovered(true)}
+                onPointerLeave={() => setHovered(false)}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (
+                    e.button !== 0 ||
+                    e.ctrlKey ||
+                    e.metaKey ||
+                    e.shiftKey ||
+                    !onLabelPositionChange
+                  )
+                    return;
                   suppressLabelClick.current = false;
-                  return;
-                }
-                onSelect();
-              }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                if (suppressLabelClick.current) {
-                  suppressLabelClick.current = false;
-                  return;
-                }
-                edit();
-              }}
-              title={connection.label}
-            >
-              {connection.label}
+                  labelDrag.current = {
+                    pointerId: e.pointerId,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    moved: false,
+                  };
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {}
+                }}
+                onPointerMove={(e) => {
+                  const drag = labelDrag.current;
+                  if (
+                    !drag ||
+                    drag.pointerId !== e.pointerId ||
+                    !onLabelPositionChange
+                  )
+                    return;
+                  if (
+                    !drag.moved &&
+                    Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) <=
+                      4
+                  )
+                    return;
+                  if (!drag.moved) {
+                    drag.moved = true;
+                    onLabelDragStart?.();
+                    setDraggingLabel(true);
+                  }
+                  const svg = e.currentTarget.closest("svg");
+                  const ctm = svg?.getScreenCTM();
+                  if (!ctm) return;
+                  const world = new DOMPoint(
+                    e.clientX,
+                    e.clientY,
+                  ).matrixTransform(ctm.inverse());
+                  onLabelPositionChange(
+                    projectConnectionLabelPosition(
+                      connection,
+                      cards,
+                      world,
+                      offsets,
+                      resolver,
+                    ),
+                  );
+                }}
+                onPointerUp={(e) => {
+                  if (labelDrag.current?.pointerId !== e.pointerId) return;
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {}
+                  finishLabelDrag(false);
+                }}
+                onPointerCancel={(e) => {
+                  if (labelDrag.current?.pointerId !== e.pointerId) return;
+                  finishLabelDrag(true);
+                }}
+                onLostPointerCapture={() => finishLabelDrag(false)}
+                onClick={(e) => {
+                  if (suppressLabelClick.current) {
+                    suppressLabelClick.current = false;
+                    return;
+                  }
+                  onSelect(e.shiftKey || e.ctrlKey || e.metaKey);
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  if (suppressLabelClick.current) {
+                    suppressLabelClick.current = false;
+                    return;
+                  }
+                  edit();
+                }}
+                title={connection.label}
+              >
+                {connection.label}
+              </div>
             </div>
           </foreignObject>,
           labelTarget,

@@ -1085,4 +1085,200 @@ test("connection labels can be dragged along curves and elbows, stay on the path
   expect(Math.abs(importedBox.x - elbowDraggedBox.x)).toBeLessThan(5);
 });
 
+test("main canvas supports multi-selecting connections, editing mixed properties, reversing, deleting, and undoing", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("import").setInputFiles({
+    name: "multi-conn.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        version: 1,
+        groups: [],
+        cards: [card("A", 100, 180), card("B", 540, 100), card("C", 540, 320)],
+        connections: [
+          {
+            id: "c1",
+            from: { card: "A", side: "e" },
+            to: { card: "B", side: "w" },
+            routing: "curve",
+            arrowheads: "end",
+            selectionEffect: "highlight",
+            alwaysFlow: true,
+          },
+          {
+            id: "c2",
+            from: { card: "A", side: "e" },
+            to: { card: "C", side: "w" },
+            routing: "elbow",
+            arrowheads: "end",
+            selectionEffect: "highlight",
+            alwaysFlow: false,
+          },
+        ],
+      }),
+    ),
+  });
+  await page.getByRole("button", { name: "确认替换" }).click();
+  const hits = page.locator(".connection-hit");
+  await expect(hits).toHaveCount(2);
+
+  const midpoint = (id: string) =>
+    page
+      .locator(`g[data-connection-id="${id}"] > .connection-hit`)
+      .evaluate((el: SVGPathElement) => {
+        const pt = el
+          .getPointAtLength(el.getTotalLength() * 0.5)
+          .matrixTransform(el.getScreenCTM()!);
+        return { x: pt.x, y: pt.y };
+      });
+
+  const p1 = await midpoint("c1");
+  const p2 = await midpoint("c2");
+  const hit1 = page.locator('g[data-connection-id="c1"] > .connection-hit');
+  const hit2 = page.locator('g[data-connection-id="c2"] > .connection-hit');
+
+  // Single selection shows reconnect handles; Shift+click selects second and hides reconnect handles
+  await page.mouse.click(p1.x, p1.y);
+  await expect(hit1).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".connection-reconnect")).toHaveCount(2);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(p2.x, p2.y);
+  await page.keyboard.up("Shift");
+  await expect(hit1).toHaveAttribute("aria-pressed", "true");
+  await expect(hit2).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".connection-reconnect")).toHaveCount(0);
+
+  // Ctrl/Meta+click toggles a single connection without double-toggle
+  await page.keyboard.down("ControlOrMeta");
+  await page.mouse.click(p2.x, p2.y);
+  await page.keyboard.up("ControlOrMeta");
+  await expect(hit1).toHaveAttribute("aria-pressed", "true");
+  await expect(hit2).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.down("ControlOrMeta");
+  await page.mouse.click(p2.x, p2.y);
+  await page.keyboard.up("ControlOrMeta");
+  await expect(hit1).toHaveAttribute("aria-pressed", "true");
+  await expect(hit2).toHaveAttribute("aria-pressed", "true");
+
+  // Marquee across both midpoints selects both connections
+  await page.mouse.click(20, 20);
+  await expect(hit1).toHaveAttribute("aria-pressed", "false");
+  await page.mouse.move(Math.min(p1.x, p2.x) - 25, Math.min(p1.y, p2.y) - 20);
+  await page.mouse.down();
+  await page.mouse.move(Math.max(p1.x, p2.x) + 25, Math.max(p1.y, p2.y) + 20, {
+    steps: 6,
+  });
+  await page.mouse.up();
+  await expect(hit1).toHaveAttribute("aria-pressed", "true");
+  await expect(hit2).toHaveAttribute("aria-pressed", "true");
+
+  // Right-click menu shows multi-selection badge & mixed state, hides single-line label edit
+  await page.mouse.click(p1.x, p1.y, { button: "right" });
+  const menu = page.locator(".context-menu");
+  await expect(menu).toContainText("已选 2 条连线");
+  await expect(
+    menu.getByRole("menuitem", { name: /编辑文字|添加文字/ }),
+  ).toHaveCount(0);
+  await expect(
+    menu.getByRole("menuitemcheckbox", { name: "始终流动", exact: true }),
+  ).toHaveAttribute("aria-checked", "mixed");
+  await expect(
+    menu.getByRole("menuitemradio", { name: "曲线", exact: true }),
+  ).toHaveAttribute("aria-checked", "false");
+
+  // Bulk apply curve, bidirectional arrows, and alwaysFlow
+  await menu.getByRole("menuitemradio", { name: "曲线", exact: true }).click();
+  await page.mouse.click(p1.x, p1.y, { button: "right" });
+  await menu
+    .getByRole("menuitemradio", { name: "双向箭头", exact: true })
+    .click();
+  await page.mouse.click(p1.x, p1.y, { button: "right" });
+  await menu
+    .getByRole("menuitemcheckbox", { name: "始终流动", exact: true })
+    .click();
+  await page.mouse.click(20, 20);
+
+  const path1 = page.locator('g[data-connection-id="c1"] > .connection-path');
+  const path2 = page.locator('g[data-connection-id="c2"] > .connection-path');
+  await expect(path1).toHaveAttribute("d", /^M .* C /);
+  await expect(path2).toHaveAttribute("d", /^M .* C /);
+  await expect(path1).toHaveAttribute("marker-start", /canvas-connection-arrow/);
+  await expect(path2).toHaveAttribute("marker-start", /canvas-connection-arrow/);
+  await expect(path1).toHaveClass(/flowing/);
+  await expect(path2).toHaveClass(/flowing/);
+
+  // Persist across reload
+  await expect(
+    page.locator('.save-indicator[data-state="已保存至本地"]'),
+  ).toBeVisible();
+  await page.reload();
+  await expect(path1).toHaveAttribute("d", /^M .* C /);
+  await expect(path2).toHaveAttribute("d", /^M .* C /);
+  await expect(path2).toHaveClass(/flowing/);
+
+  // Re-select both via Shift+click -> bulk reverse + undo, and bulk delete + atomic undo
+  const np1 = await midpoint("c1");
+  const np2 = await midpoint("c2");
+  await page.mouse.click(np1.x, np1.y);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(np2.x, np2.y);
+  await page.keyboard.up("Shift");
+  const beforeReverse2 = await path2.getAttribute("d");
+  await page.mouse.click(np1.x, np1.y, { button: "right" });
+  await menu.getByRole("menuitem", { name: "反转方向", exact: true }).click();
+  await expect(path2).not.toHaveAttribute("d", beforeReverse2!);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(path2).toHaveAttribute("d", beforeReverse2!);
+
+  // Bulk delete and atomic single-step undo
+  await page.keyboard.press("Delete");
+  await expect(hits).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(hits).toHaveCount(2);
+});
+
+test("main-canvas long connection label auto-commits on blur and displays completely without truncation", async ({
+  page,
+}) => {
+  await setup(page, 240);
+  const source = page.locator('.card[data-card-id="来源"]');
+  const target = page.locator('.card[data-card-id="目标"]');
+  await connect(page, source.locator(".port-e"), target.locator(".port-w"));
+
+  const mid = await page
+    .locator(".connection-hit")
+    .evaluate((el: SVGPathElement) => {
+      const pt = el
+        .getPointAtLength(el.getTotalLength() / 2)
+        .matrixTransform(el.getScreenCTM()!);
+      return { x: pt.x, y: pt.y };
+    });
+  await page.mouse.dblclick(mid.x, mid.y);
+  const editor = page.getByRole("textbox", { name: "连线文字" });
+  const longText =
+    "主画布超长连线说明文字验证完整折行展示不会被截断成省略号1234567890XYZ";
+  await editor.fill(longText);
+  await page.mouse.click(20, 20);
+
+  const label = page.locator(".connection-label");
+  await expect(label).toBeVisible();
+  const metrics = await label.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      text: el.textContent,
+      textOverflow: cs.textOverflow,
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      height: el.getBoundingClientRect().height,
+    };
+  });
+  expect(metrics.text).toBe(longText);
+  expect(metrics.textOverflow).not.toBe("ellipsis");
+  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 2);
+  expect(metrics.height).toBeGreaterThan(30);
+});
+
+
 

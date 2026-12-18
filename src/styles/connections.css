@@ -284,7 +284,15 @@
   .connection-label-host {
     overflow: visible;
     pointer-events: none;
+  }
+
+  .connection-label-wrap {
     display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 100%;
+    padding: 4px 0;
+    pointer-events: none;
   }
 
   .connection-label {
@@ -304,6 +312,20 @@
     transition:
       border-color var(--motion-state) ease,
       box-shadow var(--motion-state) ease;
+  }
+
+  .connection-label-host .connection-label {
+    max-width: 280px;
+    margin: 0;
+    padding: 4px 10px;
+    border-radius: 14px;
+    line-height: 20px;
+    text-align: center;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    overflow: visible;
+    text-overflow: clip;
   }
 
   .connection-label.hovered {

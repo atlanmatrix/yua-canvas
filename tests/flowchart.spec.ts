@@ -1226,3 +1226,300 @@ test("node display styles: toolbar, bulk bar, top menu, card preview, reload, an
   ).toBeVisible();
 });
 
+test("flowchart fixes: default edge style, curve draft preview, marquee edges, copy/cut/paste, blur auto-commit, and full non-truncated edge labels", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const editor = await create(page);
+  const canvas = page.locator(".canvas");
+  const node = (name: string) =>
+    editor.locator(".flow-node-card").filter({ hasText: name }).first();
+  const nodes = editor.locator("[data-flow-node]");
+  const edges = editor.locator(
+    ".flow-inline-stage .connection-layer g[data-connection-id]",
+  );
+  const edgeMidpoint = (index: number) =>
+    edges
+      .nth(index)
+      .locator(".connection-hit")
+      .evaluate((el: SVGPathElement) => {
+        const pt = el
+          .getPointAtLength(el.getTotalLength() * 0.5)
+          .matrixTransform(el.getScreenCTM()!);
+        return { x: pt.x, y: pt.y };
+      });
+
+  // 1. Default connection style configuration
+  await editor.getByRole("button", { name: "默认连线", exact: true }).click();
+  await editor.getByRole("menuitemradio", { name: "曲线", exact: true }).click();
+  await editor
+    .getByRole("menuitemradio", { name: "双向箭头", exact: true })
+    .click();
+  await editor.getByRole("menuitemradio", { name: "流动", exact: true }).click();
+  await editor
+    .getByRole("menuitemcheckbox", { name: "始终流动", exact: true })
+    .click();
+
+  // Drag new edge from 开始 east port and verify curve MagneticConnectionDraft preview
+  await node("开始").hover();
+  const startPortE = (await node("开始")
+    .locator('[data-flow-port="e"]')
+    .boundingBox())!;
+  const endBox = (await node("结束").boundingBox())!;
+  await page.mouse.move(
+    startPortE.x + startPortE.width / 2,
+    startPortE.y + startPortE.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(startPortE.x + 150, startPortE.y + 40, { steps: 6 });
+  const draftPath = editor.locator(".magnetic-draft .connection-path.draft");
+  await expect(draftPath).toBeVisible();
+  await expect(draftPath).toHaveAttribute("d", /^M .* C /);
+  await page.mouse.move(endBox.x + 8, endBox.y + endBox.height / 2, {
+    steps: 6,
+  });
+  await page.mouse.up();
+  await expect(edges).toHaveCount(6);
+
+  const createdEdgePath = edges.last().locator(".connection-path");
+  await expect(createdEdgePath).toHaveAttribute("d", /^M .* C /);
+  await expect(createdEdgePath).toHaveAttribute("marker-start", /^url\(#/);
+  await expect(createdEdgePath).toHaveAttribute("marker-end", /^url\(#/);
+  await page.mouse.click(20, 20);
+  await expect(createdEdgePath).toHaveClass(/flowing/);
+
+  // Apply default style to all existing edges
+  await editor.getByRole("button", { name: "默认连线", exact: true }).click();
+  await editor.getByRole("menuitem", { name: "应用到全部连线", exact: true }).click();
+  await page.mouse.click(20, 20);
+  await expect(edges.first().locator(".connection-path")).toHaveAttribute(
+    "d",
+    /^M .* C /,
+  );
+  await expect(edges.first().locator(".connection-path")).toHaveClass(/flowing/);
+
+  // Reload and confirm defaultEdgeStyle + edge styles persist
+  await expect(page.locator(".save-indicator")).toHaveAttribute(
+    "data-state",
+    "已保存至本地",
+  );
+  await page.reload();
+  await page.locator(".card-flowchart").dblclick();
+  await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
+  await editor.getByRole("button", { name: "默认连线", exact: true }).click();
+  await expect(
+    editor.getByRole("menuitemradio", { name: "曲线", exact: true }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(
+    editor.getByRole("menuitemradio", { name: "双向箭头", exact: true }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(
+    editor.getByRole("menuitemcheckbox", { name: "始终流动", exact: true }),
+  ).toHaveAttribute("aria-checked", "true");
+  await page.mouse.click(20, 20);
+
+  // 2. Copy & paste preserves selected nodes and internal edges + undo
+  await node("开始").click();
+  await node("处理步骤").click({ modifiers: ["Shift"] });
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect(editor.locator(".flow-notice")).toContainText("已复制");
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(nodes).toHaveCount(7);
+  await expect(edges).toHaveCount(7);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(nodes).toHaveCount(5);
+  await expect(edges).toHaveCount(6);
+
+  // Cut via node context menu and paste via canvas context menu
+  await node("返回修改").click({ button: "right" });
+  await editor.getByRole("menuitem", { name: /剪切/ }).click();
+  await expect(editor.locator(".flow-notice")).toContainText("已剪切");
+  await expect(nodes).toHaveCount(4);
+  await canvas.click({ button: "right", position: { x: 24, y: 120 } });
+  await editor.getByRole("menuitem", { name: /粘贴/ }).click();
+  await expect(nodes).toHaveCount(5);
+  await expect(node("返回修改")).toBeVisible();
+
+  // 3. Visible marquee selection box selects intersecting edges
+  await page.mouse.click(20, 20);
+  const startNodeBox = (await node("自动提交节点").count()
+    ? node("自动提交节点")
+    : node("开始")
+  );
+  const refBox = (await startNodeBox.boundingBox())!;
+  const p0 = await edgeMidpoint(0);
+  await page.mouse.move(refBox.x - 40, p0.y - 10);
+  await page.mouse.down();
+  await page.mouse.move(p0.x + 28, p0.y + 14, { steps: 5 });
+  const marqueeBox = editor.locator(".marquee.flow-select-box");
+  await expect(marqueeBox).toBeVisible();
+  const mRect = (await marqueeBox.boundingBox())!;
+  expect(mRect.width).toBeGreaterThan(20);
+  expect(mRect.height).toBeGreaterThan(15);
+  const borderWidth = await marqueeBox.evaluate(
+    (el) => getComputedStyle(el).borderTopWidth,
+  );
+  expect(parseFloat(borderWidth)).toBeGreaterThan(0);
+  await page.mouse.up();
+  expect(
+    await edges.locator('.connection-hit[aria-pressed="true"]').count(),
+  ).toBeGreaterThanOrEqual(1);
+
+  // 4. Blur / outside click / direct Exit auto-commit without Enter + full non-truncated edge labels
+  await node("开始").dblclick();
+  const nodeEditor = editor.getByRole("textbox", { name: "节点文字" });
+  await expect(nodeEditor).toBeFocused();
+  await nodeEditor.fill("自动提交节点");
+  await page.mouse.click(20, 20);
+  await expect(node("自动提交节点")).toBeVisible();
+
+  const longEdgeLabel =
+    "这是一条完整显示不会被省略号截断的长连线文本标签ABCDEFG1234567890";
+  const edge0 = await edgeMidpoint(0);
+  await page.mouse.dblclick(edge0.x, edge0.y);
+  const edgeEditor = editor.getByRole("textbox", { name: "连线文字" });
+  await expect(edgeEditor).toBeFocused();
+  await edgeEditor.fill(longEdgeLabel);
+  await editor.getByRole("button", { name: "退出", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+
+  const preview = page.locator(".card-flowchart .flow-preview");
+  await expect(preview).toContainText("自动提交节点");
+  await expect(preview).toContainText(longEdgeLabel);
+
+  // Re-open flowchart and verify interactive connection label wraps cleanly without ellipsis truncation
+  await page.locator(".card-flowchart").dblclick();
+  await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
+  const fullLabelEl = editor.locator(".connection-label", {
+    hasText: longEdgeLabel,
+  });
+  await expect(fullLabelEl).toBeVisible();
+  const labelMetrics = await fullLabelEl.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      text: el.textContent,
+      textOverflow: cs.textOverflow,
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      height: el.getBoundingClientRect().height,
+    };
+  });
+  expect(labelMetrics.text).toBe(longEdgeLabel);
+  expect(labelMetrics.textOverflow).not.toBe("ellipsis");
+  expect(labelMetrics.scrollWidth).toBeLessThanOrEqual(
+    labelMetrics.clientWidth + 2,
+  );
+  expect(labelMetrics.height).toBeGreaterThan(30);
+});
+
+test("multi-select edges and bulk connection property editing in flowchart mode", async ({
+  page,
+}) => {
+  const editor = await create(page);
+  const edges = editor.locator(
+    ".flow-inline-stage .connection-layer g[data-connection-id]",
+  );
+  const edgeMidpoint = (index: number) =>
+    edges
+      .nth(index)
+      .locator(".connection-hit")
+      .evaluate((el: SVGPathElement) => {
+        const pt = el
+          .getPointAtLength(el.getTotalLength() * 0.5)
+          .matrixTransform(el.getScreenCTM()!);
+        return { x: pt.x, y: pt.y };
+      });
+
+  // Set edge 0 to curve + alwaysFlow while edge 1 remains elbow + not flowing
+  const p0 = await edgeMidpoint(0);
+  await page.mouse.click(p0.x, p0.y, { button: "right" });
+  await editor.getByRole("menuitemradio", { name: "曲线", exact: true }).click();
+  await page.mouse.move(20, 20);
+  const p0Curve = await edgeMidpoint(0);
+  await page.mouse.click(p0Curve.x, p0Curve.y, { button: "right" });
+  await editor
+    .getByRole("menuitemcheckbox", { name: "始终流动", exact: true })
+    .click();
+  await page.mouse.click(20, 20);
+
+  // Shift+click selects both edge 0 and edge 1
+  const p1 = await edgeMidpoint(1);
+  await page.mouse.click(p0Curve.x, p0Curve.y);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(p1.x, p1.y);
+  await page.keyboard.up("Shift");
+  await expect(edges.nth(0).locator(".connection-hit")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(edges.nth(1).locator(".connection-hit")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  // Verify selection bar shows edge count badge and edge style button
+  const bulkBar = editor.getByRole("toolbar", { name: "批量操作" });
+  await expect(bulkBar).toContainText("已选 2 条连线");
+
+  // Right-click menu verifies mixed state badge and hides single-edge Edit label
+  await page.mouse.move(20, 20);
+  await page.mouse.click(p0Curve.x, p0Curve.y, { button: "right" });
+  const menu = editor.locator(".context-menu");
+  await expect(menu).toContainText("已选 2 条连线");
+  await expect(menu.getByRole("menuitem", { name: /编辑文字|添加文字/ })).toHaveCount(0);
+  await expect(
+    menu.getByRole("menuitemcheckbox", { name: "始终流动", exact: true }),
+  ).toHaveAttribute("aria-checked", "mixed");
+  await expect(
+    menu.getByRole("menuitemradio", { name: "曲线", exact: true }),
+  ).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.press("Escape");
+
+  // Use bulk bar's 连线样式 popover to update both edges + reverse + atomic undo
+  await bulkBar.getByRole("button", { name: "连线样式", exact: true }).click();
+  const popover = editor.locator(".flow-selection-edge-popover");
+  await expect(popover).toBeVisible();
+  await popover.getByRole("menuitemradio", { name: "曲线", exact: true }).click();
+  await expect(
+    popover.getByRole("menuitemradio", { name: "曲线", exact: true }),
+  ).toHaveAttribute("aria-checked", "true");
+  await popover
+    .getByRole("menuitemradio", { name: "双向箭头", exact: true })
+    .click();
+
+  await expect(edges.nth(0).locator(".connection-path")).toHaveAttribute(
+    "d",
+    /^M .* C /,
+  );
+  await expect(edges.nth(1).locator(".connection-path")).toHaveAttribute(
+    "d",
+    /^M .* C /,
+  );
+  await expect(edges.nth(0).locator(".connection-path")).toHaveAttribute(
+    "marker-start",
+    /^url\(#/,
+  );
+  await expect(edges.nth(1).locator(".connection-path")).toHaveAttribute(
+    "marker-start",
+    /^url\(#/,
+  );
+
+  // Reverse direction + single Undo restores previous state
+  const beforeReverse0 = await edges
+    .nth(0)
+    .locator(".connection-path")
+    .getAttribute("d");
+  await popover.getByRole("menuitem", { name: "反转方向", exact: true }).click();
+  await expect(edges.nth(0).locator(".connection-path")).not.toHaveAttribute(
+    "d",
+    beforeReverse0!,
+  );
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(edges.nth(0).locator(".connection-path")).toHaveAttribute(
+    "d",
+    beforeReverse0!,
+  );
+});
+
+

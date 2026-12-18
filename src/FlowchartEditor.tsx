@@ -10,8 +10,13 @@ import {
   ContextSubmenu,
   MenuSection,
 } from "./CanvasContextMenu";
+import { summarizeConnectionStyles } from "./connections";
 import { ConnectionArrow } from "./ConnectionArrow";
-import { ConnectionStyleMenu } from "./ConnectionStyleMenu";
+import {
+  ConnectionStyleControls,
+  ConnectionStyleMenu,
+  RoutingGlyph,
+} from "./ConnectionStyleMenu";
 import { ConnectionView } from "./ConnectionView";
 import { FlowNodeCard } from "./FlowNodeCard";
 import { FlowShapeView, flowNodeVisual, flowPalette } from "./Flowchart";
@@ -33,6 +38,8 @@ import {
   AlignEndVertical,
   AlignStartHorizontal,
   AlignStartVertical,
+  ArrowLeftRight,
+  ClipboardPaste,
   Copy,
   Download,
   FileUp,
@@ -42,11 +49,14 @@ import {
   Palette,
   Pencil,
   Redo2,
+  Scissors,
   Shapes,
   Trash2,
   Undo2,
   X,
 } from "./icons";
+import { MagneticConnectionDraft } from "./MagneticConnectionDraft";
+import { MenuButton } from "./MenuShortcut";
 import type { FlowModeController } from "./useFlowchartMode";
 import "./styles/features/flowchart.css";
 
@@ -76,7 +86,7 @@ export function FlowchartWorldStage({ flow }: { flow: FlowModeController }) {
 
   const normalStroke = dark ? "#93a3ba" : "#64748b";
   const selectedStroke = "#2563eb";
-  const previewPalette = flowPalette("blue", dark);
+  const totalSelected = flow.selection.length + flow.selectedEdges.length;
 
   let stageTransform: string | undefined;
   let stageTransformOrigin: string | undefined;
@@ -152,52 +162,59 @@ export function FlowchartWorldStage({ flow }: { flow: FlowModeController }) {
             color={selectedStroke}
           />
         </defs>
-        {flow.connections.map((conn) => (
-          <ConnectionView
-            key={conn.id}
-            connection={conn}
-            cards={flow.syntheticCards}
-            offsets={{}}
-            selected={flow.selectedEdge === conn.id}
-            editing={flow.editingEdge === conn.id}
-            onEditingChange={(editing) =>
-              flow.setEditingEdge(editing ? conn.id : undefined)
-            }
-            editorLayer={flow.edgeEditorLayerRef}
-            labelLayer={flow.labelLayerRef}
-            resolver={flow.resolver}
+        {flow.connections
+          .filter((conn) => conn.id !== flow.connecting?.reconnect?.id)
+          .map((conn) => (
+            <ConnectionView
+              key={conn.id}
+              connection={conn}
+              cards={flow.syntheticCards}
+              offsets={{}}
+              selected={flow.selectedEdges.includes(conn.id)}
+              editing={flow.editingEdge === conn.id}
+              onEditingChange={(editing) =>
+                flow.setEditingEdge(editing ? conn.id : undefined)
+              }
+              editorLayer={flow.edgeEditorLayerRef}
+              labelLayer={flow.labelLayerRef}
+              resolver={flow.resolver}
+              arrowIdPrefix={flow.arrowId}
+              maxLabelLength={FLOW_LIMITS.edgeLabel}
+              hitAriaLabel={tr("选择连线")}
+              editorFlushRef={flow.editorFlushRef}
+              onSelect={(additive) => flow.selectEdge(conn.id, additive)}
+              onOpenMenu={(point) => flow.openEdgeMenu(conn.id, point)}
+              onReconnect={
+                flow.singleSelectedEdge === conn.id && !flow.connecting
+                  ? (e, end) => flow.startReconnect(e, conn.id, end)
+                  : undefined
+              }
+              onPathDragStart={
+                flow.singleSelectedEdge === conn.id && !flow.connecting
+                  ? (e) => flow.startEdgeDrag(e, conn.id)
+                  : undefined
+              }
+              onKeyboardReconnect={(end) => flow.keyboardReconnect(conn.id, end)}
+              onLabelChange={(label) => flow.updateEdge(conn.id, { label })}
+              onLabelPositionChange={(pos) =>
+                flow.updateEdge(conn.id, { labelPosition: pos }, false)
+              }
+              onLabelDragStart={flow.beginLiveEdit}
+              onLabelDragEnd={flow.endLiveEdit}
+              onLabelDragCancel={flow.cancelLiveEdit}
+            />
+          ))}
+        {flow.connectingDraft && (
+          <MagneticConnectionDraft
+            from={flow.connectingDraft.from}
+            point={flow.connectingDraft.point}
+            fromSide={flow.connectingDraft.fromSide}
+            toSide={flow.connectingDraft.toSide}
+            zoom={flow.viewZoom}
+            reverse={flow.connectingDraft.reverse}
+            style={flow.connectingDraft.style}
+            strength={flow.connectingDraft.strength}
             arrowIdPrefix={flow.arrowId}
-            maxLabelLength={FLOW_LIMITS.edgeLabel}
-            hitAriaLabel={tr("选择连线")}
-            onSelect={() => flow.selectEdge(conn.id)}
-            onOpenMenu={(point) => flow.openEdgeMenu(conn.id, point)}
-            onReconnect={
-              flow.selectedEdge === conn.id && !flow.connecting
-                ? (e, end) => flow.startReconnect(e, conn.id, end)
-                : undefined
-            }
-            onPathDragStart={
-              flow.selectedEdge === conn.id && !flow.connecting
-                ? (e) => flow.startEdgeDrag(e, conn.id)
-                : undefined
-            }
-            onKeyboardReconnect={(end) => flow.keyboardReconnect(conn.id, end)}
-            onLabelChange={(label) => flow.updateEdge(conn.id, { label })}
-            onLabelPositionChange={(pos) =>
-              flow.updateEdge(conn.id, { labelPosition: pos }, false)
-            }
-            onLabelDragStart={flow.beginLiveEdit}
-            onLabelDragEnd={flow.endLiveEdit}
-            onLabelDragCancel={flow.cancelLiveEdit}
-          />
-        ))}
-        {flow.connectingPreviewPath && (
-          <path
-            className="connection-path connection-draft"
-            d={flow.connectingPreviewPath}
-            stroke={previewPalette.stroke}
-            markerEnd={`url(#${flow.arrowId}-selected)`}
-            fill="none"
           />
         )}
       </svg>
@@ -208,9 +225,7 @@ export function FlowchartWorldStage({ flow }: { flow: FlowModeController }) {
           node={node}
           dark={dark}
           selected={flow.selection.includes(node.id)}
-          multiSelected={
-            flow.selection.length > 1 && flow.selection.includes(node.id)
-          }
+          multiSelected={totalSelected > 1 && flow.selection.includes(node.id)}
           editing={flow.editingNode === node.id}
           menuOpen={flow.menu?.kind === "node" && flow.menu.id === node.id}
           connecting={!!flow.connecting}
@@ -218,6 +233,7 @@ export function FlowchartWorldStage({ flow }: { flow: FlowModeController }) {
           connectionTarget={
             flow.nearbyTarget?.card === node.id ? flow.nearbyTarget : undefined
           }
+          editorFlushRef={flow.editorFlushRef}
           onPointerDown={flow.nodePointerDown}
           onSelect={(id) => flow.selectNode(id)}
           onStartEditing={(id) => flow.startEditNode(id)}
@@ -237,7 +253,7 @@ export function FlowchartWorldStage({ flow }: { flow: FlowModeController }) {
 
       {flow.marquee && (
         <div
-          className="select-box flow-select-box"
+          className="marquee flow-select-box"
           style={{
             left: flow.marquee.x,
             top: flow.marquee.y,
@@ -254,10 +270,12 @@ export function FlowchartTopActions({ flow }: { flow: FlowModeController }) {
   const dark = useDarkTheme();
   const dropdownAnchorRef = useRef<HTMLDivElement | null>(null);
   const styleAnchorRef = useRef<HTMLDivElement | null>(null);
+  const edgeStyleAnchorRef = useRef<HTMLDivElement | null>(null);
   const session = flow.session;
 
   useEffect(() => {
-    if (!flow.drawioMenuOpen && !flow.styleMenuOpen) return;
+    if (!flow.drawioMenuOpen && !flow.styleMenuOpen && !flow.edgeStyleMenuOpen)
+      return;
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (
@@ -269,10 +287,16 @@ export function FlowchartTopActions({ flow }: { flow: FlowModeController }) {
       if (flow.styleMenuOpen && !styleAnchorRef.current?.contains(target)) {
         flow.setStyleMenuOpen(false);
       }
+      if (
+        flow.edgeStyleMenuOpen &&
+        !edgeStyleAnchorRef.current?.contains(target)
+      ) {
+        flow.setEdgeStyleMenuOpen(false);
+      }
     };
     window.addEventListener("pointerdown", onDown, true);
     return () => window.removeEventListener("pointerdown", onDown, true);
-  }, [flow.drawioMenuOpen, flow.styleMenuOpen]);
+  }, [flow.drawioMenuOpen, flow.styleMenuOpen, flow.edgeStyleMenuOpen]);
 
   if (!session) return null;
 
@@ -312,7 +336,9 @@ export function FlowchartTopActions({ flow }: { flow: FlowModeController }) {
           aria-expanded={flow.styleMenuOpen}
           aria-haspopup="menu"
           onClick={() => {
+            flow.commitActiveEditing();
             flow.setDrawioMenuOpen(false);
+            flow.setEdgeStyleMenuOpen(false);
             flow.setStyleMenuOpen((open) => !open);
           }}
         >
@@ -360,6 +386,55 @@ export function FlowchartTopActions({ flow }: { flow: FlowModeController }) {
         )}
       </div>
 
+      <div className="flow-top-menu-anchor" ref={edgeStyleAnchorRef}>
+        <button
+          type="button"
+          className="button flow-top-btn"
+          aria-label={tr("默认连线")}
+          data-tooltip={tr("默认线条连接样式")}
+          aria-expanded={flow.edgeStyleMenuOpen}
+          aria-haspopup="menu"
+          onClick={() => {
+            flow.commitActiveEditing();
+            flow.setDrawioMenuOpen(false);
+            flow.setStyleMenuOpen(false);
+            flow.setEdgeStyleMenuOpen((open) => !open);
+          }}
+        >
+          <RoutingGlyph routing={flow.defaultEdgeStyle.routing} />
+          <span>{tr("默认连线")}</span>
+        </button>
+        {flow.edgeStyleMenuOpen && (
+          <div
+            className="context-menu flow-top-popover flow-top-edge-style-popover"
+            role="menu"
+            aria-label={tr("默认连线样式")}
+          >
+            <div className="connection-style-menu">
+              <ConnectionStyleControls
+                routing={flow.defaultEdgeStyle.routing}
+                arrowheads={flow.defaultEdgeStyle.arrowheads}
+                selectionEffect={flow.defaultEdgeStyle.selectionEffect}
+                alwaysFlow={flow.defaultEdgeStyle.alwaysFlow}
+                onChange={(patch) => {
+                  if (patch) flow.updateDefaultEdgeStyle(patch);
+                }}
+              />
+              <MenuSection label={tr("批量应用")}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={flow.data.edges.length === 0}
+                  onClick={flow.applyEdgeStyleToAll}
+                >
+                  {tr("应用到全部连线")}
+                </button>
+              </MenuSection>
+            </div>
+          </div>
+        )}
+      </div>
+
       <div className="flow-top-menu-anchor" ref={dropdownAnchorRef}>
         <button
           type="button"
@@ -368,7 +443,9 @@ export function FlowchartTopActions({ flow }: { flow: FlowModeController }) {
           aria-expanded={flow.drawioMenuOpen}
           aria-haspopup="menu"
           onClick={() => {
+            flow.commitActiveEditing();
             flow.setStyleMenuOpen(false);
+            flow.setEdgeStyleMenuOpen(false);
             flow.setDrawioMenuOpen((open) => !open);
           }}
         >
@@ -627,14 +704,38 @@ export function FlowchartBottomDock({ flow }: { flow: FlowModeController }) {
 export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
   const dark = useDarkTheme();
   const [bulkStyleOpen, setBulkStyleOpen] = useState(false);
+  const [bulkEdgeStyleOpen, setBulkEdgeStyleOpen] = useState(false);
   const bulkStyleAnchorRef = useRef<HTMLDivElement | null>(null);
+  const bulkEdgeStyleAnchorRef = useRef<HTMLDivElement | null>(null);
   const session = flow.session;
+  const totalSelected = flow.selection.length + flow.selectedEdges.length;
 
   useEffect(() => {
-    if (flow.selection.length <= 1 || flow.editingNode) {
+    if (
+      flow.selection.length === 0 ||
+      totalSelected <= 1 ||
+      flow.editingNode ||
+      flow.editingEdge
+    ) {
       setBulkStyleOpen(false);
     }
-  }, [flow.selection.length, flow.editingNode]);
+  }, [flow.selection.length, totalSelected, flow.editingNode, flow.editingEdge]);
+
+  useEffect(() => {
+    if (
+      flow.selectedEdges.length === 0 ||
+      totalSelected <= 1 ||
+      flow.editingNode ||
+      flow.editingEdge
+    ) {
+      setBulkEdgeStyleOpen(false);
+    }
+  }, [
+    flow.selectedEdges.length,
+    totalSelected,
+    flow.editingNode,
+    flow.editingEdge,
+  ]);
 
   useEffect(() => {
     if (!bulkStyleOpen) return;
@@ -647,6 +748,17 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
     return () => window.removeEventListener("pointerdown", onDown, true);
   }, [bulkStyleOpen]);
 
+  useEffect(() => {
+    if (!bulkEdgeStyleOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!bulkEdgeStyleAnchorRef.current?.contains(e.target as Node)) {
+        setBulkEdgeStyleOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, [bulkEdgeStyleOpen]);
+
   if (!session) return null;
 
   const menuNode =
@@ -657,148 +769,269 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
     flow.menu?.kind === "connection" && flow.menu.id
       ? flow.data.edges.find((e) => e.id === flow.menu?.id)
       : undefined;
+  const targetEdgeIds = menuEdge
+    ? flow.selectedEdges.includes(menuEdge.id)
+      ? flow.selectedEdges
+      : [menuEdge.id]
+    : [];
+  const targetEdges = flow.data.edges.filter((edge) =>
+    targetEdgeIds.includes(edge.id),
+  );
+  const menuEdgeSummary = summarizeConnectionStyles(targetEdges, {
+    routing: "elbow",
+    arrowheads: "end",
+    selectionEffect: "highlight",
+  });
+  const targetNodeIds = menuNode
+    ? flow.selection.includes(menuNode.id)
+      ? flow.selection
+      : [menuNode.id]
+    : [];
+  const targetNodes = targetNodeIds
+    .map((id) => flow.nodeMap.get(id))
+    .filter((node): node is NonNullable<typeof node> => Boolean(node));
+  const selectedEdgeItems = flow.data.edges.filter((edge) =>
+    flow.selectedEdges.includes(edge.id),
+  );
+  const selectedEdgeSummary = summarizeConnectionStyles(selectedEdgeItems, {
+    routing: "elbow",
+    arrowheads: "end",
+    selectionEffect: "highlight",
+  });
 
   return (
     <>
-      {flow.selection.length > 1 && !flow.editingNode && flow.isInteractive && (
-        <div
-          className="flow-selection-bar"
-          role="toolbar"
-          aria-label={tr("批量操作")}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <span className="flow-selection-count">
-            {tr("已选 {0} 项", String(flow.selection.length))}
-          </span>
-          <i />
-          <button
-            type="button"
-            aria-label={tr("左对齐")}
-            data-tooltip={tr("左对齐")}
-            onClick={() => flow.alignSelection("left")}
+      {totalSelected > 1 &&
+        !flow.editingNode &&
+        !flow.editingEdge &&
+        flow.isInteractive && (
+          <div
+            className="flow-selection-bar"
+            role="toolbar"
+            aria-label={tr("批量操作")}
+            onPointerDown={(e) => e.stopPropagation()}
           >
-            <AlignStartVertical size={15} />
-          </button>
-          <button
-            type="button"
-            aria-label={tr("水平居中")}
-            data-tooltip={tr("水平居中")}
-            onClick={() => flow.alignSelection("centerX")}
-          >
-            <AlignCenterVertical size={15} />
-          </button>
-          <button
-            type="button"
-            aria-label={tr("右对齐")}
-            data-tooltip={tr("右对齐")}
-            onClick={() => flow.alignSelection("right")}
-          >
-            <AlignEndVertical size={15} />
-          </button>
-          <button
-            type="button"
-            aria-label={tr("顶对齐")}
-            data-tooltip={tr("顶对齐")}
-            onClick={() => flow.alignSelection("top")}
-          >
-            <AlignStartHorizontal size={15} />
-          </button>
-          <button
-            type="button"
-            aria-label={tr("垂直居中")}
-            data-tooltip={tr("垂直居中")}
-            onClick={() => flow.alignSelection("centerY")}
-          >
-            <AlignCenterHorizontal size={15} />
-          </button>
-          <button
-            type="button"
-            aria-label={tr("底对齐")}
-            data-tooltip={tr("底对齐")}
-            onClick={() => flow.alignSelection("bottom")}
-          >
-            <AlignEndHorizontal size={15} />
-          </button>
-          <i />
-          <div className="flow-selection-style-anchor" ref={bulkStyleAnchorRef}>
+            <span className="flow-selection-count">
+              {flow.selection.length === 0
+                ? tr("已选 {0} 条连线", String(flow.selectedEdges.length))
+                : tr("已选 {0} 项", String(totalSelected))}
+            </span>
+            {flow.selection.length > 1 && (
+              <>
+                <i />
+                <button
+                  type="button"
+                  aria-label={tr("左对齐")}
+                  data-tooltip={tr("左对齐")}
+                  onClick={() => flow.alignSelection("left")}
+                >
+                  <AlignStartVertical size={15} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={tr("水平居中")}
+                  data-tooltip={tr("水平居中")}
+                  onClick={() => flow.alignSelection("centerX")}
+                >
+                  <AlignCenterVertical size={15} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={tr("右对齐")}
+                  data-tooltip={tr("右对齐")}
+                  onClick={() => flow.alignSelection("right")}
+                >
+                  <AlignEndVertical size={15} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={tr("顶对齐")}
+                  data-tooltip={tr("顶对齐")}
+                  onClick={() => flow.alignSelection("top")}
+                >
+                  <AlignStartHorizontal size={15} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={tr("垂直居中")}
+                  data-tooltip={tr("垂直居中")}
+                  onClick={() => flow.alignSelection("centerY")}
+                >
+                  <AlignCenterHorizontal size={15} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={tr("底对齐")}
+                  data-tooltip={tr("底对齐")}
+                  onClick={() => flow.alignSelection("bottom")}
+                >
+                  <AlignEndHorizontal size={15} />
+                </button>
+              </>
+            )}
+            {flow.selection.length >= 1 && (
+              <>
+                <i />
+                <div
+                  className="flow-selection-style-anchor"
+                  ref={bulkStyleAnchorRef}
+                >
+                  <button
+                    type="button"
+                    aria-label={tr("风格")}
+                    aria-expanded={bulkStyleOpen}
+                    data-tooltip={tr("风格")}
+                    onClick={() => {
+                      setBulkEdgeStyleOpen(false);
+                      setBulkStyleOpen((open) => !open);
+                    }}
+                  >
+                    <Palette size={15} />
+                  </button>
+                  {bulkStyleOpen && (
+                    <div
+                      className="flow-style-popover flow-selection-style-popover"
+                      role="group"
+                      aria-label={tr("切换风格")}
+                    >
+                      {styles.map((styleKey) => {
+                        const preview = flowNodeVisual("blue", styleKey, dark);
+                        const allMatch = flow.selection.every((id) => {
+                          const n = flow.nodeMap.get(id);
+                          return (n?.style ?? "soft") === styleKey;
+                        });
+                        return (
+                          <button
+                            key={styleKey}
+                            type="button"
+                            aria-pressed={allMatch}
+                            onClick={() => {
+                              flow.applyStyleToNodes(flow.selection, styleKey);
+                              setBulkStyleOpen(false);
+                            }}
+                          >
+                            <svg
+                              viewBox="-2 -2 28 20"
+                              width="24"
+                              height="17"
+                              aria-hidden="true"
+                            >
+                              <FlowShapeView
+                                shape="process"
+                                width={24}
+                                height={16}
+                                nodeStyle={styleKey}
+                                fill={preview.fill}
+                                stroke={preview.stroke}
+                                strokeWidth={1.4}
+                                strokeDasharray={preview.strokeDasharray}
+                                gradientFrom={preview.gradientFrom}
+                                gradientTo={preview.gradientTo}
+                                gradientId={`flow-bulk-style-${styleKey}`}
+                              />
+                            </svg>
+                            <span>{tr(FLOW_NODE_STYLES[styleKey])}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+            {flow.selectedEdges.length >= 1 && (
+              <>
+                <i />
+                <div
+                  className="flow-selection-style-anchor"
+                  ref={bulkEdgeStyleAnchorRef}
+                >
+                  <button
+                    type="button"
+                    aria-label={tr("连线样式")}
+                    aria-expanded={bulkEdgeStyleOpen}
+                    data-tooltip={tr("连线样式")}
+                    onClick={() => {
+                      setBulkStyleOpen(false);
+                      setBulkEdgeStyleOpen((open) => !open);
+                    }}
+                  >
+                    <RoutingGlyph
+                      routing={
+                        selectedEdgeSummary.routing === "curve"
+                          ? "curve"
+                          : "elbow"
+                      }
+                    />
+                  </button>
+                  {bulkEdgeStyleOpen && (
+                    <div
+                      className="context-menu flow-selection-edge-popover"
+                      role="menu"
+                      aria-label={tr("连线样式")}
+                    >
+                      <div className="connection-style-menu">
+                        <ConnectionStyleControls
+                          routing={selectedEdgeSummary.routing}
+                          arrowheads={selectedEdgeSummary.arrowheads}
+                          selectionEffect={selectedEdgeSummary.selectionEffect}
+                          alwaysFlow={selectedEdgeSummary.alwaysFlow}
+                          onChange={(patch) => {
+                            if (patch) {
+                              flow.updateEdges(flow.selectedEdges, patch);
+                            }
+                          }}
+                        />
+                        <MenuSection label={tr("连线操作")}>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() =>
+                              flow.reverseEdges(flow.selectedEdges)
+                            }
+                          >
+                            <ArrowLeftRight size={14} />
+                            <span>{tr("反转方向")}</span>
+                          </button>
+                        </MenuSection>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+            <i />
+            {flow.selection.length >= 1 && (
+              <>
+                <button
+                  type="button"
+                  aria-label={tr("剪切")}
+                  data-tooltip={tr("剪切")}
+                  onClick={() => flow.copyNodes(flow.selection, { cut: true })}
+                >
+                  <Scissors size={15} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={tr("创建副本")}
+                  data-tooltip={tr("创建副本")}
+                  onClick={() => flow.duplicateNodes(flow.selection)}
+                >
+                  <Copy size={15} />
+                </button>
+              </>
+            )}
             <button
               type="button"
-              aria-label={tr("风格")}
-              aria-expanded={bulkStyleOpen}
-              data-tooltip={tr("风格")}
-              onClick={() => setBulkStyleOpen((open) => !open)}
+              className="flow-toolbar-danger"
+              aria-label={tr("删除")}
+              data-tooltip={tr("删除")}
+              onClick={flow.deleteSelection}
             >
-              <Palette size={15} />
+              <Trash2 size={15} />
             </button>
-            {bulkStyleOpen && (
-              <div
-                className="flow-style-popover flow-selection-style-popover"
-                role="group"
-                aria-label={tr("切换风格")}
-              >
-                {styles.map((styleKey) => {
-                  const preview = flowNodeVisual("blue", styleKey, dark);
-                  const allMatch = flow.selection.every((id) => {
-                    const n = flow.nodeMap.get(id);
-                    return (n?.style ?? "soft") === styleKey;
-                  });
-                  return (
-                    <button
-                      key={styleKey}
-                      type="button"
-                      aria-pressed={allMatch}
-                      onClick={() => {
-                        flow.applyStyleToNodes(flow.selection, styleKey);
-                        setBulkStyleOpen(false);
-                      }}
-                    >
-                      <svg
-                        viewBox="-2 -2 28 20"
-                        width="24"
-                        height="17"
-                        aria-hidden="true"
-                      >
-                        <FlowShapeView
-                          shape="process"
-                          width={24}
-                          height={16}
-                          nodeStyle={styleKey}
-                          fill={preview.fill}
-                          stroke={preview.stroke}
-                          strokeWidth={1.4}
-                          strokeDasharray={preview.strokeDasharray}
-                          gradientFrom={preview.gradientFrom}
-                          gradientTo={preview.gradientTo}
-                          gradientId={`flow-bulk-style-${styleKey}`}
-                        />
-                      </svg>
-                      <span>{tr(FLOW_NODE_STYLES[styleKey])}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
-          <i />
-          <button
-            type="button"
-            aria-label={tr("创建副本")}
-            data-tooltip={tr("创建副本")}
-            onClick={() => flow.duplicateNodes(flow.selection)}
-          >
-            <Copy size={15} />
-          </button>
-          <button
-            type="button"
-            className="flow-toolbar-danger"
-            aria-label={tr("删除")}
-            data-tooltip={tr("删除")}
-            onClick={() => flow.deleteNodes(flow.selection)}
-          >
-            <Trash2 size={15} />
-          </button>
-        </div>
-      )}
+        )}
 
       {flow.data.nodes.length === 0 && flow.isInteractive && (
         <div
@@ -834,17 +1067,16 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
         <CanvasContextMenu x={flow.menu.x} y={flow.menu.y}>
           {menuEdge ? (
             <ConnectionStyleMenu
-              routing={menuEdge.routing ?? "elbow"}
-              arrowheads={menuEdge.arrowheads ?? "end"}
-              selectionEffect={menuEdge.selectionEffect ?? "highlight"}
-              alwaysFlow={!!menuEdge.alwaysFlow}
-              hasLabel={!!menuEdge.label}
-              canReverse={true}
+              count={targetEdges.length}
+              routing={menuEdgeSummary.routing}
+              arrowheads={menuEdgeSummary.arrowheads}
+              selectionEffect={menuEdgeSummary.selectionEffect}
+              alwaysFlow={menuEdgeSummary.alwaysFlow}
+              hasLabel={targetEdges.length === 1 && !!targetEdges[0].label}
+              canReverse={targetEdges.length > 0}
               onChange={(patch) => {
-                if (!patch) {
-                  flow.updateEdge(menuEdge.id, { selectionEffect: undefined });
-                } else {
-                  flow.updateEdge(menuEdge.id, patch);
+                if (patch) {
+                  flow.updateEdges(targetEdgeIds, patch);
                 }
                 flow.setMenu(null);
               }}
@@ -853,25 +1085,28 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
                 flow.setMenu(null);
               }}
               onReverse={() => {
-                flow.reverseEdge(menuEdge.id);
+                flow.reverseEdges(targetEdgeIds);
                 flow.setMenu(null);
               }}
-              onDelete={() => flow.deleteEdge(menuEdge.id)}
+              onDelete={() => flow.deleteEdges(targetEdgeIds)}
             />
           ) : menuNode ? (
             <>
               <MenuSection label={tr("节点操作")}>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    flow.startEditNode(menuNode.id);
-                    flow.setMenu(null);
-                  }}
-                >
-                  <Pencil size={14} />
-                  <span>{tr("编辑文字")}</span>
-                </button>
+                {targetNodeIds.length === 1 && (
+                  <MenuButton
+                    type="button"
+                    role="menuitem"
+                    shortcut="editLabel"
+                    onClick={() => {
+                      flow.startEditNode(menuNode.id);
+                      flow.setMenu(null);
+                    }}
+                  >
+                    <Pencil size={14} />
+                    <span>{tr("编辑文字")}</span>
+                  </MenuButton>
+                )}
                 <ContextSubmenu
                   label={tr("图形")}
                   icon={<Shapes size={14} />}
@@ -883,9 +1118,12 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
                         key={shape}
                         type="button"
                         role="menuitemradio"
-                        aria-checked={menuNode.shape === shape}
+                        aria-checked={
+                          targetNodes.length > 0 &&
+                          targetNodes.every((n) => n.shape === shape)
+                        }
                         onClick={() => {
-                          flow.updateNode(menuNode.id, { shape });
+                          flow.updateNodes(targetNodeIds, { shape });
                           flow.setMenu(null);
                         }}
                       >
@@ -903,9 +1141,14 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
                       key={styleKey}
                       type="button"
                       role="menuitemradio"
-                      aria-checked={(menuNode.style ?? "soft") === styleKey}
+                      aria-checked={
+                        targetNodes.length > 0 &&
+                        targetNodes.every(
+                          (n) => (n.style ?? "soft") === styleKey,
+                        )
+                      }
                       onClick={() => {
-                        flow.updateNode(menuNode.id, {
+                        flow.updateNodes(targetNodeIds, {
                           style: styleKey === "soft" ? undefined : styleKey,
                         });
                         flow.setMenu(null);
@@ -929,38 +1172,67 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
                         className="color-swatch"
                         role="menuitemradio"
                         aria-label={tr("颜色：{0}", tr(FLOW_TONES[tone]))}
-                        aria-checked={menuNode.tone === tone}
+                        aria-checked={
+                          targetNodes.length > 0 &&
+                          targetNodes.every((n) => n.tone === tone)
+                        }
                         style={{ background: sw.fill, borderColor: sw.stroke }}
                         onClick={() => {
-                          flow.updateNode(menuNode.id, { tone });
+                          flow.updateNodes(targetNodeIds, { tone });
                           flow.setMenu(null);
                         }}
                       />
                     );
                   })}
                 </div>
-                <button
+                <MenuButton
                   type="button"
                   role="menuitem"
+                  shortcut="copy"
                   onClick={() => {
-                    flow.duplicateNode(menuNode.id);
+                    flow.copyNodes(targetNodeIds);
+                    flow.setMenu(null);
+                  }}
+                >
+                  <Copy size={14} />
+                  <span>{tr("复制")}</span>
+                </MenuButton>
+                <MenuButton
+                  type="button"
+                  role="menuitem"
+                  shortcut="cut"
+                  onClick={() => {
+                    flow.copyNodes(targetNodeIds, { cut: true });
+                    flow.setMenu(null);
+                  }}
+                >
+                  <Scissors size={14} />
+                  <span>{tr("剪切")}</span>
+                </MenuButton>
+                <MenuButton
+                  type="button"
+                  role="menuitem"
+                  shortcut="duplicate"
+                  onClick={() => {
+                    flow.duplicateNodes(targetNodeIds);
                     flow.setMenu(null);
                   }}
                 >
                   <Copy size={14} />
                   <span>{tr("创建副本")}</span>
-                </button>
+                </MenuButton>
               </MenuSection>
               <MenuSection label={tr("删除操作")}>
-                <button
+                <MenuButton
                   type="button"
                   className="danger"
                   role="menuitem"
-                  onClick={() => flow.deleteNode(menuNode.id)}
+                  shortcut="delete"
+                  onClick={() => flow.deleteNodes(targetNodeIds)}
                 >
                   <Trash2 size={14} />
                   <span>{tr("删除")}</span>
-                </button>
+                </MenuButton>
               </MenuSection>
             </>
           ) : (
@@ -980,6 +1252,19 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
                     </button>
                   ))}
                 </ContextSubmenu>
+                <MenuButton
+                  type="button"
+                  role="menuitem"
+                  shortcut="paste"
+                  onClick={() => {
+                    const world = flow.menu!.world;
+                    flow.setMenu(null);
+                    void flow.pasteFromMenu(world);
+                  }}
+                >
+                  <ClipboardPaste size={14} />
+                  <span>{tr("粘贴")}</span>
+                </MenuButton>
                 <ContextSubmenu label={tr("整理布局")}>
                   <button
                     type="button"
@@ -1110,7 +1395,7 @@ export function FlowchartModeOverlays({ flow }: { flow: FlowModeController }) {
       {flow.notice && (
         <div
           className={`toast flow-notice ${flow.notice.tone === "error" ? "toast-error" : ""}`}
-          role={flow.notice.tone === "error" ? "alert" : undefined}
+          role={flow.notice.tone === "error" ? "alert" : "status"}
         >
           <span>{flow.notice.text}</span>
           <button

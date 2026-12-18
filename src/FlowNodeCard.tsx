@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent,
+  type RefObject,
 } from "react";
 import type { Endpoint, MagneticTarget } from "./connections";
 import { FlowShapeView, flowNodeVisual, flowPalette } from "./Flowchart";
@@ -33,16 +34,22 @@ function InlineNodeEditor({
   initialValue,
   shape,
   textColor,
+  editorFlushRef,
   onCommit,
   onCancel,
 }: {
   initialValue: string;
   shape: FlowShape;
   textColor: string;
+  editorFlushRef?: RefObject<(() => void) | null>;
   onCommit: (value: string, restoreFocus: boolean) => void;
   onCancel: () => void;
 }) {
   const [value, setValue] = useState(initialValue);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const finished = useRef(false);
 
@@ -56,8 +63,19 @@ function InlineNodeEditor({
   const commit = (restoreFocus: boolean) => {
     if (finished.current) return;
     finished.current = true;
-    onCommit(value.trim(), restoreFocus);
+    onCommitRef.current(valueRef.current.trim(), restoreFocus);
   };
+
+  useEffect(() => {
+    if (!editorFlushRef) return;
+    const flush = () => commit(false);
+    editorFlushRef.current = flush;
+    return () => {
+      if (editorFlushRef.current === flush) {
+        editorFlushRef.current = null;
+      }
+    };
+  }, [editorFlushRef]);
 
   return (
     <textarea
@@ -67,7 +85,11 @@ function InlineNodeEditor({
       maxLength={FLOW_LIMITS.label}
       value={value}
       style={{ color: textColor }}
-      onChange={(e) => setValue(e.target.value)}
+      onChange={(e) => {
+        const next = e.target.value;
+        valueRef.current = next;
+        setValue(next);
+      }}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
@@ -98,6 +120,7 @@ export function FlowNodeCard({
   connecting,
   connectionSource,
   connectionTarget,
+  editorFlushRef,
   onPointerDown,
   onSelect,
   onStartEditing,
@@ -120,6 +143,7 @@ export function FlowNodeCard({
   connecting: boolean;
   connectionSource: boolean;
   connectionTarget?: MagneticTarget;
+  editorFlushRef?: RefObject<(() => void) | null>;
   onPointerDown: (e: PointerEvent<HTMLElement>, nodeId: string) => void;
   onSelect: (nodeId: string) => void;
   onStartEditing: (nodeId: string) => void;
@@ -241,6 +265,7 @@ export function FlowNodeCard({
           initialValue={node.label}
           shape={node.shape}
           textColor={visual.textColor}
+          editorFlushRef={editorFlushRef}
           onCommit={(label, restoreFocus) =>
             onCommitLabel(node.id, label, restoreFocus)
           }

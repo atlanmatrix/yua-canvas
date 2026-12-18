@@ -13,8 +13,9 @@ import {
 } from "react";
 import {
   connectionGeometry,
+  connectionIntersectsRect,
   sameEndpoint,
-  type Connection,
+  type ConnectionStyle,
   type Endpoint,
   type MagneticTarget,
   type Reconnect,
@@ -26,13 +27,18 @@ import {
   FLOW_SIDES,
   createFlowTemplate,
   newFlowNode,
+  normalizeDefaultEdgeStyle,
   parseFlowchart,
   serializeFlowchart,
+  type FlowArrowheads,
   type FlowchartData,
+  type FlowDefaultEdgeStyle,
   type FlowEdge,
   type FlowNode,
   type FlowNodeStyle,
   type FlowPoint,
+  type FlowRouting,
+  type FlowSelectionEffect,
   type FlowShape,
   type FlowTemplateKind,
 } from "./flowchartData";
@@ -134,6 +140,7 @@ type FlowGesture = {
   startY?: number;
   ids?: string[];
   baseIds?: string[];
+  baseEdgeIds?: string[];
   movingNodes?: FlowNode[];
   movingBounds?: Rect;
   movingEdgeWaypoints?: Map<string, FlowPoint[]>;
@@ -154,10 +161,36 @@ type RightPanGesture = {
   moved: boolean;
 };
 
+type FlowClipboardPayload = {
+  token: string;
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  wasCut: boolean;
+  pasteCount: number;
+  syncedToSystem: boolean;
+};
+
+let flowClipboard: FlowClipboardPayload | null = null;
+
 const EMPTY_FLOW: FlowchartData = { version: 1, nodes: [], edges: [] };
 const ENTER_DURATION_MS = 400;
 const EXIT_DURATION_MS = 360;
 const MAX_DRAWIO_BYTES = 5_000_000;
+
+function edgeStyleFromDefault(style?: FlowDefaultEdgeStyle): Partial<FlowEdge> {
+  return {
+    ...(style?.routing && style.routing !== "elbow"
+      ? { routing: style.routing }
+      : {}),
+    ...(style?.arrowheads && style.arrowheads !== "end"
+      ? { arrowheads: style.arrowheads }
+      : {}),
+    ...(style?.selectionEffect && style.selectionEffect !== "highlight"
+      ? { selectionEffect: style.selectionEffect }
+      : {}),
+    ...(style?.alwaysFlow ? { alwaysFlow: true } : {}),
+  };
+}
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
@@ -288,12 +321,13 @@ export function useFlowchartMode({
   const [tool, setTool] = useState<FlowTool>("select");
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [selection, setSelection] = useState<string[]>([]);
-  const [selectedEdge, setSelectedEdge] = useState<string | undefined>();
+  const [selectedEdges, setSelectedEdges] = useState<string[]>([]);
   const [editingNode, setEditingNode] = useState<string | undefined>();
   const [editingEdge, setEditingEdge] = useState<string | undefined>();
   const [menu, setMenu] = useState<FlowContextMenu | null>(null);
   const [drawioMenuOpen, setDrawioMenuOpen] = useState(false);
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const [edgeStyleMenuOpen, setEdgeStyleMenuOpen] = useState(false);
   const [defaultStyle, setDefaultStyle] = useState<FlowNodeStyle>("soft");
   const [notice, setNotice] = useState<FlowNotice | null>(null);
   const [connecting, setConnecting] = useState<ConnectingState | null>(null);
@@ -312,6 +346,7 @@ export function useFlowchartMode({
   const labelLayerRef = useRef<SVGSVGElement | null>(null);
   const edgeEditorLayerRef = useRef<HTMLDivElement | null>(null);
   const drawioInputRef = useRef<HTMLInputElement | null>(null);
+  const editorFlushRef = useRef<(() => void) | null>(null);
 
   const latestBoard = useRef(board);
   latestBoard.current = board;
@@ -339,7 +374,14 @@ export function useFlowchartMode({
   const txActiveRef = useRef(false);
   const spaceRef = useRef(false);
   const exitingRef = useRef(false);
+  const nearbyTargetRef = useRef<MagneticTarget | null>(null);
+  const lastFlowPointerRef = useRef<{
+    clientX: number;
+    clientY: number;
+    movedSinceCopy: boolean;
+  } | null>(null);
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  const pasteHandlerRef = useRef<(e: ClipboardEvent) => void>(() => {});
 
   const data = history.current;
   const isActive = session !== null;
@@ -350,6 +392,15 @@ export function useFlowchartMode({
   const touchTapsEnabled =
     isInteractive && !editingNode && !editingEdge && !menu && !connecting;
   const isHandTool = tool === "hand" || spaceHeld;
+
+  const setNearby = (next: MagneticTarget | null) => {
+    nearbyTargetRef.current = next;
+    setNearbyTarget(next);
+  };
+
+  const commitActiveEditing = () => {
+    editorFlushRef.current?.();
+  };
 
   const showNotice = (text: string, tone: "ok" | "error" = "ok") => {
     if (noticeTimerRef.current !== null) {
@@ -454,13 +505,27 @@ export function useFlowchartMode({
     [data.edges, nodeMap],
   );
   const layout = useMemo(() => flowLayout(data), [data]);
+  const defaultEdgeStyle = useMemo(
+    () => ({
+      routing: data.defaultEdgeStyle?.routing ?? ("elbow" as FlowRouting),
+      arrowheads:
+        data.defaultEdgeStyle?.arrowheads ?? ("end" as FlowArrowheads),
+      selectionEffect:
+        data.defaultEdgeStyle?.selectionEffect ??
+        ("highlight" as FlowSelectionEffect),
+      alwaysFlow: !!data.defaultEdgeStyle?.alwaysFlow,
+    }),
+    [data.defaultEdgeStyle],
+  );
 
   const setFlow = (
     update: (before: FlowchartData) => FlowchartData,
     recordHistory = true,
   ) => {
+    const next = update(latestData.current);
+    if (next === latestData.current) return;
+    latestData.current = next;
     setHistory(({ past, current, future }) => {
-      const next = update(current);
       if (next === current) return { past, current, future };
       if (!recordHistory) return { past, current: next, future };
       return {
@@ -495,6 +560,7 @@ export function useFlowchartMode({
     const base = liveSnapshot.current;
     liveSnapshot.current = null;
     if (!base) return;
+    latestData.current = base;
     setHistory(({ past, future }) => ({
       past,
       current: base,
@@ -503,6 +569,7 @@ export function useFlowchartMode({
   };
 
   const stepHistory = (redo: boolean) => {
+    editorFlushRef.current = null;
     liveSnapshot.current = null;
     setEditingNode(undefined);
     setEditingEdge(undefined);
@@ -510,10 +577,11 @@ export function useFlowchartMode({
     setHistory(({ past, current, future }) => {
       if (redo && future.length) {
         const next = future[0];
+        latestData.current = next;
         const ids = new Set(next.nodes.map((n) => n.id));
         const edgeIds = new Set(next.edges.map((e) => e.id));
         setSelection((sel) => sel.filter((id) => ids.has(id)));
-        setSelectedEdge((e) => (e && edgeIds.has(e) ? e : undefined));
+        setSelectedEdges((sel) => sel.filter((id) => edgeIds.has(id)));
         return {
           past: [...past, current],
           current: next,
@@ -522,10 +590,11 @@ export function useFlowchartMode({
       }
       if (!redo && past.length) {
         const next = past[past.length - 1];
+        latestData.current = next;
         const ids = new Set(next.nodes.map((n) => n.id));
         const edgeIds = new Set(next.edges.map((e) => e.id));
         setSelection((sel) => sel.filter((id) => ids.has(id)));
-        setSelectedEdge((e) => (e && edgeIds.has(e) ? e : undefined));
+        setSelectedEdges((sel) => sel.filter((id) => edgeIds.has(id)));
         return {
           past: past.slice(0, -1),
           current: next,
@@ -602,8 +671,10 @@ export function useFlowchartMode({
 
     begin();
     txActiveRef.current = true;
+    editorFlushRef.current = null;
     liveSnapshot.current = null;
     lastSyncedRef.current = initialSerialized;
+    latestData.current = initialData;
     gestureRef.current = null;
     rightPanRef.current = null;
     suppressRightContextRef.current = false;
@@ -612,7 +683,7 @@ export function useFlowchartMode({
     setDragCursor(false);
     setTool("select");
     setSelection([]);
-    setSelectedEdge(undefined);
+    setSelectedEdges([]);
     setEditingNode(undefined);
     setEditingEdge(undefined);
     const firstStyle = initialData.nodes[0]?.style ?? "soft";
@@ -625,9 +696,10 @@ export function useFlowchartMode({
     setMenu(null);
     setDrawioMenuOpen(false);
     setStyleMenuOpen(false);
+    setEdgeStyleMenuOpen(false);
     setNotice(null);
     setConnecting(null);
-    setNearbyTarget(null);
+    setNearby(null);
     setMarquee(null);
     setGuides([]);
     setHistory({ past: [], current: initialData, future: [] });
@@ -691,6 +763,7 @@ export function useFlowchartMode({
     cancelViewAnimation();
     clearExitArm();
 
+    commitActiveEditing();
     if (liveSnapshot.current) {
       endLiveEdit();
     }
@@ -705,8 +778,9 @@ export function useFlowchartMode({
     setMenu(null);
     setDrawioMenuOpen(false);
     setStyleMenuOpen(false);
+    setEdgeStyleMenuOpen(false);
     setConnecting(null);
-    setNearbyTarget(null);
+    setNearby(null);
     setMarquee(null);
     setGuides([]);
 
@@ -793,6 +867,7 @@ export function useFlowchartMode({
     cancelViewAnimation();
     clearExitArm();
     exitingRef.current = false;
+    editorFlushRef.current = null;
     gestureRef.current = null;
     rightPanRef.current = null;
     liveSnapshot.current = null;
@@ -821,8 +896,11 @@ export function useFlowchartMode({
   }, [board.cards, session]);
 
   const selectNode = (nodeId: string, additive = false) => {
-    setSelectedEdge(undefined);
+    commitActiveEditing();
     setMenu(null);
+    if (!additive) {
+      setSelectedEdges([]);
+    }
     setSelection((cur) => {
       if (!additive) return [nodeId];
       return cur.includes(nodeId)
@@ -831,25 +909,36 @@ export function useFlowchartMode({
     });
   };
 
-  const selectEdge = (edgeId: string) => {
-    setSelection([]);
+  const selectEdge = (edgeId: string, additive = false) => {
+    commitActiveEditing();
     setMenu(null);
-    setSelectedEdge(edgeId);
+    if (!additive) {
+      setSelection([]);
+      setSelectedEdges([edgeId]);
+      return;
+    }
+    setSelectedEdges((cur) =>
+      cur.includes(edgeId)
+        ? cur.filter((id) => id !== edgeId)
+        : [...cur, edgeId],
+    );
   };
 
-  const updateNode = (
-    nodeId: string,
+  const updateNodes = (
+    nodeIds: string[],
     patch: Partial<FlowNode>,
     recordHistory = true,
   ) => {
+    if (!nodeIds.length) return;
     if ("style" in patch) {
       setDefaultStyle(patch.style ?? "soft");
     }
+    const idSet = new Set(nodeIds);
     setFlow(
       (before) => ({
         ...before,
         nodes: before.nodes.map((node) => {
-          if (node.id !== nodeId) return node;
+          if (!idSet.has(node.id)) return node;
           const nextShape = patch.shape ?? node.shape;
           if (patch.shape && patch.shape !== node.shape && !patch.width) {
             const fit = fitNodeSizeForLabel(
@@ -875,7 +964,14 @@ export function useFlowchartMode({
     );
   };
 
+  const updateNode = (
+    nodeId: string,
+    patch: Partial<FlowNode>,
+    recordHistory = true,
+  ) => updateNodes([nodeId], patch, recordHistory);
+
   const applyStyleToAll = (style: FlowNodeStyle) => {
+    commitActiveEditing();
     setDefaultStyle(style);
     setStyleMenuOpen(false);
     setFlow((before) => {
@@ -889,6 +985,7 @@ export function useFlowchartMode({
   };
 
   const applyStyleToNodes = (ids: string[], style: FlowNodeStyle) => {
+    commitActiveEditing();
     setDefaultStyle(style);
     setFlow((before) => {
       const idSet = new Set(ids);
@@ -905,36 +1002,107 @@ export function useFlowchartMode({
     });
   };
 
+  const updateDefaultEdgeStyle = (patch: Partial<FlowDefaultEdgeStyle>) => {
+    commitActiveEditing();
+    setFlow((before) => {
+      const merged: FlowDefaultEdgeStyle = {
+        ...before.defaultEdgeStyle,
+        ...patch,
+      };
+      if ("alwaysFlow" in patch && !patch.alwaysFlow) {
+        delete merged.alwaysFlow;
+      }
+      const normalized = normalizeDefaultEdgeStyle(merged);
+      const prevNormalized = normalizeDefaultEdgeStyle(before.defaultEdgeStyle);
+      if (JSON.stringify(normalized) === JSON.stringify(prevNormalized)) {
+        return before;
+      }
+      const { defaultEdgeStyle: _drop, ...rest } = before;
+      return normalized ? { ...rest, defaultEdgeStyle: normalized } : rest;
+    });
+  };
+
+  const applyEdgeStyleToAll = () => {
+    commitActiveEditing();
+    setEdgeStyleMenuOpen(false);
+    setFlow((before) => {
+      const targetRouting = before.defaultEdgeStyle?.routing ?? "elbow";
+      const targetArrowheads = before.defaultEdgeStyle?.arrowheads ?? "end";
+      const targetEffect =
+        before.defaultEdgeStyle?.selectionEffect ?? "highlight";
+      const targetAlwaysFlow = !!before.defaultEdgeStyle?.alwaysFlow;
+      let changed = false;
+      const nextEdges = before.edges.map((edge) => {
+        const curRouting = edge.routing ?? "elbow";
+        const curArrowheads = edge.arrowheads ?? "end";
+        const curEffect = edge.selectionEffect ?? "highlight";
+        const curAlwaysFlow = !!edge.alwaysFlow;
+        if (
+          curRouting === targetRouting &&
+          curArrowheads === targetArrowheads &&
+          curEffect === targetEffect &&
+          curAlwaysFlow === targetAlwaysFlow
+        ) {
+          return edge;
+        }
+        changed = true;
+        return {
+          ...edge,
+          routing: targetRouting === "elbow" ? undefined : targetRouting,
+          arrowheads:
+            targetArrowheads === "end" ? undefined : targetArrowheads,
+          selectionEffect:
+            targetEffect === "highlight" ? undefined : targetEffect,
+          alwaysFlow: targetAlwaysFlow ? true : undefined,
+          ...(curRouting !== targetRouting ? { waypoints: undefined } : {}),
+        };
+      });
+      return changed ? { ...before, edges: nextEdges } : before;
+    });
+  };
+
+  const updateEdges = (
+    edgeIds: string[],
+    patch: Partial<FlowEdge>,
+    recordHistory = true,
+  ) => {
+    if (!edgeIds.length) return;
+    const idSet = new Set(edgeIds);
+    setFlow((before) => {
+      let changed = false;
+      const nextEdges = before.edges.map((edge) => {
+        if (!idSet.has(edge.id)) return edge;
+        const curRouting = edge.routing ?? "elbow";
+        const nextRouting =
+          "routing" in patch ? (patch.routing ?? "elbow") : curRouting;
+        const resetWaypoints =
+          "routing" in patch &&
+          !("waypoints" in patch) &&
+          nextRouting !== curRouting;
+        changed = true;
+        return {
+          ...edge,
+          ...patch,
+          ...(resetWaypoints ? { waypoints: undefined } : {}),
+        };
+      });
+      return changed ? { ...before, edges: nextEdges } : before;
+    }, recordHistory);
+  };
+
   const updateEdge = (
     edgeId: string,
     patch: Partial<FlowEdge>,
     recordHistory = true,
-  ) => {
-    setFlow(
-      (before) => ({
-        ...before,
-        edges: before.edges.map((edge) => {
-          if (edge.id !== edgeId) return edge;
-          const resetWaypoints =
-            "routing" in patch &&
-            !("waypoints" in patch) &&
-            patch.routing !== edge.routing;
-          return {
-            ...edge,
-            ...patch,
-            ...(resetWaypoints ? { waypoints: undefined } : {}),
-          };
-        }),
-      }),
-      recordHistory,
-    );
-  };
+  ) => updateEdges([edgeId], patch, recordHistory);
 
-  const reverseEdge = (edgeId: string) => {
+  const reverseEdges = (edgeIds: string[]) => {
+    if (!edgeIds.length) return;
+    const idSet = new Set(edgeIds);
     setFlow((before) => ({
       ...before,
       edges: before.edges.map((edge) =>
-        edge.id === edgeId
+        idSet.has(edge.id)
           ? {
               ...edge,
               from: edge.to,
@@ -951,6 +1119,8 @@ export function useFlowchartMode({
       ),
     }));
   };
+
+  const reverseEdge = (edgeId: string) => reverseEdges([edgeId]);
 
   const commitNodeLabel = (
     nodeId: string,
@@ -991,6 +1161,7 @@ export function useFlowchartMode({
 
   const cancelEditNode = () => {
     const nodeId = editingNode;
+    editorFlushRef.current = null;
     setEditingNode(undefined);
     if (nodeId) {
       requestAnimationFrame(() => {
@@ -1006,6 +1177,7 @@ export function useFlowchartMode({
     centerPoint: FlowPoint,
     startEditing = true,
   ) => {
+    commitActiveEditing();
     if (latestData.current.nodes.length >= FLOW_LIMITS.nodes) {
       showNotice(tr("节点数量已达上限"), "error");
       return undefined;
@@ -1027,7 +1199,7 @@ export function useFlowchartMode({
       return { ...before, nodes: [...before.nodes, node] };
     });
     setSelection([node.id]);
-    setSelectedEdge(undefined);
+    setSelectedEdges([]);
     setMenu(null);
     if (startEditing) {
       setEditingNode(node.id);
@@ -1036,6 +1208,7 @@ export function useFlowchartMode({
   };
 
   const duplicateNodes = (ids: string[]) => {
+    commitActiveEditing();
     const picked = latestData.current.nodes.filter((n) => ids.includes(n.id));
     if (!picked.length) return;
     const nextIds: string[] = [];
@@ -1077,14 +1250,27 @@ export function useFlowchartMode({
       edges: [...before.edges, ...edgeClones].slice(0, FLOW_LIMITS.edges),
     }));
     setSelection(nextIds);
-    setSelectedEdge(undefined);
+    setSelectedEdges(edgeClones.map((e) => e.id));
   };
 
   const deleteNodes = (ids: string[]) => {
     if (!ids.length) return;
     const dead = new Set(ids);
+    if (editingNode && dead.has(editingNode)) {
+      editorFlushRef.current = null;
+    }
     setEditingNode((cur) => (cur && dead.has(cur) ? undefined : cur));
     setSelection((cur) => cur.filter((id) => !dead.has(id)));
+    const incidentEdges = new Set(
+      latestData.current.edges
+        .filter((e) => dead.has(e.from.node) || dead.has(e.to.node))
+        .map((e) => e.id),
+    );
+    if (editingEdge && incidentEdges.has(editingEdge)) {
+      editorFlushRef.current = null;
+      setEditingEdge(undefined);
+    }
+    setSelectedEdges((cur) => cur.filter((id) => !incidentEdges.has(id)));
     setMenu(null);
     setFlow((before) => ({
       ...before,
@@ -1095,14 +1281,311 @@ export function useFlowchartMode({
     }));
   };
 
-  const deleteEdge = (edgeId: string) => {
-    setEditingEdge((cur) => (cur === edgeId ? undefined : cur));
-    setSelectedEdge((cur) => (cur === edgeId ? undefined : cur));
+  const deleteEdges = (edgeIds: string[]) => {
+    if (!edgeIds.length) return;
+    const dead = new Set(edgeIds);
+    if (editingEdge && dead.has(editingEdge)) {
+      editorFlushRef.current = null;
+    }
+    setEditingEdge((cur) => (cur && dead.has(cur) ? undefined : cur));
+    setSelectedEdges((cur) => cur.filter((id) => !dead.has(id)));
     setMenu(null);
     setFlow((before) => ({
       ...before,
-      edges: before.edges.filter((e) => e.id !== edgeId),
+      edges: before.edges.filter((e) => !dead.has(e.id)),
     }));
+  };
+
+  const deleteEdge = (edgeId: string) => deleteEdges([edgeId]);
+
+  const deleteSelection = () => {
+    const nodeDead = new Set(selection);
+    const edgeDead = new Set(selectedEdges);
+    if (!nodeDead.size && !edgeDead.size) return;
+    if (
+      (editingNode && nodeDead.has(editingNode)) ||
+      (editingEdge && edgeDead.has(editingEdge))
+    ) {
+      editorFlushRef.current = null;
+    }
+    setEditingNode((cur) => (cur && nodeDead.has(cur) ? undefined : cur));
+    setEditingEdge((cur) => (cur && edgeDead.has(cur) ? undefined : cur));
+    setSelection([]);
+    setSelectedEdges([]);
+    setMenu(null);
+    setFlow((before) => ({
+      ...before,
+      nodes: before.nodes.filter((n) => !nodeDead.has(n.id)),
+      edges: before.edges.filter(
+        (e) =>
+          !edgeDead.has(e.id) &&
+          !nodeDead.has(e.from.node) &&
+          !nodeDead.has(e.to.node),
+      ),
+    }));
+  };
+
+  const copyNodes = (ids: string[], options?: { cut?: boolean }) => {
+    commitActiveEditing();
+    const picked = latestData.current.nodes.filter((n) => ids.includes(n.id));
+    if (!picked.length) return;
+    const pickedSet = new Set(picked.map((n) => n.id));
+    const clonedNodes = picked.map((n) => ({ ...n }));
+    const clonedEdges = latestData.current.edges
+      .filter((e) => pickedSet.has(e.from.node) && pickedSet.has(e.to.node))
+      .map((e) => ({
+        ...e,
+        from: { ...e.from },
+        to: { ...e.to },
+        ...(e.waypoints?.length
+          ? { waypoints: e.waypoints.map((p) => ({ ...p })) }
+          : {}),
+      }));
+    const token = crypto.randomUUID();
+    const payload: FlowClipboardPayload = {
+      token,
+      nodes: clonedNodes,
+      edges: clonedEdges,
+      wasCut: !!options?.cut,
+      pasteCount: 0,
+      syncedToSystem: false,
+    };
+    flowClipboard = payload;
+    if (lastFlowPointerRef.current) {
+      lastFlowPointerRef.current.movedSinceCopy = false;
+    }
+
+    const plainText =
+      clonedNodes
+        .map((n) => n.label)
+        .filter(Boolean)
+        .join("\n") ||
+      clonedNodes.map((n) => tr(FLOW_SHAPES[n.shape].name)).join("\n");
+    const escapeHtml = (value: string) =>
+      value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll('"', "&quot;");
+    const htmlText = `<span data-yua-flow-copy="${token}" style="white-space:pre-wrap">${escapeHtml(plainText)}</span>`;
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.clipboard?.write &&
+      typeof ClipboardItem !== "undefined"
+    ) {
+      void navigator.clipboard
+        .write([
+          new ClipboardItem({
+            "text/plain": new Blob([plainText], { type: "text/plain" }),
+            "text/html": new Blob([htmlText], { type: "text/html" }),
+          }),
+        ])
+        .then(() => {
+          if (flowClipboard === payload) {
+            payload.syncedToSystem = true;
+          }
+        })
+        .catch(() => {});
+    }
+
+    if (options?.cut) {
+      deleteNodes(picked.map((n) => n.id));
+      showNotice(tr("已剪切"), "ok");
+    } else {
+      setMenu(null);
+      showNotice(tr("已复制"), "ok");
+    }
+  };
+
+  const pasteFlowPayload = (
+    payload: FlowClipboardPayload,
+    targetPoint?: FlowPoint,
+  ): boolean => {
+    commitActiveEditing();
+    const current = latestData.current;
+    if (!payload.nodes.length) return false;
+    if (current.nodes.length >= FLOW_LIMITS.nodes) {
+      showNotice(tr("节点数量已达上限"), "error");
+      return false;
+    }
+    const b = nodesBounds(payload.nodes);
+    const ptr = lastFlowPointerRef.current;
+    const pointerInside =
+      !targetPoint &&
+      !!ptr?.movedSinceCopy &&
+      !!surface.current &&
+      typeof document !== "undefined" &&
+      surface.current.contains(
+        document.elementFromPoint(ptr.clientX, ptr.clientY),
+      );
+    payload.pasteCount += 1;
+    let offset: FlowPoint;
+    if (targetPoint) {
+      offset = { x: targetPoint.x - b.x, y: targetPoint.y - b.y };
+    } else if (pointerInside && ptr) {
+      const flowPt = toFlow(ptr.clientX, ptr.clientY);
+      offset = {
+        x: flowPt.x - (b.x + b.width / 2),
+        y: flowPt.y - (b.y + b.height / 2),
+      };
+      ptr.movedSinceCopy = false;
+    } else if (payload.wasCut && payload.pasteCount === 1) {
+      offset = { x: 0, y: 0 };
+    } else {
+      const step = payload.wasCut ? payload.pasteCount - 1 : payload.pasteCount;
+      offset = { x: 28 * step, y: 28 * step };
+    }
+
+    const collidesAtOffset = (ox: number, oy: number) =>
+      payload.nodes.some((src) =>
+        current.nodes.some(
+          (existing) =>
+            Math.abs(existing.x - clampPos(src.x + ox)) < 6 &&
+            Math.abs(existing.y - clampPos(src.y + oy)) < 6,
+        ),
+      );
+    for (let i = 0; i < 20 && collidesAtOffset(offset.x, offset.y); i++) {
+      offset = { x: offset.x + 28, y: offset.y + 28 };
+    }
+
+    const availableNodes = FLOW_LIMITS.nodes - current.nodes.length;
+    const idMap = new Map<string, string>();
+    const clones: FlowNode[] = [];
+    for (const src of payload.nodes.slice(0, availableNodes)) {
+      const copyId = crypto.randomUUID();
+      idMap.set(src.id, copyId);
+      clones.push({
+        ...src,
+        id: copyId,
+        x: clampPos(src.x + offset.x),
+        y: clampPos(src.y + offset.y),
+      });
+    }
+    if (!clones.length) return false;
+    const availableEdges = FLOW_LIMITS.edges - current.edges.length;
+    const edgeClones: FlowEdge[] = payload.edges
+      .filter((e) => idMap.has(e.from.node) && idMap.has(e.to.node))
+      .slice(0, Math.max(0, availableEdges))
+      .map((e) => ({
+        ...e,
+        id: crypto.randomUUID(),
+        from: { ...e.from, node: idMap.get(e.from.node)! },
+        to: { ...e.to, node: idMap.get(e.to.node)! },
+        ...(e.waypoints?.length
+          ? {
+              waypoints: e.waypoints.map((p) => ({
+                x: clampPos(p.x + offset.x),
+                y: clampPos(p.y + offset.y),
+              })),
+            }
+          : {}),
+      }));
+
+    setFlow((before) => ({
+      ...before,
+      nodes: [...before.nodes, ...clones].slice(0, FLOW_LIMITS.nodes),
+      edges: [...before.edges, ...edgeClones].slice(0, FLOW_LIMITS.edges),
+    }));
+    setSelection(clones.map((n) => n.id));
+    setSelectedEdges(edgeClones.map((e) => e.id));
+    setMenu(null);
+    showNotice(tr("已粘贴"), "ok");
+    return true;
+  };
+
+  const pasteTextAsNode = (
+    text: string,
+    targetPoint?: FlowPoint,
+  ): boolean => {
+    commitActiveEditing();
+    const label = text.replace(/\r\n?/g, "\n").trim().slice(0, FLOW_LIMITS.label);
+    if (!label) return false;
+    if (latestData.current.nodes.length >= FLOW_LIMITS.nodes) {
+      showNotice(tr("节点数量已达上限"), "error");
+      return false;
+    }
+    const base = newFlowNode("process", { x: 0, y: 0 }, label);
+    const sized = fitNodeSizeForLabel(base, label);
+    const ptr = lastFlowPointerRef.current;
+    const pointerInside =
+      !targetPoint &&
+      !!ptr?.movedSinceCopy &&
+      !!surface.current &&
+      typeof document !== "undefined" &&
+      surface.current.contains(
+        document.elementFromPoint(ptr.clientX, ptr.clientY),
+      );
+    const vp = viewportRect(surface);
+    const center =
+      targetPoint ??
+      (pointerInside && ptr
+        ? toFlow(ptr.clientX, ptr.clientY)
+        : toFlow(vp.left + vp.width / 2, vp.top + vp.height / 2));
+    const node: FlowNode = {
+      ...base,
+      width: sized.width,
+      height: sized.height,
+      x: clampPos(center.x - sized.width / 2),
+      y: clampPos(center.y - sized.height / 2),
+      ...(defaultStyle !== "soft" ? { style: defaultStyle } : {}),
+    };
+    setFlow((before) => {
+      if (before.nodes.length >= FLOW_LIMITS.nodes) return before;
+      return { ...before, nodes: [...before.nodes, node] };
+    });
+    setSelection([node.id]);
+    setSelectedEdges([]);
+    setMenu(null);
+    showNotice(tr("已粘贴"), "ok");
+    return true;
+  };
+
+  const pasteFromMenu = async (worldPoint: FlowPoint) => {
+    setMenu(null);
+    try {
+      if (!navigator.clipboard?.read) {
+        throw Error("当前浏览器不支持读取剪贴板");
+      }
+      const items = await navigator.clipboard.read();
+      let html = "";
+      let plain = "";
+      for (const item of items) {
+        if (!html && item.types.includes("text/html")) {
+          html = await (await item.getType("text/html")).text();
+        }
+        if (!plain && item.types.includes("text/plain")) {
+          plain = await (await item.getType("text/plain")).text();
+        }
+      }
+      const marker = html
+        ? new DOMParser()
+            .parseFromString(html, "text/html")
+            .querySelector("[data-yua-flow-copy]")
+            ?.getAttribute("data-yua-flow-copy")
+        : null;
+      if (
+        flowClipboard &&
+        (marker === flowClipboard.token ||
+          (!flowClipboard.syncedToSystem && !plain.trim()))
+      ) {
+        pasteFlowPayload(flowClipboard, worldPoint);
+        return;
+      }
+      if (plain.trim()) {
+        pasteTextAsNode(plain, worldPoint);
+        return;
+      }
+      if (flowClipboard) {
+        pasteFlowPayload(flowClipboard, worldPoint);
+        return;
+      }
+      showNotice(tr("剪贴板没有可粘贴的内容"), "error");
+    } catch {
+      if (flowClipboard) {
+        pasteFlowPayload(flowClipboard, worldPoint);
+        return;
+      }
+      showNotice(tr("无法读取剪贴板，请允许访问，或使用 ⌘/Ctrl + V 粘贴"), "error");
+    }
   };
 
   const insertConnectedNode = (
@@ -1130,6 +1613,7 @@ export function useFlowchartMode({
       from: { node: source.id, side },
       to: { node: created.id, side: oppositeSide(side) },
       label: decisionAutoLabel(source, before.edges),
+      ...edgeStyleFromDefault(before.defaultEdgeStyle),
     };
     setFlow((cur) => ({
       ...cur,
@@ -1137,7 +1621,7 @@ export function useFlowchartMode({
       edges: [...cur.edges, edge],
     }));
     setSelection([created.id]);
-    setSelectedEdge(undefined);
+    setSelectedEdges([]);
     setEditingNode(created.id);
   };
 
@@ -1171,6 +1655,8 @@ export function useFlowchartMode({
             : e,
         ),
       }));
+      setSelection([]);
+      setSelectedEdges([reconnect.id]);
       return;
     }
     if (current.edges.length >= FLOW_LIMITS.edges) return;
@@ -1188,13 +1674,14 @@ export function useFlowchartMode({
       from: { node: from.card, side: from.side },
       to: { node: to.card, side: to.side },
       label: decisionAutoLabel(sourceNode, current.edges),
+      ...edgeStyleFromDefault(current.defaultEdgeStyle),
     };
     setFlow((before) => {
       if (before.edges.length >= FLOW_LIMITS.edges) return before;
       return { ...before, edges: [...before.edges, edge] };
     });
     setSelection([]);
-    setSelectedEdge(edge.id);
+    setSelectedEdges([edge.id]);
   };
 
   const alignSelection = (
@@ -1238,28 +1725,38 @@ export function useFlowchartMode({
   const computeNearbyTarget = (
     fromCardId: string,
     point: FlowPoint,
-    thresholdInWorld = 40 / Math.max(0.35, latestView.current.z),
+    prevTarget: MagneticTarget | null = nearbyTargetRef.current,
   ): MagneticTarget | null => {
+    const z = Math.max(0.2, latestView.current.z);
     let best: MagneticTarget | null = null;
-    let bestDist = thresholdInWorld;
+    let bestDist = Infinity;
     for (const node of latestData.current.nodes) {
       if (node.id === fromCardId) continue;
       for (const side of FLOW_SIDES) {
         const port = flowPort(node, side);
         const dx = point.x - port.x;
         const dy = point.y - port.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist < bestDist) {
-          bestDist = dist;
-          const strength = clamp(1 - dist / thresholdInWorld, 0, 1);
-          const pullMax = 8;
-          const pullX = dist > 0.5 ? (dx / dist) * pullMax * strength : 0;
-          const pullY = dist > 0.5 ? (dy / dist) * pullMax * strength : 0;
+        const distWorld = Math.hypot(dx, dy);
+        const distScreen = distWorld * z;
+        const retained =
+          !!prevTarget &&
+          prevTarget.card === node.id &&
+          prevTarget.side === side;
+        const radius = retained ? 72 : 56;
+        if (distScreen < radius && distScreen < bestDist) {
+          bestDist = distScreen;
+          const strength = Math.max(0, 1 - distScreen / 72);
+          const pull =
+            (Math.min(12, distScreen * 0.3) * strength) /
+            Math.max(1, distScreen) /
+            z;
+          const dxScreen = dx * z;
+          const dyScreen = dy * z;
           best = {
             card: node.id,
             side,
-            pullX: Number(pullX.toFixed(2)),
-            pullY: Number(pullY.toFixed(2)),
+            pullX: Number((dxScreen * pull).toFixed(2)),
+            pullY: Number((dyScreen * pull).toFixed(2)),
             strength,
           };
         }
@@ -1276,10 +1773,14 @@ export function useFlowchartMode({
     e.preventDefault();
     e.stopPropagation();
     clearExitArm();
+    commitActiveEditing();
     setMenu(null);
     setEditingNode(undefined);
     setEditingEdge(undefined);
-    const pt = toFlow(e.clientX, e.clientY);
+    const sourceNode = nodeMap.get(endpoint.card);
+    const pt = sourceNode
+      ? flowPort(sourceNode, endpoint.side)
+      : toFlow(e.clientX, e.clientY);
     gestureRef.current = {
       kind: "link",
       pointerId: e.pointerId,
@@ -1290,7 +1791,7 @@ export function useFlowchartMode({
       from: endpoint,
     };
     setConnecting({ from: endpoint, point: pt, pointerId: e.pointerId });
-    setNearbyTarget(null);
+    setNearby(null);
   };
 
   const startReconnect = (
@@ -1301,6 +1802,7 @@ export function useFlowchartMode({
     if (!isInteractive || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    commitActiveEditing();
     const edge = latestData.current.edges.find((item) => item.id === edgeId);
     if (!edge) return;
     const conn = flowToConnection(edge, nodeMap);
@@ -1324,11 +1826,12 @@ export function useFlowchartMode({
       pointerId: e.pointerId,
       reconnect,
     });
-    setNearbyTarget(null);
+    setNearby(null);
   };
 
   const keyboardConnect = (endpoint: Endpoint) => {
     if (!isInteractive) return;
+    commitActiveEditing();
     const cur = connecting;
     if (!cur) {
       const sourceNode = nodeMap.get(endpoint.card);
@@ -1342,16 +1845,17 @@ export function useFlowchartMode({
     if (cur.from.card === endpoint.card) {
       insertConnectedNode(endpoint.card, endpoint.side);
       setConnecting(null);
-      setNearbyTarget(null);
+      setNearby(null);
       return;
     }
     connectPorts(cur.from, endpoint, cur.reconnect);
     setConnecting(null);
-    setNearbyTarget(null);
+    setNearby(null);
   };
 
   const keyboardReconnect = (edgeId: string, endName: "from" | "to") => {
     if (!isInteractive) return;
+    commitActiveEditing();
     const edge = latestData.current.edges.find((item) => item.id === edgeId);
     if (!edge) return;
     const conn = flowToConnection(edge, nodeMap);
@@ -1366,17 +1870,22 @@ export function useFlowchartMode({
     });
   };
 
-  const startEdgeDrag = (
-    e: ReactPointerEvent,
-    edgeId: string,
-  ) => {
-    if (!isInteractive || e.button !== 0 || isHandTool || e.ctrlKey || e.metaKey) {
+  const startEdgeDrag = (e: ReactPointerEvent, edgeId: string) => {
+    if (
+      !isInteractive ||
+      e.button !== 0 ||
+      isHandTool ||
+      e.ctrlKey ||
+      e.metaKey
+    ) {
       return;
     }
     clearExitArm();
+    commitActiveEditing();
     setMenu(null);
     setDrawioMenuOpen(false);
     setStyleMenuOpen(false);
+    setEdgeStyleMenuOpen(false);
     setEditingNode(undefined);
     setEditingEdge(undefined);
     const edge = latestData.current.edges.find((item) => item.id === edgeId);
@@ -1422,6 +1931,7 @@ export function useFlowchartMode({
     clearExitArm();
     if (e.button === 2) {
       e.stopPropagation();
+      commitActiveEditing();
       rightPanRef.current = {
         pointerId: e.pointerId,
         x: e.clientX,
@@ -1465,12 +1975,13 @@ export function useFlowchartMode({
         );
       }
       setConnecting(null);
-      setNearbyTarget(null);
+      setNearby(null);
       return;
     }
 
     if (isHandTool || e.ctrlKey || e.metaKey) {
       e.stopPropagation();
+      commitActiveEditing();
       gestureRef.current = {
         kind: "pan",
         pointerId: e.pointerId,
@@ -1486,6 +1997,7 @@ export function useFlowchartMode({
 
     e.stopPropagation();
     if (editingNode === nodeId) return;
+    commitActiveEditing();
     setEditingNode(undefined);
     setEditingEdge(undefined);
     setMenu(null);
@@ -1499,7 +2011,9 @@ export function useFlowchartMode({
         ? selection
         : [nodeId];
     setSelection(nextSel);
-    setSelectedEdge(undefined);
+    if (!additive && !selection.includes(nodeId)) {
+      setSelectedEdges([]);
+    }
 
     const movingNodes = latestData.current.nodes.filter((n) =>
       nextSel.includes(n.id),
@@ -1544,9 +2058,10 @@ export function useFlowchartMode({
     e.preventDefault();
     e.stopPropagation();
     clearExitArm();
+    commitActiveEditing();
     setMenu(null);
     setSelection([node.id]);
-    setSelectedEdge(undefined);
+    setSelectedEdges([]);
     gestureRef.current = {
       kind: "resize",
       pointerId: e.pointerId,
@@ -1566,18 +2081,21 @@ export function useFlowchartMode({
     clearExitArm();
     setDrawioMenuOpen(false);
     setStyleMenuOpen(false);
+    setEdgeStyleMenuOpen(false);
     const targetEl = e.target as HTMLElement | null;
     if (
       targetEl?.closest(
-        ".floating-top, .bottom-tools, .zoom-controls, .flow-menu, .flow-node-toolbar, .flow-edge-toolbar, .flow-empty-state, .flow-edge-label-editor, .connection-label-editor",
+        ".floating-top, .bottom-tools, .zoom-controls, .flow-menu, .flow-node-toolbar, .flow-edge-toolbar, .flow-selection-bar, .context-menu, .flow-empty-state, .flow-edge-label-editor, .connection-label-editor",
       )
     ) {
       return;
     }
 
+    commitActiveEditing();
+
     if (connecting) {
       setConnecting(null);
-      setNearbyTarget(null);
+      setNearby(null);
     }
 
     const modifierPan =
@@ -1628,9 +2146,10 @@ export function useFlowchartMode({
     }
 
     const baseIds = e.shiftKey ? selection : [];
+    const baseEdgeIds = e.shiftKey ? selectedEdges : [];
     if (!e.shiftKey) {
       setSelection([]);
-      setSelectedEdge(undefined);
+      setSelectedEdges([]);
     }
     gestureRef.current = {
       kind: "select",
@@ -1642,6 +2161,7 @@ export function useFlowchartMode({
       view: latestView.current,
       moved: false,
       baseIds,
+      baseEdgeIds,
     };
     setMarquee(null);
   };
@@ -1781,7 +2301,7 @@ export function useFlowchartMode({
       }
       const pt = toFlow(e.clientX, e.clientY, g.view);
       const target = computeNearbyTarget(g.from.card, pt);
-      setNearbyTarget(target);
+      setNearby(target);
       setConnecting({
         from: g.from,
         point: pt,
@@ -1807,7 +2327,8 @@ export function useFlowchartMode({
         height: Math.abs(cur.y - g.startY),
       };
       setMarquee(box);
-      const inside = latestData.current.nodes
+      const curNodes = latestData.current.nodes;
+      const inside = curNodes
         .filter(
           (n) =>
             n.x < box.x + box.width &&
@@ -1818,6 +2339,20 @@ export function useFlowchartMode({
         .map((n) => n.id);
       const base = g.baseIds ?? [];
       setSelection(Array.from(new Set([...base, ...inside])));
+
+      const curNodeMap = new Map(curNodes.map((n) => [n.id, n]));
+      const curResolver = createFlowGeometryResolver(curNodeMap);
+      const insideEdges = latestData.current.edges
+        .filter((edge) => {
+          const conn = flowToConnection(edge, curNodeMap);
+          return (
+            !!conn &&
+            connectionIntersectsRect(conn, [], box, undefined, curResolver)
+          );
+        })
+        .map((edge) => edge.id);
+      const baseEdges = g.baseEdgeIds ?? [];
+      setSelectedEdges(Array.from(new Set([...baseEdges, ...insideEdges])));
       return;
     }
 
@@ -1890,18 +2425,34 @@ export function useFlowchartMode({
 
     if (g.kind === "link" && g.from) {
       const pt = toFlow(e.clientX, e.clientY, g.view);
-      const target = computeNearbyTarget(g.from.card, pt);
+      let target: Endpoint | undefined =
+        computeNearbyTarget(g.from.card, pt) ?? undefined;
+      if (!target && g.moved) {
+        const hit = document.elementFromPoint(e.clientX, e.clientY);
+        const nodeEl = hit?.closest<HTMLElement>("[data-flow-node]");
+        const nodeId = nodeEl?.dataset.flowNode;
+        const targetNode = nodeId ? nodeMap.get(nodeId) : undefined;
+        if (targetNode && targetNode.id !== g.from.card) {
+          let bestSide: Side = "n";
+          let bestDist = Infinity;
+          for (const side of FLOW_SIDES) {
+            const port = flowPort(targetNode, side);
+            const d = Math.hypot(pt.x - port.x, pt.y - port.y);
+            if (d < bestDist) {
+              bestDist = d;
+              bestSide = side;
+            }
+          }
+          target = { card: targetNode.id, side: bestSide };
+        }
+      }
       if (target) {
-        connectPorts(
-          g.from,
-          { card: target.card, side: target.side },
-          g.reconnect,
-        );
+        connectPorts(g.from, target, g.reconnect);
       } else if (!g.moved && !g.reconnect) {
         insertConnectedNode(g.from.card, g.from.side);
       }
       setConnecting(null);
-      setNearbyTarget(null);
+      setNearby(null);
     }
   };
 
@@ -1928,7 +2479,7 @@ export function useFlowchartMode({
     rightPanRef.current = null;
     setDragCursor(false);
     setConnecting(null);
-    setNearbyTarget(null);
+    setNearby(null);
     setMarquee(null);
     setGuides([]);
     cancelLiveEdit();
@@ -1953,6 +2504,7 @@ export function useFlowchartMode({
     }
     e.preventDefault();
     e.stopPropagation();
+    commitActiveEditing();
     const pt = toFlow(e.clientX, e.clientY);
     const connEl = targetEl?.closest<HTMLElement>("[data-connection-id]");
     const connId = connEl?.dataset.connectionId;
@@ -1977,6 +2529,7 @@ export function useFlowchartMode({
 
   const openNodeMenu = (nodeId: string, point: { x: number; y: number }) => {
     if (!isInteractive) return;
+    commitActiveEditing();
     if (!selection.includes(nodeId)) selectNode(nodeId);
     setMenu({
       x: point.x,
@@ -1989,7 +2542,10 @@ export function useFlowchartMode({
 
   const openEdgeMenu = (edgeId: string, point: { x: number; y: number }) => {
     if (!isInteractive) return;
-    selectEdge(edgeId);
+    commitActiveEditing();
+    if (!selectedEdges.includes(edgeId)) {
+      selectEdge(edgeId);
+    }
     setMenu({
       x: point.x,
       y: point.y,
@@ -2004,7 +2560,7 @@ export function useFlowchartMode({
     const targetEl = e.target as HTMLElement | null;
     if (
       targetEl?.closest(
-        "[data-flow-node], .connection-hit, .connection-label, .floating-top, .bottom-tools, .zoom-controls, .flow-menu, .flow-empty-state",
+        "[data-flow-node], .connection-hit, .connection-label, .floating-top, .bottom-tools, .zoom-controls, .flow-menu, .flow-selection-bar, .flow-empty-state",
       )
     ) {
       return;
@@ -2015,18 +2571,24 @@ export function useFlowchartMode({
   };
 
   const autoLayout = (direction: "TB" | "LR") => {
+    commitActiveEditing();
     const next = autoLayoutFlowchart(latestData.current, direction);
     setFlow(() => next);
     setSelection([]);
-    setSelectedEdge(undefined);
+    setSelectedEdges([]);
     fitFlowchart(next);
   };
 
   const applyTemplate = (kind: FlowTemplateKind) => {
-    const next = createFlowTemplate(kind, tr);
+    editorFlushRef.current = null;
+    const base = createFlowTemplate(kind, tr);
+    const prevDefaultEdgeStyle = latestData.current.defaultEdgeStyle;
+    const next: FlowchartData = prevDefaultEdgeStyle
+      ? { ...base, defaultEdgeStyle: prevDefaultEdgeStyle }
+      : base;
     setFlow(() => next);
     setSelection([]);
-    setSelectedEdge(undefined);
+    setSelectedEdges([]);
     setEditingNode(undefined);
     setEditingEdge(undefined);
     setMenu(null);
@@ -2037,6 +2599,7 @@ export function useFlowchartMode({
   const exportDrawio = () => {
     const active = latestSession.current;
     if (!active) return;
+    commitActiveEditing();
     try {
       const xml = exportFlowchartDrawio(latestData.current, active.title);
       const blob = new Blob([xml], { type: "application/xml;charset=utf-8" });
@@ -2065,9 +2628,10 @@ export function useFlowchartMode({
         return;
       }
       const parsed = parseDrawioFlowchart(text);
+      editorFlushRef.current = null;
       setFlow(() => parsed);
       setSelection([]);
-      setSelectedEdge(undefined);
+      setSelectedEdges([]);
       setEditingNode(undefined);
       setEditingEdge(undefined);
       setMenu(null);
@@ -2098,6 +2662,43 @@ export function useFlowchartMode({
     }
   };
 
+  pasteHandlerRef.current = (e: ClipboardEvent) => {
+    if (!isInteractive) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.isContentEditable ||
+      target?.closest("input, textarea, select, [contenteditable='true']")
+    ) {
+      return;
+    }
+    const clipboard = e.clipboardData;
+    const html = clipboard?.getData("text/html") ?? "";
+    const plain = clipboard?.getData("text/plain") ?? "";
+    const marker = html
+      ? new DOMParser()
+          .parseFromString(html, "text/html")
+          .querySelector("[data-yua-flow-copy]")
+          ?.getAttribute("data-yua-flow-copy")
+      : null;
+    if (
+      flowClipboard &&
+      (marker === flowClipboard.token || !flowClipboard.syncedToSystem)
+    ) {
+      e.preventDefault();
+      pasteFlowPayload(flowClipboard);
+      return;
+    }
+    if (plain.trim()) {
+      e.preventDefault();
+      pasteTextAsNode(plain);
+      return;
+    }
+    if (flowClipboard) {
+      e.preventDefault();
+      pasteFlowPayload(flowClipboard);
+    }
+  };
+
   // Global keyboard shortcuts while in Flowchart Mode.
   keyHandlerRef.current = (e: KeyboardEvent) => {
     if (!isInteractive) return;
@@ -2120,9 +2721,10 @@ export function useFlowchartMode({
       if (inInput) return;
       e.preventDefault();
       e.stopPropagation();
-      if (drawioMenuOpen || styleMenuOpen) {
+      if (drawioMenuOpen || styleMenuOpen || edgeStyleMenuOpen) {
         setDrawioMenuOpen(false);
         setStyleMenuOpen(false);
+        setEdgeStyleMenuOpen(false);
         return;
       }
       if (menu) {
@@ -2131,16 +2733,16 @@ export function useFlowchartMode({
       }
       if (connecting) {
         setConnecting(null);
-        setNearbyTarget(null);
+        setNearby(null);
         return;
       }
       if (tool !== "select") {
         setTool("select");
         return;
       }
-      if (selection.length || selectedEdge) {
+      if (selection.length || selectedEdges.length) {
         setSelection([]);
-        setSelectedEdge(undefined);
+        setSelectedEdges([]);
         return;
       }
       if (exitArmedRef.current) {
@@ -2167,6 +2769,16 @@ export function useFlowchartMode({
         stepHistory(true);
         return;
       }
+      if (low === "c" && selection.length) {
+        e.preventDefault();
+        copyNodes(selection);
+        return;
+      }
+      if (low === "x" && selection.length) {
+        e.preventDefault();
+        copyNodes(selection, { cut: true });
+        return;
+      }
       if (low === "d" && selection.length) {
         e.preventDefault();
         duplicateNodes(selection);
@@ -2174,8 +2786,9 @@ export function useFlowchartMode({
       }
       if (low === "a") {
         e.preventDefault();
+        commitActiveEditing();
         setSelection(latestData.current.nodes.map((n) => n.id));
-        setSelectedEdge(undefined);
+        setSelectedEdges(latestData.current.edges.map((edge) => edge.id));
         return;
       }
     }
@@ -2183,23 +2796,20 @@ export function useFlowchartMode({
     if (mod || e.altKey) return;
 
     if (e.key === "Delete" || e.key === "Backspace") {
-      if (selection.length) {
+      if (selection.length || selectedEdges.length) {
         e.preventDefault();
-        deleteNodes(selection);
-      } else if (selectedEdge) {
-        e.preventDefault();
-        deleteEdge(selectedEdge);
+        deleteSelection();
       }
       return;
     }
 
     if (e.key === "F2") {
-      if (selectedEdge) {
+      if (selectedEdges.length === 1 && selection.length === 0) {
         e.preventDefault();
-        setEditingEdge(selectedEdge);
+        setEditingEdge(selectedEdges[0]);
         return;
       }
-      if (selection.length === 1) {
+      if (selection.length === 1 && selectedEdges.length === 0) {
         e.preventDefault();
         setEditingNode(selection[0]);
         return;
@@ -2230,6 +2840,7 @@ export function useFlowchartMode({
   useEffect(() => {
     if (!isInteractive) return;
     const onKeyDown = (e: KeyboardEvent) => keyHandlerRef.current(e);
+    const onPaste = (e: ClipboardEvent) => pasteHandlerRef.current(e);
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key === " " && spaceRef.current) {
         spaceRef.current = false;
@@ -2242,13 +2853,25 @@ export function useFlowchartMode({
         setSpaceHeld(false);
       }
     };
+    const el = surface.current;
+    const onPointerTrack = (e: PointerEvent) => {
+      lastFlowPointerRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        movedSinceCopy: true,
+      };
+    };
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("paste", onPaste);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
+    el?.addEventListener("pointermove", onPointerTrack, { passive: true });
     return () => {
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("paste", onPaste);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
+      el?.removeEventListener("pointermove", onPointerTrack);
     };
   }, [isInteractive]);
 
@@ -2261,6 +2884,7 @@ export function useFlowchartMode({
 
   const handleTouchMenu = (point: { x: number; y: number }, id?: string) => {
     if (!isInteractive) return;
+    commitActiveEditing();
     const world = toFlow(point.x, point.y);
     if (id && nodeMap.has(id)) {
       if (!selection.includes(id)) selectNode(id);
@@ -2270,58 +2894,52 @@ export function useFlowchartMode({
     }
   };
 
-  const connectingPreviewPath = useMemo(() => {
+  const connectingDraft = useMemo(() => {
     if (!connecting) return null;
     const sourceNode = nodeMap.get(connecting.from.card);
     if (!sourceNode) return null;
+    const from = flowPort(sourceNode, connecting.from.side);
     const snappedTarget = nearbyTarget
       ? nodeMap.get(nearbyTarget.card)
       : undefined;
-    const previewConnection: Connection = {
-      id: "__flow-preview__",
-      from: connecting.from,
-      to:
-        nearbyTarget && snappedTarget
-          ? { card: nearbyTarget.card, side: nearbyTarget.side }
-          : { card: "__cursor__", side: oppositeSide(connecting.from.side) },
-      routing: "elbow",
-      arrowheads: "end",
-    };
-    const previewResolver = {
-      point(endpoint: Endpoint) {
-        if (endpoint.card === "__cursor__") return connecting.point;
-        const node = nodeMap.get(endpoint.card);
-        return node ? flowPort(node, endpoint.side) : connecting.point;
-      },
-      bounds(id: string) {
-        if (id === "__cursor__") {
-          return {
-            x: connecting.point.x - 1,
-            y: connecting.point.y - 1,
-            width: 2,
-            height: 2,
-          };
+    const targetPort =
+      nearbyTarget && snappedTarget
+        ? flowPort(snappedTarget, nearbyTarget.side)
+        : undefined;
+    const point =
+      nearbyTarget && targetPort
+        ? {
+            x: targetPort.x + nearbyTarget.pullX,
+            y: targetPort.y + nearbyTarget.pullY,
+          }
+        : connecting.point;
+    const reconnectEdge = connecting.reconnect
+      ? data.edges.find((e) => e.id === connecting.reconnect?.id)
+      : undefined;
+    const style: ConnectionStyle = reconnectEdge
+      ? {
+          routing: reconnectEdge.routing ?? "elbow",
+          arrowheads: reconnectEdge.arrowheads ?? "end",
         }
-        return resolver.bounds(id);
-      },
+      : {
+          routing: defaultEdgeStyle.routing,
+          arrowheads: defaultEdgeStyle.arrowheads,
+        };
+    return {
+      from,
+      point,
+      fromSide: connecting.from.side,
+      toSide: snappedTarget ? nearbyTarget?.side : undefined,
+      reverse: connecting.reconnect?.end === "from",
+      style,
+      strength: nearbyTarget?.strength,
     };
-    const geom = connectionGeometry(previewConnection, [], undefined, previewResolver);
-    return geom.d;
-  }, [connecting, nearbyTarget, nodeMap, resolver]);
+  }, [connecting, nearbyTarget, nodeMap, data.edges, defaultEdgeStyle]);
 
-  const selectedEdgeObj = useMemo(
-    () =>
-      selectedEdge
-        ? data.edges.find((e) => e.id === selectedEdge)
-        : undefined,
-    [selectedEdge, data.edges],
-  );
-  const selectedEdgeGeometry = useMemo(() => {
-    if (!selectedEdge) return undefined;
-    const conn = connections.find((c) => c.id === selectedEdge);
-    if (!conn) return undefined;
-    return connectionGeometry(conn, syntheticCards, undefined, resolver);
-  }, [selectedEdge, connections, syntheticCards, resolver]);
+  const singleSelectedEdge =
+    selectedEdges.length === 1 && selection.length === 0
+      ? selectedEdges[0]
+      : undefined;
 
   return {
     arrowId,
@@ -2334,6 +2952,7 @@ export function useFlowchartMode({
     isHandTool,
     isConnecting: !!connecting,
     dragCursor,
+    viewZoom: view.z,
     data,
     nodeMap,
     resolver,
@@ -2343,12 +2962,13 @@ export function useFlowchartMode({
     tool,
     setTool,
     selection,
-    selectedEdge,
-    selectedEdgeObj,
-    selectedEdgeGeometry,
+    selectedEdges,
+    singleSelectedEdge,
     editingNode,
     editingEdge,
     setEditingEdge,
+    editorFlushRef,
+    commitActiveEditing,
     menu,
     setMenu,
     drawioMenuOpen,
@@ -2356,10 +2976,15 @@ export function useFlowchartMode({
     defaultStyle,
     styleMenuOpen,
     setStyleMenuOpen,
+    defaultEdgeStyle,
+    edgeStyleMenuOpen,
+    setEdgeStyleMenuOpen,
+    updateDefaultEdgeStyle,
+    applyEdgeStyleToAll,
     notice,
     dismissNotice: () => setNotice(null),
     connecting,
-    connectingPreviewPath,
+    connectingDraft,
     nearbyTarget,
     marquee,
     guides,
@@ -2383,23 +3008,31 @@ export function useFlowchartMode({
     selectNode,
     selectEdge,
     startEditNode: (nodeId: string) => {
-      setSelectedEdge(undefined);
+      if (editingNode && editingNode !== nodeId) commitActiveEditing();
+      setSelectedEdges([]);
       setSelection([nodeId]);
       setEditingNode(nodeId);
     },
     commitNodeLabel,
     cancelEditNode,
     updateNode,
+    updateNodes,
     applyStyleToAll,
     applyStyleToNodes,
     duplicateNode: (nodeId: string) => duplicateNodes([nodeId]),
     duplicateNodes,
+    copyNodes,
+    pasteFromMenu,
     deleteNode: (nodeId: string) => deleteNodes([nodeId]),
     deleteNodes,
+    deleteSelection,
     alignSelection,
     updateEdge,
+    updateEdges,
     reverseEdge,
+    reverseEdges,
     deleteEdge,
+    deleteEdges,
     insertConnectedNode,
     createNodeAt,
     dropShapeAt: (shape: FlowShape, clientX: number, clientY: number) => {

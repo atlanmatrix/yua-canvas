@@ -30,7 +30,7 @@ export const FLOW_LIMITS = {
   nodes: 300,
   edges: 600,
   label: 180,
-  edgeLabel: 80,
+  edgeLabel: 300,
   position: 100_000,
 };
 export type FlowSide = (typeof FLOW_SIDES)[number];
@@ -40,6 +40,12 @@ export type FlowNodeStyle = keyof typeof FLOW_NODE_STYLES;
 export type FlowRouting = (typeof FLOW_ROUTINGS)[number];
 export type FlowArrowheads = (typeof FLOW_ARROWHEADS)[number];
 export type FlowSelectionEffect = (typeof FLOW_SELECTION_EFFECTS)[number];
+export type FlowDefaultEdgeStyle = {
+  routing?: FlowRouting;
+  arrowheads?: FlowArrowheads;
+  selectionEffect?: FlowSelectionEffect;
+  alwaysFlow?: boolean;
+};
 export type FlowPoint = { x: number; y: number };
 export type FlowNode = FlowPoint & {
   id: string;
@@ -65,9 +71,24 @@ export type FlowEdge = {
 };
 export type FlowchartData = {
   version: 1;
+  defaultEdgeStyle?: FlowDefaultEdgeStyle;
   nodes: FlowNode[];
   edges: FlowEdge[];
 };
+
+export function normalizeDefaultEdgeStyle(
+  style?: FlowDefaultEdgeStyle,
+): FlowDefaultEdgeStyle | undefined {
+  if (!style) return undefined;
+  const clean: FlowDefaultEdgeStyle = {};
+  if (style.routing && style.routing !== "elbow") clean.routing = style.routing;
+  if (style.arrowheads && style.arrowheads !== "end")
+    clean.arrowheads = style.arrowheads;
+  if (style.selectionEffect && style.selectionEffect !== "highlight")
+    clean.selectionEffect = style.selectionEffect;
+  if (style.alwaysFlow) clean.alwaysFlow = true;
+  return Object.keys(clean).length ? clean : undefined;
+}
 export const FLOW_TEMPLATES = [
   { kind: "approval", name: "标准审批流" },
   { kind: "branch", name: "条件分支" },
@@ -218,8 +239,14 @@ export function createFlowTemplate(
 export function serializeFlowchart(data: FlowchartData): string {
   const serializePort = (port: FlowPort): FlowPort =>
     port.side ? { node: port.node, side: port.side } : { node: port.node };
+  const normalizedDefaultEdgeStyle = normalizeDefaultEdgeStyle(
+    data.defaultEdgeStyle,
+  );
   const clean: FlowchartData = {
     version: 1,
+    ...(normalizedDefaultEdgeStyle
+      ? { defaultEdgeStyle: normalizedDefaultEdgeStyle }
+      : {}),
     nodes: data.nodes.map(
       ({ id, shape, tone, style, label, width, height, x, y }) => ({
         id,
@@ -277,6 +304,23 @@ export function parseFlowchart(text: string): FlowchartData {
     data.edges.length > FLOW_LIMITS.edges
   )
     throw invalid();
+  let defaultEdgeStyle: FlowDefaultEdgeStyle | undefined;
+  if (data.defaultEdgeStyle !== undefined) {
+    const s = data.defaultEdgeStyle;
+    if (
+      !s ||
+      typeof s !== "object" ||
+      Array.isArray(s) ||
+      (s.routing !== undefined && !FLOW_ROUTINGS.includes(s.routing)) ||
+      (s.arrowheads !== undefined && !FLOW_ARROWHEADS.includes(s.arrowheads)) ||
+      (s.selectionEffect !== undefined &&
+        !FLOW_SELECTION_EFFECTS.includes(s.selectionEffect)) ||
+      (s.alwaysFlow !== undefined && typeof s.alwaysFlow !== "boolean")
+    ) {
+      throw invalid();
+    }
+    defaultEdgeStyle = normalizeDefaultEdgeStyle(s);
+  }
   const idValid = (id: unknown) =>
     typeof id === "string" && id.length > 0 && id.length <= 128;
   const nodeIds = new Set<string>();
@@ -381,5 +425,10 @@ export function parseFlowchart(text: string): FlowchartData {
     if (edge.alwaysFlow !== undefined) parsed.alwaysFlow = edge.alwaysFlow;
     return parsed;
   });
-  return { version: 1, nodes, edges };
+  return {
+    version: 1,
+    ...(defaultEdgeStyle ? { defaultEdgeStyle } : {}),
+    nodes,
+    edges,
+  };
 }
