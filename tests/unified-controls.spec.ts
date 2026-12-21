@@ -260,10 +260,14 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
     .locator(".app-time-picker .app-picker-trigger")
     .boundingBox();
 
+  const repeatBox = await scheduleForm
+    .getByRole("combobox", { name: "重复频率" })
+    .boundingBox();
   expect(dateBox!.height).toBeCloseTo(34, 1);
   expect(toneBox!.height).toBeCloseTo(dateBox!.height, 1);
   expect(timeBox!.height).toBeCloseTo(dateBox!.height, 1);
-  expect(toneBox!.y).toBeCloseTo(dateBox!.y, 1);
+  expect(timeBox!.y).toBeCloseTo(dateBox!.y, 1);
+  expect(repeatBox!.y).toBeCloseTo(toneBox!.y, 1);
   expect(dateTriggerBox!.height).toBeCloseTo(dateBox!.height - 2, 1);
   expect(timeTriggerBox!.height).toBeCloseTo(timeBox!.height - 2, 1);
 
@@ -274,7 +278,10 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
     .locator(".schedule-rule-unit-select .app-select-trigger")
     .boundingBox();
   const ruleCheckBox = await scheduleForm
-    .locator('.schedule-editor-rules input[type="checkbox"]')
+    .getByRole("checkbox", { name: "开启提醒" })
+    .boundingBox();
+  const ruleOnceBox = await scheduleForm
+    .getByRole("checkbox", { name: "仅提醒一次" })
     .boundingBox();
   expect(ruleValueBox!.height).toBeCloseTo(28, 1);
   expect(ruleUnitBox!.height).toBeCloseTo(ruleValueBox!.height, 1);
@@ -286,6 +293,13 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
     Math.abs(
       ruleCheckBox!.y +
         ruleCheckBox!.height / 2 -
+        (ruleValueBox!.y + ruleValueBox!.height / 2),
+    ),
+  ).toBeLessThanOrEqual(2);
+  expect(
+    Math.abs(
+      ruleOnceBox!.y +
+        ruleOnceBox!.height / 2 -
         (ruleValueBox!.y + ruleValueBox!.height / 2),
     ),
   ).toBeLessThanOrEqual(2);
@@ -486,10 +500,14 @@ test.describe("touch pointer unified controls", () => {
     const timeBox = await form
       .locator(".app-time-picker .app-picker-control")
       .boundingBox();
+    const repeatBox = await form
+      .getByRole("combobox", { name: "重复频率" })
+      .boundingBox();
     expect(dateBox!.height).toBeCloseTo(38, 1);
     expect(toneBox!.height).toBeCloseTo(38, 1);
     expect(timeBox!.height).toBeCloseTo(38, 1);
-    expect(toneBox!.y).toBeCloseTo(dateBox!.y, 1);
+    expect(timeBox!.y).toBeCloseTo(dateBox!.y, 1);
+    expect(repeatBox!.y).toBeCloseTo(toneBox!.y, 1);
   });
 });
 

@@ -42,6 +42,8 @@ import {
   buildMonthWeekLayouts,
   buildPresetScheduleItem,
   collectScheduleHeaderSummary,
+  DEFAULT_MEETING_REMINDER_RULES,
+  defaultTimeRange,
   diffDaysIso,
   effectiveItemReminder,
   formatClockTime,
@@ -407,6 +409,7 @@ function computeBubbleLayout(anchor: AnchorRect, width = 300) {
 
 type ScheduleEditorState = {
   key: string;
+  preset?: "meeting";
   initial?: ScheduleItemDraftInput;
   defaultDate?: string;
   defaultEndDate?: string;
@@ -3317,6 +3320,24 @@ export function SchedulePage({
     });
   };
 
+  const openMeetingDraft = (dateIso: string) => {
+    if (!editable) return;
+    setDetailPopover(null);
+    setCellMenu(null);
+    setEditorDraft({
+      key: `meeting-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      preset: "meeting",
+      initial: {
+        date: dateIso,
+        time: defaultTimeRange(new Date()),
+        title: tr("会议"),
+        tone: "normal",
+        checkable: true,
+        reminder: { ...DEFAULT_MEETING_REMINDER_RULES },
+      },
+    });
+  };
+
   const dateAtPoint = (
     clientX: number,
     clientY: number,
@@ -4748,6 +4769,7 @@ export function SchedulePage({
           <ScheduleItemEditor
             key={editorDraft.key}
             mode="schedule"
+            preset={editorDraft.preset}
             initial={editorDraft.initial}
             defaultDate={editorDraft.defaultDate}
             defaultEndDate={editorDraft.defaultEndDate}
@@ -4779,6 +4801,12 @@ export function SchedulePage({
                 onAddPreset={(kind, halfDay, location) =>
                   addPresetItem(cellMenu.dateIso, kind, halfDay, location)
                 }
+                onNewMeeting={() => {
+                  const dateIso = cellMenu.dateIso;
+                  setCellMenu(null);
+                  selectDay(dateIso);
+                  openMeetingDraft(dateIso);
+                }}
                 onNewSchedule={() => {
                   const dateIso = cellMenu.dateIso;
                   setCellMenu(null);

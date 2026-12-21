@@ -63,14 +63,6 @@ function applyMeridiem(
   return h;
 }
 
-function formatRangeFromStart(startH: number, startM: number): string {
-  const startTotal = startH * 60 + startM;
-  const endTotal = Math.min(23 * 60 + 59, startTotal + 60);
-  const eh = Math.floor(endTotal / 60);
-  const em = endTotal % 60;
-  return `${pad2(startH)}:${pad2(startM)}-${pad2(eh)}:${pad2(em)}`;
-}
-
 function parseCnMinute(raw?: string): number | undefined {
   if (!raw) return 0;
   if (raw === "半") return 30;
@@ -328,7 +320,7 @@ export function parseDateTimeCandidates(
         kind: "time",
         start: m.index!,
         end: m.index! + m[0].length,
-        time: formatRangeFromStart(sh, sm),
+        time: `${pad2(sh)}:${pad2(sm)}`,
         raw: m[0],
       });
     }
@@ -345,7 +337,7 @@ export function parseDateTimeCandidates(
         kind: "time",
         start: m.index!,
         end: m.index! + m[0].length,
-        time: formatRangeFromStart(sh, sm),
+        time: `${pad2(sh)}:${pad2(sm)}`,
         raw: m[0],
       });
     }

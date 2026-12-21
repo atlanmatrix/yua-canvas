@@ -3,7 +3,7 @@ import {
   addDaysIso,
   effectiveItemReminder,
   formatIsoDate,
-  formatReminderLead,
+  formatMonthDay,
   hasActiveReminderRules,
   isScheduleItemCompleted,
   itemSpanDays,
@@ -49,10 +49,22 @@ export type TimedScheduleEvent = {
   date: string;
   startMinutes: number;
   startMs: number;
+  windowEndMs?: number;
   time: string;
   title: string;
   body: string;
 };
+
+function formatReminderDatePrefix(
+  dateIso: string,
+  todayIso: string,
+  lang: "zh-CN" | "en-US",
+): string {
+  if (dateIso === todayIso) return lang === "en-US" ? "Today" : "今日";
+  if (dateIso === addDaysIso(todayIso, 1))
+    return lang === "en-US" ? "Tomorrow" : "明日";
+  return formatMonthDay(dateIso, lang);
+}
 
 const NOTIFIED_STORAGE_KEY = "yua-schedule-notified-v1";
 export const SCHEDULE_NOTIFICATION_GRACE_MS = 2 * 60_000;
@@ -170,7 +182,6 @@ export function collectScheduleReminderPins(
     const rules = effectiveItemReminder(item, legacyRules);
     if (!hasActiveReminderRules(rules)) return;
     const leadMs = reminderLeadMs(rules);
-    const leadLabel = formatReminderLead(rules, lang);
     const maxDays =
       rules.advanceUnit === "day"
         ? normalizeAdvanceValue(rules.advanceValue)
@@ -210,6 +221,7 @@ export function collectScheduleReminderPins(
       seenOccurrences.add(occKey);
       const firstLine = item.title.split("\n")[0].trim();
       const detail = item.time ? `${item.time} ${firstLine}` : firstLine;
+      const dayPrefix = formatReminderDatePrefix(dateIso, today, lang);
       pins.push({
         id: isMatter
           ? `matter:${cardId}:reminder:${startIso}`
@@ -218,7 +230,7 @@ export function collectScheduleReminderPins(
         cardId,
         path: cardPath,
         kind: "schedule-reminder",
-        label: `${leadLabel} · ${detail}`,
+        label: `${dayPrefix} ${detail}`,
         color:
           item.tone === "danger"
             ? "danger"
@@ -277,6 +289,8 @@ function appendTimedEventsForItems(
     ),
   );
   for (const item of todayItems) {
+    const itemRules = effectiveItemReminder(item, legacyRules);
+    if (hasActiveReminderRules(itemRules) && itemRules.once) continue;
     const startMinutes = parseStartMinutes(item.time);
     if (startMinutes === undefined || startMinutes < 0) continue;
     if (itemSpanDays(item) > 0 && occurrenceStartOnDate(item, today) !== today)
@@ -310,7 +324,6 @@ function appendTimedEventsForItems(
     const startMinutes = parseStartMinutes(item.time);
     if (startMinutes === undefined || startMinutes < 0) continue;
     const leadMs = reminderLeadMs(rules);
-    const leadLabel = formatReminderLead(rules, lang);
     const maxDays =
       rules.advanceUnit === "day"
         ? normalizeAdvanceValue(rules.advanceValue)
@@ -325,16 +338,25 @@ function appendTimedEventsForItems(
       seenStarts.add(startIso);
       const eventStartMs = localStartTimestampMs(startIso, startMinutes);
       const remindAtMs = eventStartMs - leadMs;
-      if (formatIsoDate(new Date(remindAtMs)) !== today) continue;
+      const remindDateIso = formatIsoDate(new Date(remindAtMs));
+      if (rules.once) {
+        if (remindDateIso !== today && startIso !== today) continue;
+      } else {
+        if (remindDateIso !== today) continue;
+      }
       const lines = item.title
         .split("\n")
         .map((line) => line.trim())
         .filter(Boolean);
       const firstLine = lines[0] || tr("日程提醒");
       const rest = lines.slice(1).join("\n");
-      const detail = `${leadLabel} · ${item.time}`;
+      const dayPrefix = formatReminderDatePrefix(startIso, today, lang);
+      const detail = `${dayPrefix} ${item.time}`;
+      const key = rules.once
+        ? `${scopeKey}:${item.id}:${startIso}:once:${startMinutes}`
+        : `${scopeKey}:${item.id}:${today}:adv:${startIso}:${startMinutes}:${rules.advanceValue}${rules.advanceUnit}`;
       events.push({
-        key: `${scopeKey}:${item.id}:${today}:adv:${startIso}:${startMinutes}:${rules.advanceValue}${rules.advanceUnit}`,
+        key,
         source,
         cardId,
         path,
@@ -342,6 +364,9 @@ function appendTimedEventsForItems(
         date: startIso,
         startMinutes,
         startMs: remindAtMs,
+        ...(rules.once
+          ? { windowEndMs: eventStartMs + SCHEDULE_NOTIFICATION_GRACE_MS }
+          : {}),
         time: item.time,
         title: firstLine,
         body: rest ? `${detail}\n${rest}` : detail,
@@ -393,11 +418,17 @@ export function collectTodayTimedScheduleEvents(
   return events.sort((a, b) => a.startMs - b.startMs);
 }
 
+const NOTIFIED_DATE_RE = /:(\d{4}-\d{2}-\d{2}):/;
+
+function shouldKeepNotifiedKey(key: string, today: string): boolean {
+  const match = NOTIFIED_DATE_RE.exec(key);
+  return match ? match[1] >= today : false;
+}
+
 function readNotifiedKeys(today: string): Set<string> {
   const result = new Set<string>();
-  const marker = `:${today}:`;
   for (const key of memoryNotifiedKeys) {
-    if (key.includes(marker)) result.add(key);
+    if (shouldKeepNotifiedKey(key, today)) result.add(key);
   }
   if (typeof localStorage === "undefined") return result;
   try {
@@ -406,7 +437,7 @@ function readNotifiedKeys(today: string): Set<string> {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       for (const entry of parsed) {
-        if (typeof entry === "string" && entry.includes(marker)) {
+        if (typeof entry === "string" && shouldKeepNotifiedKey(entry, today)) {
           result.add(entry);
           memoryNotifiedKeys.add(entry);
         }
@@ -419,8 +450,7 @@ function readNotifiedKeys(today: string): Set<string> {
 }
 
 function saveNotifiedKeys(keys: Set<string>, today: string) {
-  const marker = `:${today}:`;
-  const list = [...keys].filter((k) => k.includes(marker));
+  const list = [...keys].filter((k) => shouldKeepNotifiedKey(k, today));
   memoryNotifiedKeys.clear();
   for (const k of list) memoryNotifiedKeys.add(k);
   if (typeof localStorage === "undefined") return;
@@ -444,10 +474,11 @@ export function evaluateScheduleNotifications(
 
   for (const event of events) {
     if (sent.has(event.key)) continue;
-    const elapsed = nowMs - event.startMs;
-    if (elapsed >= 0 && elapsed < SCHEDULE_NOTIFICATION_GRACE_MS) {
+    const dueUntilMs =
+      event.windowEndMs ?? event.startMs + SCHEDULE_NOTIFICATION_GRACE_MS;
+    if (nowMs >= event.startMs && nowMs < dueUntilMs) {
       due.push(event);
-    } else if (elapsed < 0) {
+    } else if (nowMs < event.startMs) {
       const delay = event.startMs - nowMs;
       if (nextDelayMs === null || delay < nextDelayMs) {
         nextDelayMs = delay;

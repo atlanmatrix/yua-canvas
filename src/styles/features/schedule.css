@@ -1551,7 +1551,8 @@
     font-size: var(--text-xs);
   }
 
-  .schedule-rule-advance[data-disabled="true"] {
+  .schedule-rule-advance[data-disabled="true"],
+  .schedule-rule-once[data-disabled="true"] {
     opacity: 0.45;
     pointer-events: none;
   }
@@ -2738,6 +2739,18 @@
     display: flex;
     align-items: center;
     gap: var(--action-gap);
+  }
+
+  .schedule-preset-direct-btn[data-preset="meeting"] svg {
+    color: var(--sch-info-bar);
+  }
+
+  .schedule-preset-hint {
+    margin-left: auto;
+    font-size: var(--text-2xs);
+    color: var(--muted);
+    font-weight: 400;
+    white-space: nowrap;
   }
 
   .schedule-preset-direct-btn[data-preset="overtime"] {

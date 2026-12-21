@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Sparkles } from "lucide-react";
 import { Trash2, X } from "./icons";
@@ -115,9 +115,7 @@ function createInitialDraft(
         : [weekdayIndexIso(initial.date)],
       repeatUntil: initial.repeatUntil || "",
       checkable:
-        initial.checkable !== undefined
-          ? initial.checkable
-          : mode === "matter",
+        initial.checkable !== undefined ? initial.checkable : true,
       reminder: initial.reminder
         ? { ...initial.reminder }
         : { ...DEFAULT_SCHEDULE_REMINDER_RULES },
@@ -141,13 +139,14 @@ function createInitialDraft(
     repeat: "none",
     repeatWeekdays: [weekdayIndexIso(initialDate)],
     repeatUntil: "",
-    checkable: hasDraggedRange || mode === "matter",
+    checkable: true,
     reminder: { ...DEFAULT_SCHEDULE_REMINDER_RULES },
   };
 }
 
 export function ScheduleItemEditor({
   mode,
+  preset,
   initial,
   defaultDate,
   defaultEndDate,
@@ -157,6 +156,7 @@ export function ScheduleItemEditor({
   onClose,
 }: {
   mode: "schedule" | "matter";
+  preset?: "meeting";
   initial?: ScheduleItemDraftInput;
   defaultDate?: string;
   defaultEndDate?: string;
@@ -174,6 +174,13 @@ export function ScheduleItemEditor({
     createInitialDraft(mode, initial, defaultDate, defaultEndDate, now),
   );
   const [draftError, setDraftError] = useState<string | null>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (preset === "meeting" && !initial?.id) {
+      titleInputRef.current?.select();
+    }
+  }, [preset, initial?.id]);
 
   const isEdit = !!draft.id;
   const isDraggedCrossDayNew =
@@ -187,9 +194,11 @@ export function ScheduleItemEditor({
         : "新建事项"
       : isEdit
         ? "编辑日程"
-        : isDraggedCrossDayNew
-          ? "新建跨日期任务"
-          : "新建日程",
+        : preset === "meeting"
+          ? "新建会议"
+          : isDraggedCrossDayNew
+            ? "新建跨日期任务"
+            : "新建日程",
   );
   const dateAriaLabel = tr(isMatter ? "事项日期" : "日程日期");
   const endDateAriaLabel = tr(isMatter ? "事项结束日期" : "日程结束日期");
@@ -319,6 +328,7 @@ export function ScheduleItemEditor({
       enabled: draft.reminder.enabled,
       advanceValue: normalizeAdvanceValue(draft.reminder.advanceValue),
       advanceUnit: draft.reminder.advanceUnit,
+      ...(draft.reminder.once ? { once: true } : {}),
     };
     const payload: ScheduleItemSavePayload = {
       ...(draft.id ? { id: draft.id } : {}),
@@ -385,6 +395,76 @@ export function ScheduleItemEditor({
             <X size={16} />
           </button>
         </div>
+        <label>
+          {titleLabel}
+          <input
+            ref={titleInputRef}
+            type="text"
+            aria-label={titleLabel}
+            required
+            autoFocus
+            maxLength={2000}
+            placeholder={titlePlaceholder}
+            value={draft.title}
+            onChange={(e) => handleTitleChange(e.target.value)}
+          />
+        </label>
+        <label>
+          {detailsLabel}
+          <textarea
+            aria-label={detailsLabel}
+            maxLength={4000}
+            placeholder={detailsPlaceholder}
+            value={draft.details}
+            onChange={(e) => handleDetailsChange(e.target.value)}
+          />
+        </label>
+        {parsedCandidates.length === 1 && draft.autoAppliedLabel && (
+          <div
+            className="schedule-parse-hint"
+            role="status"
+            aria-live="polite"
+          >
+            <Sparkles size={12} aria-hidden="true" />
+            <span>
+              {tr("已自动识别并填入：{0}", draft.autoAppliedLabel)}
+            </span>
+          </div>
+        )}
+        {parsedCandidates.length > 1 && (
+          <div
+            className="schedule-parse-suggestions"
+            role="group"
+            aria-label={tr("识别到的日期与时间")}
+          >
+            <span className="schedule-parse-suggestions-label">
+              <Sparkles size={12} aria-hidden="true" />
+              {tr("检测到多组日期/时间，点击选择填入：")}
+            </span>
+            <div className="schedule-parse-chips">
+              {parsedCandidates.map((cand) => {
+                const label = formatParsedCandidateLabel(cand);
+                const selected = draft.appliedCandidateKey === cand.key;
+                return (
+                  <button
+                    key={cand.key}
+                    type="button"
+                    className="schedule-parse-chip"
+                    aria-pressed={selected}
+                    data-selected={selected ? "true" : undefined}
+                    onClick={() =>
+                      setDraft((prev) =>
+                        applyCandidateToDraft(prev, cand, false),
+                      )
+                    }
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <div className="schedule-editor-row">
           <DatePickerField
             label={tr(
@@ -416,22 +496,13 @@ export function ScheduleItemEditor({
               });
             }}
           />
-          <SelectField
-            label={tr("重要性")}
-            ariaLabel={toneAriaLabel}
+          <TimeRangePickerField
+            label={tr("时间")}
+            ariaLabel={tr("时间")}
             compact
             placement="popover"
-            value={draft.tone}
-            options={SCHEDULE_IMPORTANCE_OPTIONS.map((tone) => ({
-              value: tone,
-              label: tr(SCHEDULE_TONE_LABELS[tone]),
-            }))}
-            onChange={(tone) =>
-              setDraft({
-                ...draft,
-                tone: tone as ScheduleTone,
-              })
-            }
+            value={draft.time}
+            onChange={(time) => setDraft({ ...draft, time })}
           />
         </div>
         {draft.crossDay && (
@@ -451,16 +522,25 @@ export function ScheduleItemEditor({
           </div>
         )}
         <div className="schedule-editor-row">
-          <TimeRangePickerField
-            label={tr("时间段")}
-            ariaLabel={tr("时间段")}
+          <SelectField
+            label={tr("重要性")}
+            ariaLabel={toneAriaLabel}
             compact
             placement="popover"
-            value={draft.time}
-            onChange={(time) => setDraft({ ...draft, time })}
+            value={draft.tone}
+            options={SCHEDULE_IMPORTANCE_OPTIONS.map((tone) => ({
+              value: tone,
+              label: tr(SCHEDULE_TONE_LABELS[tone]),
+            }))}
+            onChange={(tone) =>
+              setDraft({
+                ...draft,
+                tone: tone as ScheduleTone,
+              })
+            }
           />
           <SelectField
-            label={tr("频率")}
+            label={tr("重复")}
             ariaLabel={tr("重复频率")}
             compact
             placement="popover"
@@ -541,75 +621,6 @@ export function ScheduleItemEditor({
             />
           </div>
         )}
-        <label>
-          {titleLabel}
-          <input
-            type="text"
-            aria-label={titleLabel}
-            required
-            autoFocus
-            maxLength={2000}
-            placeholder={titlePlaceholder}
-            value={draft.title}
-            onChange={(e) => handleTitleChange(e.target.value)}
-          />
-        </label>
-        <label>
-          {detailsLabel}
-          <textarea
-            aria-label={detailsLabel}
-            maxLength={4000}
-            placeholder={detailsPlaceholder}
-            value={draft.details}
-            onChange={(e) => handleDetailsChange(e.target.value)}
-          />
-        </label>
-        {parsedCandidates.length === 1 && draft.autoAppliedLabel && (
-          <div
-            className="schedule-parse-hint"
-            role="status"
-            aria-live="polite"
-          >
-            <Sparkles size={12} aria-hidden="true" />
-            <span>
-              {tr("已自动识别并填入：{0}", draft.autoAppliedLabel)}
-            </span>
-          </div>
-        )}
-        {parsedCandidates.length > 1 && (
-          <div
-            className="schedule-parse-suggestions"
-            role="group"
-            aria-label={tr("识别到的日期与时间")}
-          >
-            <span className="schedule-parse-suggestions-label">
-              <Sparkles size={12} aria-hidden="true" />
-              {tr("检测到多组日期/时间，点击选择填入：")}
-            </span>
-            <div className="schedule-parse-chips">
-              {parsedCandidates.map((cand) => {
-                const label = formatParsedCandidateLabel(cand);
-                const selected = draft.appliedCandidateKey === cand.key;
-                return (
-                  <button
-                    key={cand.key}
-                    type="button"
-                    className="schedule-parse-chip"
-                    aria-pressed={selected}
-                    data-selected={selected ? "true" : undefined}
-                    onClick={() =>
-                      setDraft((prev) =>
-                        applyCandidateToDraft(prev, cand, false),
-                      )
-                    }
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
         <div className="schedule-editor-option">
           {isMatter && (
             <label>
@@ -641,11 +652,11 @@ export function ScheduleItemEditor({
                 setDraft({ ...draft, checkable: e.target.checked })
               }
             />
-            {tr("允许勾选完成")}
+            {tr("需确认完成")}
           </label>
         </div>
         <div className="schedule-editor-rules">
-          <span>{tr("提醒策略")}</span>
+          <span>{tr("提醒")}</span>
           <label>
             <input
               type="checkbox"
@@ -708,6 +719,26 @@ export function ScheduleItemEditor({
               }
             />
           </div>
+          <label
+            className="schedule-rule-once"
+            data-disabled={!draft.reminder.enabled ? "true" : undefined}
+            inert={!draft.reminder.enabled}
+          >
+            <input
+              type="checkbox"
+              checked={!!draft.reminder.once}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  reminder: {
+                    ...draft.reminder,
+                    once: e.target.checked ? true : undefined,
+                  },
+                })
+              }
+            />
+            {tr("仅提醒一次")}
+          </label>
         </div>
         {draftError && (
           <p className="schedule-editor-error" role="alert">

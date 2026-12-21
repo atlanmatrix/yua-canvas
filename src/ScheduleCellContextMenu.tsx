@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from "react";
-import { Briefcase, CalendarOff, Clock, MapPin } from "lucide-react";
+import { Briefcase, CalendarOff, Clock, MapPin, Users } from "lucide-react";
 import { CanvasContextMenu, MenuSection } from "./CanvasContextMenu";
 import { t as tr } from "./i18n";
 import { CalendarDays, Plus, RotateCcw } from "./icons";
@@ -32,6 +32,7 @@ export function ScheduleCellContextMenu({
   y,
   lang,
   onAddPreset,
+  onNewMeeting,
   onNewSchedule,
   onOpenDayModal,
 }: {
@@ -44,6 +45,7 @@ export function ScheduleCellContextMenu({
     halfDay?: ScheduleHalfDay,
     location?: string,
   ) => void;
+  onNewMeeting: () => void;
   onNewSchedule: () => void;
   onOpenDayModal: () => void;
 }) {
@@ -185,6 +187,21 @@ export function ScheduleCellContextMenu({
               allDay: "请假（全天）",
             })}
           </div>
+
+          <button
+            type="button"
+            className="schedule-preset-direct-btn"
+            data-preset="meeting"
+            role="menuitem"
+            aria-label={tr("会议")}
+            onClick={onNewMeeting}
+          >
+            <Users size={14} aria-hidden="true" />
+            <span>{tr("会议")}</span>
+            <span className="schedule-preset-hint" aria-hidden="true">
+              {tr("提前 15 分钟")}
+            </span>
+          </button>
 
           <button
             type="button"

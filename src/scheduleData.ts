@@ -34,12 +34,20 @@ export type ScheduleReminderRules = {
   enabled: boolean;
   advanceValue: number;
   advanceUnit: ScheduleReminderUnit;
+  once?: boolean;
 };
 
 export const DEFAULT_SCHEDULE_REMINDER_RULES: ScheduleReminderRules = {
   enabled: true,
   advanceValue: 1,
   advanceUnit: "day",
+};
+
+export const DEFAULT_MEETING_REMINDER_RULES: ScheduleReminderRules = {
+  enabled: true,
+  advanceValue: 15,
+  advanceUnit: "minute",
+  once: true,
 };
 
 export const SCHEDULE_REMINDER_UNIT_LABELS: Record<
@@ -805,7 +813,8 @@ export function normalizeReminderRules(raw: unknown): ScheduleReminderRules {
   if (
     obj.advanceValue !== undefined ||
     obj.advanceUnit !== undefined ||
-    obj.enabled !== undefined
+    obj.enabled !== undefined ||
+    obj.once !== undefined
   ) {
     const advanceUnit = SCHEDULE_REMINDER_UNITS.includes(
       obj.advanceUnit as ScheduleReminderUnit,
@@ -820,6 +829,7 @@ export function normalizeReminderRules(raw: unknown): ScheduleReminderRules {
       enabled: obj.enabled !== false,
       advanceValue,
       advanceUnit,
+      ...(obj.once === true ? { once: true } : {}),
     };
   }
   if (typeof obj.sameDay === "boolean" || typeof obj.nextDay === "boolean") {
@@ -862,9 +872,9 @@ export function formatReminderLead(
           : value === 1
             ? "day"
             : "days";
-    return `${value} ${unit} before`;
+    return `${value} ${unit} before${rules.once ? " (once)" : ""}`;
   }
-  return `提前 ${value} ${SCHEDULE_REMINDER_UNIT_LABELS[rules.advanceUnit]}`;
+  return `提前 ${value} ${SCHEDULE_REMINDER_UNIT_LABELS[rules.advanceUnit]}${rules.once ? "（仅一次）" : ""}`;
 }
 
 export function effectiveItemReminder(
@@ -883,12 +893,14 @@ function validReminderObject(raw: unknown): boolean {
     "enabled",
     "advanceValue",
     "advanceUnit",
+    "once",
     "sameDay",
     "nextDay",
   ]);
   return !(
     Object.keys(r).some((k) => !allowedRuleKeys.has(k)) ||
     (r.enabled !== undefined && typeof r.enabled !== "boolean") ||
+    (r.once !== undefined && typeof r.once !== "boolean") ||
     (r.advanceValue !== undefined &&
       (!Number.isInteger(r.advanceValue) ||
         (r.advanceValue as number) < 1 ||

@@ -250,7 +250,7 @@ function matchColumn(header: string): string | undefined {
     return "tone";
   if (/^(备注|说明|note|remark|notes)$/.test(h)) return "note";
   if (/^(频率|重复|重复频率|周期|repeat|frequency)$/.test(h)) return "repeat";
-  if (/^(可勾选|勾选完成|允许勾选|可完成|checkable)$/.test(h))
+  if (/^(可勾选|勾选完成|允许勾选|需确认完成|可完成|checkable)$/.test(h))
     return "checkable";
   return;
 }

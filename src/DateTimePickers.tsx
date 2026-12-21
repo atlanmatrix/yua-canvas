@@ -12,6 +12,7 @@ import { ChevronsLeft, ChevronsRight, Clock } from "lucide-react";
 import { CalendarDays, ChevronLeft, ChevronRight } from "./icons";
 import { locale, t as tr, usePreferences } from "./i18n";
 import {
+  formatClockTime,
   formatIsoDate,
   formatIsoMonth,
   formatMonthHeading,
@@ -434,6 +435,7 @@ export function TimeRangePickerField({
   const isAllDay = startMins === -1;
   const startParts = splitMinutes(startMins);
   const endParts = splitMinutes(endMins);
+  const isStartOnly = !!startParts && !endParts && !isAllDay;
 
   useEffect(() => {
     if (!open) return;
@@ -462,8 +464,11 @@ export function TimeRangePickerField({
   }, [open]);
 
   const setStart = (nextH: string, nextM: string) => {
-    const end = endParts || addHourClamped(nextH, nextM);
-    onChange(`${nextH}:${nextM}-${end.h}:${end.m}`);
+    if (endParts) {
+      onChange(`${nextH}:${nextM}-${endParts.h}:${endParts.m}`);
+    } else {
+      onChange(`${nextH}:${nextM}`);
+    }
   };
 
   const setEnd = (nextH: string, nextM: string) => {
@@ -478,7 +483,7 @@ export function TimeRangePickerField({
       ref={popoverRef}
       id={id + "-popover"}
       role="dialog"
-      aria-label={tr("选择时间段")}
+      aria-label={tr("选择时间")}
       className="app-picker-popover app-time-popover"
       style={floatingStyle}
       onPointerDown={(e) => e.stopPropagation()}
@@ -503,9 +508,27 @@ export function TimeRangePickerField({
               ? `${startParts.h}:${startParts.m} — ${endParts.h}:${endParts.m}`
               : startParts
                 ? `${startParts.h}:${startParts.m}`
-                : "--:-- — --:--"}
+                : "--:--"}
         </span>
         <div className="app-time-top-actions">
+          <button
+            type="button"
+            className="app-time-mode-btn"
+            data-active={isStartOnly ? "true" : undefined}
+            aria-pressed={isStartOnly}
+            onClick={() => {
+              if (isStartOnly && startParts) {
+                const end = addHourClamped(startParts.h, startParts.m);
+                onChange(`${startParts.h}:${startParts.m}-${end.h}:${end.m}`);
+              } else if (startParts) {
+                onChange(`${startParts.h}:${startParts.m}`);
+              } else {
+                onChange(formatClockTime(new Date()));
+              }
+            }}
+          >
+            {tr("仅开始")}
+          </button>
           <button
             type="button"
             className="app-time-mode-btn"
@@ -575,7 +598,7 @@ export function TimeRangePickerField({
         </span>
 
         <div className="app-time-side">
-          <span className="app-time-side-label">{tr("结束时间")}</span>
+          <span className="app-time-side-label">{tr("结束时间（可选）")}</span>
           <div className="app-time-pair">
             <div
               className="app-time-col"
@@ -677,7 +700,7 @@ export function TimeRangePickerField({
           className="app-picker-input"
           aria-label={ariaLabel || label}
           maxLength={80}
-          placeholder={placeholder || tr("例如 08:30-12:00 或 全天")}
+          placeholder={placeholder || tr("例如 09:00、09:00-10:00 或 全天")}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
@@ -694,7 +717,7 @@ export function TimeRangePickerField({
         <button
           type="button"
           className="app-picker-trigger"
-          aria-label={tr("选择时间段")}
+          aria-label={tr("选择时间")}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? id + "-popover" : undefined}
