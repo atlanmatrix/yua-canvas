@@ -849,15 +849,16 @@
     inset: auto;
     margin: 0;
     padding: 5px 10px;
-    max-width: calc(100vw - 16px);
+    max-width: min(440px, calc(100vw - 16px));
     border: 0;
-    border-radius: var(--radius-pill);
+    border-radius: 14px;
     background: var(--ink);
     color: var(--surface);
     font-weight: 500;
     font-family: inherit;
     font-size: var(--text-sm);
     line-height: 18px;
+    overflow-wrap: anywhere;
     pointer-events: none;
     box-shadow: var(--control-shadow);
   }

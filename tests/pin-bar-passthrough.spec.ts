@@ -336,7 +336,12 @@ test("focus mode keeps hidden pin items non-interactive and inert", async ({
   await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
 
   await expect(pinBar).toHaveAttribute("inert", "");
+  await expect(page.locator(".pin-dock")).toHaveAttribute("inert", "");
   await expect(pinBar.locator("button").first()).toHaveCSS(
+    "pointer-events",
+    "none",
+  );
+  await expect(page.locator(".pin-toggle-pill")).toHaveCSS(
     "pointer-events",
     "none",
   );
@@ -359,11 +364,14 @@ test("schedule overlay disables pin item pointer events while open and restores 
   ]);
 
   const pinButton = page.locator(".pin-bar button").first();
+  const togglePill = page.locator(".pin-toggle-pill");
   await expect(pinButton).toHaveCSS("pointer-events", "auto");
+  await expect(togglePill).toHaveCSS("pointer-events", "auto");
 
   await page.getByTestId("schedule-entry").click();
   await expect(page.locator(".app.viewing-schedule")).toHaveCount(1);
   await expect(pinButton).toHaveCSS("pointer-events", "none");
+  await expect(togglePill).toHaveCSS("pointer-events", "none");
 
   await page
     .locator(".schedule-page")
@@ -371,4 +379,195 @@ test("schedule overlay disables pin item pointer events while open and restores 
     .click();
   await expect(page.locator(".app.viewing-schedule")).toHaveCount(0);
   await expect(pinButton).toHaveCSS("pointer-events", "auto");
+  await expect(togglePill).toHaveCSS("pointer-events", "auto");
+});
+
+test("pin context menu includes 取消 Pin and supports undo", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await importBoard(page, [
+    note("pinned-note", 100, 120, { pin: "待取消置顶" }),
+    note("second-note", 340, 120, { pin: "保留置顶" }),
+  ]);
+
+  const pinBar = page.locator(".pin-bar");
+  const targetBtn = pinBar.getByRole("button", {
+    name: "待取消置顶",
+    exact: true,
+  });
+  await targetBtn.click({ button: "right" });
+
+  const pinMenu = page.getByRole("menu");
+  await expect(pinMenu).toBeVisible();
+  await expect(
+    pinMenu.getByRole("group", { name: "Pin 颜色" }),
+  ).toBeVisible();
+  const unpinItem = pinMenu.getByRole("menuitem", {
+    name: "取消 Pin",
+    exact: true,
+  });
+  await expect(unpinItem).toBeVisible();
+  await unpinItem.click();
+
+  await expect(pinMenu).toHaveCount(0);
+  await expect(targetBtn).toHaveCount(0);
+  await expect(
+    pinBar.getByRole("button", { name: "保留置顶", exact: true }),
+  ).toBeVisible();
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(
+    pinBar.getByRole("button", { name: "待取消置顶", exact: true }),
+  ).toBeVisible();
+});
+
+test("long pin labels cap at 280px with ellipsis and show full text tooltip only when truncated", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const longName =
+    "这是一个非常非常非常长的置顶项名称用来验证超过280像素时是否会使用省略号截断并在悬停时显示完整文本";
+  const shortName = "短名称";
+  await importBoard(page, [
+    note("long-pin", 100, 120, { pin: longName }),
+    note("short-pin", 100, 260, { pin: shortName }),
+  ]);
+
+  const pinBar = page.locator(".pin-bar");
+  const longBtn = pinBar.getByRole("button", { name: longName, exact: true });
+  const shortBtn = pinBar.getByRole("button", { name: shortName, exact: true });
+  await expect(longBtn).toBeVisible();
+  await expect(shortBtn).toBeVisible();
+
+  const longMetrics = await longBtn.evaluate((btn) => {
+    const span = btn.querySelector("span")!;
+    const css = getComputedStyle(span);
+    return {
+      btnWidth: btn.getBoundingClientRect().width,
+      textOverflow: css.textOverflow,
+      scrollWidth: span.scrollWidth,
+      clientWidth: span.clientWidth,
+    };
+  });
+  expect(longMetrics.btnWidth).toBeLessThanOrEqual(280.5);
+  expect(longMetrics.textOverflow).toBe("ellipsis");
+  expect(longMetrics.scrollWidth).toBeGreaterThan(longMetrics.clientWidth);
+
+  await longBtn.hover();
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveText(longName);
+
+  await page.mouse.move(20, 400);
+  await expect(tooltip).toHaveCount(0);
+
+  await shortBtn.hover();
+  await page.waitForTimeout(450);
+  await expect(tooltip).toHaveCount(0);
+});
+
+test("pin items render non-interactive Gaussian blur halos without blocking clicks underneath", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await importBoard(page, [
+    note("pinned-note", 60, 120, { pin: "置顶项" }),
+    note("under-pin", 600, 0, {
+      width: 700,
+      height: 560,
+      text: "下方组件内容",
+    }),
+  ]);
+  await alignUnderPinBehindPinBar(page);
+
+  const haloStyles = await page
+    .locator(".pin-bar .pin-bar-item")
+    .first()
+    .evaluate((el) => {
+      const before = getComputedStyle(el, "::before");
+      const btn = getComputedStyle(el.querySelector("button")!);
+      return {
+        pointerEvents: before.pointerEvents,
+        backdropFilter: before.backdropFilter,
+        boxShadow: btn.boxShadow,
+      };
+    });
+  expect(haloStyles.pointerEvents).toBe("none");
+  expect(haloStyles.backdropFilter).toContain("blur(");
+  expect(haloStyles.boxShadow).not.toBe("none");
+
+  const pinBarBox = (await page.locator(".pin-bar").boundingBox())!;
+  const btnBox = (await page.locator(".pin-bar button").first().boundingBox())!;
+  const haloPoint = {
+    x: btnBox.x - 10,
+    y: btnBox.y + btnBox.height / 2,
+  };
+  expect(haloPoint.x).toBeGreaterThanOrEqual(pinBarBox.x);
+  const hit = await hitCardIdAt(page, haloPoint.x, haloPoint.y);
+  expect(hit.inPinBar).toBe(false);
+  expect(hit.cardId).toBe("under-pin");
+});
+
+test("bottom pill collapses and expands pins, persists across reload, and stays visible when list overflows", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await importBoard(
+    page,
+    Array.from({ length: 20 }, (_, i) =>
+      note(`p-${i}`, 60, 120 + i * 20, { pin: `Pin项 ${i}` }),
+    ),
+  );
+
+  const pinDock = page.locator(".pin-dock");
+  const pinBar = page.locator(".pin-bar");
+  const collapseBtn = pinDock.getByRole("button", {
+    name: "收起 Pin",
+    exact: true,
+  });
+  await expect(collapseBtn).toBeVisible();
+  await expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
+  await expect(collapseBtn).toHaveCSS("border-radius", "999px");
+
+  // Toggle pill remains visible below overflowing list
+  const pinBarMetrics = await pinBar.evaluate((el) => ({
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+  }));
+  expect(pinBarMetrics.scrollHeight).toBeGreaterThan(
+    pinBarMetrics.clientHeight + 20,
+  );
+  const pillBox = (await collapseBtn.boundingBox())!;
+  expect(pillBox.y + pillBox.height).toBeLessThanOrEqual(500);
+
+  // Open menu on a pin, then collapse — menu should dismiss cleanly
+  await pinBar.getByRole("button", { name: "Pin项 0", exact: true }).click({
+    button: "right",
+  });
+  await expect(page.getByRole("menu")).toBeVisible();
+  await collapseBtn.click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(pinBar).toHaveCount(0);
+
+  const expandBtn = pinDock.getByRole("button", {
+    name: "展开 Pin",
+    exact: true,
+  });
+  await expect(expandBtn).toBeVisible();
+  await expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+
+  // Wait for imported board to persist to IndexedDB, then reload to confirm collapsed state
+  await expect(
+    page.locator('.save-indicator[data-state="已保存至本地"]'),
+  ).toBeVisible();
+  await page.reload();
+  await expect(expandBtn).toBeVisible();
+  await expect(pinBar).toHaveCount(0);
+
+  // Expand restores list and persists
+  await expandBtn.click();
+  await expect(pinBar).toBeVisible();
+  await expect(collapseBtn).toBeVisible();
+  await page.reload();
+  await expect(pinBar).toBeVisible();
+  await expect(collapseBtn).toBeVisible();
 });

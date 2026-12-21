@@ -282,14 +282,26 @@ test("Pin boxes fit their actual labels and share the right edge on desktop and 
     expect(boxes[0].width).toBeLessThan(boxes[1].width);
     expect(boxes[0].right).toBeCloseTo(boxes[1].right, 0);
     for (const box of boxes) expect(box.width).toBeCloseTo(box.expected, 0);
-    const container = (await rail.boundingBox())!;
-    expect(container.width).toBeCloseTo(
-      Math.max(...boxes.map((box) => box.width)) + 6,
+    const containerMetrics = await rail.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const css = getComputedStyle(el);
+      return {
+        x: box.x,
+        width: box.width,
+        paddingLeft: parseFloat(css.paddingLeft),
+        paddingRight: parseFloat(css.paddingRight),
+      };
+    });
+    expect(containerMetrics.width).toBeCloseTo(
+      Math.max(...boxes.map((box) => box.width)) +
+        containerMetrics.paddingLeft +
+        containerMetrics.paddingRight,
       0,
     );
-    expect(container.x + container.width).toBeCloseTo(
-      width - (width < 700 ? 12 : 20),
+    expect(boxes[0].right).toBeCloseTo(
+      width - (width < 700 ? 15 : 23),
       0,
     );
+    expect(containerMetrics.x + containerMetrics.width).toBeCloseTo(width, 0);
   }
 });

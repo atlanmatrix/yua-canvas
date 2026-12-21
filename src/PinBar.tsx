@@ -1,7 +1,8 @@
 import { t as tr } from "./i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellOff, Pin } from "./icons";
+import { PinOff } from "lucide-react";
+import { Bell, BellOff, ChevronDown, ChevronUp, Pin } from "./icons";
 import { collectPins, type PinnedItem } from "./pins";
 import type { ScheduleReminderPin } from "./scheduleReminders";
 import type { Board, PinColor } from "./storage";
@@ -10,12 +11,24 @@ import {
   ColorSwatches,
   MenuSection,
 } from "./CanvasContextMenu";
+
+const PIN_BAR_COLLAPSED_KEY = "yua-pin-bar-collapsed";
+
 const colors: { value: PinColor; name: string; background: string }[] = [
   { value: "info", name: "蓝色", background: "#2563eb" },
   { value: "warn", name: "橙色", background: "#fdba74" },
   { value: "danger", name: "红色", background: "#dc2626" },
   { value: "normal", name: "默认", background: "#6b7280" },
 ];
+
+function readCollapsedState() {
+  try {
+    return localStorage.getItem(PIN_BAR_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function PinBar({
   board,
   path,
@@ -24,6 +37,7 @@ export function PinBar({
   onJump,
   onRename,
   onColorChange,
+  onUnpin,
   onScheduleReminderClick,
   onRequestSchedulePermission,
 }: {
@@ -34,11 +48,13 @@ export function PinBar({
   onJump: (pin: PinnedItem) => void;
   onRename: (pin: PinnedItem, name: string) => void;
   onColorChange: (pin: PinnedItem, color: PinColor) => void;
+  onUnpin: (pin: PinnedItem) => void;
   onScheduleReminderClick?: (pin: ScheduleReminderPin) => void;
   onRequestSchedulePermission?: () => void;
 }) {
   const [editing, setEditing] = useState<string>(),
     [name, setName] = useState("");
+  const [collapsed, setCollapsed] = useState(readCollapsedState);
   const [menu, setMenu] = useState<{
     pinId: string;
     pinKind: PinnedItem["kind"];
@@ -46,7 +62,22 @@ export function PinBar({
     y: number;
     trigger: HTMLButtonElement;
   }>();
+  const listId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        if (next) localStorage.setItem(PIN_BAR_COLLAPSED_KEY, "1");
+        else localStorage.removeItem(PIN_BAR_COLLAPSED_KEY);
+      } catch {}
+      if (next) {
+        setMenu(undefined);
+        setEditing(undefined);
+      }
+      return next;
+    });
+  };
   const closeMenu = () => {
     menu?.trigger.focus();
     setMenu(undefined);
@@ -69,100 +100,144 @@ export function PinBar({
     pins.find((pin) => pin.id === menu.pinId && pin.kind === menu.pinKind);
   return (
     <>
-      <nav
-        className="pin-bar"
-        aria-label={tr("Pin 定位")}
+      <div
+        className="pin-dock"
+        data-collapsed={collapsed ? "true" : undefined}
         inert={inert}
         aria-hidden={inert || undefined}
       >
-        <Pin size={13} aria-hidden="true" />
-        {schedulePins.map((pin) => (
-          <button
-            key={pin.id}
-            data-pin-color={pin.color}
-            data-schedule-pin={
-              pin.kind === "schedule-permission" ? "permission" : "reminder"
-            }
-            title={
-              pin.kind === "schedule-permission"
-                ? tr("点击重新申请提醒权限")
-                : pin.label
-            }
-            onClick={() => {
-              if (pin.kind === "schedule-permission") {
-                onRequestSchedulePermission?.();
-              } else {
-                onScheduleReminderClick?.(pin);
-              }
-            }}
+        {!collapsed && (
+          <nav
+            id={listId}
+            className="pin-bar"
+            aria-label={tr("Pin 定位")}
+            inert={inert}
+            aria-hidden={inert || undefined}
           >
-            {pin.kind === "schedule-permission" ? (
-              <BellOff size={13} aria-hidden="true" />
-            ) : (
-              <Bell size={13} aria-hidden="true" />
-            )}
-            <span>{pin.label}</span>
-          </button>
-        ))}
-        {pins.map((pin) => {
-          const key = JSON.stringify([pin.path, pin.kind, pin.id]);
-          return editing === key ? (
-            <input
-              key={key}
-              aria-label={tr("Pin 名称")}
-              maxLength={100}
-              autoFocus
-              value={name}
-              onFocus={(e) => e.target.select()}
-              onChange={(e) => setName(e.target.value)}
-              onBlur={() => {
-                if (name.trim()) onRename(pin, name.trim());
-                setEditing(undefined);
-              }}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  e.currentTarget.blur();
-                }
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  setEditing(undefined);
-                }
-              }}
-            />
-          ) : (
+            <Pin size={13} aria-hidden="true" />
+            {schedulePins.map((pin) => (
+              <div key={pin.id} className="pin-bar-item">
+                <button
+                  data-pin-color={pin.color}
+                  data-schedule-pin={
+                    pin.kind === "schedule-permission"
+                      ? "permission"
+                      : "reminder"
+                  }
+                  data-tooltip={
+                    pin.kind === "schedule-permission"
+                      ? tr("点击重新申请提醒权限")
+                      : pin.label
+                  }
+                  data-tooltip-truncated={
+                    pin.kind === "schedule-permission" ? undefined : ""
+                  }
+                  onClick={() => {
+                    if (pin.kind === "schedule-permission") {
+                      onRequestSchedulePermission?.();
+                    } else {
+                      onScheduleReminderClick?.(pin);
+                    }
+                  }}
+                >
+                  {pin.kind === "schedule-permission" ? (
+                    <BellOff size={13} aria-hidden="true" />
+                  ) : (
+                    <Bell size={13} aria-hidden="true" />
+                  )}
+                  <span>{pin.label}</span>
+                </button>
+              </div>
+            ))}
+            {pins.map((pin) => {
+              const key = JSON.stringify([pin.path, pin.kind, pin.id]);
+              return (
+                <div key={key} className="pin-bar-item">
+                  {editing === key ? (
+                    <input
+                      aria-label={tr("Pin 名称")}
+                      maxLength={100}
+                      autoFocus
+                      value={name}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => setName(e.target.value)}
+                      onBlur={() => {
+                        if (name.trim()) onRename(pin, name.trim());
+                        setEditing(undefined);
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.nativeEvent.isComposing || e.keyCode === 229)
+                          return;
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                        }
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setEditing(undefined);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <button
+                      data-pin-color={pin.color || "normal"}
+                      data-tooltip={pin.name}
+                      data-tooltip-truncated=""
+                      aria-haspopup="menu"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setMenu({
+                          pinId: pin.id,
+                          pinKind: pin.kind,
+                          x: e.clientX,
+                          y: e.clientY,
+                          trigger: e.currentTarget,
+                        });
+                      }}
+                      onClick={(e) => {
+                        // The second click belongs to renaming; keep its editor still.
+                        if (e.detail < 2) onJump(pin);
+                      }}
+                      onDoubleClick={() => {
+                        setName(pin.name);
+                        setEditing(key);
+                      }}
+                    >
+                      <span>{pin.name}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+        )}
+        <div className="pin-toggle-wrap">
+          <div className="pin-bar-item">
             <button
-              key={key}
-              data-pin-color={pin.color || "normal"}
-              title={pin.name + tr("（双击重命名，右键设置颜色）")}
-              aria-haspopup="menu"
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setMenu({
-                  pinId: pin.id,
-                  pinKind: pin.kind,
-                  x: e.clientX,
-                  y: e.clientY,
-                  trigger: e.currentTarget,
-                });
-              }}
-              onClick={(e) => {
-                // The second click belongs to renaming; keep its editor still.
-                if (e.detail < 2) onJump(pin);
-              }}
-              onDoubleClick={() => {
-                setName(pin.name);
-                setEditing(key);
-              }}
+              type="button"
+              className="pin-toggle-pill"
+              aria-expanded={!collapsed}
+              aria-controls={collapsed ? undefined : listId}
+              onClick={toggleCollapsed}
             >
-              <span>{pin.name}</span>
+              {collapsed ? (
+                <>
+                  <Pin size={12} aria-hidden="true" />
+                  <span>{tr("展开 Pin")}</span>
+                  <ChevronDown size={13} aria-hidden="true" />
+                </>
+              ) : (
+                <>
+                  <ChevronUp size={13} aria-hidden="true" />
+                  <span>{tr("收起 Pin")}</span>
+                </>
+              )}
             </button>
-          );
-        })}
-      </nav>
+          </div>
+        </div>
+      </div>
       {menu &&
         menuPin &&
         createPortal(
@@ -207,6 +282,19 @@ export function PinBar({
                   value={menuPin.color || "normal"}
                   onChange={(color) => onColorChange(menuPin, color)}
                 />
+              </MenuSection>
+              <MenuSection label={tr("Pin 操作")}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onUnpin(menuPin);
+                    setMenu(undefined);
+                  }}
+                >
+                  <PinOff size={14} aria-hidden="true" />
+                  {tr("取消 Pin")}
+                </button>
               </MenuSection>
             </CanvasContextMenu>
           </div>,

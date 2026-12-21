@@ -607,8 +607,11 @@ export const english: Record<string, string> = {
   "Pin 定位": "Locate Pin",
   "Pin 快速定位": "Quick Pin navigation",
   "Pin 颜色": "Pin color",
+  "Pin 操作": "Pin actions",
   定位: "Locate",
   "取消 Pin": "Remove Pin",
+  "收起 Pin": "Collapse Pins",
+  "展开 Pin": "Expand Pins",
   "（双击修改）": "(double-click to edit)",
   "（双击重命名，右键设置颜色）":
     "(double-click to rename; right-click for color)",
@@ -1126,8 +1129,8 @@ export const english: Record<string, string> = {
   附件类型无效: "Invalid attachment type",
   "双击 TODO 事项可从点击处继续编辑，双击标题可重命名，双击空白处可新增事项。粘贴图片按原始像素尺寸展示；宽度超过 2560 或高度超过 1440 时默认按 50% 展示，保留原始文件。":
     "Double-click a TODO item to edit at the clicked position, double-click the title to rename the list, or double-click empty space to add an item. Pasted images use their original dimensions; images wider than 2560 or taller than 1440 pixels display at 50%, with the original file preserved.",
-  "在任意组件上右键选择 Pin。顶部纵向列表只显示当前画布的 Pin，点击定位，双击修改名称。右键列表项可通过圆形色板选择蓝色、浅橙、红色或默认颜色；右键原组件可取消 Pin。名称和颜色随本地保存、同步与导出保留。":
-    "Right-click any component to add a Pin. The vertical list at the top shows Pins in the current canvas. Click to navigate; double-click to rename. Right-click a Pin for its color palette, or remove it from the original component menu. Pin names and colors are saved locally, synced and included in exports.",
+  "在任意组件上右键选择 Pin。顶部纵向列表只显示当前画布的 Pin，点击定位，双击修改名称，长名称悬停显示完整文本。右键列表项可通过圆形色板选择蓝色、浅橙、红色或默认颜色，或直接取消 Pin；底部胶囊按钮可收起或展开列表。名称和颜色随本地保存、同步与导出保留。":
+    "Right-click any component to add a Pin. The vertical list at the top shows Pins in the current canvas. Click to navigate, double-click to rename, and hover truncated labels to view the full text. Right-click a Pin for its color palette or to remove it, and use the pill button below to collapse or expand the list. Pin names and colors are saved locally, synced and included in exports.",
   "工具栏的 Miniature 可嵌入 3D 场景：输入场景 URL 或 iframe 代码，也可使用示例城市。背景透明、无标题栏，平时只显示模型；悬浮或选中后显示虚线框和框下方的名称、链接。 双击模型激活交互，点击模型区域外 结束交互并保存视角和静态预览。 双击名称或链接可直接在画布编辑，Enter 或失焦保存、Esc 取消；⌘/Ctrl + 点击链接在新标签页打开。":
     "Miniature embeds a 3D scene from a URL or iframe, with an example city available. It has a transparent background and no title bar. Hover or select to reveal its frame, name and link. Double-click the model to interact; click outside to save its view and static preview. Double-click the name or link to edit, Enter or blur to save, Esc to cancel. ⌘/Ctrl-click a link to open it in a new tab.",
   "画布右键「新建应用关联」可添加 VS Code 或 iTerm2。VS Code 配置完整本地路径后，在组件悬浮工具栏点击打开按钮即可在 VS Code 新窗口打开；右键「配置关联」可修改路径。iTerm2 支持多行命令，每行前显示 > 标记，组件悬浮工具栏可复制或执行命令，双击容器修改命令。首次执行时按弹窗下载、解压并安装 macOS 本地打开器；安装后系统可能询问是否允许打开应用和控制 iTerm2。配对设置仅保存在当前浏览器，不随画布导出或分享。":

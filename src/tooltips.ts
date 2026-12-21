@@ -28,6 +28,16 @@ export function installTooltips() {
     anchor = target;
     timer = window.setTimeout(() => {
       if (!isVisible(target) || target.closest("[inert]")) return hide();
+      if (target.hasAttribute("data-tooltip-truncated")) {
+        const spans = [...target.querySelectorAll<HTMLElement>("span")];
+        const truncated = spans.length
+          ? spans.some(
+              (el) =>
+                el.scrollWidth > Math.ceil(el.getBoundingClientRect().width),
+            )
+          : target.scrollWidth > Math.ceil(target.getBoundingClientRect().width);
+        if (!truncated) return hide();
+      }
       hint.textContent = target.dataset.tooltip || "";
       (target.closest("dialog:modal, :popover-open") || document.body).append(
         hint,

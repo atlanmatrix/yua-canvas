@@ -50,18 +50,18 @@
     pointer-events: none;
   }
 
-  main[data-flowchart-mode] :is(.canvas-overview, .pin-bar, .paint-layer) {
+  main[data-flowchart-mode] :is(.canvas-overview, .pin-bar, .pin-dock, .paint-layer) {
     transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   main[data-flowchart-mode]:not([data-flowchart-mode="exiting"])
-    :is(.canvas-overview, .pin-bar, .paint-layer) {
+    :is(.canvas-overview, .pin-bar, .pin-dock, .paint-layer) {
     opacity: 0;
     pointer-events: none;
   }
 
   main[data-flowchart-mode]:not([data-flowchart-mode="exiting"])
-    .pin-bar
+    :is(.pin-bar, .pin-dock)
     :is(button, input) {
     pointer-events: none;
   }
@@ -966,7 +966,7 @@
     .flow-dock-slot,
     .canvas-top-actions,
     main[data-flowchart-mode] .world > :not(.flow-inline-stage),
-    main[data-flowchart-mode] :is(.canvas-overview, .pin-bar, .paint-layer) {
+    main[data-flowchart-mode] :is(.canvas-overview, .pin-bar, .pin-dock, .paint-layer) {
       transition: none !important;
       animation: none !important;
     }

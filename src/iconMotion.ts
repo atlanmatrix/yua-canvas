@@ -122,7 +122,7 @@ const iconSelector = "svg[data-ui-icon]:not([data-icon-static])";
 const interactive =
   "button,a[href],[role=button],label:has(input[type=color]),.preference-slider";
 const decorative =
-  ".component-type-icon,.component-mask,.tool-heading,.agent-header,.attachment-title,.card-top,.pin-bar,.toast,[role=alert]";
+  ".component-type-icon,.component-mask,.tool-heading,.agent-header,.attachment-title,.card-top,.pin-bar,.pin-dock,.toast,[role=alert]";
 const cameraSurface = ".canvas,.share-surface";
 const recent = new WeakMap<
   SVGSVGElement,

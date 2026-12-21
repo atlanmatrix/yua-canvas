@@ -18,8 +18,9 @@
     .connection-label-editor,
     .toast,
     .pwa-error,
-    .pin-bar > button,
-    .pin-bar > input,
+    .pin-bar button,
+    .pin-bar input,
+    .pin-toggle-pill,
     .group-name-editor,
     .pdf-page-controls,
     .pdf-thumbnails
@@ -60,7 +61,7 @@
     border-radius: var(--radius-pill);
   }
 
-  :is(.floating-button, .pin-bar > button, .pin-bar > input, .group-name-editor) {
+  :is(.floating-button, .pin-bar button, .pin-bar input, .pin-toggle-pill, .group-name-editor) {
     box-shadow: var(--control-shadow);
   }
 

@@ -98,6 +98,11 @@
     --glass-thumb: color-mix(in srgb, var(--surface) 67%, transparent);
     --glass-filter: blur(12px);
     --glass-field-filter: blur(8px);
+    --pin-halo-blur: blur(20px);
+    --pin-halo-shadow:
+      0 0 18px 6px color-mix(in srgb, var(--canvas-bg) 88%, transparent),
+      0 0 34px 12px color-mix(in srgb, var(--canvas-bg) 52%, transparent),
+      var(--control-shadow);
 
     /* Scrollbars */
     --scrollbar-thumb: #94a3b8;
@@ -281,6 +286,10 @@
     --card-hover-shadow:
       0 3px 6px rgba(0, 0, 0, 0.16), 0 12px 28px rgba(0, 0, 0, 0.28);
     --control-shadow: 0 8px 24px rgb(0 0 0 / 42%);
+    --pin-halo-shadow:
+      0 0 20px 6px color-mix(in srgb, var(--canvas-bg) 90%, transparent),
+      0 0 36px 14px color-mix(in srgb, var(--canvas-bg) 58%, transparent),
+      var(--control-shadow);
     --panel-shadow: 0 10px 32px #0005, 0 24px 64px #0003;
   }
 
@@ -336,6 +345,7 @@
       --glass-thumb: var(--surface);
       --glass-filter: none;
       --glass-field-filter: none;
+      --pin-halo-blur: none;
       --backdrop-blur: none;
     }
   }

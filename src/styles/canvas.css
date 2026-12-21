@@ -212,6 +212,7 @@
   .zoom-controls,
   .help-button,
   .pin-bar,
+  .pin-dock,
   .canvas-overview {
     z-index: var(--z-hud);
   }
@@ -623,32 +624,126 @@
   }
 
   /* Pin Bar */
-  .pin-bar {
+  .pin-dock {
     position: absolute;
-    top: 70px;
-    right: 20px;
+    top: 54px;
+    right: 0;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 6px;
     width: max-content;
-    max-width: calc(100% - 40px);
-    max-height: calc(100dvh - 180px);
+    max-width: 100%;
+    max-height: calc(100dvh - 164px);
+    pointer-events: none;
+  }
+
+  .pin-bar {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    flex: 0 1 auto;
+    min-height: 0;
+    width: max-content;
+    max-width: 100%;
     overflow-y: auto;
     overflow-x: hidden;
     white-space: nowrap;
-    padding: 3px;
+    padding: 16px 23px 16px 24px;
     scrollbar-width: thin;
     pointer-events: none;
   }
 
   .pin-bar > svg {
+    position: relative;
+    z-index: 1;
     flex-shrink: 0;
     align-self: flex-end;
     color: var(--muted);
   }
 
+  /* Keep .pin-bar-item free of stacking-context triggers so all halos paint behind all labels. */
+  .pin-bar-item {
+    position: relative;
+    display: flex;
+    justify-content: flex-end;
+    flex-shrink: 0;
+    width: max-content;
+    max-width: min(280px, 100%);
+    pointer-events: none;
+  }
+
+  .pin-bar-item::before {
+    content: "";
+    position: absolute;
+    inset: -14px -20px;
+    border-radius: 22px;
+    z-index: 0;
+    pointer-events: none;
+    background: color-mix(in srgb, var(--canvas-bg) 70%, transparent);
+    -webkit-backdrop-filter: var(--pin-halo-blur);
+    backdrop-filter: var(--pin-halo-blur);
+    -webkit-mask-image:
+      linear-gradient(
+        to right,
+        transparent 0px,
+        rgb(0 0 0 / 12%) 5px,
+        rgb(0 0 0 / 48%) 11px,
+        rgb(0 0 0 / 88%) 17px,
+        #000 20px,
+        #000 calc(100% - 20px),
+        rgb(0 0 0 / 88%) calc(100% - 17px),
+        rgb(0 0 0 / 48%) calc(100% - 11px),
+        rgb(0 0 0 / 12%) calc(100% - 5px),
+        transparent 100%
+      ),
+      linear-gradient(
+        to bottom,
+        transparent 0px,
+        rgb(0 0 0 / 12%) 3px,
+        rgb(0 0 0 / 48%) 8px,
+        rgb(0 0 0 / 88%) 12px,
+        #000 14px,
+        #000 calc(100% - 14px),
+        rgb(0 0 0 / 88%) calc(100% - 12px),
+        rgb(0 0 0 / 48%) calc(100% - 8px),
+        rgb(0 0 0 / 12%) calc(100% - 3px),
+        transparent 100%
+      );
+    -webkit-mask-composite: source-in;
+    mask-image:
+      linear-gradient(
+        to right,
+        transparent 0px,
+        rgb(0 0 0 / 12%) 5px,
+        rgb(0 0 0 / 48%) 11px,
+        rgb(0 0 0 / 88%) 17px,
+        #000 20px,
+        #000 calc(100% - 20px),
+        rgb(0 0 0 / 88%) calc(100% - 17px),
+        rgb(0 0 0 / 48%) calc(100% - 11px),
+        rgb(0 0 0 / 12%) calc(100% - 5px),
+        transparent 100%
+      ),
+      linear-gradient(
+        to bottom,
+        transparent 0px,
+        rgb(0 0 0 / 12%) 3px,
+        rgb(0 0 0 / 48%) 8px,
+        rgb(0 0 0 / 88%) 12px,
+        #000 14px,
+        #000 calc(100% - 14px),
+        rgb(0 0 0 / 88%) calc(100% - 12px),
+        rgb(0 0 0 / 48%) calc(100% - 8px),
+        rgb(0 0 0 / 12%) calc(100% - 3px),
+        transparent 100%
+      );
+    mask-composite: intersect;
+  }
+
   .pin-bar :is(button, input) {
+    position: relative;
+    z-index: 1;
     flex-shrink: 0;
     width: max-content;
     max-width: 100%;
@@ -660,6 +755,7 @@
     justify-content: flex-end;
     overflow: hidden;
     text-overflow: ellipsis;
+    box-shadow: var(--pin-halo-shadow);
     pointer-events: auto;
   }
 
@@ -676,6 +772,7 @@
   }
 
   .pin-bar button > span {
+    display: block;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -713,6 +810,52 @@
     color: var(--danger);
     border-color: var(--danger-border);
     background: var(--danger-surface);
+  }
+
+  .pin-toggle-wrap {
+    flex-shrink: 0;
+    display: flex;
+    justify-content: flex-end;
+    max-width: 100%;
+    padding: 0 23px 14px 24px;
+    margin-top: -8px;
+    pointer-events: none;
+  }
+
+  .pin-dock[data-collapsed="true"] .pin-toggle-wrap {
+    margin-top: 0;
+    padding-top: 16px;
+  }
+
+  .pin-toggle-pill {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 12px;
+    border: 1px solid var(--float-edge);
+    border-radius: var(--radius-pill);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    color: var(--muted);
+    white-space: nowrap;
+    box-shadow: var(--pin-halo-shadow);
+    pointer-events: auto;
+    transition:
+      color var(--motion-state) var(--ease-state),
+      border-color var(--motion-state) var(--ease-state),
+      background-color var(--motion-state) var(--ease-state);
+  }
+
+  .pin-toggle-pill:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .pin-toggle-pill > svg {
+    flex-shrink: 0;
   }
 
   /* Canvas Overview, Minimap & Levels */
@@ -1124,8 +1267,8 @@
     .canvas-levels {
       left: 165px;
     }
-    .pin-bar {
-      max-height: calc(100dvh - 224px);
+    .pin-dock {
+      max-height: calc(100dvh - 208px);
     }
   }
 
@@ -1192,11 +1335,22 @@
     .canvas-levels {
       left: 139px;
     }
+    .pin-dock {
+      top: 52px;
+      max-height: calc(100dvh - 202px);
+    }
     .pin-bar {
-      right: 12px;
-      top: 66px;
-      max-width: calc(100% - 24px);
-      max-height: calc(100dvh - 216px);
+      padding: 14px 15px 14px 20px;
+    }
+    .pin-toggle-wrap {
+      padding: 0 15px 12px 20px;
+      margin-top: -6px;
+    }
+    .pin-dock[data-collapsed="true"] .pin-toggle-wrap {
+      padding-top: 14px;
+    }
+    .pin-bar-item::before {
+      inset: -12px -14px;
     }
   }
 
@@ -1230,8 +1384,8 @@
     .zoom-controls i {
       display: none;
     }
-    .pin-bar {
-      max-height: calc(100dvh - 256px);
+    .pin-dock {
+      max-height: calc(100dvh - 242px);
     }
   }
 
@@ -1257,9 +1411,9 @@
   }
 
   @media (max-height: 460px) {
-    .pin-bar {
-      top: 58px;
-      max-height: calc(100dvh - 210px);
+    .pin-dock {
+      top: 46px;
+      max-height: calc(100dvh - 196px);
     }
   }
 

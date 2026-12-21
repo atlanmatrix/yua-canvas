@@ -3405,7 +3405,7 @@ function App({
         e.clientY >= r.top &&
         e.clientY <= r.bottom &&
         !hit?.closest(
-          '.toolbar,.floating-top,.pin-bar,.zoom-controls,.help-button,.canvas-overview,[role="dialog"]',
+          '.toolbar,.floating-top,.pin-bar,.pin-dock,.zoom-controls,.help-button,.canvas-overview,[role="dialog"]',
         )
       ) {
         const point = {
@@ -4846,6 +4846,7 @@ function App({
               pinColor: color === "normal" ? undefined : color,
             })
           }
+          onUnpin={(pin) => updatePin(pin, undefined)}
           onScheduleReminderClick={jumpToScheduleReminder}
           onRequestSchedulePermission={() => void requestSchedulePermission(true)}
         />

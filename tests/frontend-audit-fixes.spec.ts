@@ -436,10 +436,13 @@ test("dark mode, custom light cards, games, Mermaid, PinBar non-overlap, English
   ]) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     const pinBox = (await page.locator(".pin-bar").boundingBox())!;
+    const dockBox = (await page.locator(".pin-dock").boundingBox())!;
     const zoomBox = (await page.locator(".zoom-controls").boundingBox())!;
     const helpBox = (await page.locator(".help-button").boundingBox())!;
     expect(overlaps(pinBox, zoomBox)).toBe(false);
     expect(overlaps(pinBox, helpBox)).toBe(false);
+    expect(overlaps(dockBox, zoomBox)).toBe(false);
+    expect(overlaps(dockBox, helpBox)).toBe(false);
     await snap(page, vp.name);
   }
 

@@ -78,7 +78,7 @@
     transition: visibility 0s linear 700ms;
   }
 
-  .app.viewing-schedule .pin-bar :is(button, input) {
+  .app.viewing-schedule :is(.pin-bar, .pin-dock) :is(button, input) {
     pointer-events: none;
   }
 
