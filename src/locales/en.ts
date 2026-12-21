@@ -1526,4 +1526,13 @@ export const english: Record<string, string> = {
   "生成 TODO": "Generate TODO",
   文档中未找到待办事项: "No task items found in document",
   "已生成 {0} 组待办事项": "Synced {0} TODO group(s)",
+  选择人员: "Select person",
+  参会: "Attendee",
+  "添加并提及「{0}」": "Add & mention \"{0}\"",
+  同时存入通讯录: "Also save to contacts",
+  "暂无联系人，输入姓名即可添加": "No contacts yet. Type a name to add.",
+  转为会议纪要: "Convert to meeting minutes",
+  "转为 Markdown 文档": "Convert to Markdown",
+  已转为会议纪要: "Converted to meeting minutes",
+  "已转为 Markdown 文档": "Converted to Markdown document",
 };

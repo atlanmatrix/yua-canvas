@@ -125,6 +125,8 @@ export type CanvasCardActions = {
   generateMeetingTodosFromCard?: (card: Card) => void;
   syncAttachedTodosFromMarkdown?: (cardId: string, markdown: string) => void;
   toggleTodoTask?: (cardId: string, taskId: string) => void;
+  convertMarkdownToMeeting?: (cardId: string, markdown?: string) => void;
+  convertMeetingToMarkdown?: (cardId: string) => void;
 };
 function CopyCommandButton({ copy }: { copy: () => Promise<boolean> }) {
   const [copiedAt, setCopiedAt] = useState(0);
@@ -715,6 +717,16 @@ export const CanvasCard = memo(function CanvasCard({
               onGenerateMeetingTodos={
                 c.meeting
                   ? (md) => actions.generateMeetingTodos?.(c.id, md)
+                  : undefined
+              }
+              onConvertToMeeting={
+                isMarkdownFile(c) && !c.meeting && !c.locked && !c.masked
+                  ? (md) => actions.convertMarkdownToMeeting?.(c.id, md)
+                  : undefined
+              }
+              onConvertToMarkdown={
+                c.meeting && !c.locked && !c.masked
+                  ? () => actions.convertMeetingToMarkdown?.(c.id)
                   : undefined
               }
             />

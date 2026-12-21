@@ -40,8 +40,16 @@ import {
 } from "./contactsData";
 import {
   applyMeetingHeaderToMarkdown,
+  buildMentionCandidates,
+  detectMentionInTextBefore,
+  isInsideMarkdownCodeAt,
   type MeetingMeta,
+  type MentionCandidate,
 } from "./meetingMinutes";
+import {
+  clampMentionMenuPosition,
+  MeetingMentionMenu,
+} from "./MeetingMentionMenu";
 import { fileMime } from "./files";
 import { TextFilePreview } from "./TextFilePreview";
 import { SelectField } from "./SelectField";
@@ -269,6 +277,8 @@ export function InlineFileEditor({
   onDownload,
   onUpdateMeetingMeta,
   onGenerateMeetingTodos,
+  onConvertToMeeting,
+  onConvertToMarkdown,
 }: {
   card: Card;
   toolbarHost: HTMLElement | null;
@@ -289,6 +299,8 @@ export function InlineFileEditor({
     newContacts?: ContactEntry[];
   }) => void;
   onGenerateMeetingTodos?: (markdown: string) => void;
+  onConvertToMeeting?: (markdown: string) => void;
+  onConvertToMarkdown?: () => void;
 }) {
   const emptyInitial = !!card.blob && card.blob.size === 0;
   type EditorMode = "source" | "wysiwyg" | "preview";
@@ -442,6 +454,47 @@ export function InlineFileEditor({
   );
   const [attendeeInput, setAttendeeInput] = useState("");
   const [attendeeQuery, setAttendeeQuery] = useState("");
+  const [sourceMention, setSourceMention] = useState<{
+    from: number;
+    to: number;
+    query: string;
+    position: { left: number; top: number };
+  } | null>(null);
+  const [sourceMentionIndex, setSourceMentionIndex] = useState(0);
+  const dismissedSourceMentionRef = useRef<{
+    from: number;
+    query: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!renamingRef.current && card.title && card.title !== latestDraftRef.current.name) {
+      setName(card.title);
+      latestDraftRef.current = { ...latestDraftRef.current, name: card.title };
+    }
+  }, [card.title]);
+
+  useEffect(() => {
+    if (!card.meeting) {
+      setMeetingPopover(null);
+      setSourceMention(null);
+      dismissedSourceMentionRef.current = null;
+    }
+  }, [card.meeting]);
+
+  useEffect(() => {
+    if (!sourceMention) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (target instanceof Element && target.closest(".meeting-mention-menu")) {
+        return;
+      }
+      setSourceMention(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [sourceMention]);
 
   useEffect(() => {
     if (!meetingPopover) return;
@@ -734,6 +787,88 @@ export function InlineFileEditor({
     [wrap],
   );
 
+  const isMeetingCard = Boolean(card.meeting);
+  const meetingAttendees = card.meeting?.attendees;
+  const meetingAttendeeIds = card.meeting?.attendeeIds;
+
+  const sourceMentionCandidates = useMemo(() => {
+    if (!isMeetingCard || !sourceMention) return [];
+    return buildMentionCandidates(
+      contacts,
+      meetingAttendees || [],
+      meetingAttendeeIds || [],
+      sourceMention.query,
+    );
+  }, [
+    isMeetingCard,
+    sourceMention,
+    contacts,
+    meetingAttendees,
+    meetingAttendeeIds,
+  ]);
+
+  const refreshSourceMention = useCallback(
+    (sourceText: string, cursor: number): boolean => {
+      const el = textareaRef.current;
+      if (!isMeetingCard || !el || isInsideMarkdownCodeAt(sourceText, cursor)) {
+        dismissedSourceMentionRef.current = null;
+        setSourceMention(null);
+        return false;
+      }
+      const lineStart = sourceText.lastIndexOf("\n", cursor - 1) + 1;
+      const textBefore = sourceText.slice(lineStart, cursor);
+      const hit = detectMentionInTextBefore(textBefore, (q) =>
+        buildMentionCandidates(
+          contacts,
+          meetingAttendees || [],
+          meetingAttendeeIds || [],
+          q,
+        ).some((c) => !c.isNew),
+      );
+      if (!hit) {
+        dismissedSourceMentionRef.current = null;
+        setSourceMention(null);
+        return false;
+      }
+      const from = lineStart + hit.atOffset;
+      if (
+        dismissedSourceMentionRef.current &&
+        dismissedSourceMentionRef.current.from === from &&
+        dismissedSourceMentionRef.current.query === hit.query
+      ) {
+        setSourceMention(null);
+        return false;
+      }
+      dismissedSourceMentionRef.current = null;
+      const nextCandidates = buildMentionCandidates(
+        contacts,
+        meetingAttendees || [],
+        meetingAttendeeIds || [],
+        hit.query,
+      );
+      const caret = measureTextareaCaret(el, from, wrap);
+      const lineH = parseFloat(getComputedStyle(el).lineHeight) || 22;
+      const position = clampMentionMenuPosition(
+        {
+          left: caret.x,
+          top: caret.aboveY + 4,
+          bottom: caret.aboveY + 4 + lineH,
+        },
+        nextCandidates.length,
+      );
+      setSourceMention((prev) => {
+        if (!prev || prev.from !== from || prev.query !== hit.query) {
+          setSourceMentionIndex(0);
+        }
+        return { from, to: cursor, query: hit.query, position };
+      });
+      setCompletions([]);
+      setPopupPos(undefined);
+      return true;
+    },
+    [isMeetingCard, contacts, meetingAttendees, meetingAttendeeIds, wrap],
+  );
+
   const refreshCompletions = useCallback(
     (
       sourceText: string,
@@ -810,6 +945,8 @@ export function InlineFileEditor({
       flushEmit();
       setCompletions([]);
       setPopupPos(undefined);
+      setSourceMention(null);
+      dismissedSourceMentionRef.current = null;
       if (next === "source") {
         const info = wysiwygRef.current?.getCursorInfo();
         const sourceOffset = info?.sourceOffset ?? 0;
@@ -913,6 +1050,31 @@ export function InlineFileEditor({
       applyEdit(res, !!res.triggerCompletion);
     },
     [applyEdit],
+  );
+
+  const acceptSourceMention = useCallback(
+    (candidate: MentionCandidate) => {
+      if (!sourceMention) return;
+      const curText = latestDraftRef.current.text;
+      const inserted = `@${candidate.name} `;
+      const nextText =
+        curText.slice(0, sourceMention.from) +
+        inserted +
+        curText.slice(sourceMention.to);
+      const nextPos = sourceMention.from + inserted.length;
+      dismissedSourceMentionRef.current = null;
+      setSourceMention(null);
+      applyEdit(
+        { text: nextText, selectionStart: nextPos, selectionEnd: nextPos },
+        false,
+      );
+      if (candidate.isNew) {
+        onUpdateMeetingMeta?.({
+          newContacts: [createContactFromManualInput(candidate.name)],
+        });
+      }
+    },
+    [sourceMention, applyEdit, onUpdateMeetingMeta],
   );
 
   const runMarkdownCmd = useCallback(
@@ -1356,19 +1518,53 @@ export function InlineFileEditor({
           >
             <ListChecks size={15} />
           </button>
+          {onConvertToMarkdown && (
+            <button
+              type="button"
+              className="file-toolbar-btn"
+              aria-label={tr("转为 Markdown 文档")}
+              data-tooltip={tr("转为 Markdown 文档")}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setMeetingPopover(null);
+                setSourceMention(null);
+                flushEmit();
+                onConvertToMarkdown();
+              }}
+            >
+              <FileText size={15} />
+            </button>
+          )}
         </>
       ) : (
-        <SelectField
-          ariaLabel={tr("文件类型")}
-          hideLabel
-          compact
-          placement="portal"
-          className="file-toolbar-type"
-          menuClassName="canvas-editor"
-          value={extension}
-          options={types}
-          onChange={handleTypeChange}
-        />
+        <>
+          <SelectField
+            ariaLabel={tr("文件类型")}
+            hideLabel
+            compact
+            placement="portal"
+            className="file-toolbar-type"
+            menuClassName="canvas-editor"
+            value={extension}
+            options={types}
+            onChange={handleTypeChange}
+          />
+          {language === "markdown" && onConvertToMeeting && (
+            <button
+              type="button"
+              className="file-toolbar-btn"
+              aria-label={tr("转为会议纪要")}
+              data-tooltip={tr("转为会议纪要")}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                flushEmit();
+                onConvertToMeeting(latestDraftRef.current.text);
+              }}
+            >
+              <NotebookPen size={15} />
+            </button>
+          )}
+        </>
       )}
       <span className="file-toolbar-sep" aria-hidden="true" />
       <button
@@ -1679,6 +1875,15 @@ export function InlineFileEditor({
           onChange={handleWysiwygChange}
           onActiveStateChange={setWysiwygActive}
           onToggleMode={() => switchMarkdownMode("source")}
+          mentionContacts={card.meeting ? contacts : undefined}
+          mentionAttendees={card.meeting?.attendees}
+          mentionAttendeeIds={card.meeting?.attendeeIds}
+          onAddMentionContact={
+            card.meeting
+              ? (contact) =>
+                  onUpdateMeetingMeta?.({ newContacts: [contact] })
+              : undefined
+          }
           onCursorSnapshot={(snap) => {
             saveMarkdownCursor(card.id, { ...snap, mode: "wysiwyg" });
             savePreviewScrollTop(card.id, snap.scrollTop);
@@ -1706,7 +1911,9 @@ export function InlineFileEditor({
             composingRef.current = false;
             const pos =
               e.currentTarget.selectionStart ?? e.currentTarget.value.length;
-            refreshCompletions(e.currentTarget.value, pos, language, false);
+            if (!refreshSourceMention(e.currentTarget.value, pos)) {
+              refreshCompletions(e.currentTarget.value, pos, language, false);
+            }
           }}
           onChange={(e) => {
             const nextText = e.target.value;
@@ -1715,17 +1922,44 @@ export function InlineFileEditor({
             setStatusNotice("");
             scheduleEmit(nextText, effectiveName, wrap);
             if (!composingRef.current) {
-              refreshCompletions(nextText, pos, language, false);
+              if (!refreshSourceMention(nextText, pos)) {
+                refreshCompletions(nextText, pos, language, false);
+              }
             }
           }}
-          onScroll={() => persistMarkdownCursor()}
+          onScroll={() => {
+            persistMarkdownCursor();
+            if (sourceMention) setSourceMention(null);
+          }}
           onSelect={() => persistMarkdownCursor()}
-          onKeyUp={() => persistMarkdownCursor()}
+          onKeyUp={(e) => {
+            persistMarkdownCursor();
+            if (
+              sourceMention &&
+              (e.key === "ArrowUp" ||
+                e.key === "ArrowDown" ||
+                e.key === "Enter" ||
+                e.key === "Tab" ||
+                e.key === "Escape")
+            ) {
+              return;
+            }
+            if (!composingRef.current && isMeetingCard) {
+              const pos =
+                e.currentTarget.selectionStart ?? e.currentTarget.value.length;
+              refreshSourceMention(e.currentTarget.value, pos);
+            }
+          }}
           onMouseUp={() => persistMarkdownCursor()}
-          onClick={() => {
+          onClick={(e) => {
             if (completions.length) {
               setCompletions([]);
               setPopupPos(undefined);
+            }
+            if (isMeetingCard) {
+              const pos =
+                e.currentTarget.selectionStart ?? e.currentTarget.value.length;
+              refreshSourceMention(e.currentTarget.value, pos);
             }
             persistMarkdownCursor();
           }}
@@ -1738,6 +1972,51 @@ export function InlineFileEditor({
               return;
             const mod = e.ctrlKey || e.metaKey;
             const keyLower = e.key.toLowerCase();
+
+            if (isMeetingCard && sourceMention) {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                dismissedSourceMentionRef.current = {
+                  from: sourceMention.from,
+                  query: sourceMention.query,
+                };
+                setSourceMention(null);
+                return;
+              }
+              if (sourceMentionCandidates.length > 0) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSourceMentionIndex(
+                    (i) => (i + 1) % sourceMentionCandidates.length,
+                  );
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSourceMentionIndex(
+                    (i) =>
+                      (i - 1 + sourceMentionCandidates.length) %
+                      sourceMentionCandidates.length,
+                  );
+                  return;
+                }
+                if (
+                  e.key === "Tab" ||
+                  (e.key === "Enter" && !mod && !e.shiftKey && !e.altKey)
+                ) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  acceptSourceMention(
+                    sourceMentionCandidates[sourceMentionIndex] ||
+                      sourceMentionCandidates[0],
+                  );
+                  return;
+                }
+              }
+            }
 
             if (completions.length > 0) {
               if (e.key === "ArrowDown") {
@@ -1971,6 +2250,18 @@ export function InlineFileEditor({
           </div>,
           document.body,
         )}
+      {mode === "source" && isMeetingCard && sourceMention && (
+        <MeetingMentionMenu
+          position={sourceMention.position}
+          candidates={sourceMentionCandidates}
+          activeIndex={Math.min(
+            sourceMentionIndex,
+            Math.max(0, sourceMentionCandidates.length - 1),
+          )}
+          onHoverIndex={setSourceMentionIndex}
+          onSelect={acceptSourceMention}
+        />
+      )}
       {meetingPopover &&
         card.meeting &&
         typeof document !== "undefined" &&

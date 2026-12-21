@@ -34,6 +34,19 @@ import {
   type ActiveMarkdownState,
   type MarkdownCommand,
 } from "./markdownWysiwyg";
+import {
+  createContactFromManualInput,
+  type ContactEntry,
+} from "./contactsData";
+import {
+  buildMentionCandidates,
+  detectMentionInTextBefore,
+  type MentionCandidate,
+} from "./meetingMinutes";
+import {
+  clampMentionMenuPosition,
+  MeetingMentionMenu,
+} from "./MeetingMentionMenu";
 
 export type MarkdownWysiwygHandle = {
   focus: () => void;
@@ -168,6 +181,10 @@ export function MarkdownWysiwygEditor({
   initialSourceOffset,
   initialScrollTop,
   onCursorSnapshot,
+  mentionContacts,
+  mentionAttendees,
+  mentionAttendeeIds,
+  onAddMentionContact,
 }: {
   value: string;
   wrap?: boolean;
@@ -185,6 +202,10 @@ export function MarkdownWysiwygEditor({
     scrollTop: number;
     plainOffset: number;
   }) => void;
+  mentionContacts?: ContactEntry[];
+  mentionAttendees?: string[];
+  mentionAttendeeIds?: string[];
+  onAddMentionContact?: (contact: ContactEntry) => void;
 }) {
   const shellRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -196,6 +217,29 @@ export function MarkdownWysiwygEditor({
     href: string;
     hasExisting: boolean;
   } | null>(null);
+
+  type MentionState = {
+    from: number;
+    to: number;
+    query: string;
+    position: { left: number; top: number };
+    candidates: MentionCandidate[];
+    activeIndex: number;
+  };
+  const [mentionPopup, setMentionPopup] = useState<MentionState | null>(null);
+  const mentionRef = useRef<MentionState | null>(null);
+  const dismissedMentionRef = useRef<{ from: number; query: string } | null>(
+    null,
+  );
+
+  const mentionContactsRef = useRef(mentionContacts);
+  mentionContactsRef.current = mentionContacts;
+  const mentionAttendeesRef = useRef(mentionAttendees);
+  mentionAttendeesRef.current = mentionAttendees;
+  const mentionAttendeeIdsRef = useRef(mentionAttendeeIds);
+  mentionAttendeeIdsRef.current = mentionAttendeeIds;
+  const onAddMentionContactRef = useRef(onAddMentionContact);
+  onAddMentionContactRef.current = onAddMentionContact;
 
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -452,6 +496,128 @@ export function MarkdownWysiwygEditor({
     ],
   );
 
+  const closeMentionMenu = useCallback(() => {
+    mentionRef.current = null;
+    setMentionPopup(null);
+  }, []);
+
+  const evaluateMention = useCallback(
+    (view: EditorView) => {
+      const contactsList = mentionContactsRef.current;
+      if (contactsList === undefined || disabledRef.current) {
+        if (mentionRef.current) closeMentionMenu();
+        return;
+      }
+      const { state } = view;
+      if (!state.selection.empty) {
+        if (mentionRef.current) closeMentionMenu();
+        return;
+      }
+      const { $from } = state.selection;
+      if ($from.parent.type.name === "code_block") {
+        if (mentionRef.current) closeMentionMenu();
+        return;
+      }
+      if ($from.marks().some((m) => m.type.name === "code")) {
+        if (mentionRef.current) closeMentionMenu();
+        return;
+      }
+      const textBefore = $from.parent.textBetween(
+        0,
+        $from.parentOffset,
+        "\0",
+        "\0",
+      );
+      const attendeesList = mentionAttendeesRef.current || [];
+      const attendeeIdsList = mentionAttendeeIdsRef.current || [];
+      const hit = detectMentionInTextBefore(textBefore, (q) =>
+        buildMentionCandidates(
+          contactsList,
+          attendeesList,
+          attendeeIdsList,
+          q,
+        ).some((c) => !c.isNew),
+      );
+      if (!hit) {
+        dismissedMentionRef.current = null;
+        if (mentionRef.current) closeMentionMenu();
+        return;
+      }
+      const from = $from.pos - (textBefore.length - hit.atOffset);
+      const to = $from.pos;
+      if (
+        dismissedMentionRef.current &&
+        dismissedMentionRef.current.from === from &&
+        dismissedMentionRef.current.query === hit.query
+      ) {
+        if (mentionRef.current) closeMentionMenu();
+        return;
+      }
+      dismissedMentionRef.current = null;
+      const candidates = buildMentionCandidates(
+        contactsList,
+        attendeesList,
+        attendeeIdsList,
+        hit.query,
+      );
+      let coords: { left: number; top: number; bottom: number };
+      try {
+        coords = view.coordsAtPos(from);
+      } catch {
+        const rect = (view.dom as HTMLElement).getBoundingClientRect();
+        coords = { left: rect.left + 12, top: rect.top + 12, bottom: rect.top + 32 };
+      }
+      const position = clampMentionMenuPosition(coords, candidates.length);
+      const prev = mentionRef.current;
+      const activeIndex =
+        prev && prev.from === from && prev.query === hit.query
+          ? Math.min(prev.activeIndex, Math.max(0, candidates.length - 1))
+          : 0;
+      const next: MentionState = {
+        from,
+        to,
+        query: hit.query,
+        position,
+        candidates,
+        activeIndex,
+      };
+      mentionRef.current = next;
+      setMentionPopup(next);
+    },
+    [closeMentionMenu],
+  );
+
+  const selectMentionCandidate = useCallback(
+    (candidate: MentionCandidate) => {
+      const view = viewRef.current;
+      const trigger = mentionRef.current;
+      if (!view || !trigger) return;
+      const tr = view.state.tr.insertText(
+        `@${candidate.name} `,
+        trigger.from,
+        trigger.to,
+      );
+      dismissedMentionRef.current = null;
+      mentionRef.current = null;
+      setMentionPopup(null);
+      view.dispatch(tr);
+      if (candidate.isNew) {
+        onAddMentionContactRef.current?.(
+          createContactFromManualInput(candidate.name),
+        );
+      }
+      (view.dom as HTMLElement).focus({ preventScroll: true });
+    },
+    [],
+  );
+
+  const evaluateMentionRef = useRef(evaluateMention);
+  evaluateMentionRef.current = evaluateMention;
+  const closeMentionMenuRef = useRef(closeMentionMenu);
+  closeMentionMenuRef.current = closeMentionMenu;
+  const selectMentionCandidateRef = useRef(selectMentionCandidate);
+  selectMentionCandidateRef.current = selectMentionCandidate;
+
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -485,6 +651,61 @@ export function MarkdownWysiwygEditor({
       },
       handleKeyDown(_pmView, event) {
         if (event.isComposing || event.keyCode === 229) return false;
+        const activeMention = mentionRef.current;
+        if (activeMention) {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            dismissedMentionRef.current = {
+              from: activeMention.from,
+              query: activeMention.query,
+            };
+            closeMentionMenuRef.current();
+            return true;
+          }
+          if (activeMention.candidates.length > 0) {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              event.stopPropagation();
+              const nextIdx =
+                (activeMention.activeIndex + 1) %
+                activeMention.candidates.length;
+              const updated = { ...activeMention, activeIndex: nextIdx };
+              mentionRef.current = updated;
+              setMentionPopup(updated);
+              return true;
+            }
+            if (event.key === "ArrowUp") {
+              event.preventDefault();
+              event.stopPropagation();
+              const nextIdx =
+                (activeMention.activeIndex -
+                  1 +
+                  activeMention.candidates.length) %
+                activeMention.candidates.length;
+              const updated = { ...activeMention, activeIndex: nextIdx };
+              mentionRef.current = updated;
+              setMentionPopup(updated);
+              return true;
+            }
+            if (
+              event.key === "Tab" ||
+              (event.key === "Enter" &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.shiftKey &&
+                !event.altKey)
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              selectMentionCandidateRef.current(
+                activeMention.candidates[activeMention.activeIndex] ||
+                  activeMention.candidates[0],
+              );
+              return true;
+            }
+          }
+        }
         if (
           (event.ctrlKey || event.metaKey) &&
           !event.altKey &&
@@ -517,6 +738,7 @@ export function MarkdownWysiwygEditor({
         }
         if (!disabledRef.current && (tr.docChanged || tr.selectionSet)) {
           reportCursorSnapshot();
+          evaluateMentionRef.current(view);
         }
       },
     });
@@ -526,10 +748,44 @@ export function MarkdownWysiwygEditor({
 
     return () => {
       reportCursorSnapshot();
+      closeMentionMenuRef.current();
       viewRef.current = null;
       view.destroy();
     };
   }, [applyInitialPlacementIfReady, reportCursorSnapshot]);
+
+  useEffect(() => {
+    if (mentionContacts === undefined) {
+      dismissedMentionRef.current = null;
+      if (mentionRef.current) closeMentionMenu();
+      return;
+    }
+    const view = viewRef.current;
+    if (view && mentionRef.current) {
+      evaluateMention(view);
+    }
+  }, [
+    mentionContacts,
+    mentionAttendees,
+    mentionAttendeeIds,
+    evaluateMention,
+    closeMentionMenu,
+  ]);
+
+  useEffect(() => {
+    if (!mentionPopup) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (target instanceof Element && target.closest(".meeting-mention-menu")) {
+        return;
+      }
+      closeMentionMenu();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [mentionPopup, closeMentionMenu]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -604,6 +860,9 @@ export function MarkdownWysiwygEditor({
           lastLiveScrollTopRef.current = e.currentTarget.scrollTop;
           reportCursorSnapshot();
         }
+        if (mentionRef.current) {
+          closeMentionMenu();
+        }
       }}
       onPointerDown={(e) => {
         if (e.target === shellRef.current || e.target === hostRef.current) {
@@ -620,6 +879,21 @@ export function MarkdownWysiwygEditor({
         data-empty={emptyDoc ? "true" : undefined}
         data-placeholder={tr("开始输入 Markdown，支持 # 标题、- [ ] 待办...")}
       />
+      {mentionPopup && (
+        <MeetingMentionMenu
+          position={mentionPopup.position}
+          candidates={mentionPopup.candidates}
+          activeIndex={mentionPopup.activeIndex}
+          onHoverIndex={(idx) => {
+            const cur = mentionRef.current;
+            if (!cur || cur.activeIndex === idx) return;
+            const updated = { ...cur, activeIndex: idx };
+            mentionRef.current = updated;
+            setMentionPopup(updated);
+          }}
+          onSelect={selectMentionCandidate}
+        />
+      )}
       {linkBar && (
         <div
           className="md-wysiwyg-link-bar"

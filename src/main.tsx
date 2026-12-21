@@ -82,7 +82,7 @@ import { ExportMenu, type ExportFormat } from "./ExportMenu";
 import { MenuButton } from "./MenuShortcut";
 import { SettingsMenu } from "./SettingsMenu";
 import { locale, t as tr, usePreferences } from "./i18n";
-import { detectTextFormat } from "./textFormats";
+import { detectTextFormat, splitFileName, withFileExtension } from "./textFormats";
 import { GroupNameEditor } from "./GroupNameEditor";
 import {
   clearCardTarget,
@@ -171,9 +171,13 @@ import {
   applyTasksToMarkdownGroup,
   buildDefaultMeetingMarkdown,
   extractMarkdownTaskGroups,
+  extractMeetingAttendeesFromMarkdown,
   extractMeetingTopicFromMarkdown,
   formatMeetingScheduleDetails,
+  MEETING_DEFAULT_HEIGHT,
+  MEETING_DEFAULT_WIDTH,
   syncTasksPreserveIds,
+  type MeetingMeta,
 } from "./meetingMinutes";
 import {
   exportWorkspace,
@@ -576,6 +580,7 @@ function App({
     original?: string;
     tasks?: Task[];
     changed?: boolean;
+    converted?: boolean;
     hasContent: boolean;
     fresh: boolean;
     keepEmpty?: boolean;
@@ -1700,12 +1705,12 @@ function App({
       id: cardId,
       kind: "file",
       createdAt: Date.now(),
-      displayMode: "medium",
+      displayMode: "large",
       title: `${topic}.md`,
       text: "",
       color: colors[0],
-      width: 540,
-      height: 440,
+      width: MEETING_DEFAULT_WIDTH,
+      height: MEETING_DEFAULT_HEIGHT,
       mime: "text/markdown",
       blob: new Blob([md], { type: "text/markdown" }),
       editableFile: true,
@@ -1764,14 +1769,241 @@ function App({
     editCard(createdCard, false);
   };
 
+  const convertMarkdownToMeeting = async (
+    cardId: string,
+    overrideMarkdown?: string,
+  ) => {
+    if (editSession.current?.id === cardId && overrideMarkdown === undefined) {
+      flushActiveEditor.current?.();
+    }
+    const curPath = [...path];
+    const snapshotRoot = latestWorkspace.current.root;
+    const card = locateBoard(snapshotRoot, curPath).board.cards.find(
+      (c) => c.id === cardId,
+    );
+    if (
+      !card ||
+      !isMarkdownFile(card) ||
+      card.meeting ||
+      card.locked ||
+      card.masked
+    ) {
+      return;
+    }
+
+    let md = overrideMarkdown;
+    if (md === undefined) {
+      if (card.blob) {
+        try {
+          md = (await decodeTextFile(card.blob)).text;
+        } catch {
+          md = "";
+        }
+      } else {
+        md = "";
+      }
+    }
+
+    const stem = splitFileName(card.title || "").stem.trim();
+    const defaultTopic = tr("会议纪要");
+    const unnamedLabel = tr("未命名");
+    const topic =
+      extractMeetingTopicFromMarkdown(md) ||
+      (stem && stem !== unnamedLabel ? stem : "") ||
+      defaultTopic;
+    const attendees = extractMeetingAttendeesFromMarkdown(md);
+    const contactsList = latestWorkspace.current.root.contacts || [];
+    const attendeeIds: string[] = [];
+    for (const att of attendees) {
+      const matched = matchContact(contactsList, att);
+      if (matched && !attendeeIds.includes(matched.id)) {
+        attendeeIds.push(matched.id);
+      }
+    }
+
+    const finalMd = md.trim() ? md : buildDefaultMeetingMarkdown(topic, attendees);
+    const nextTitle = withFileExtension(card.title || `${topic}.md`, "md");
+    const nextBlob =
+      !md.trim() || !card.blob
+        ? new Blob([finalMd], { type: "text/markdown" })
+        : card.blob.type !== "text/markdown"
+          ? card.blob.slice(0, card.blob.size, "text/markdown")
+          : card.blob;
+
+    const nowDate = new Date();
+    const date = formatIsoDate(nowDate);
+    const time = formatClockTime(nowDate);
+    const scheduleItemId = `sch-${uid()}`;
+    const meeting: MeetingMeta = {
+      scheduleItemId,
+      topic,
+      attendees,
+      ...(attendeeIds.length ? { attendeeIds } : {}),
+      date,
+      time,
+    };
+    const scheduleDetails = formatMeetingScheduleDetails(attendees);
+    const scheduleItem: ScheduleItem = {
+      id: scheduleItemId,
+      date,
+      time,
+      title: topic,
+      ...(scheduleDetails ? { details: scheduleDetails } : {}),
+      tone: "normal",
+      reminder: { enabled: false, advanceValue: 1, advanceUnit: "day" },
+      meetingCardId: cardId,
+    };
+
+    meetingMarkdownCacheRef.current.set(cardId, finalMd);
+    workspace.updateRoot((r) => {
+      const { board: targetBoard, path: resolvedPath } = locateBoard(
+        r,
+        curPath,
+      );
+      const targetCard = targetBoard.cards.find((c) => c.id === cardId);
+      if (
+        !targetCard ||
+        !isMarkdownFile(targetCard) ||
+        targetCard.meeting ||
+        targetCard.locked ||
+        targetCard.masked
+      ) {
+        return r;
+      }
+      const upgradeToLarge =
+        (!targetCard.displayMode || targetCard.displayMode === "medium") &&
+        !targetCard.previewWidth &&
+        !targetCard.previewHeight;
+      const nextBoard: Board = {
+        ...targetBoard,
+        cards: targetBoard.cards.map((c) =>
+          c.id === cardId
+            ? {
+                ...c,
+                ...(upgradeToLarge
+                  ? {
+                      displayMode: "large" as const,
+                      width: MEETING_DEFAULT_WIDTH,
+                      height: MEETING_DEFAULT_HEIGHT,
+                    }
+                  : {}),
+                title: nextTitle,
+                mime: "text/markdown",
+                blob: nextBlob,
+                editableFile: true,
+                markdownMode: c.markdownMode || "wysiwyg",
+                meeting,
+              }
+            : c,
+        ),
+      };
+      const curSchedule = normalizeScheduleState(
+        r.schedule || {
+          version: 1,
+          month: date.slice(0, 7),
+          selectedDate: date,
+          items: [],
+        },
+      );
+      const withBoard = replaceBoard(r, resolvedPath, () => nextBoard);
+      return {
+        ...withBoard,
+        schedule: {
+          ...curSchedule,
+          items: [...curSchedule.items, scheduleItem],
+        },
+      };
+    });
+
+    if (editSession.current?.id === cardId) {
+      editSession.current.converted = true;
+      editSession.current.changed = true;
+      editSession.current.hasContent = true;
+    }
+    notify(tr("已转为会议纪要"));
+  };
+
+  const convertMeetingToMarkdown = (cardId: string) => {
+    if (editSession.current?.id === cardId) {
+      flushActiveEditor.current?.();
+    }
+    const curPath = [...path];
+    meetingMarkdownCacheRef.current.delete(cardId);
+    let didConvert = false;
+
+    workspace.updateRoot(
+      (r) => {
+        const { board: targetBoard, path: resolvedPath } = locateBoard(
+          r,
+          curPath,
+        );
+        const targetCard = targetBoard.cards.find((c) => c.id === cardId);
+        if (
+          !targetCard ||
+          targetCard.kind !== "file" ||
+          !targetCard.meeting ||
+          targetCard.locked ||
+          targetCard.masked
+        ) {
+          return r;
+        }
+        didConvert = true;
+        const oldMeeting = targetCard.meeting;
+        const nextBoard: Board = {
+          ...targetBoard,
+          cards: targetBoard.cards.map((c) => {
+            if (c.id === cardId) {
+              const { meeting: _removed, ...plainCard } = c;
+              return plainCard;
+            }
+            if (c.meetingTodo?.meetingCardId === cardId) {
+              const { meetingTodo: _detached, ...standalone } = c;
+              return standalone;
+            }
+            return c;
+          }),
+        };
+        let nextRoot = replaceBoard(r, resolvedPath, () => nextBoard);
+        if (nextRoot.schedule?.items?.length) {
+          const nextItems = nextRoot.schedule.items.filter(
+            (it) =>
+              !(
+                (oldMeeting.scheduleItemId &&
+                  it.id === oldMeeting.scheduleItemId) ||
+                it.meetingCardId === cardId
+              ),
+          );
+          if (nextItems.length !== nextRoot.schedule.items.length) {
+            nextRoot = {
+              ...nextRoot,
+              schedule: { ...nextRoot.schedule, items: nextItems },
+            };
+          }
+        }
+        return nextRoot;
+      },
+      { preserveLayout: true },
+    );
+
+    if (!didConvert) return;
+    if (editSession.current?.id === cardId) {
+      editSession.current.converted = true;
+      editSession.current.changed = true;
+      editSession.current.hasContent = true;
+    }
+    notify(tr("已转为 Markdown 文档"));
+  };
+
   const changeFile = (
     id: string,
     patch: FileEditorPatch,
     meta: { changed: boolean; hasContent: boolean },
   ) => {
     if (editSession.current?.id !== id) return;
-    editSession.current.changed = meta.changed;
-    editSession.current.hasContent = meta.hasContent;
+    editSession.current.changed =
+      meta.changed || !!editSession.current.converted;
+    editSession.current.hasContent =
+      meta.hasContent || !!editSession.current.converted;
     const { plainText, ...cardPatch } = patch;
     updateCards((cards) =>
       cards.map((card) => (card.id === id ? { ...card, ...cardPatch } : card)),
@@ -4307,6 +4539,10 @@ function App({
       generateMeetingTodosFromCard,
       syncAttachedTodosFromMarkdown,
       toggleTodoTask,
+      convertMarkdownToMeeting: (cardId: string, markdown?: string) => {
+        void convertMarkdownToMeeting(cardId, markdown);
+      },
+      convertMeetingToMarkdown,
     },
     (board.id || "") + JSON.stringify(path),
   );
@@ -5789,6 +6025,40 @@ function App({
                         : tr("打开")}
                     </MenuButton>
                   )}
+                  {menuCardIds.length === 1 &&
+                    !menuCard.locked &&
+                    !menuCard.masked &&
+                    isMarkdownFile(menuCard) &&
+                    !menuCard.meeting && (
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          const targetId = menuCard.id;
+                          setMenu(null);
+                          void convertMarkdownToMeeting(targetId);
+                        }}
+                      >
+                        <NotebookPen size={14} />
+                        {tr("转为会议纪要")}
+                      </button>
+                    )}
+                  {menuCardIds.length === 1 &&
+                    !menuCard.locked &&
+                    !menuCard.masked &&
+                    menuCard.kind === "file" &&
+                    menuCard.meeting && (
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          const targetId = menuCard.id;
+                          setMenu(null);
+                          convertMeetingToMarkdown(targetId);
+                        }}
+                      >
+                        <FileText size={14} />
+                        {tr("转为 Markdown 文档")}
+                      </button>
+                    )}
                   {menuCard.kind === "gallery" &&
                     !menuCard.masked &&
                     !menuCard.locked &&
@@ -6501,6 +6771,21 @@ function App({
                 onGenerateMeetingTodos={
                   current.meeting
                     ? (md) => generateMeetingTodos(current.id, md)
+                    : undefined
+                }
+                onConvertToMeeting={
+                  isMarkdownFile(current) &&
+                  !current.meeting &&
+                  !current.locked &&
+                  !current.masked
+                    ? (md) => {
+                        void convertMarkdownToMeeting(current.id, md);
+                      }
+                    : undefined
+                }
+                onConvertToMarkdown={
+                  current.meeting && !current.locked && !current.masked
+                    ? () => convertMeetingToMarkdown(current.id)
                     : undefined
                 }
                 onFinish={(cancelled) => {
