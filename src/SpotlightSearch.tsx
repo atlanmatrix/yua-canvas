@@ -98,11 +98,13 @@ import {
 } from "./spotlightWeather";
 import type { Board, Card, GalleryImage } from "./storage";
 import { languageForFile } from "./textFormats";
+import { isPrivateSession } from "./privateSession";
 import { readToolCache, saveToolCache, toolJson } from "./toolData";
 import {
   convertValue,
   fetchCurrencyRates,
   toolState,
+  validCurrencyRates,
   type CurrencyRates,
 } from "./tools";
 import { VSCodeIcon } from "./VSCodeIcon";
@@ -113,6 +115,36 @@ import {
   validWeather,
   type WeatherData,
 } from "./WeatherTool";
+
+const LAST_SPOTLIGHT_QUERY_KEY = "yua-tool:spotlight-last-query";
+let lastSpotlightQueryMemory = "";
+
+function readLastSpotlightQuery(): string {
+  if (lastSpotlightQueryMemory) return lastSpotlightQueryMemory;
+  try {
+    if (!isPrivateSession()) {
+      return localStorage.getItem(LAST_SPOTLIGHT_QUERY_KEY) || "";
+    }
+  } catch {
+    /* Storage can be unavailable. */
+  }
+  return "";
+}
+
+function saveLastSpotlightQuery(value: string): void {
+  lastSpotlightQueryMemory = value;
+  try {
+    if (!isPrivateSession()) {
+      if (value) {
+        localStorage.setItem(LAST_SPOTLIGHT_QUERY_KEY, value);
+      } else {
+        localStorage.removeItem(LAST_SPOTLIGHT_QUERY_KEY);
+      }
+    }
+  } catch {
+    /* Storage can be unavailable. */
+  }
+}
 
 type SpotlightCandidate =
   | {
@@ -884,8 +916,8 @@ export function SpotlightSearch({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const previewCardRef = useRef<HTMLDivElement>(null);
-  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
-  const [query, setQuery] = useState("");
+  const ghostRef = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState(() => readLastSpotlightQuery());
   const [activeIndex, setActiveIndex] = useState(0);
   const [decodedTexts, setDecodedTexts] = useState<Map<string, string>>(
     () => new Map(),
@@ -1117,10 +1149,18 @@ export function SpotlightSearch({
     if (conversionQuery) {
       if (conversionQuery.mode === "currency") {
         const sameUnit = conversionQuery.from === conversionQuery.to;
+        const stored =
+          !sameUnit && currencyState.base !== conversionQuery.from
+            ? readToolCache<CurrencyRates>("rates:" + conversionQuery.from)
+            : undefined;
+        const cachedRates =
+          stored && validCurrencyRates(stored.data, conversionQuery.from)
+            ? stored.data
+            : undefined;
         const matchedRates =
           currencyState.base === conversionQuery.from
             ? currencyState.data
-            : undefined;
+            : cachedRates;
         const rate = sameUnit
           ? 1
           : matchedRates?.rates[conversionQuery.to];
@@ -1141,9 +1181,13 @@ export function SpotlightSearch({
           value,
           unitRate: rate,
           rateDate: matchedRates?.date,
-          stale: currencyState.stale,
+          stale:
+            currencyState.base === conversionQuery.from
+              ? currencyState.stale
+              : Boolean(cachedRates && stored && Date.now() - stored.saved >= 3600000),
           loading:
             !sameUnit &&
+            !matchedRates &&
             (currencyState.loading ||
               currencyState.base !== conversionQuery.from),
           error:
@@ -1264,8 +1308,36 @@ export function SpotlightSearch({
     ? `${listboxId}-opt-${safeIndex}`
     : undefined;
 
+  const inlineResultText = useMemo(() => {
+    if (calcResult) {
+      return `= ${calcResult.formatted}`;
+    }
+    if (conversionQuery) {
+      const conv = candidates.find((c) => c.kind === "conversion");
+      if (
+        conv &&
+        conv.kind === "conversion" &&
+        conv.value !== undefined &&
+        Number.isFinite(conv.value)
+      ) {
+        return `= ${formatConversionOutput(conv.conversion, conv.value)} ${conversionUnitDisplay(conv.conversion.mode, conv.conversion.to)}`;
+      }
+    }
+    return "";
+  }, [calcResult, conversionQuery, candidates]);
+
+  const updateQuery = (next: string) => {
+    setQuery(next);
+    saveLastSpotlightQuery(next);
+  };
+
   useEffect(() => {
-    inputRef.current?.focus({ preventScroll: true });
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    if (input.value) {
+      input.select();
+    }
   }, []);
 
   useEffect(() => {
@@ -1438,26 +1510,48 @@ export function SpotlightSearch({
       >
         <div className="spotlight-input-bar">
           <Search size={18} className="spotlight-input-icon" />
-          <input
-            ref={inputRef}
-            type="search"
-            role="combobox"
-            aria-expanded="true"
-            aria-controls={listboxId}
-            aria-activedescendant={activeOptionId}
-            aria-autocomplete="list"
-            aria-label={tr("Spotlight 搜索")}
-            placeholder={tr("搜索组件、日程、天气、汇率或直接输入算式…")}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <div className="spotlight-input-wrap">
+            <input
+              ref={inputRef}
+              type="search"
+              role="combobox"
+              aria-expanded="true"
+              aria-controls={listboxId}
+              aria-activedescendant={activeOptionId}
+              aria-autocomplete="list"
+              aria-label={tr("Spotlight 搜索")}
+              placeholder={tr("搜索组件、日程、天气、汇率或直接输入算式…")}
+              value={query}
+              onChange={(e) => updateQuery(e.target.value)}
+              onScroll={(e) => {
+                if (ghostRef.current) {
+                  ghostRef.current.scrollLeft = e.currentTarget.scrollLeft;
+                }
+              }}
+            />
+            {inlineResultText && (
+              <div
+                ref={ghostRef}
+                className="spotlight-inline-ghost"
+                aria-hidden="true"
+              >
+                <span className="spotlight-inline-mirror">{query}</span>
+                <span
+                  className="spotlight-inline-answer"
+                  data-testid="spotlight-inline-result"
+                >
+                  {inlineResultText}
+                </span>
+              </div>
+            )}
+          </div>
           {query && (
             <button
               type="button"
               className="spotlight-clear-btn"
               aria-label={tr("清空搜索")}
               onClick={() => {
-                setQuery("");
+                updateQuery("");
                 inputRef.current?.focus({ preventScroll: true });
               }}
             >
@@ -1507,13 +1601,9 @@ export function SpotlightSearch({
                     cand.kind === "conversion" ||
                     cand.kind === "weather");
 
-                const onPointerMove = (e: React.PointerEvent) => {
-                  const last = lastPointerRef.current;
-                  if (last && last.x === e.clientX && last.y === e.clientY) {
-                    return;
-                  }
-                  lastPointerRef.current = { x: e.clientX, y: e.clientY };
-                  if (!selected) setActiveIndex(idx);
+                const onOptionMouseDown = (e: React.MouseEvent) => {
+                  // Keep focus in the search input so Enter/arrows keep working after click.
+                  e.preventDefault();
                 };
 
                 return (
@@ -1542,8 +1632,9 @@ export function SpotlightSearch({
                         data-spotlight-kind="calc"
                         data-spotlight-index={idx}
                         className={`spotlight-option is-tool${selected ? " is-selected" : ""}`}
-                        onPointerMove={onPointerMove}
-                        onClick={() => activateCandidate(cand)}
+                        onMouseDown={onOptionMouseDown}
+                        onClick={() => setActiveIndex(idx)}
+                        onDoubleClick={() => activateCandidate(cand)}
                       >
                         <div className="spotlight-option-icon">
                           <Calculator size={16} className="ft-icon ft-icon-tool" />
@@ -1572,8 +1663,9 @@ export function SpotlightSearch({
                         data-spotlight-kind="conversion"
                         data-spotlight-index={idx}
                         className={`spotlight-option is-tool${selected ? " is-selected" : ""}`}
-                        onPointerMove={onPointerMove}
-                        onClick={() => activateCandidate(cand)}
+                        onMouseDown={onOptionMouseDown}
+                        onClick={() => setActiveIndex(idx)}
+                        onDoubleClick={() => activateCandidate(cand)}
                       >
                         <div className="spotlight-option-icon">
                           <ArrowLeftRight
@@ -1623,8 +1715,9 @@ export function SpotlightSearch({
                         data-spotlight-kind="weather"
                         data-spotlight-index={idx}
                         className={`spotlight-option is-tool${selected ? " is-selected" : ""}`}
-                        onPointerMove={onPointerMove}
-                        onClick={() => activateCandidate(cand)}
+                        onMouseDown={onOptionMouseDown}
+                        onClick={() => setActiveIndex(idx)}
+                        onDoubleClick={() => activateCandidate(cand)}
                       >
                         <div className="spotlight-option-icon">
                           <CloudSun size={16} className="ft-icon ft-icon-tool" />
@@ -1664,8 +1757,9 @@ export function SpotlightSearch({
                         data-schedule-id={cand.entry.item.id}
                         data-spotlight-index={idx}
                         className={`spotlight-option${selected ? " is-selected" : ""}`}
-                        onPointerMove={onPointerMove}
-                        onClick={() => activateCandidate(cand)}
+                        onMouseDown={onOptionMouseDown}
+                        onClick={() => setActiveIndex(idx)}
+                        onDoubleClick={() => activateCandidate(cand)}
                       >
                         <div className="spotlight-option-icon">
                           <CalendarDays
@@ -1721,8 +1815,9 @@ export function SpotlightSearch({
                         data-distance={cand.result.distance}
                         data-spotlight-index={idx}
                         className={`spotlight-option${selected ? " is-selected" : ""}`}
-                        onPointerMove={onPointerMove}
-                        onClick={() => activateCandidate(cand)}
+                        onMouseDown={onOptionMouseDown}
+                        onClick={() => setActiveIndex(idx)}
+                        onDoubleClick={() => activateCandidate(cand)}
                       >
                         <div className="spotlight-option-icon">
                           <SpotlightIcon

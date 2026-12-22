@@ -372,7 +372,7 @@ test("animates camera to same-canvas card on Enter and cross-canvas card on clic
   await page.keyboard.press("ControlOrMeta+k");
   await dialog.getByRole("combobox", { name: "Spotlight 搜索" }).fill("兄弟说明");
   await expect(dialog.locator('[role="option"]')).toHaveCount(1);
-  await dialog.locator('[role="option"]').first().click();
+  await dialog.locator('[role="option"]').first().dblclick();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "画布路径" })).toContainText(
     "兄弟画布 B",
@@ -778,24 +778,125 @@ test("supports weather lookup (Chinese, pinyin, English, abbr), currency/unit co
   // Currency conversion: 100 CNY to USD
   await input.fill("100 CNY to USD");
   const convOpt = dialog.locator('[data-spotlight-kind="conversion"]');
+  const inlineResult = dialog.getByTestId("spotlight-inline-result");
   await expect(convOpt).toContainText("14.00 USD");
+  await expect(inlineResult).toHaveText("= 14.00 USD");
   await expect(preview).toContainText("1 CNY = 0.14 USD");
+
+  // Reopen immediately shows cached currency conversion inline result
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(input).toHaveValue("100 CNY to USD");
+  await expect(inlineResult).toHaveText("= 14.00 USD");
 
   // Distance conversion: 10 km to m
   await input.fill("10 km to m");
   await expect(convOpt).toContainText("10000 m");
+  await expect(inlineResult).toHaveText("= 10000 m");
 
   // Temperature conversion: 0 C to F
   await input.fill("0 C to F");
   await expect(convOpt).toContainText("32 °F");
+  await expect(inlineResult).toHaveText("= 32 °F");
+
+  // Regular text query shows no inline result
+  await input.fill("hello");
+  await expect(inlineResult).toHaveCount(0);
 
   // Calculator
   await input.fill("(12 + 8) * 3");
   const calcOpt = dialog.locator('[data-spotlight-kind="calc"]');
   await expect(calcOpt).toContainText("= 60");
+  await expect(inlineResult).toHaveText("= 60");
   await page.keyboard.press("Enter");
   await expect(dialog).toHaveCount(0);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("60");
+});
+
+test("hover does not refresh preview while click selects/previews and double-click or Enter activates", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+  await importWorkspace(page, spotlightBoard);
+  await page
+    .getByRole("button", { name: "进入子画布 工作区 A", exact: true })
+    .click();
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByTestId("spotlight-dialog");
+  const input = dialog.getByRole("combobox", { name: "Spotlight 搜索" });
+  const preview = page.getByTestId("spotlight-preview");
+  await input.fill("alpha_keyword");
+
+  const options = dialog.locator('[role="option"]');
+  await expect(options).toHaveCount(5);
+  await expect(options.nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(preview).toContainText("/工作区 A/子级 A1/alpha_keyword");
+
+  // Hovering a different candidate must NOT change selection or right-pane preview
+  const targetOpt = options.filter({ hasText: "兄弟说明" });
+  await targetOpt.hover();
+  await expect(options.nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(targetOpt).toHaveAttribute("aria-selected", "false");
+  await expect(preview).toContainText("/工作区 A/子级 A1/alpha_keyword");
+  await expect(preview).not.toContainText("兄弟说明");
+
+  // Clicking the candidate selects it, refreshes right-pane preview, keeps Spotlight open, and keeps input focused
+  await targetOpt.click();
+  await expect(dialog).toBeVisible();
+  await expect(targetOpt).toHaveAttribute("aria-selected", "true");
+  await expect(preview).toContainText("兄弟说明");
+  await expect(input).toBeFocused();
+
+  // Pressing Enter immediately activates the clicked candidate
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".card.selected")).toContainText("兄弟说明");
+});
+
+test("persists last Spotlight query locally across reopen and reload and clears on clear button", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByTestId("spotlight-dialog");
+  const input = dialog.getByRole("combobox", { name: "Spotlight 搜索" });
+  const inlineResult = dialog.getByTestId("spotlight-inline-result");
+
+  await input.fill("(12 + 8) * 3");
+  await expect(inlineResult).toHaveText("= 60");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // Reopen restores previous input & inline result
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(input).toHaveValue("(12 + 8) * 3");
+  await expect(inlineResult).toHaveText("= 60");
+
+  // Reload page restores previous input from localStorage (local cache)
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(input).toHaveValue("(12 + 8) * 3");
+  await expect(inlineResult).toHaveText("= 60");
+
+  // Clicking clear removes input and persisted local cache
+  await dialog.getByRole("button", { name: "清空搜索", exact: true }).click();
+  await expect(input).toHaveValue("");
+  await expect(inlineResult).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(input).toHaveValue("");
 });
 
 test("supports image right-click rename (hidden on canvas, searchable and used in export) and hides unrenamed text filenames", async ({
