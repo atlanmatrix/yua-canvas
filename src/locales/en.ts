@@ -1621,4 +1621,22 @@ export const english: Record<string, string> = {
   图集: "Gallery",
   已锁定: "Locked",
   已置顶: "Pinned",
+
+  // Spotlight search
+  "Spotlight 搜索": "Spotlight search",
+  "搜索所有画布的标题与内容…": "Search titles and content across all canvases…",
+  搜索结果: "Search results",
+  当前工作区暂无组件: "No components in this workspace yet",
+  "距离 {0}": "Distance {0}",
+  "{0} 个子项": "{0} items",
+  空子画布: "Empty subcanvas",
+  "包含 {0} 个子组件": "Contains {0} components",
+  "其余 {0} 项…": "{0} more…",
+  组件预览: "Component preview",
+  前往此组件: "Jump to component",
+  选择候选项以预览内容: "Select a result to preview its content",
+  循环切换: "Cycle",
+  跳转: "Open",
+  "共 {0} 项": "{0} results",
+  "打开 Spotlight 快速搜索": "Open Spotlight quick search",
 };

@@ -18,6 +18,7 @@ const shortcuts = [
   ["⌘/Ctrl + Shift + Z / Ctrl + Y", "重做"],
   ["⌘/Ctrl + A", "全选"],
   ["⌘/Ctrl + D", "创建副本"],
+  ["⌘/Ctrl + K", "打开 Spotlight 快速搜索"],
   ["⌘/Ctrl + O", "导入画布"],
   ["⌘/Ctrl + ↑ / ↓", "进入父画布 / 进入唯一选中的子画布"],
   ["⌘/Ctrl + Shift + E", "导出画布"],

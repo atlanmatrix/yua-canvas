@@ -118,13 +118,14 @@ export function useAnimatedView(
       target: View,
       options: {
         viewport: { width: number; height: number };
+        from?: View;
         duration?: number;
         easing?: (t: number) => number;
         onComplete?: () => void;
       },
     ) => {
       cancelViewAnimation();
-      const from = current.current;
+      const from = options.from ?? current.current;
       if (
         window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
         (from.x === target.x && from.y === target.y && from.z === target.z)
@@ -133,6 +134,11 @@ export function useAnimatedView(
         applyView(target);
         options.onComplete?.();
         return;
+      }
+      if (options.from) {
+        markPreviewMoving();
+        current.current = from;
+        applyView(from);
       }
       const { width, height } = options.viewport;
       const duration = options.duration ?? 420;

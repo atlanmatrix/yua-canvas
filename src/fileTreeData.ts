@@ -108,7 +108,7 @@ export function formatFileSize(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function cardCategory(card: Card): FileTreeCategory {
+export function cardCategory(card: Card): FileTreeCategory {
   if (card.locked) return "locked";
   if (card.kind === "file") {
     if (card.meeting) return "meeting";
@@ -185,7 +185,7 @@ export function cardTypeLabel(card: Card, category = cardCategory(card)): string
   }
 }
 
-function cardName(card: Card, category: FileTreeCategory): string {
+export function cardName(card: Card, category: FileTreeCategory): string {
   if (card.locked) return tr("已锁定组件");
   if (card.masked) return tr("已遮罩");
   if (category === "gallery") return card.title.trim() || tr("图集");

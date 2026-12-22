@@ -82,6 +82,8 @@ import { ExportMenu, type ExportFormat } from "./ExportMenu";
 import { MenuButton } from "./MenuShortcut";
 import { SettingsMenu } from "./SettingsMenu";
 import { FileTreeView } from "./FileTreeView";
+import { SpotlightSearch } from "./SpotlightSearch";
+import type { SpotlightResult } from "./spotlightSearch";
 import { locale, t as tr, usePreferences } from "./i18n";
 import { detectTextFormat, splitFileName, withFileExtension } from "./textFormats";
 import { GroupNameEditor } from "./GroupNameEditor";
@@ -390,9 +392,16 @@ function App({
   const [linkModifier, setLinkModifier] = useState(false);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [viewMode, setViewMode] = useState<"canvas" | "tree">("canvas");
+  const [spotlightOpen, setSpotlightOpen] = useState(false);
+  const [canvasTransition, setCanvasTransition] = useState<
+    "in" | "out" | "switch" | null
+  >(null);
+  const canvasTransitionTimer = useRef<number | null>(null);
   const [pendingCardJump, setPendingCardJump] = useState<{
     path: string[];
     cardId: string;
+    animate?: boolean;
+    transition?: "in" | "out" | "switch";
   }>();
   const [matterDraft, setMatterDraft] = useState<{
     id?: string;
@@ -1185,6 +1194,7 @@ function App({
         !ready ||
         scheduleOpen ||
         viewMode === "tree" ||
+        spotlightOpen ||
         Boolean(latestFlowMode.current?.isActive) ||
         Boolean(latestGalleryMode.current?.isActive) ||
         document.querySelector(
@@ -1202,7 +1212,7 @@ function App({
     };
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
-  }, [ready, addFiles, board, scheduleOpen, viewMode]);
+  }, [ready, addFiles, board, scheduleOpen, viewMode, spotlightOpen]);
   const finishEditing = (id: string, cancelled = false) => {
     const session = editSession.current;
     if (!session || session.id !== id) return;
@@ -2504,6 +2514,24 @@ function App({
       setScheduleClosing(false);
     }
   }, [scheduleOpen]);
+  useEffect(
+    () => () => {
+      if (canvasTransitionTimer.current !== null) {
+        window.clearTimeout(canvasTransitionTimer.current);
+      }
+    },
+    [],
+  );
+  const triggerCanvasTransition = (direction: "in" | "out" | "switch") => {
+    if (canvasTransitionTimer.current !== null) {
+      window.clearTimeout(canvasTransitionTimer.current);
+    }
+    setCanvasTransition(direction);
+    canvasTransitionTimer.current = window.setTimeout(() => {
+      setCanvasTransition(null);
+      canvasTransitionTimer.current = null;
+    }, 460);
+  };
   useEffect(() => {
     if (
       scheduleOpen ||
@@ -2513,9 +2541,10 @@ function App({
       JSON.stringify(path) !== JSON.stringify(pendingCardJump.path)
     )
       return;
+    const request = pendingCardJump;
     setPendingCardJump(undefined);
     clearCardTarget();
-    const card = board.cards.find((c) => c.id === pendingCardJump.cardId);
+    const card = board.cards.find((c) => c.id === request.cardId);
     if (!card) return;
     const r = cardRect(card),
       viewport = surface.current?.getBoundingClientRect();
@@ -2523,16 +2552,38 @@ function App({
       const z = Math.max(
         0.2,
         Math.min(
-          1,
+          request.animate ? 1.15 : 1,
           (viewport.width - 120) / r.width,
           (viewport.height - 170) / r.height,
         ),
       );
-      setView({
+      const targetView = {
         z,
         x: viewport.width / 2 - (r.x + r.width / 2) * z,
         y: viewport.height / 2 - (r.y + r.height / 2) * z,
-      });
+      };
+      if (request.animate) {
+        const direction = request.transition ?? "switch";
+        const fromScale =
+          direction === "in" ? 0.82 : direction === "out" ? 1.14 : 0.9;
+        const fromZ = Math.max(
+          MIN_CANVAS_ZOOM,
+          Math.min(MAX_CANVAS_ZOOM, z * fromScale),
+        );
+        const shiftX = direction === "switch" ? 36 : 0;
+        const fromView = {
+          z: fromZ,
+          x: viewport.width / 2 - (r.x + r.width / 2) * fromZ + shiftX,
+          y: viewport.height / 2 - (r.y + r.height / 2) * fromZ,
+        };
+        animateToView(targetView, {
+          viewport,
+          from: fromView,
+          duration: 480,
+        });
+      } else {
+        setView(targetView);
+      }
     }
     setSelection([card.id]);
     setSelectedGroup(undefined);
@@ -2545,6 +2596,109 @@ function App({
     board,
     JSON.stringify(path),
   ]);
+  const jumpFromSpotlight = (result: SpotlightResult) => {
+    setSpotlightOpen(false);
+    const sameCanvas =
+      viewMode === "canvas" &&
+      JSON.stringify(result.parentPath) === JSON.stringify(path);
+    if (sameCanvas) {
+      const card = board.cards.find((c) => c.id === result.cardId);
+      if (!card) return;
+      const r = cardRect(card);
+      const viewport = surface.current?.getBoundingClientRect();
+      if (viewport) {
+        const z = Math.max(
+          0.2,
+          Math.min(
+            1.15,
+            (viewport.width - 120) / r.width,
+            (viewport.height - 170) / r.height,
+          ),
+        );
+        animateView(
+          {
+            z,
+            x: viewport.width / 2 - (r.x + r.width / 2) * z,
+            y: viewport.height / 2 - (r.y + r.height / 2) * z,
+          },
+          viewport,
+          r,
+        );
+      }
+      setSelection([card.id]);
+      setSelectedGroup(undefined);
+      setSelectedConnection(undefined);
+      return;
+    }
+    const direction: "in" | "out" | "switch" =
+      result.parentPath.length > path.length
+        ? "in"
+        : result.parentPath.length < path.length
+          ? "out"
+          : "switch";
+    setViewMode("canvas");
+    triggerCanvasTransition(direction);
+    navigateCanvas(result.parentPath);
+    setPendingCardJump({
+      path: result.parentPath,
+      cardId: result.cardId,
+      animate: true,
+      transition: direction,
+    });
+  };
+  useEffect(() => {
+    const onSpotlightShortcut = (e: KeyboardEvent) => {
+      if (
+        !(e.metaKey || e.ctrlKey) ||
+        e.altKey ||
+        e.shiftKey ||
+        e.key.toLowerCase() !== "k"
+      )
+        return;
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        !ready ||
+        lockBusy ||
+        scheduleOpen ||
+        importBusy ||
+        Boolean(latestFlowMode.current?.isActive) ||
+        Boolean(latestGalleryMode.current?.isActive)
+      )
+        return;
+      if (spotlightOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSpotlightOpen(false);
+        return;
+      }
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (
+        target?.isContentEditable ||
+        target?.closest(
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+        )
+      )
+        return;
+      if (
+        document.querySelector(
+          '[role="dialog"]:not(.settings-popover):not(.spotlight-dialog)',
+        )
+      )
+        return;
+      const openSettingsPopover = document.querySelector<HTMLElement>(
+        ".settings-popover:popover-open",
+      );
+      openSettingsPopover?.hidePopover?.();
+      setMenu(null);
+      e.preventDefault();
+      e.stopPropagation();
+      setSpotlightOpen(true);
+    };
+    window.addEventListener("keydown", onSpotlightShortcut);
+    return () => window.removeEventListener("keydown", onSpotlightShortcut);
+  }, [ready, lockBusy, scheduleOpen, importBusy, spotlightOpen]);
   const switchViewMode = (next: "canvas" | "tree") => {
     if (next === "tree") {
       if (editSession.current) finishEditing(editSession.current.id);
@@ -3898,6 +4052,7 @@ function App({
       if (
         scheduleOpen ||
         viewMode === "tree" ||
+        spotlightOpen ||
         importBusy ||
         flowMode.isActive ||
         galleryMode.isActive ||
@@ -5016,6 +5171,7 @@ function App({
         <div
           inert={viewMode === "tree"}
           aria-hidden={viewMode === "tree"}
+          data-canvas-transition={canvasTransition || undefined}
           className={
             "canvas " +
             ((flowMode.isActive
@@ -7203,6 +7359,15 @@ function App({
           {tr("正在读取工作区…")}
         </section>
       )),
+    spotlightOpen && (
+      <SpotlightSearch
+        key="spotlight-search"
+        root={root}
+        activePath={path}
+        onClose={() => setSpotlightOpen(false)}
+        onSelect={jumpFromSpotlight}
+      />
+    ),
     personalCenterOpen && (
       <PersonalCenterDialog
         key="personal-center"
