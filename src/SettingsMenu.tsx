@@ -1,6 +1,14 @@
 import { navigateMenu } from "./menuKeyboard";
 import { useEffect, useId, useRef, useState } from "react";
-import { Settings, Upload, Users, X, LockKeyhole } from "./icons";
+import {
+  Folder,
+  LockKeyhole,
+  PanelsTopLeft,
+  Settings,
+  Upload,
+  Users,
+  X,
+} from "./icons";
 import { CloudServers } from "./CloudServers";
 import { PreferencesControls } from "./PreferencesControls";
 import { PwaControls } from "./PwaControls";
@@ -21,6 +29,8 @@ export function SettingsMenu({
   exporting,
   onPassword,
   onPersonalCenter,
+  viewMode,
+  onViewModeChange,
 }: {
   board: Board;
   ready: boolean;
@@ -32,6 +42,8 @@ export function SettingsMenu({
   exporting?: boolean;
   onPassword: () => void;
   onPersonalCenter: () => void;
+  viewMode: "canvas" | "tree";
+  onViewModeChange: (mode: "canvas" | "tree") => void;
 }) {
   const id = useId(),
     panel = useRef<HTMLDivElement>(null),
@@ -156,6 +168,21 @@ export function SettingsMenu({
           </button>
         </div>
         <PreferencesControls showLabels />
+        <button
+          className="settings-action"
+          disabled={!ready}
+          onClick={() => {
+            close();
+            onViewModeChange(viewMode === "tree" ? "canvas" : "tree");
+          }}
+        >
+          {viewMode === "tree" ? (
+            <PanelsTopLeft size={18} />
+          ) : (
+            <Folder size={18} />
+          )}
+          <span>{viewMode === "tree" ? tr("画布视图") : tr("文件树视图")}</span>
+        </button>
         <button
           className="settings-action"
           disabled={!ready}

@@ -81,6 +81,7 @@ import { TOOL_ICONS } from "./ToolCard";
 import { ExportMenu, type ExportFormat } from "./ExportMenu";
 import { MenuButton } from "./MenuShortcut";
 import { SettingsMenu } from "./SettingsMenu";
+import { FileTreeView } from "./FileTreeView";
 import { locale, t as tr, usePreferences } from "./i18n";
 import { detectTextFormat, splitFileName, withFileExtension } from "./textFormats";
 import { GroupNameEditor } from "./GroupNameEditor";
@@ -388,6 +389,7 @@ function App({
   );
   const [linkModifier, setLinkModifier] = useState(false);
   const [archiveBusy, setArchiveBusy] = useState(false);
+  const [viewMode, setViewMode] = useState<"canvas" | "tree">("canvas");
   const [pendingCardJump, setPendingCardJump] = useState<{
     path: string[];
     cardId: string;
@@ -1182,6 +1184,7 @@ function App({
       if (
         !ready ||
         scheduleOpen ||
+        viewMode === "tree" ||
         Boolean(latestFlowMode.current?.isActive) ||
         Boolean(latestGalleryMode.current?.isActive) ||
         document.querySelector(
@@ -1199,7 +1202,7 @@ function App({
     };
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
-  }, [ready, addFiles, board, scheduleOpen]);
+  }, [ready, addFiles, board, scheduleOpen, viewMode]);
   const finishEditing = (id: string, cancelled = false) => {
     const session = editSession.current;
     if (!session || session.id !== id) return;
@@ -2504,6 +2507,7 @@ function App({
   useEffect(() => {
     if (
       scheduleOpen ||
+      viewMode === "tree" ||
       !ready ||
       !pendingCardJump ||
       JSON.stringify(path) !== JSON.stringify(pendingCardJump.path)
@@ -2533,7 +2537,134 @@ function App({
     setSelection([card.id]);
     setSelectedGroup(undefined);
     setSelectedConnection(undefined);
-  }, [scheduleOpen, ready, pendingCardJump, board, JSON.stringify(path)]);
+  }, [
+    scheduleOpen,
+    viewMode,
+    ready,
+    pendingCardJump,
+    board,
+    JSON.stringify(path),
+  ]);
+  const switchViewMode = (next: "canvas" | "tree") => {
+    if (next === "tree") {
+      if (editSession.current) finishEditing(editSession.current.id);
+      if (tool === "draw") setTool("select");
+      if (paintingCardId) setPaintingCardId(undefined);
+      latestFlowMode.current?.forceClose();
+      latestGalleryMode.current?.forceClose();
+      setMenu(null);
+      setDetail(undefined);
+      setGalleryPreview(undefined);
+      setRenamingCard(undefined);
+    }
+    setViewMode(next);
+  };
+  const openCanvasFromTree = (targetPath: string[]) => {
+    navigateCanvas(targetPath);
+    setViewMode("canvas");
+  };
+  const locateCardFromTree = (parentPath: string[], cardId: string) => {
+    setViewMode("canvas");
+    navigateCanvas(parentPath);
+    setPendingCardJump({ path: parentPath, cardId });
+  };
+  const unlockCardFromTree = (parentPath: string[], cardId: string) => {
+    setLockRequest({ id: cardId, path: parentPath, mode: "unlock" });
+  };
+  const renameCardFromTree = (
+    parentPath: string[],
+    cardId: string,
+    nextTitle: string,
+  ) => {
+    const trimmed = nextTitle.trim();
+    if (!trimmed) return;
+    workspace.updateRoot((r) =>
+      replaceBoard(r, parentPath, (b) => ({
+        ...b,
+        cards: b.cards.map((c) =>
+          c.id === cardId && !c.locked && !c.masked
+            ? { ...c, title: trimmed, updatedAt: Date.now() }
+            : c,
+        ),
+      })),
+    );
+  };
+  const deleteCardFromTree = (parentPath: string[], cardId: string) => {
+    const deletedMeetingIds = new Set<string>();
+    const deletedScheduleIds = new Set<string>();
+    workspace.updateRoot((r) => {
+      const targetBoard = locateBoard(r, parentPath).board;
+      const targetCard = targetBoard.cards.find((c) => c.id === cardId);
+      if (!targetCard) return r;
+      if (targetCard.meeting) deletedMeetingIds.add(targetCard.id);
+      if (targetCard.kind === "matter") deletedScheduleIds.add(targetCard.id);
+      const updated = replaceBoard(r, parentPath, (b) => ({
+        ...b,
+        cards: b.cards
+          .filter((c) => c.id !== cardId)
+          .map((c) => {
+            if (
+              c.meetingTodo &&
+              deletedMeetingIds.has(c.meetingTodo.meetingCardId)
+            ) {
+              const { meetingTodo: _detached, ...standalone } = c;
+              return standalone;
+            }
+            return c;
+          }),
+        connections: b.connections?.filter(
+          (conn) => conn.from.card !== cardId && conn.to.card !== cardId,
+        ),
+      }));
+      if (
+        (deletedMeetingIds.size > 0 || deletedScheduleIds.size > 0) &&
+        updated.schedule?.items?.length
+      ) {
+        const nextItems = updated.schedule.items.filter(
+          (it) =>
+            !deletedScheduleIds.has(it.id) &&
+            (!it.meetingCardId || !deletedMeetingIds.has(it.meetingCardId)),
+        );
+        if (nextItems.length !== updated.schedule.items.length) {
+          return {
+            ...updated,
+            schedule: { ...updated.schedule, items: nextItems },
+          };
+        }
+      }
+      return updated;
+    });
+    if (JSON.stringify(parentPath) === JSON.stringify(path)) {
+      setSelection((ids) => ids.filter((id) => id !== cardId));
+    }
+    if (matterDraft?.id === cardId) setMatterDraft(undefined);
+  };
+  const toggleTodoTaskFromTree = (
+    parentPath: string[],
+    cardId: string,
+    taskId: string,
+  ) => {
+    workspace.updateRoot((r) =>
+      replaceBoard(r, parentPath, (b) => ({
+        ...b,
+        cards: b.cards.map((c) =>
+          c.id === cardId && c.kind === "todo" && !c.locked && !c.masked
+            ? {
+                ...c,
+                tasks: (c.tasks || []).map((t) =>
+                  t.id === taskId ? { ...t, done: !t.done } : t,
+                ),
+                updatedAt: Date.now(),
+              }
+            : c,
+        ),
+      })),
+    );
+  };
+  const downloadCardFromTree = (card: Card) => {
+    if (card.locked || card.masked || !card.blob) return;
+    download(card.blob, card.title || tr("未命名文件"));
+  };
   const flushSave = () => {
     void localSyncCoordinator
       .saveLocalBoardSafe(
@@ -3766,6 +3897,7 @@ function App({
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (
         scheduleOpen ||
+        viewMode === "tree" ||
         importBusy ||
         flowMode.isActive ||
         galleryMode.isActive ||
@@ -4071,6 +4203,7 @@ function App({
             return group ? groupFrame(group) : undefined;
           })();
     if (!rect || !surface.current) return;
+    setViewMode("canvas");
     const bounds = "kind" in rect ? cardRect(rect) : rect;
     navigateCanvas(pin.path);
     const r = surface.current.getBoundingClientRect();
@@ -4711,6 +4844,7 @@ function App({
     >
       <main
         inert={lockBusy}
+        data-view-mode={viewMode}
         data-flowchart-mode={flowMode.phase}
         data-gallery-mode={galleryMode.phase}
         className={
@@ -4722,7 +4856,7 @@ function App({
         }
       >
         <div className="floating-top">
-          {!focusModeActive && path.length > 0 && (
+          {!focusModeActive && viewMode === "canvas" && path.length > 0 && (
             <nav className="canvas-navigation" aria-label={tr("画布路径")}>
               <button
                 className="canvas-back"
@@ -4773,6 +4907,18 @@ function App({
               )}
             </nav>
           )}
+          {!focusModeActive && viewMode === "tree" && (
+            <nav className="file-tree-top-nav" aria-label={tr("视图切换")}>
+              <button
+                type="button"
+                className="file-tree-back-canvas"
+                onClick={() => switchViewMode("canvas")}
+              >
+                <ArrowLeft size={16} />
+                <span>{tr("画布视图")}</span>
+              </button>
+            </nav>
+          )}
           <div className="floating-actions">
             <div
               className="canvas-top-actions"
@@ -4802,6 +4948,8 @@ function App({
               <SettingsMenu
                 board={root}
                 ready={ready && !lockBusy}
+                viewMode={viewMode}
+                onViewModeChange={switchViewMode}
                 onPassword={() => setPasswordAction("manage")}
                 onPersonalCenter={() => setPersonalCenterOpen(true)}
                 restore={restore}
@@ -4833,24 +4981,41 @@ function App({
             {galleryMode.isActive && <GalleryTopActions gallery={galleryMode} />}
           </div>
         </div>
-        <PinBar
-          key={JSON.stringify(path)}
-          board={board}
-          path={path}
-          schedulePins={schedulePins}
-          inert={focusModeActive}
-          onJump={jumpToPin}
-          onRename={updatePin}
-          onColorChange={(pin, color) =>
-            updatePinProperties(pin, {
-              pinColor: color === "normal" ? undefined : color,
-            })
-          }
-          onUnpin={(pin) => updatePin(pin, undefined)}
-          onScheduleReminderClick={jumpToScheduleReminder}
-          onRequestSchedulePermission={() => void requestSchedulePermission(true)}
-        />
+        {viewMode === "tree" && (
+          <FileTreeView
+            root={root}
+            activePath={path}
+            onOpenCanvas={openCanvasFromTree}
+            onLocateCard={locateCardFromTree}
+            onUnlockCard={unlockCardFromTree}
+            onRenameCard={renameCardFromTree}
+            onDeleteCard={deleteCardFromTree}
+            onDownloadCard={downloadCardFromTree}
+            onToggleTodoTask={toggleTodoTaskFromTree}
+          />
+        )}
+        {viewMode === "canvas" && (
+          <PinBar
+            key={JSON.stringify(path)}
+            board={board}
+            path={path}
+            schedulePins={schedulePins}
+            inert={focusModeActive}
+            onJump={jumpToPin}
+            onRename={updatePin}
+            onColorChange={(pin, color) =>
+              updatePinProperties(pin, {
+                pinColor: color === "normal" ? undefined : color,
+              })
+            }
+            onUnpin={(pin) => updatePin(pin, undefined)}
+            onScheduleReminderClick={jumpToScheduleReminder}
+            onRequestSchedulePermission={() => void requestSchedulePermission(true)}
+          />
+        )}
         <div
+          inert={viewMode === "tree"}
+          aria-hidden={viewMode === "tree"}
           className={
             "canvas " +
             ((flowMode.isActive
@@ -5355,6 +5520,8 @@ function App({
             onExit={() => setPaintingCardId(undefined)}
           />
         )}
+        {viewMode === "canvas" && (
+          <>
         <CanvasOverview
           dragging={dragCursor}
           root={root}
@@ -5593,9 +5760,11 @@ function App({
             <Maximize size={16} />
           </button>
         </div>
+          </>
+        )}
         <FlowchartModeOverlays flow={flowMode} />
         <GalleryModeOverlays gallery={galleryMode} />
-        <HelpDialog />
+        {viewMode === "canvas" && <HelpDialog />}
       </main>
       <input
         ref={fileInput}
