@@ -98,11 +98,10 @@
     --glass-thumb: color-mix(in srgb, var(--surface) 67%, transparent);
     --glass-filter: blur(12px);
     --glass-field-filter: blur(8px);
-    --pin-halo-blur: blur(20px);
+    --pin-halo-blur: blur(16px);
     --pin-halo-shadow:
-      0 0 18px 6px color-mix(in srgb, var(--canvas-bg) 88%, transparent),
-      0 0 34px 12px color-mix(in srgb, var(--canvas-bg) 52%, transparent),
-      var(--control-shadow);
+      0 2px 10px rgb(15 23 42 / 7%),
+      0 6px 18px rgb(15 23 42 / 5%);
 
     /* Scrollbars */
     --scrollbar-thumb: #94a3b8;
@@ -287,9 +286,8 @@
       0 3px 6px rgba(0, 0, 0, 0.16), 0 12px 28px rgba(0, 0, 0, 0.28);
     --control-shadow: 0 8px 24px rgb(0 0 0 / 42%);
     --pin-halo-shadow:
-      0 0 20px 6px color-mix(in srgb, var(--canvas-bg) 90%, transparent),
-      0 0 36px 14px color-mix(in srgb, var(--canvas-bg) 58%, transparent),
-      var(--control-shadow);
+      0 4px 16px rgb(0 0 0 / 32%),
+      0 1px 4px rgb(0 0 0 / 22%);
     --panel-shadow: 0 10px 32px #0005, 0 24px 64px #0003;
   }
 

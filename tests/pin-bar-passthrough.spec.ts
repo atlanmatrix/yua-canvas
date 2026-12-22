@@ -484,15 +484,44 @@ test("pin items render non-interactive Gaussian blur halos without blocking clic
     .first()
     .evaluate((el) => {
       const before = getComputedStyle(el, "::before");
+      const bar = getComputedStyle(el.closest(".pin-bar")!);
       const btn = getComputedStyle(el.querySelector("button")!);
       return {
-        pointerEvents: before.pointerEvents,
-        backdropFilter: before.backdropFilter,
+        before: {
+          pointerEvents: before.pointerEvents,
+          backdropFilter: before.backdropFilter,
+          borderRadius: before.borderRadius,
+          backgroundColor: before.backgroundColor,
+          top: parseFloat(before.top),
+          right: parseFloat(before.right),
+          bottom: parseFloat(before.bottom),
+          left: parseFloat(before.left),
+        },
+        barPadding: {
+          top: parseFloat(bar.paddingTop),
+          right: parseFloat(bar.paddingRight),
+          bottom: parseFloat(bar.paddingBottom),
+          left: parseFloat(bar.paddingLeft),
+        },
         boxShadow: btn.boxShadow,
       };
     });
-  expect(haloStyles.pointerEvents).toBe("none");
-  expect(haloStyles.backdropFilter).toContain("blur(");
+  expect(haloStyles.before.pointerEvents).toBe("none");
+  expect(haloStyles.before.backdropFilter).toContain("blur(");
+  expect(haloStyles.before.borderRadius).toBe("0px");
+  expect(haloStyles.before.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+  expect(haloStyles.barPadding.left).toBeGreaterThanOrEqual(
+    Math.abs(haloStyles.before.left),
+  );
+  expect(haloStyles.barPadding.right).toBeGreaterThanOrEqual(
+    Math.abs(haloStyles.before.right),
+  );
+  expect(haloStyles.barPadding.top).toBeGreaterThanOrEqual(
+    Math.abs(haloStyles.before.top),
+  );
+  expect(haloStyles.barPadding.bottom).toBeGreaterThanOrEqual(
+    Math.abs(haloStyles.before.bottom),
+  );
   expect(haloStyles.boxShadow).not.toBe("none");
 
   const pinBarBox = (await page.locator(".pin-bar").boundingBox())!;
