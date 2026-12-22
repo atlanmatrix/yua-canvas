@@ -4,6 +4,12 @@ import { openSettings } from "./settings-helper.mjs";
 const textBlob = (text: string) =>
   `data:text/plain;base64,${Buffer.from(text, "utf8").toString("base64")}`;
 
+const mdBlob = (text: string) =>
+  `data:text/markdown;base64,${Buffer.from(text, "utf8").toString("base64")}`;
+
+const png1x1 =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
 async function importWorkspace(page: Page, board: Record<string, unknown>) {
   await openSettings(page);
   const chooser = page.waitForEvent("filechooser");
@@ -19,12 +25,41 @@ async function importWorkspace(page: Page, board: Record<string, unknown>) {
   await page.getByRole("button", { name: "关闭提示", exact: true }).click();
 }
 
-/**
- * Multi-level hierarchy for testing canvas distance from Child A (["sub-a"]):
- * - Distance 0: cards in Child A ("a-local", "a-far")
- * - Distance 1: cards in Root ("root-parent") AND Grandchild A1 ("a1-child")
- * - Distance 2: cards in Child B ("b-sibling")
- */
+const mockWeatherPayload = {
+  current: {
+    temperature_2m: 24.3,
+    weather_code: 0,
+    is_day: 1,
+    time: "2026-12-22T12:00",
+  },
+  hourly: {
+    time: [
+      "2026-12-22T12:00",
+      "2026-12-22T13:00",
+      "2026-12-22T14:00",
+      "2026-12-22T15:00",
+      "2026-12-22T16:00",
+      "2026-12-22T17:00",
+    ],
+    temperature_2m: [24, 25, 25, 24, 23, 21],
+    weather_code: [0, 0, 1, 1, 2, 2],
+    is_day: [1, 1, 1, 1, 1, 1],
+  },
+  daily: {
+    time: [
+      "2026-12-22",
+      "2026-12-23",
+      "2026-12-24",
+      "2026-12-25",
+      "2026-12-26",
+      "2026-12-27",
+    ],
+    temperature_2m_max: [26, 25, 23, 22, 24, 25],
+    temperature_2m_min: [15, 14, 12, 11, 13, 14],
+    weather_code: [0, 1, 2, 3, 1, 0],
+  },
+};
+
 const spotlightBoard = {
   version: 1,
   groups: [],
@@ -39,8 +74,8 @@ const spotlightBoard = {
       height: 140,
       color: "#ffffff",
       title: "根画布总览",
-      text: "alpha_keyword 位于根画布（距离 1）",
-      blob: textBlob("alpha_keyword 位于根画布（距离 1）"),
+      text: "alpha_keyword 位于根画布",
+      blob: textBlob("alpha_keyword 位于根画布"),
       createdAt: 1700000000000,
     },
     {
@@ -83,8 +118,10 @@ const spotlightBoard = {
             height: 140,
             color: "#ffffff",
             title: "当前笔记",
-            text: "这里包含 alpha_keyword 以及 fuzzy_target 内容",
-            blob: textBlob("这里包含 alpha_keyword 以及 fuzzy_target 内容"),
+            text: "",
+            blob: mdBlob(
+              "# 项目计划\n\n这里包含 alpha_keyword 以及 **fuzzy_target** 内容。",
+            ),
             createdAt: 1700000002000,
           },
           {
@@ -97,9 +134,7 @@ const spotlightBoard = {
             color: "#ffffff",
             title: "远处任务",
             text: "",
-            tasks: [
-              { id: "t1", text: "alpha_keyword 远处待办项", done: false },
-            ],
+            tasks: [{ id: "t1", text: "alpha_keyword 远处待办项", done: false }],
             createdAt: 1700000002500,
           },
           {
@@ -126,9 +161,9 @@ const spotlightBoard = {
                   width: 260,
                   height: 140,
                   color: "#ffffff",
-                  title: "子画布记录",
-                  text: "alpha_keyword 位于 A1 子画布（距离 1）",
-                  blob: textBlob("alpha_keyword 位于 A1 子画布（距离 1）"),
+                  title: "alpha_keyword",
+                  text: "",
+                  blob: textBlob("位于 A1 子画布，标题精确匹配"),
                   createdAt: 1700000004000,
                 },
               ],
@@ -162,8 +197,8 @@ const spotlightBoard = {
             height: 140,
             color: "#ffffff",
             title: "兄弟说明",
-            text: "alpha_keyword 位于兄弟画布 B（距离 2）",
-            blob: textBlob("alpha_keyword 位于兄弟画布 B（距离 2）"),
+            text: "alpha_keyword 位于兄弟画布 B",
+            blob: textBlob("alpha_keyword 位于兄弟画布 B"),
             createdAt: 1700000006000,
           },
         ],
@@ -181,14 +216,12 @@ test("Cmd/Ctrl+K opens and closes Spotlight, isolates canvas shortcuts, and prot
   ).toBeEnabled();
   await importWorkspace(page, spotlightBoard);
 
-  // Open Spotlight with ControlOrMeta+k
   await page.keyboard.press("ControlOrMeta+k");
   const dialog = page.getByTestId("spotlight-dialog");
   await expect(dialog).toBeVisible();
   const input = dialog.getByRole("combobox", { name: "Spotlight 搜索" });
   await expect(input).toBeFocused();
 
-  // First candidate selected by default
   const firstOpt = dialog.locator('[role="option"]').first();
   await expect(firstOpt).toHaveAttribute("aria-selected", "true");
 
@@ -196,11 +229,9 @@ test("Cmd/Ctrl+K opens and closes Spotlight, isolates canvas shortcuts, and prot
   await input.fill("TOP_SECRET_HIDDEN_TOKEN");
   await expect(dialog.locator('[role="option"]')).toHaveCount(0);
 
-  // Toggle closed with ControlOrMeta+k
   await page.keyboard.press("ControlOrMeta+k");
   await expect(dialog).toHaveCount(0);
 
-  // Reopen and close with Escape, then verify normal canvas shortcut works
   await page.keyboard.press("ControlOrMeta+k");
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
@@ -215,7 +246,7 @@ test("Cmd/Ctrl+K opens and closes Spotlight, isolates canvas shortcuts, and prot
   ).toBeVisible();
 });
 
-test("ranks fuzzy matches across title and content strictly by canvas hierarchy distance", async ({
+test("ranks matches by relevance score (not canvas distance) and formats paths without 根画布", async ({
   page,
 }) => {
   await page.goto("/");
@@ -224,7 +255,6 @@ test("ranks fuzzy matches across title and content strictly by canvas hierarchy 
   ).toBeEnabled();
   await importWorkspace(page, spotlightBoard);
 
-  // Enter sub-a so distances are: a-* = 0, root-parent & a1-child = 1, b-sibling = 2
   await page
     .getByRole("button", { name: "进入子画布 工作区 A", exact: true })
     .click();
@@ -236,28 +266,35 @@ test("ranks fuzzy matches across title and content strictly by canvas hierarchy 
   const dialog = page.getByTestId("spotlight-dialog");
   const input = dialog.getByRole("combobox", { name: "Spotlight 搜索" });
 
-  // Exact text match across all canvases
   await input.fill("alpha_keyword");
   const options = dialog.locator('[role="option"]');
   await expect(options).toHaveCount(5);
 
-  const distances = await options.evaluateAll((els) =>
-    els.map((el) => Number(el.getAttribute("data-distance"))),
+  // Exact title match "alpha_keyword" in nested canvas A1 (distance 1) MUST rank FIRST!
+  await expect(options.nth(0)).toHaveAttribute("data-card-id", "a1-child");
+  // Path must be /工作区 A/子级 A1/alpha_keyword with NO "根画布"
+  await expect(options.nth(0).locator(".spotlight-option-path")).toHaveText(
+    "/工作区 A/子级 A1/alpha_keyword",
   );
-  // Distances must be monotonically non-decreasing: 0, 0, 1, 1, 2
-  expect(distances).toEqual([0, 0, 1, 1, 2]);
+  await expect(dialog).not.toContainText("根画布 /");
 
-  const cardIds = await options.evaluateAll((els) =>
-    els.map((el) => el.getAttribute("data-card-id")),
+  // Root-level card path is simply /<component>
+  const rootOpt = options.filter({ hasText: "根画布总览" });
+  await expect(rootOpt.locator(".spotlight-option-path")).toHaveText(
+    "/根画布总览",
   );
-  expect(cardIds.slice(0, 2).sort()).toEqual(["a-far", "a-local"]);
-  expect(cardIds.slice(2, 4).sort()).toEqual(["a1-child", "root-parent"]);
-  expect(cardIds[4]).toBe("b-sibling");
 
-  // Fuzzy subsequence match on content text ("fztgt" -> "fuzzy_target")
+  // Fuzzy match inside blob-decoded markdown file works ("fztgt" -> "fuzzy_target")
   await input.fill("fztgt");
   await expect(options).toHaveCount(1);
   await expect(options.first()).toHaveAttribute("data-card-id", "a-local");
+  // Right-pane renders Markdown heading and highlights match with <mark>
+  const preview = page.getByTestId("spotlight-preview");
+  await expect(preview.getByRole("heading", { name: "项目计划" })).toBeVisible();
+  const markText = await preview
+    .locator("mark")
+    .evaluateAll((els) => els.map((e) => e.textContent || "").join(""));
+  expect(markText).toBe("fztgt");
 });
 
 test("supports default first selection, wrap-around arrow navigation, and live right-pane preview", async ({
@@ -281,30 +318,22 @@ test("supports default first selection, wrap-around arrow navigation, and live r
   const options = dialog.locator('[role="option"]');
   await expect(options).toHaveCount(5);
 
-  // Default selected is index 0
   await expect(options.nth(0)).toHaveAttribute("aria-selected", "true");
-  const firstId = await options.nth(0).getAttribute("data-card-id");
-  const lastId = await options.nth(4).getAttribute("data-card-id");
-  expect(lastId).toBe("b-sibling");
+  await expect(preview).toContainText("alpha_keyword");
+  await expect(preview).toContainText("/工作区 A/子级 A1/alpha_keyword");
 
-  // ArrowUp from index 0 wraps around to the last candidate (index 4)
+  const lastTitle = await options
+    .nth(4)
+    .locator(".spotlight-option-title")
+    .textContent();
+
   await page.keyboard.press("ArrowUp");
   await expect(options.nth(4)).toHaveAttribute("aria-selected", "true");
-  await expect(preview).toContainText("兄弟说明");
-  await expect(preview).toContainText("距离 2");
+  await expect(preview).toContainText(lastTitle!.trim());
 
-  // ArrowDown from last candidate wraps around back to index 0
   await page.keyboard.press("ArrowDown");
   await expect(options.nth(0)).toHaveAttribute("aria-selected", "true");
-  const expectedFirstText = firstId === "a-local" ? "当前笔记" : "远处任务";
-  await expect(preview).toContainText(expectedFirstText);
-
-  // Moving down updates preview to the next candidate
-  await page.keyboard.press("ArrowDown");
-  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
-  const secondId = await options.nth(1).getAttribute("data-card-id");
-  const expectedSecondText = secondId === "a-local" ? "当前笔记" : "远处任务";
-  await expect(preview).toContainText(expectedSecondText);
+  await expect(preview).toContainText("/工作区 A/子级 A1/alpha_keyword");
 });
 
 test("animates camera to same-canvas card on Enter and cross-canvas card on click", async ({
@@ -325,7 +354,6 @@ test("animates camera to same-canvas card on Enter and cross-canvas card on clic
   const world = page.locator(".world");
   const initialStyle = await world.getAttribute("style");
 
-  // Same-canvas jump to far todo card via Enter
   await page.keyboard.press("ControlOrMeta+k");
   const dialog = page.getByTestId("spotlight-dialog");
   await dialog.getByRole("combobox", { name: "Spotlight 搜索" }).fill("远处任务");
@@ -341,7 +369,6 @@ test("animates camera to same-canvas card on Enter and cross-canvas card on clic
   expect(midSameStyle).not.toBe(endSameStyle);
   await expect(page.locator(".card.selected")).toContainText("远处任务");
 
-  // Cross-canvas jump to sibling canvas B card via click
   await page.keyboard.press("ControlOrMeta+k");
   await dialog.getByRole("combobox", { name: "Spotlight 搜索" }).fill("兄弟说明");
   await expect(dialog.locator('[role="option"]')).toHaveCount(1);
@@ -358,6 +385,499 @@ test("animates camera to same-canvas card on Enter and cross-canvas card on clic
   await expect(page.locator(".card.selected")).toContainText("兄弟说明");
 });
 
+test("supports Markdown, meeting minutes, image, flowchart, mindmap, and mermaid previews with text highlighting", async ({
+  page,
+}) => {
+  const board = {
+    version: 1,
+    groups: [],
+    cards: [
+      {
+        id: "meeting-1",
+        kind: "file",
+        mime: "text/markdown",
+        x: 60,
+        y: 60,
+        width: 360,
+        height: 240,
+        color: "#ffffff",
+        title: "周会纪要.md",
+        text: "",
+        blob: mdBlob("# Q4 周会\n\n确认 **发布里程碑** 和风险清单。"),
+        meeting: {
+          scheduleItemId: "sch-m1",
+          topic: "Q4 周会",
+          attendees: ["Alice", "Bob"],
+          date: "2026-12-22",
+          time: "10:00",
+        },
+        createdAt: 1700000000000,
+      },
+      {
+        id: "img-1",
+        kind: "image",
+        mime: "image/png",
+        x: 460,
+        y: 60,
+        width: 160,
+        height: 120,
+        color: "#ffffff",
+        title: "架构截图.png",
+        text: "",
+        blob: png1x1,
+        createdAt: 1700000000100,
+      },
+      {
+        id: "flow-1",
+        kind: "flowchart",
+        x: 60,
+        y: 340,
+        width: 320,
+        height: 220,
+        color: "#ffffff",
+        title: "发布流程",
+        text: JSON.stringify({
+          version: 1,
+          nodes: [
+            {
+              id: "n1",
+              x: 0,
+              y: 0,
+              width: 140,
+              height: 54,
+              shape: "process",
+              label: "构建验证",
+              tone: "blue",
+            },
+          ],
+          edges: [],
+        }),
+        createdAt: 1700000000200,
+      },
+      {
+        id: "mind-1",
+        kind: "mindmap",
+        x: 420,
+        y: 340,
+        width: 320,
+        height: 220,
+        color: "#ffffff",
+        title: "产品脑图",
+        text: JSON.stringify({
+          view: "map",
+          checkboxes: false,
+          root: {
+            id: "r",
+            text: "核心主题",
+            children: [{ id: "c1", text: "搜索体验", children: [] }],
+          },
+        }),
+        createdAt: 1700000000300,
+      },
+      {
+        id: "mermaid-1",
+        kind: "mermaid",
+        x: 780,
+        y: 340,
+        width: 320,
+        height: 220,
+        color: "#ffffff",
+        title: "时序图",
+        text: "flowchart LR\n  Start[输入词] --> End[展示预览]",
+        createdAt: 1700000000400,
+      },
+    ],
+  };
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+  await importWorkspace(page, board);
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByTestId("spotlight-dialog");
+  const input = dialog.getByRole("combobox", { name: "Spotlight 搜索" });
+  const preview = page.getByTestId("spotlight-preview");
+
+  // Meeting minutes Markdown + highlight
+  await input.fill("发布里程碑");
+  await expect(
+    preview
+      .locator(".spotlight-preview-markdown")
+      .getByRole("heading", { name: "Q4 周会" }),
+  ).toBeVisible();
+  await expect(preview.locator("mark").first()).toContainText("发布里程碑");
+
+  // Image preview
+  await input.fill("架构截图");
+  await expect(preview.locator(".spotlight-preview-image img")).toBeVisible();
+
+  // Flowchart SVG preview + match chip highlight
+  await input.fill("构建验证");
+  await expect(preview.locator("svg.flow-preview")).toBeVisible();
+  await expect(preview.locator(".spotlight-diagram-matches mark")).toContainText(
+    "构建验证",
+  );
+
+  // Mindmap visual preview + match chip highlight
+  await input.fill("搜索体验");
+  await expect(preview.locator(".spotlight-diagram-stage.is-mindmap")).toBeVisible();
+  await expect(preview.locator(".spotlight-diagram-matches mark")).toContainText(
+    "搜索体验",
+  );
+
+  // Mermaid visual preview + match chip highlight
+  await input.fill("展示预览");
+  await expect(preview.locator(".spotlight-diagram-stage.is-mermaid")).toBeVisible();
+  await expect(preview.locator(".spotlight-diagram-matches mark")).toContainText(
+    "展示预览",
+  );
+});
+
+test("executes vscode and iterm2 by default on Enter and shows both 执行 and 前往 buttons", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).__nativeLaunches = [];
+    document.addEventListener(
+      "click",
+      (event) => {
+        const link = (event.target as Element)?.closest?.("a");
+        if (link && /^(vscode:|yua-canvas:)/.test(link.href)) {
+          event.preventDefault();
+          (window as any).__nativeLaunches.push(link.href);
+        }
+      },
+      true,
+    );
+  });
+
+  const board = {
+    version: 1,
+    groups: [],
+    cards: [
+      {
+        id: "app-vsc",
+        kind: "vscode",
+        title: "my-project",
+        text: "/Users/alice/my-project",
+        x: 100,
+        y: 120,
+        width: 320,
+        height: 44,
+        color: "#ffffff",
+      },
+      {
+        id: "app-cmd",
+        kind: "iterm2",
+        title: "部署脚本",
+        text: "npm run deploy",
+        x: 100,
+        y: 220,
+        width: 400,
+        height: 180,
+        color: "#ffffff",
+      },
+    ],
+  };
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+  await importWorkspace(page, board);
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByTestId("spotlight-dialog");
+  const input = dialog.getByRole("combobox", { name: "Spotlight 搜索" });
+  const preview = page.getByTestId("spotlight-preview");
+
+  // VS Code shows both buttons & Enter executes
+  await input.fill("my-project");
+  await expect(preview.getByRole("button", { name: "执行" })).toBeVisible();
+  await expect(preview.getByRole("button", { name: "前往" })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  const launches = await page.evaluate(
+    () => (window as any).__nativeLaunches as string[],
+  );
+  expect(launches[0]).toBe(
+    "vscode://file/Users/alice/my-project?windowId=_blank",
+  );
+
+  // Clicking 前往 jumps to the card instead of executing
+  await page.keyboard.press("ControlOrMeta+k");
+  await input.fill("部署脚本");
+  await expect(preview.getByRole("button", { name: "执行" })).toBeVisible();
+  await preview.getByRole("button", { name: "前往" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".card-iterm2.selected")).toHaveCount(1);
+  expect(
+    await page.evaluate(() => (window as any).__nativeLaunches.length),
+  ).toBe(1);
+});
+
+test("supports schedule search, calendar listing sorted by date and importance, and range filters", async ({
+  page,
+}) => {
+  const today = new Date();
+  const fmt = (offset: number) => {
+    const d = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() + offset,
+    );
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const todayIso = fmt(0);
+  const tomorrowIso = fmt(1);
+  const nextMonthIso = fmt(40);
+
+  const board = {
+    version: 1,
+    groups: [],
+    cards: [],
+    schedule: {
+      version: 1,
+      month: todayIso.slice(0, 7),
+      selectedDate: todayIso,
+      items: [
+        {
+          id: "ev-far",
+          date: nextMonthIso,
+          time: "09:00",
+          title: "下月复盘",
+          details: "年度总结",
+          tone: "danger",
+        },
+        {
+          id: "ev-today-normal",
+          date: todayIso,
+          time: "15:00",
+          title: "普通例会",
+          details: "同步进度",
+          tone: "normal",
+        },
+        {
+          id: "ev-today-urgent",
+          date: todayIso,
+          time: "10:00",
+          title: "紧急上线评审",
+          details: "unique_schedule_memo_token",
+          tone: "danger",
+        },
+        {
+          id: "ev-tomorrow",
+          date: tomorrowIso,
+          time: "14:00",
+          title: "客户拜访",
+          tone: "info",
+        },
+      ],
+    },
+  };
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+  await importWorkspace(page, board);
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByTestId("spotlight-dialog");
+  const input = dialog.getByRole("combobox", { name: "Spotlight 搜索" });
+  const options = dialog.locator('[role="option"]');
+
+  // Search by schedule detail content
+  await input.fill("unique_schedule_memo_token");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toContainText("紧急上线评审");
+  await expect(page.getByTestId("spotlight-preview").locator("mark")).toContainText(
+    "unique_schedule_memo_token",
+  );
+
+  // `calendar` lists events sorted by proximity first, then importance
+  await input.fill("calendar");
+  await expect(options).toHaveCount(4);
+  const orderedIds = await options.evaluateAll((els) =>
+    els.map((el) => el.getAttribute("data-schedule-id")),
+  );
+  expect(orderedIds).toEqual([
+    "ev-today-urgent",
+    "ev-today-normal",
+    "ev-tomorrow",
+    "ev-far",
+  ]);
+
+  // `calendar this week` excludes next month's event
+  await input.fill("calendar this week");
+  const weekIds = await options.evaluateAll((els) =>
+    els.map((el) => el.getAttribute("data-schedule-id")),
+  );
+  expect(weekIds).toContain("ev-today-urgent");
+  expect(weekIds).toContain("ev-today-normal");
+  expect(weekIds).not.toContain("ev-far");
+
+  // `calendar today` filters to today's items only
+  await input.fill("calendar today");
+  await expect(options).toHaveCount(2);
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/schedule$/);
+});
+
+test("supports weather lookup (Chinese, pinyin, English, abbr), currency/unit conversion, and calculator", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.route("https://api.open-meteo.com/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(mockWeatherPayload),
+    }),
+  );
+  await page.route("https://api.frankfurter.dev/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        base: "CNY",
+        date: "2026-12-22",
+        rates: { USD: 0.14 },
+      }),
+    }),
+  );
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByTestId("spotlight-dialog");
+  const input = dialog.getByRole("combobox", { name: "Spotlight 搜索" });
+  const preview = page.getByTestId("spotlight-preview");
+
+  // Weather by Chinese, pinyin, English, and abbreviation
+  for (const [placeInput, expectedCity] of [
+    ["北京", "北京"],
+    ["shanghai", "上海"],
+    ["Tokyo", "东京"],
+    ["nyc", "纽约"],
+  ] as const) {
+    await input.fill(placeInput);
+    const weatherOpt = dialog.locator('[data-spotlight-kind="weather"]');
+    await expect(weatherOpt).toBeVisible();
+    await expect(weatherOpt).toContainText(expectedCity);
+    await expect(preview.locator(".weather-current")).toContainText("24°");
+  }
+
+  // Currency conversion: 100 CNY to USD
+  await input.fill("100 CNY to USD");
+  const convOpt = dialog.locator('[data-spotlight-kind="conversion"]');
+  await expect(convOpt).toContainText("14.00 USD");
+  await expect(preview).toContainText("1 CNY = 0.14 USD");
+
+  // Distance conversion: 10 km to m
+  await input.fill("10 km to m");
+  await expect(convOpt).toContainText("10000 m");
+
+  // Temperature conversion: 0 C to F
+  await input.fill("0 C to F");
+  await expect(convOpt).toContainText("32 °F");
+
+  // Calculator
+  await input.fill("(12 + 8) * 3");
+  const calcOpt = dialog.locator('[data-spotlight-kind="calc"]');
+  await expect(calcOpt).toContainText("= 60");
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("60");
+});
+
+test("supports image right-click rename (hidden on canvas, searchable and used in export) and hides unrenamed text filenames", async ({
+  page,
+}) => {
+  const board = {
+    version: 1,
+    groups: [],
+    cards: [
+      {
+        id: "img-rename",
+        kind: "image",
+        mime: "image/png",
+        x: 120,
+        y: 120,
+        width: 180,
+        height: 120,
+        color: "#ffffff",
+        title: "IMG_0001.png",
+        text: "",
+        blob: png1x1,
+      },
+    ],
+  };
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+  await importWorkspace(page, board);
+
+  // Image title is NOT shown on canvas
+  const imgCard = page.locator('.card-image[data-card-id="img-rename"]');
+  await expect(imgCard.locator(".attachment-title")).toHaveCount(0);
+  await expect(imgCard).not.toContainText("IMG_0001");
+
+  // Right-click rename
+  await imgCard.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
+  const renameInput = imgCard.getByRole("textbox", { name: "图片名称" });
+  await renameInput.fill("首页封面图");
+  await renameInput.press("Enter");
+
+  // Renamed title stays hidden on canvas
+  await expect(imgCard).toHaveAttribute("aria-label", "首页封面图");
+  await expect(imgCard.locator(".attachment-title")).toHaveCount(0);
+  await expect(imgCard).not.toContainText("首页封面图");
+
+  // Renamed title is searchable in Spotlight
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByTestId("spotlight-dialog");
+  await dialog.getByRole("combobox", { name: "Spotlight 搜索" }).fill("首页封面图");
+  await expect(
+    dialog.locator('[role="option"][data-card-id="img-rename"]'),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Download uses renamed filename with inferred extension
+  await imgCard.hover();
+  const pendingDownload = page.waitForEvent("download");
+  await imgCard.getByRole("button", { name: "下载 首页封面图" }).click();
+  const downloaded = await pendingDownload;
+  expect(downloaded.suggestedFilename()).toBe("首页封面图.png");
+
+  // Newly created text file hides filename on canvas until renamed
+  await page.keyboard.press("n");
+  const editor = page.getByRole("textbox", { name: "文件内容" });
+  await editor.fill("无标题草稿内容");
+  await page.locator(".canvas").click({ position: { x: 40, y: 40 } });
+  const textCard = page.locator(".card-file").first();
+  await expect(textCard.locator(".attachment-title")).toHaveCount(0);
+
+  // Explicit rename reveals filename on canvas
+  await textCard.dblclick();
+  await textCard.getByRole("button", { name: "文件名", exact: true }).click();
+  const fileNameInput = textCard.getByRole("textbox", { name: "文件名" });
+  await fileNameInput.fill("已命名笔记");
+  await fileNameInput.press("Enter");
+  await page.locator(".canvas").click({ position: { x: 40, y: 40 } });
+  await expect(textCard.locator(".attachment-title")).toHaveText("已命名笔记.txt");
+});
+
 test("supports English locale, dark theme, and leaves Markdown editor Mod-k intact", async ({
   page,
 }) => {
@@ -366,7 +886,6 @@ test("supports English locale, dark theme, and leaves Markdown editor Mod-k inta
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
 
-  // Inside Markdown editor, ControlOrMeta+k must NOT open Spotlight
   await page.keyboard.press("n");
   const editor = page.getByRole("textbox", { name: "文件内容" });
   await editor.fill("hello world");
@@ -374,7 +893,6 @@ test("supports English locale, dark theme, and leaves Markdown editor Mod-k inta
   await expect(page.getByTestId("spotlight-dialog")).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  // Switch to English + dark theme
   await openSettings(page);
   await page.getByRole("slider", { name: "语言", exact: true }).press("End");
   await page

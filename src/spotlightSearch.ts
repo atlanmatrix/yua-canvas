@@ -26,6 +26,7 @@ export type SpotlightItem = {
   typeLabel: string;
   title: string;
   searchableTitle: string;
+  resolvedText?: string;
   contentLines: string[];
   defaultSnippet: string;
 };
@@ -40,6 +41,16 @@ export type SpotlightResult = SpotlightItem & {
   titleMatches: MatchRange[];
   snippet?: SpotlightSnippet;
 };
+
+export function formatSpotlightPath(
+  canvasNames: string[],
+  itemTitle: string,
+): string {
+  const parts = [...canvasNames, itemTitle]
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length ? `/${parts.join("/")}` : "/";
+}
 
 export function canvasDistance(fromPath: string[], toPath: string[]): number {
   let common = 0;
@@ -58,9 +69,14 @@ function extractMindMapLines(node: MindNode, out: string[]) {
   }
 }
 
-function extractContentLines(card: Card, category: FileTreeCategory): string[] {
+function extractContentLines(
+  card: Card,
+  category: FileTreeCategory,
+  resolvedText?: string,
+): string[] {
   if (card.locked || card.masked) return [];
   const lines: string[] = [];
+  const textBody = resolvedText !== undefined ? resolvedText : card.text;
   const pushText = (raw?: string) => {
     if (!raw) return;
     for (const line of raw.split(/\r?\n/)) {
@@ -126,13 +142,13 @@ function extractContentLines(card: Card, category: FileTreeCategory): string[] {
       if (card.meeting?.attendees?.length) {
         lines.push(card.meeting.attendees.join("、"));
       }
-      pushText(card.text);
+      pushText(textBody);
       break;
     case "canvas":
       // Child cards inside a subcanvas are indexed separately at their own distance.
       break;
     default:
-      pushText(card.text);
+      pushText(textBody);
       break;
   }
 
@@ -159,19 +175,27 @@ function buildDefaultSnippet(
 export function collectSpotlightItems(
   root: Board,
   activePath: string[],
+  decodedTexts?: ReadonlyMap<string, string>,
 ): SpotlightItem[] {
   const items: SpotlightItem[] = [];
   let order = 0;
 
   const visit = (board: Board, path: string[], canvasNames: string[]) => {
     const distance = canvasDistance(activePath, path);
-    const canvasBreadcrumb = canvasNames.join(" / ");
     for (const card of board.cards) {
       const category = cardCategory(card);
       const title = cardName(card, category);
       const typeLabel = cardTypeLabel(card, category);
       const key = path.length ? `${path.join("/")}/${card.id}` : card.id;
       const isProtected = Boolean(card.locked || card.masked);
+      const canvasBreadcrumb = formatSpotlightPath(canvasNames, title);
+      const decoded = !isProtected ? decodedTexts?.get(card.id) : undefined;
+      const resolvedText =
+        !isProtected && (category === "file" || category === "meeting")
+          ? decoded !== undefined
+            ? decoded
+            : card.text
+          : undefined;
       const searchableTitle = isProtected
         ? [title, card.pin].filter(Boolean).join(" ")
         : [
@@ -184,7 +208,7 @@ export function collectSpotlightItems(
           ]
             .filter(Boolean)
             .join(" ");
-      const contentLines = extractContentLines(card, category);
+      const contentLines = extractContentLines(card, category, resolvedText);
 
       items.push({
         key,
@@ -199,6 +223,7 @@ export function collectSpotlightItems(
         typeLabel,
         title,
         searchableTitle,
+        resolvedText,
         contentLines,
         defaultSnippet: buildDefaultSnippet(card, category, contentLines),
       });
@@ -218,7 +243,7 @@ export function collectSpotlightItems(
     }
   };
 
-  visit(root, [], [tr("根画布")]);
+  visit(root, [], []);
   return items;
 }
 
@@ -331,7 +356,7 @@ export function fuzzyMatchLine(
   return { score: Math.max(1, best.score), ranges: indicesToRanges(best.indices) };
 }
 
-function cropSnippet(
+export function cropSnippet(
   text: string,
   ranges: MatchRange[],
   maxLength = 96,
@@ -373,10 +398,24 @@ export function highlightRangesForText(
     .split(/\s+/)
     .filter(Boolean);
   if (!tokens.length || !text) return [];
+  const lower = text.toLowerCase();
   const all: MatchRange[] = [];
   for (const token of tokens) {
-    const match = fuzzyMatchLine(text, token, true);
-    if (match) all.push(...match.ranges);
+    let foundAny = false;
+    let pos = 0;
+    let count = 0;
+    while (pos <= lower.length - token.length && count < 200) {
+      const idx = lower.indexOf(token, pos);
+      if (idx === -1) break;
+      all.push([idx, idx + token.length]);
+      pos = idx + token.length;
+      foundAny = true;
+      count++;
+    }
+    if (!foundAny) {
+      const match = fuzzyMatchLine(text, token, true);
+      if (match) all.push(...match.ranges);
+    }
   }
   return mergeRanges(all);
 }
@@ -403,6 +442,7 @@ export function searchSpotlight(
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean);
+  const fullQueryLower = trimmed.toLowerCase();
   const results: SpotlightResult[] = [];
 
   for (const item of items) {
@@ -487,9 +527,15 @@ export function searchSpotlight(
       snippet = { text: item.defaultSnippet, matches: [] };
     }
 
-    const totalScore = titleHit
-      ? titleScore * 2 + 150 + contentScore * 0.4
-      : contentScore;
+    const exactTitleBonus =
+      item.title.trim().toLowerCase() === fullQueryLower
+        ? 400
+        : item.title.toLowerCase().includes(fullQueryLower)
+          ? 120
+          : 0;
+    const totalScore =
+      (titleHit ? titleScore * 2 + 150 + contentScore * 0.4 : contentScore) +
+      exactTitleBonus;
 
     results.push({
       ...item,
@@ -501,7 +547,7 @@ export function searchSpotlight(
 
   results.sort(
     (a, b) =>
-      a.distance - b.distance || b.score - a.score || a.order - b.order,
+      b.score - a.score || a.distance - b.distance || a.order - b.order,
   );
   return results;
 }

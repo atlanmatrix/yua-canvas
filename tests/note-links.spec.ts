@@ -24,7 +24,8 @@ test("pasted URLs and legacy text URL cards resolve into editable .txt files wit
 
   const pastedCard = page.locator(".card-file").first();
   await expect(pastedCard).toBeVisible();
-  await expect(pastedCard.locator(".attachment-title")).toHaveText("pasted.txt");
+  await expect(pastedCard).toHaveAttribute("aria-label", "pasted.txt");
+  await expect(pastedCard.locator(".attachment-title")).toHaveCount(0);
   await expect(pastedCard.locator(".file-content-thumbnail")).toHaveText(
     "https://example.com/guide?tab=1#section",
   );

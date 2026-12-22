@@ -1,4 +1,5 @@
 import { GAME_KINDS, isGameKind, validGame } from "./relaxGames";
+import { readToolCache, saveToolCache, toolJson } from "./toolData";
 export const GENERAL_TOOL_KINDS = ["calculator", "weather"] as const;
 export const LEGACY_CONVERSION_TOOL_KINDS = ["distance", "temperature", "currency"] as const;
 export const TOOL_KINDS = [...GENERAL_TOOL_KINDS, ...LEGACY_CONVERSION_TOOL_KINDS, ...GAME_KINDS] as const;
@@ -371,4 +372,55 @@ export function calculate(input: string): number {
   if (at !== tokens.length || !Number.isFinite(value))
     throw Error("无法计算，请检查表达式");
   return value;
+}
+
+export type CurrencyRates = {
+  base: string;
+  date: string;
+  rates: Record<string, number>;
+};
+
+export function validCurrencyRates(
+  data: unknown,
+  base: string,
+): data is CurrencyRates {
+  if (!data || typeof data !== "object") return false;
+  const record = data as Record<string, unknown>;
+  return (
+    record.base === base &&
+    typeof record.date === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(record.date) &&
+    Boolean(record.rates) &&
+    typeof record.rates === "object" &&
+    !Array.isArray(record.rates) &&
+    Object.values(record.rates as Record<string, unknown>).every(
+      (v) => typeof v === "number" && Number.isFinite(v) && v > 0,
+    )
+  );
+}
+
+export async function fetchCurrencyRates(
+  base: string,
+  signal: AbortSignal,
+  force = false,
+): Promise<{ data: CurrencyRates; stale: boolean }> {
+  const key = "rates:" + base;
+  const stored = readToolCache<CurrencyRates>(key);
+  const cached = validCurrencyRates(stored?.data, base) ? stored : undefined;
+  if (!force && cached && Date.now() - cached.saved < 3600000) {
+    return { data: cached.data, stale: false };
+  }
+  try {
+    const data = await toolJson(
+      `https://api.frankfurter.dev/v1/latest?base=${encodeURIComponent(base)}`,
+      signal,
+    );
+    if (!validCurrencyRates(data, base)) throw Error("汇率数据无效");
+    saveToolCache(key, data);
+    return { data, stale: false };
+  } catch (err) {
+    if (signal.aborted) throw err;
+    if (cached) return { data: cached.data, stale: true };
+    throw err;
+  }
 }

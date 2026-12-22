@@ -28,14 +28,12 @@ async function exportJson(page: Page) {
 }
 async function create(page: Page, name: string, x = 200, y = 180) {
   await page.locator(".canvas").click({ button: "right", position: { x, y } });
-  await page
-    .getByRole("menuitem", { name: "新建应用关联", exact: true })
-    .hover();
+  await page.getByRole("menuitem", { name: "本地应用", exact: true }).hover();
   const submenu = page.getByRole("menu", {
-    name: "新建应用关联组件",
+    name: "本地应用组件",
     exact: true,
   });
-  await expect(submenu.getByRole("menuitem")).toHaveText(["VS Code", "iTerm2"]);
+  await expect(submenu.getByRole("menuitem")).toHaveText(["VS Code", "命令执行"]);
   await submenu.getByRole("menuitem", { name, exact: true }).click();
 }
 test.beforeEach(async ({ page }) => {
@@ -76,9 +74,11 @@ for (const [device, viewport, touch] of [
         .locator(".canvas")
         .click({ button: "right", position: { x: 55, y: 105 } });
       await page
-        .getByRole("menuitem", { name: "New app link", exact: true })
+        .getByRole("menuitem", { name: "Local apps", exact: true })
         .click();
-      await page.getByRole("menuitem", { name: "iTerm2", exact: true }).click();
+      await page
+        .getByRole("menuitem", { name: "Run command", exact: true })
+        .click();
       const dialog = page.getByRole("dialog");
       const buttons = dialog.locator(".modal-bottom button");
       await expect(buttons).toHaveCount(3);
@@ -141,7 +141,7 @@ test("application submenu follows New; VS Code toolbar opens the path while caps
     page
       .getByRole("group", { name: "新建内容", exact: true })
       .locator(":scope > .context-submenu-host > button > span:first-child"),
-  ).toHaveText(["新建", "新建图表", "新建工具", "新建应用关联", "Relax"]);
+  ).toHaveText(["新建", "新建图表", "新建工具", "本地应用", "Relax"]);
   await page.keyboard.press("Escape");
   await create(page, "VS Code");
   await page.getByRole("textbox", { name: "本地路径" }).fill("relative/path");
@@ -210,7 +210,7 @@ test("iTerm2 preserves multiline commands, copies exactly and only launches a pa
   context,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await create(page, "iTerm2");
+  await create(page, "命令执行");
   await page.getByRole("textbox", { name: "iTerm2 命令" }).fill(commands);
   await page.getByRole("button", { name: "保存关联" }).click();
   const card = page.locator(".card-iterm2");

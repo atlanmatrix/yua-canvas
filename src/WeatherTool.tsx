@@ -15,7 +15,7 @@ import { locale, t as tr, usePreferences } from "./i18n";
 import { readToolCache, saveToolCache, toolJson } from "./toolData";
 import type { ToolState } from "./tools";
 
-type WeatherData = {
+export type WeatherData = {
   current: {
     temperature_2m: number;
     weather_code: number;
@@ -67,7 +67,7 @@ function firstHour(data: WeatherData) {
   // Both timestamps use the city's local clock, including across midnight.
   return data.hourly.time.indexOf(data.current.time.slice(0, 13) + ":00");
 }
-function validWeather(data: any): data is WeatherData {
+export function validWeather(data: any): data is WeatherData {
   if (
     !Number.isFinite(data?.current?.temperature_2m) ||
     !Number.isFinite(data.current.weather_code) ||
@@ -94,7 +94,7 @@ function validWeather(data: any): data is WeatherData {
     data.daily.time[0] === data.current.time.slice(0, 10)
   );
 }
-function condition(code: number, day: number) {
+export function condition(code: number, day: number) {
   if (code === 0) return { name: "晴", Icon: day ? Sun : MoonStar };
   if (code === 1) return { name: "大部晴朗", Icon: day ? Sun : MoonStar };
   if (code === 2) return { name: "局部多云", Icon: day ? CloudSun : CloudMoon };
@@ -106,9 +106,9 @@ function condition(code: number, day: number) {
   if (code <= 86) return { name: "阵雪", Icon: CloudSnow };
   return { name: "雷暴", Icon: CloudLightning };
 }
-const degrees = (temperature: number) => Math.round(temperature) + "°";
+export const degrees = (temperature: number) => Math.round(temperature) + "°";
 
-function Forecast({
+export function Forecast({
   data,
   showDaily,
 }: {

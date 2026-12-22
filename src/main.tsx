@@ -1145,6 +1145,7 @@ function App({
                   ? fileMime(`pasted.${format.extension}`)
                   : "text/plain",
                 editableFile: true,
+                autoTitle: true,
                 ...(!format ? { textMode: "wrap" as const } : {}),
               }
             : {}),
@@ -1329,6 +1330,7 @@ function App({
         mime: "text/plain",
         blob: new Blob([""], { type: "text/plain" }),
         editableFile: true,
+        autoTitle: true,
         textMode: "wrap",
         ...(point || center()),
       },
@@ -2383,7 +2385,7 @@ function App({
   const saveApplication = (text: string) => {
     if (!applicationDraft) return;
     const draft = applicationDraft;
-    const title = draft.kind === "vscode" ? localPathName(text) : "iTerm2";
+    const title = draft.kind === "vscode" ? localPathName(text) : tr("命令执行");
     const context = document.createElement("canvas").getContext("2d");
     if (context) context.font = "500 14px system-ui";
     const width =
@@ -2737,7 +2739,12 @@ function App({
         ...b,
         cards: b.cards.map((c) =>
           c.id === cardId && !c.locked && !c.masked
-            ? { ...c, title: trimmed, updatedAt: Date.now() }
+            ? {
+                ...c,
+                title: trimmed,
+                ...(c.kind === "file" ? { autoTitle: false } : {}),
+                updatedAt: Date.now(),
+              }
             : c,
         ),
       })),
@@ -6247,7 +6254,7 @@ function App({
                 </ContextSubmenu>
                 <ContextSubmenu
                   key={`applications-${menu.x}:${menu.y}`}
-                  label={tr("新建应用关联")}
+                  label={tr("本地应用")}
                 >
                   <button
                     role="menuitem"
@@ -6263,7 +6270,7 @@ function App({
                     onClick={() => createFromMenu("iterm2")}
                   >
                     <Terminal size={14} />
-                    iTerm2
+                    {tr("命令执行")}
                   </button>
                 </ContextSubmenu>
                 <ContextSubmenu label="Relax" menuLabel="Relax">
@@ -6542,7 +6549,8 @@ function App({
                     {menuCard.pin ? tr("取消 Pin") : "Pin"}
                   </button>
                   {(menuCard.kind === "canvas" ||
-                    (menuCard.kind === "flowchart" &&
+                    ((menuCard.kind === "flowchart" ||
+                      menuCard.kind === "image") &&
                       !menuCard.locked &&
                       !menuCard.masked)) && (
                     <button
@@ -7364,8 +7372,85 @@ function App({
         key="spotlight-search"
         root={root}
         activePath={path}
+        now={scheduleNow}
         onClose={() => setSpotlightOpen(false)}
         onSelect={jumpFromSpotlight}
+        onExecuteApplication={(card) => {
+          setSpotlightOpen(false);
+          runApplication(card);
+        }}
+        onOpenScheduleDate={(dateIso) => {
+          setSpotlightOpen(false);
+          workspace.updateRoot(
+            (r) => ({
+              ...r,
+              schedule: {
+                ...scheduleState,
+                month: dateIso.slice(0, 7),
+                selectedDate: dateIso,
+              },
+            }),
+            { preserveLayout: true, recordHistory: false },
+          );
+          openSchedulePage();
+        }}
+        onAddWeatherCard={(place) => {
+          setSpotlightOpen(false);
+          const id = uid();
+          const point = center();
+          const card: Card = {
+            id,
+            kind: "weather",
+            createdAt: Date.now(),
+            displayMode: "medium",
+            title: "",
+            text: JSON.stringify({
+              city: place.name,
+              latitude: place.latitude,
+              longitude: place.longitude,
+            }),
+            color: colors[0],
+            width: 310,
+            height: 370,
+            ...point,
+          };
+          setBoard((b) => ({
+            ...b,
+            cards: [
+              ...b.cards,
+              { ...card, group: containingGroup(card, b.groups) },
+            ],
+          }));
+          setSelection([id]);
+          setSelectedGroup(undefined);
+        }}
+        onAddCalculatorCard={(expression) => {
+          setSpotlightOpen(false);
+          const id = uid();
+          const point = center();
+          const card: Card = {
+            id,
+            kind: "calculator",
+            createdAt: Date.now(),
+            displayMode: "medium",
+            title: "",
+            text: JSON.stringify({ expression }),
+            color: colors[0],
+            width: 300,
+            height: 380,
+            ...point,
+          };
+          setBoard((b) => ({
+            ...b,
+            cards: [
+              ...b.cards,
+              { ...card, group: containingGroup(card, b.groups) },
+            ],
+          }));
+          setSelection([id]);
+          setSelectedGroup(undefined);
+        }}
+        onNotify={notify}
       />
     ),
     personalCenterOpen && (

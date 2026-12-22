@@ -5,18 +5,20 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import {
+  ArrowLeftRight,
   ArrowUpRight,
   Bot,
   Box,
   Calculator,
   CalendarDays,
+  ChevronRight,
   CloudSun,
   Code2,
+  Copy,
   EyeOff,
   FileText,
   Folder,
@@ -30,32 +32,126 @@ import {
   PanelsTopLeft,
   Pin,
   Play,
+  Plus,
+  RotateCw,
   Search,
   Terminal,
   Workflow,
   X,
 } from "./icons";
+import { isMarkdownFile, isTextFile } from "./clipboard";
 import {
   cardCategory,
   cardName,
   formatFileSize,
   type FileTreeCategory,
 } from "./fileTreeData";
+import { FlowchartPreview } from "./Flowchart";
 import { parseFlowchart } from "./flowchartData";
-import { t as tr } from "./i18n";
+import { locale, t as tr, usePreferences } from "./i18n";
+import { Diagram, Markdown } from "./Markdown";
+import { MindMap } from "./MindMap";
 import { parseMindMap, type MindNode } from "./mindMapData";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { customColor, surfaceColor } from "./presentation";
-import { parseMatterState } from "./scheduleData";
+import { readPreviewText } from "./previewCache";
+import {
+  formatRepeatSummary,
+  parseMatterState,
+  type ScheduleItem,
+} from "./scheduleData";
+import {
+  collectSpotlightScheduleEntries,
+  formatSchedulePath,
+  importanceRank,
+  nearestOccurrenceDate,
+  parseCalendarQuery,
+  queryCalendarEntries,
+  relativeDateBadge,
+  scheduleToneLabel,
+  type SpotlightScheduleEntry,
+} from "./spotlightCalendar";
 import {
   collectSpotlightItems,
+  cropSnippet,
+  fuzzyMatchLine,
   highlightRangesForText,
+  mergeRanges,
   searchSpotlight,
   type MatchRange,
   type SpotlightResult,
+  type SpotlightSnippet,
 } from "./spotlightSearch";
+import {
+  conversionUnitDisplay,
+  evaluateSpotlightCalc,
+  formatConversionOutput,
+  parseConversionQuery,
+  type SpotlightCalcResult,
+  type SpotlightConversionQuery,
+} from "./spotlightTools";
+import {
+  geocodeSpotlightPlace,
+  matchBuiltinPlace,
+  shouldGeocodePlace,
+  type SpotlightPlace,
+} from "./spotlightWeather";
 import type { Board, Card, GalleryImage } from "./storage";
-import { toolState } from "./tools";
+import { languageForFile } from "./textFormats";
+import { readToolCache, saveToolCache, toolJson } from "./toolData";
+import {
+  convertValue,
+  fetchCurrencyRates,
+  toolState,
+  type CurrencyRates,
+} from "./tools";
+import { VSCodeIcon } from "./VSCodeIcon";
+import {
+  Forecast,
+  condition,
+  degrees,
+  validWeather,
+  type WeatherData,
+} from "./WeatherTool";
+
+type SpotlightCandidate =
+  | {
+      kind: "calc";
+      key: string;
+      calc: SpotlightCalcResult;
+    }
+  | {
+      kind: "conversion";
+      key: string;
+      conversion: SpotlightConversionQuery;
+      value?: number;
+      unitRate?: number;
+      rateDate?: string;
+      stale?: boolean;
+      loading?: boolean;
+      error?: string;
+    }
+  | {
+      kind: "weather";
+      key: string;
+      place: SpotlightPlace;
+      data?: WeatherData;
+      loading?: boolean;
+      error?: string;
+    }
+  | {
+      kind: "schedule";
+      key: string;
+      entry: SpotlightScheduleEntry;
+      score: number;
+      titleMatches: MatchRange[];
+      snippet?: SpotlightSnippet;
+    }
+  | {
+      kind: "card";
+      key: string;
+      result: SpotlightResult;
+    };
 
 function SpotlightIcon({
   category,
@@ -162,51 +258,35 @@ function SpotlightBlobImage({ blob, alt }: { blob: Blob; alt: string }) {
   return <img src={url} alt={alt} />;
 }
 
-function SpotlightGalleryItem({ item }: { item: GalleryImage }) {
+function SpotlightGalleryItem({
+  item,
+  query,
+}: {
+  item: GalleryImage;
+  query: string;
+}) {
   return (
     <figure className="spotlight-gallery-item">
       <SpotlightBlobImage blob={item.blob} alt={item.title || tr("图片")} />
       <figcaption title={item.title || tr("图片")}>
-        {item.title || tr("图片")}
+        <QueryHighlight text={item.title || tr("图片")} query={query} />
       </figcaption>
     </figure>
   );
 }
 
-function SpotlightMindOutline({
-  node,
-  query,
-  depth = 0,
-}: {
-  node: MindNode;
-  query: string;
-  depth?: number;
-}) {
-  return (
-    <li>
-      <div
-        className="spotlight-outline-row"
-        style={{ "--outline-depth": depth } as CSSProperties}
-      >
-        <span className="spotlight-outline-dot" aria-hidden="true" />
-        <span>
-          <QueryHighlight text={node.text || tr("空节点")} query={query} />
-        </span>
-      </div>
-      {node.children.length > 0 && (
-        <ul className="spotlight-outline-list">
-          {node.children.map((child) => (
-            <SpotlightMindOutline
-              key={child.id}
-              node={child}
-              query={query}
-              depth={depth + 1}
-            />
-          ))}
-        </ul>
-      )}
-    </li>
-  );
+function collectMindMatches(node: MindNode, query: string, out: string[]) {
+  const q = query.trim();
+  if (!q) return;
+  if (node.text && highlightRangesForText(node.text, q).length > 0) {
+    out.push(node.text);
+  }
+  if (node.edgeLabel && highlightRangesForText(node.edgeLabel, q).length > 0) {
+    out.push(node.edgeLabel);
+  }
+  for (const child of node.children) {
+    collectMindMatches(child, q, out);
+  }
 }
 
 function distanceBadgeText(distance: number): string {
@@ -214,9 +294,77 @@ function distanceBadgeText(distance: number): string {
   return tr("距离 {0}", distance);
 }
 
-const MAX_PREVIEW_TEXT = 6000;
+function isExecutableApp(card: Card): boolean {
+  return (
+    (card.kind === "iterm2" || card.kind === "vscode") &&
+    !card.locked &&
+    !card.masked
+  );
+}
 
-function SpotlightPreviewBody({
+function scheduleToneClass(item: ScheduleItem): string {
+  if (item.tone === "danger") return "is-danger";
+  if (item.tone === "info") return "is-info";
+  if (item.tone === "note" || item.tone === "muted") return "is-note";
+  return "is-normal";
+}
+
+function collectTextBlobs(root: Board): { id: string; blob: Blob }[] {
+  const targets: { id: string; blob: Blob }[] = [];
+  const visit = (board: Board) => {
+    for (const card of board.cards) {
+      if (card.locked || card.masked) continue;
+      if (card.kind === "file" && card.blob && isTextFile(card)) {
+        targets.push({ id: card.id, blob: card.blob });
+      }
+      if (card.kind === "canvas" && card.canvas) {
+        visit(card.canvas);
+      }
+    }
+  };
+  visit(root);
+  return targets;
+}
+
+const MAX_PREVIEW_TEXT = 12000;
+const MAX_SEARCH_DECODE_BYTES = 64 * 1024;
+
+function SpotlightDiagramMatches({
+  lines,
+  query,
+}: {
+  lines: string[];
+  query: string;
+}) {
+  const matched = useMemo(() => {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const out: string[] = [];
+    for (const line of lines) {
+      if (line && highlightRangesForText(line, trimmed).length > 0) {
+        out.push(line);
+      }
+      if (out.length >= 24) break;
+    }
+    return out;
+  }, [lines, query]);
+
+  if (!matched.length) return null;
+  return (
+    <div className="spotlight-diagram-matches">
+      <div className="spotlight-preview-muted">{tr("匹配内容")}</div>
+      <ul className="spotlight-chip-list">
+        {matched.map((text, idx) => (
+          <li key={`${idx}-${text.slice(0, 12)}`}>
+            <QueryHighlight text={text} query={query} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function SpotlightCardPreviewBody({
   result,
   query,
 }: {
@@ -224,18 +372,8 @@ function SpotlightPreviewBody({
   query: string;
 }) {
   const { card, category } = result;
-  const textBoxRef = useRef<HTMLPreElement>(null);
-
-  useEffect(() => {
-    const el = textBoxRef.current;
-    if (!el || !query.trim()) return;
-    const firstMark = el.querySelector("mark");
-    if (firstMark) {
-      firstMark.scrollIntoView({ block: "center" });
-    } else {
-      el.scrollTop = 0;
-    }
-  }, [result.key, query]);
+  const textBody =
+    result.resolvedText !== undefined ? result.resolvedText : card.text;
 
   if (card.locked) {
     return (
@@ -270,7 +408,9 @@ function SpotlightPreviewBody({
               return (
                 <li key={child.id}>
                   <SpotlightIcon category={cat} card={child} size={14} />
-                  <span>{name}</span>
+                  <span>
+                    <QueryHighlight text={name} query={query} />
+                  </span>
                 </li>
               );
             })}
@@ -288,7 +428,15 @@ function SpotlightPreviewBody({
     return (
       <div className="spotlight-preview-image">
         {card.blob ? (
-          <SpotlightBlobImage blob={card.blob} alt={result.title} />
+          <>
+            <SpotlightBlobImage blob={card.blob} alt={result.title} />
+            <div className="spotlight-image-meta">
+              <span>{result.title}</span>
+              {card.blob.size > 0 && (
+                <span>{formatFileSize(card.blob.size)}</span>
+              )}
+            </div>
+          </>
         ) : (
           <p className="spotlight-preview-muted">{tr("暂无图片预览")}</p>
         )}
@@ -298,14 +446,12 @@ function SpotlightPreviewBody({
   if (category === "gallery") {
     const images = card.gallery || [];
     if (!images.length) {
-      return (
-        <p className="spotlight-preview-muted">{tr("图集暂无图片")}</p>
-      );
+      return <p className="spotlight-preview-muted">{tr("图集暂无图片")}</p>;
     }
     return (
       <div className="spotlight-gallery-grid">
         {images.slice(0, 12).map((img) => (
-          <SpotlightGalleryItem key={img.id} item={img} />
+          <SpotlightGalleryItem key={img.id} item={img} query={query} />
         ))}
       </div>
     );
@@ -346,10 +492,15 @@ function SpotlightPreviewBody({
   if (category === "mindmap") {
     try {
       const data = parseMindMap(card.text);
+      const matched: string[] = [];
+      collectMindMatches(data.root, query, matched);
       return (
-        <ul className="spotlight-outline-list is-root">
-          <SpotlightMindOutline node={data.root} query={query} />
-        </ul>
+        <div className="spotlight-preview-diagram">
+          <div className="spotlight-diagram-stage is-mindmap">
+            <MindMap text={card.text} />
+          </div>
+          <SpotlightDiagramMatches lines={matched} query={query} />
+        </div>
       );
     } catch {
       return (
@@ -360,18 +511,16 @@ function SpotlightPreviewBody({
   if (category === "flowchart") {
     try {
       const data = parseFlowchart(card.text);
+      const lines = [
+        ...data.nodes.map((n) => n.label || n.shape),
+        ...data.edges.map((e) => e.label || "").filter(Boolean),
+      ];
       return (
-        <div className="spotlight-preview-flow">
-          <p className="spotlight-preview-muted">
-            {tr("{0} 节点 · {1} 连线", data.nodes.length, data.edges.length)}
-          </p>
-          <ul className="spotlight-chip-list">
-            {data.nodes.slice(0, 40).map((n) => (
-              <li key={n.id}>
-                <QueryHighlight text={n.label || n.shape} query={query} />
-              </li>
-            ))}
-          </ul>
+        <div className="spotlight-preview-diagram">
+          <div className="spotlight-diagram-stage is-flowchart">
+            <FlowchartPreview text={card.text} />
+          </div>
+          <SpotlightDiagramMatches lines={lines} query={query} />
         </div>
       );
     } catch {
@@ -379,6 +528,72 @@ function SpotlightPreviewBody({
         <p className="spotlight-preview-muted">{tr("无法解析流程图内容")}</p>
       );
     }
+  }
+  if (
+    category === "mermaid" ||
+    (category === "file" && languageForFile(card.title) === "mermaid")
+  ) {
+    const src = category === "mermaid" ? card.text : textBody;
+    return (
+      <div className="spotlight-preview-diagram">
+        <div className="spotlight-diagram-stage is-mermaid">
+          <Diagram source={src} language="mermaid" standalone />
+        </div>
+        <SpotlightDiagramMatches
+          lines={src.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)}
+          query={query}
+        />
+      </div>
+    );
+  }
+  if (category === "application") {
+    if (card.kind === "vscode") {
+      return (
+        <div className="spotlight-preview-app">
+          <div className="vscode-pill spotlight-vscode-pill">
+            <VSCodeIcon />
+            <span>
+              <QueryHighlight text={card.text} query={query} />
+            </span>
+          </div>
+          <p className="spotlight-preview-muted">
+            {tr("按 Enter 默认在 VS Code 中打开")}
+          </p>
+        </div>
+      );
+    }
+    const lines = card.text.split("\n");
+    return (
+      <div className="spotlight-preview-app">
+        <div className="app-terminal spotlight-terminal">
+          <div className="app-terminal-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </div>
+          <pre>
+            <code>
+              {lines.map((line, index) => (
+                <span className="app-terminal-line" key={index}>
+                  <ChevronRight
+                    className="app-terminal-prompt"
+                    size={14}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    <QueryHighlight text={line} query={query} />
+                    {index < lines.length - 1 ? "\n" : ""}
+                  </span>
+                </span>
+              ))}
+            </code>
+          </pre>
+        </div>
+        <p className="spotlight-preview-muted">
+          {tr("按 Enter 默认执行此命令")}
+        </p>
+      </div>
+    );
   }
   if (category === "matter") {
     const matter = parseMatterState(card.text);
@@ -394,7 +609,7 @@ function SpotlightPreviewBody({
           <QueryHighlight text={matter.title || tr("事项")} query={query} />
         </div>
         {matter.details && (
-          <pre ref={textBoxRef} className="spotlight-preview-text">
+          <pre className="spotlight-preview-text">
             <QueryHighlight text={matter.details} query={query} />
           </pre>
         )}
@@ -426,11 +641,12 @@ function SpotlightPreviewBody({
       </div>
     );
   }
-  if (category === "meeting" && card.meeting) {
-    const attendees = card.meeting.attendees || [];
+  if (category === "meeting") {
+    const attendees = card.meeting?.attendees || [];
+    const previewMd = textBody.slice(0, MAX_PREVIEW_TEXT);
     return (
       <div className="spotlight-preview-meeting">
-        {(card.meeting.topic || attendees.length > 0) && (
+        {card.meeting && (card.meeting.topic || attendees.length > 0 || card.meeting.date) && (
           <div className="spotlight-meeting-meta">
             {card.meeting.topic && (
               <div>
@@ -438,6 +654,16 @@ function SpotlightPreviewBody({
                 <strong>
                   <QueryHighlight text={card.meeting.topic} query={query} />
                 </strong>
+              </div>
+            )}
+            {card.meeting.date && (
+              <div>
+                <span className="spotlight-preview-muted">{tr("时间")}</span>
+                <span>
+                  {[card.meeting.date, card.meeting.time]
+                    .filter(Boolean)
+                    .join(" ")}
+                </span>
               </div>
             )}
             {attendees.length > 0 && (
@@ -450,15 +676,27 @@ function SpotlightPreviewBody({
             )}
           </div>
         )}
-        {card.text.trim() ? (
-          <pre ref={textBoxRef} className="spotlight-preview-text">
-            <QueryHighlight
-              text={card.text.slice(0, MAX_PREVIEW_TEXT)}
-              query={query}
-            />
-          </pre>
+        {previewMd.trim() ? (
+          <div className="spotlight-preview-markdown">
+            <Markdown highlightQuery={query} virtualized={false}>
+              {previewMd}
+            </Markdown>
+          </div>
         ) : (
           <p className="spotlight-preview-muted">{tr("暂无内容")}</p>
+        )}
+      </div>
+    );
+  }
+  if (category === "file" && isMarkdownFile(card) && textBody.trim()) {
+    const previewMd = textBody.slice(0, MAX_PREVIEW_TEXT);
+    return (
+      <div className="spotlight-preview-markdown">
+        <Markdown highlightQuery={query} virtualized={false}>
+          {previewMd}
+        </Markdown>
+        {textBody.length > MAX_PREVIEW_TEXT && (
+          <p className="spotlight-preview-muted">…</p>
         )}
       </div>
     );
@@ -473,23 +711,19 @@ function SpotlightPreviewBody({
         : "",
     ].filter(Boolean);
     return lines.length > 0 ? (
-      <pre ref={textBoxRef} className="spotlight-preview-text is-mono">
+      <pre className="spotlight-preview-text is-mono">
         <QueryHighlight text={lines.join("\n")} query={query} />
       </pre>
     ) : (
       <p className="spotlight-preview-muted">{tr("工具组件")}</p>
     );
   }
-  if (card.text && card.text.trim()) {
-    const isMono = category === "mermaid" || category === "application";
-    const truncated = card.text.length > MAX_PREVIEW_TEXT;
+  if (textBody && textBody.trim()) {
+    const truncated = textBody.length > MAX_PREVIEW_TEXT;
     return (
-      <pre
-        ref={textBoxRef}
-        className={`spotlight-preview-text${isMono ? " is-mono" : ""}`}
-      >
+      <pre className="spotlight-preview-text">
         <QueryHighlight
-          text={truncated ? card.text.slice(0, MAX_PREVIEW_TEXT) : card.text}
+          text={truncated ? textBody.slice(0, MAX_PREVIEW_TEXT) : textBody}
           query={query}
         />
         {truncated ? "\n…" : ""}
@@ -503,37 +737,532 @@ function SpotlightPreviewBody({
   );
 }
 
+function searchGeneralSchedule(
+  root: Board,
+  rawQuery: string,
+  now: Date,
+): SpotlightCandidate[] {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return [];
+  const tokens = trimmed
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!tokens.length) return [];
+
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const rawList = collectSpotlightScheduleEntries(root, now, {
+    includeMatters: false,
+  });
+  const candidates: SpotlightCandidate[] = [];
+
+  for (const rec of rawList) {
+    const { item } = rec;
+    const titleText = item.title || tr("未命名日程");
+    const detailLines = [
+      ...(item.details || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean),
+      [item.date, item.time].filter(Boolean).join(" "),
+    ].filter(Boolean);
+
+    let titleScore = 0;
+    let contentScore = 0;
+    let titleHit = false;
+    const titleMatches: MatchRange[] = [];
+    let bestLineIdx = -1;
+    let bestLineScore = -1;
+    let bestLineRanges: MatchRange[] = [];
+    let matchedAll = true;
+
+    for (const token of tokens) {
+      const tMatch = fuzzyMatchLine(titleText, token, false);
+      let lineHit: { score: number; ranges: MatchRange[] } | null = null;
+      let lineIdx = -1;
+      for (let i = 0; i < detailLines.length; i++) {
+        const m = fuzzyMatchLine(detailLines[i], token, true);
+        if (m && (!lineHit || m.score > lineHit.score)) {
+          lineHit = m;
+          lineIdx = i;
+        }
+      }
+      if (!tMatch && !lineHit) {
+        matchedAll = false;
+        break;
+      }
+      if (tMatch) {
+        titleHit = true;
+        titleScore += tMatch.score;
+        titleMatches.push(...tMatch.ranges);
+      }
+      if (lineHit && lineIdx >= 0) {
+        contentScore += lineHit.score;
+        if (lineHit.score > bestLineScore) {
+          bestLineScore = lineHit.score;
+          bestLineIdx = lineIdx;
+          bestLineRanges = lineHit.ranges;
+        }
+      }
+    }
+
+    if (!matchedAll) continue;
+
+    const occurrenceDate = nearestOccurrenceDate(item, todayIso);
+    const [oy, om, od] = occurrenceDate.split("-").map(Number);
+    const [ty, tm, td] = todayIso.split("-").map(Number);
+    const deltaDays = Math.round(
+      (Date.UTC(oy, om - 1, od) - Date.UTC(ty, tm - 1, td)) / 86400000,
+    );
+
+    const entry: SpotlightScheduleEntry = {
+      key: `schedule:${item.id}:${occurrenceDate}`,
+      source: "schedule",
+      item,
+      occurrenceDate,
+      deltaDays,
+      importanceRank: importanceRank(item.tone),
+      completed: Boolean(item.completedDates?.includes(occurrenceDate)),
+      displayPath: formatSchedulePath(titleText),
+    };
+
+    const exactTitleBonus =
+      titleText.trim().toLowerCase() === trimmed.toLowerCase()
+        ? 400
+        : titleText.toLowerCase().includes(trimmed.toLowerCase())
+          ? 120
+          : 0;
+    const score =
+      (titleHit ? titleScore * 2 + 150 + contentScore * 0.4 : contentScore) +
+      exactTitleBonus;
+
+    const snippet =
+      bestLineIdx >= 0
+        ? cropSnippet(detailLines[bestLineIdx], bestLineRanges)
+        : item.details?.trim()
+          ? { text: item.details.trim().slice(0, 90), matches: [] }
+          : {
+              text: [occurrenceDate, item.time].filter(Boolean).join(" "),
+              matches: [],
+            };
+
+    candidates.push({
+      kind: "schedule",
+      key: entry.key,
+      entry,
+      score,
+      titleMatches: mergeRanges(titleMatches),
+      snippet,
+    });
+  }
+
+  return candidates;
+}
+
 export function SpotlightSearch({
   root,
   activePath,
+  now,
   onClose,
   onSelect,
+  onExecuteApplication,
+  onOpenScheduleDate,
+  onAddWeatherCard,
+  onAddCalculatorCard,
+  onNotify,
 }: {
   root: Board;
   activePath: string[];
+  now?: Date;
   onClose: () => void;
   onSelect: (result: SpotlightResult) => void;
+  onExecuteApplication?: (card: Card) => void;
+  onOpenScheduleDate?: (dateIso: string) => void;
+  onAddWeatherCard?: (place: SpotlightPlace) => void;
+  onAddCalculatorCard?: (expression: string) => void;
+  onNotify?: (message: string) => void;
 }) {
+  const { language } = usePreferences();
   const listboxId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const previewCardRef = useRef<HTMLDivElement>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [decodedTexts, setDecodedTexts] = useState<Map<string, string>>(
+    () => new Map(),
+  );
+  const [currencyState, setCurrencyState] = useState<{
+    base: string;
+    data?: CurrencyRates;
+    stale?: boolean;
+    loading: boolean;
+    error?: string;
+  }>({ base: "", loading: false });
+  const [geocodedPlace, setGeocodedPlace] = useState<{
+    query: string;
+    place: SpotlightPlace | null;
+  }>({ query: "", place: null });
+  const [weatherState, setWeatherState] = useState<{
+    key: string;
+    data?: WeatherData;
+    loading: boolean;
+    error?: string;
+  }>({ key: "", loading: false });
+  const [weatherRefresh, setWeatherRefresh] = useState(0);
+
+  const effectiveNow = useMemo(() => now ?? new Date(), [now]);
+
+  // Decode unlocked/unmasked text/markdown/meeting file blobs so content search & preview work
+  useEffect(() => {
+    const controller = new AbortController();
+    const targets = collectTextBlobs(root);
+    if (!targets.length) {
+      setDecodedTexts(new Map());
+      return () => controller.abort();
+    }
+    void Promise.all(
+      targets.map(async ({ id, blob }) => {
+        try {
+          const text = await readPreviewText(
+            blob,
+            MAX_SEARCH_DECODE_BYTES,
+            controller.signal,
+          );
+          return [id, text] as const;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((pairs) => {
+      if (controller.signal.aborted) return;
+      const next = new Map<string, string>();
+      for (const pair of pairs) {
+        if (pair) next.set(pair[0], pair[1]);
+      }
+      setDecodedTexts(next);
+    });
+    return () => controller.abort();
+  }, [root]);
+
+  const calcResult = useMemo(() => evaluateSpotlightCalc(query), [query]);
+  const conversionQuery = useMemo(() => parseConversionQuery(query), [query]);
+  const calendarQuery = useMemo(
+    () => parseCalendarQuery(query, effectiveNow),
+    [query, effectiveNow],
+  );
+  const builtinWeather = useMemo(() => matchBuiltinPlace(query), [query]);
+  const geocodeIntent = useMemo(() => {
+    if (calendarQuery?.mode === "calendar-command") return null;
+    if (builtinWeather) return null;
+    return shouldGeocodePlace(query);
+  }, [calendarQuery, builtinWeather, query]);
+
+  // Fetch currency exchange rates when a currency conversion is detected
+  useEffect(() => {
+    if (conversionQuery?.mode !== "currency") return;
+    const base = conversionQuery.from;
+    if (base === conversionQuery.to) return;
+    const controller = new AbortController();
+    setCurrencyState((prev) =>
+      prev.base === base && prev.data
+        ? { ...prev, loading: false, error: undefined }
+        : { base, loading: true },
+    );
+    fetchCurrencyRates(base, controller.signal)
+      .then(({ data, stale }) => {
+        if (!controller.signal.aborted) {
+          setCurrencyState({ base, data, stale, loading: false });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setCurrencyState({
+            base,
+            loading: false,
+            error: tr("暂时无法获取汇率"),
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [conversionQuery?.mode, conversionQuery?.from, conversionQuery?.to]);
+
+  // Debounced geocoding for place names not in the builtin table
+  useEffect(() => {
+    if (!geocodeIntent) {
+      setGeocodedPlace({ query: "", place: null });
+      return;
+    }
+    const controller = new AbortController();
+    const q = geocodeIntent.placeQuery;
+    const timer = window.setTimeout(() => {
+      geocodeSpotlightPlace(q, language, geocodeIntent.explicit, controller.signal)
+        .then((place) => {
+          if (!controller.signal.aborted) {
+            setGeocodedPlace({ query: query.trim(), place });
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setGeocodedPlace({ query: query.trim(), place: null });
+          }
+        });
+    }, 240);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [geocodeIntent?.placeQuery, geocodeIntent?.explicit, language, query]);
+
+  const resolvedWeatherPlace = useMemo(() => {
+    if (calendarQuery?.mode === "calendar-command") return null;
+    if (builtinWeather) return builtinWeather.place;
+    if (
+      geocodeIntent &&
+      geocodedPlace.query === query.trim() &&
+      geocodedPlace.place
+    ) {
+      return geocodedPlace.place;
+    }
+    return null;
+  }, [calendarQuery, builtinWeather, geocodeIntent, geocodedPlace, query]);
+
+  // Fetch Open-Meteo forecast for the resolved place (reusing WeatherTool cache)
+  useEffect(() => {
+    if (!resolvedWeatherPlace) return;
+    const lat = resolvedWeatherPlace.latitude;
+    const lon = resolvedWeatherPlace.longitude;
+    const key = `weather:${lat.toFixed(3)}:${lon.toFixed(3)}`;
+    const stored = readToolCache<WeatherData>(key);
+    const cached = validWeather(stored?.data) ? stored : undefined;
+
+    if (!weatherRefresh && cached && Date.now() - cached.saved < 1800000) {
+      setWeatherState({ key, data: cached.data, loading: false });
+      return;
+    }
+
+    const controller = new AbortController();
+    setWeatherState({ key, data: cached?.data, loading: true });
+    toolJson(
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=6&timezone=auto`,
+      controller.signal,
+    )
+      .then((data) => {
+        if (!validWeather(data)) throw Error("天气数据无效");
+        if (!controller.signal.aborted) {
+          saveToolCache(key, data);
+          setWeatherState({ key, data, loading: false });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setWeatherState({
+            key,
+            data: cached?.data,
+            loading: false,
+            error: cached
+              ? tr("离线缓存，数据可能已过期")
+              : tr("暂时无法获取天气"),
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [resolvedWeatherPlace, weatherRefresh]);
 
   const items = useMemo(
-    () => collectSpotlightItems(root, activePath),
-    [root, activePath],
+    () => collectSpotlightItems(root, activePath, decodedTexts),
+    [root, activePath, decodedTexts],
   );
-  const results = useMemo(
+  const cardResults = useMemo(
     () => searchSpotlight(items, query),
     [items, query],
   );
 
+  const candidates = useMemo<SpotlightCandidate[]>(() => {
+    const trimmed = query.trim();
+
+    // Explicit `calendar` command: show schedule entries sorted by proximity & importance
+    if (calendarQuery?.mode === "calendar-command") {
+      const entries = queryCalendarEntries(root, calendarQuery, effectiveNow);
+      return entries.map((entry) => ({
+        kind: "schedule",
+        key: entry.key,
+        entry,
+        score: 1000,
+        titleMatches: calendarQuery.keyword
+          ? highlightRangesForText(entry.item.title, calendarQuery.keyword)
+          : [],
+        snippet: entry.item.details?.trim()
+          ? {
+              text: entry.item.details.trim().slice(0, 90),
+              matches: calendarQuery.keyword
+                ? highlightRangesForText(
+                    entry.item.details.trim().slice(0, 90),
+                    calendarQuery.keyword,
+                  )
+                : [],
+            }
+          : undefined,
+      }));
+    }
+
+    const topTools: SpotlightCandidate[] = [];
+
+    if (calcResult) {
+      topTools.push({
+        kind: "calc",
+        key: `calc:${calcResult.normalized}`,
+        calc: calcResult,
+      });
+    }
+
+    if (conversionQuery) {
+      if (conversionQuery.mode === "currency") {
+        const sameUnit = conversionQuery.from === conversionQuery.to;
+        const matchedRates =
+          currencyState.base === conversionQuery.from
+            ? currencyState.data
+            : undefined;
+        const rate = sameUnit
+          ? 1
+          : matchedRates?.rates[conversionQuery.to];
+        const value =
+          rate !== undefined
+            ? convertValue(
+                "currency",
+                conversionQuery.amount,
+                conversionQuery.from,
+                conversionQuery.to,
+                rate,
+              )
+            : undefined;
+        topTools.push({
+          kind: "conversion",
+          key: `conv:${conversionQuery.rawExpression}`,
+          conversion: conversionQuery,
+          value,
+          unitRate: rate,
+          rateDate: matchedRates?.date,
+          stale: currencyState.stale,
+          loading:
+            !sameUnit &&
+            (currencyState.loading ||
+              currencyState.base !== conversionQuery.from),
+          error:
+            currencyState.base === conversionQuery.from
+              ? currencyState.error
+              : undefined,
+        });
+      } else {
+        const value = convertValue(
+          conversionQuery.mode,
+          conversionQuery.amount,
+          conversionQuery.from,
+          conversionQuery.to,
+        );
+        topTools.push({
+          kind: "conversion",
+          key: `conv:${conversionQuery.rawExpression}`,
+          conversion: conversionQuery,
+          value,
+        });
+      }
+    }
+
+    if (resolvedWeatherPlace) {
+      const wKey = `weather:${resolvedWeatherPlace.latitude.toFixed(3)}:${resolvedWeatherPlace.longitude.toFixed(3)}`;
+      const matchesKey = weatherState.key === wKey;
+      topTools.push({
+        kind: "weather",
+        key: wKey,
+        place: resolvedWeatherPlace,
+        data: matchesKey ? weatherState.data : undefined,
+        loading: !matchesKey || weatherState.loading,
+        error: matchesKey ? weatherState.error : undefined,
+      });
+    }
+
+    // Standalone time range shortcut (today / this week / etc.)
+    if (calendarQuery?.mode === "range-shortcut") {
+      const rangeEntries = queryCalendarEntries(
+        root,
+        calendarQuery,
+        effectiveNow,
+      ).map<SpotlightCandidate>((entry) => ({
+        kind: "schedule",
+        key: entry.key,
+        entry,
+        score: 900,
+        titleMatches: [],
+        snippet: entry.item.details?.trim()
+          ? { text: entry.item.details.trim().slice(0, 90), matches: [] }
+          : undefined,
+      }));
+      const cards: SpotlightCandidate[] = cardResults.map((result) => ({
+        kind: "card",
+        key: result.key,
+        result,
+      }));
+      return [...topTools, ...rangeEntries, ...cards];
+    }
+
+    if (!trimmed) {
+      return cardResults.map((result) => ({
+        kind: "card",
+        key: result.key,
+        result,
+      }));
+    }
+
+    // Merge card results + general schedule search results, sorted by relevance score!
+    const scheduleHits = searchGeneralSchedule(root, query, effectiveNow);
+    const merged: {
+      candidate: SpotlightCandidate;
+      score: number;
+      distance: number;
+      order: number;
+    }[] = [
+      ...cardResults.map((result) => ({
+        candidate: {
+          kind: "card" as const,
+          key: result.key,
+          result,
+        },
+        score: result.score,
+        distance: result.distance,
+        order: result.order,
+      })),
+      ...scheduleHits.map((hit, idx) => ({
+        candidate: hit,
+        score: hit.kind === "schedule" ? hit.score : 0,
+        distance: 0,
+        order: 100000 + idx,
+      })),
+    ];
+
+    merged.sort(
+      (a, b) =>
+        b.score - a.score || a.distance - b.distance || a.order - b.order,
+    );
+
+    return [...topTools, ...merged.map((m) => m.candidate)];
+  }, [
+    query,
+    calendarQuery,
+    calcResult,
+    conversionQuery,
+    currencyState,
+    resolvedWeatherPlace,
+    weatherState,
+    cardResults,
+    root,
+    effectiveNow,
+  ]);
+
   const safeIndex =
-    results.length > 0 ? Math.min(activeIndex, results.length - 1) : 0;
-  const activeResult = results[safeIndex];
-  const activeOptionId = activeResult ? `${listboxId}-opt-${safeIndex}` : undefined;
+    candidates.length > 0 ? Math.min(activeIndex, candidates.length - 1) : 0;
+  const activeCandidate = candidates[safeIndex];
+  const activeOptionId = activeCandidate
+    ? `${listboxId}-opt-${safeIndex}`
+    : undefined;
 
   useEffect(() => {
     inputRef.current?.focus({ preventScroll: true });
@@ -550,6 +1279,80 @@ export function SpotlightSearch({
     );
     el?.scrollIntoView({ block: "nearest" });
   }, [activeOptionId]);
+
+  useEffect(() => {
+    const el = previewCardRef.current;
+    if (!el) return;
+    if (!query.trim()) {
+      el.scrollTop = 0;
+      return;
+    }
+    const raf = requestAnimationFrame(() => {
+      const firstMark = el.querySelector("mark");
+      if (firstMark) {
+        firstMark.scrollIntoView({ block: "center" });
+      } else {
+        el.scrollTop = 0;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activeCandidate?.key, query]);
+
+  const copyText = (text: string, label: string) => {
+    void navigator.clipboard?.writeText(text).then(
+      () => onNotify?.(label),
+      () => onNotify?.(tr("无法复制，请允许剪贴板访问")),
+    );
+  };
+
+  const activateCandidate = (candidate: SpotlightCandidate) => {
+    if (candidate.kind === "calc") {
+      copyText(candidate.calc.formatted, tr("已复制计算结果：{0}", candidate.calc.formatted));
+      onClose();
+      return;
+    }
+    if (candidate.kind === "conversion") {
+      if (candidate.value !== undefined && Number.isFinite(candidate.value)) {
+        const out = formatConversionOutput(candidate.conversion, candidate.value);
+        copyText(out, tr("已复制转换结果：{0}", out));
+        onClose();
+      }
+      return;
+    }
+    if (candidate.kind === "weather") {
+      if (onAddWeatherCard) {
+        onAddWeatherCard(candidate.place);
+      } else {
+        onClose();
+      }
+      return;
+    }
+    if (candidate.kind === "schedule") {
+      const { entry } = candidate;
+      if (entry.source === "matter" && entry.cardId && entry.parentPath) {
+        const found = items.find(
+          (r) =>
+            r.cardId === entry.cardId &&
+            JSON.stringify(r.parentPath) === JSON.stringify(entry.parentPath),
+        );
+        if (found) {
+          onSelect({ ...found, score: 0, titleMatches: [] });
+          return;
+        }
+      }
+      if (onOpenScheduleDate) {
+        onOpenScheduleDate(entry.occurrenceDate);
+      } else {
+        onClose();
+      }
+      return;
+    }
+    if (isExecutableApp(candidate.result.card) && onExecuteApplication) {
+      onExecuteApplication(candidate.result.card);
+      return;
+    }
+    onSelect(candidate.result);
+  };
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
     if (e.key === "Escape") {
@@ -572,21 +1375,50 @@ export function SpotlightSearch({
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (results.length > 0) {
-        setActiveIndex((prev) => (prev + 1) % results.length);
+      if (candidates.length > 0) {
+        setActiveIndex((prev) => (prev + 1) % candidates.length);
       }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (results.length > 0) {
-        setActiveIndex((prev) => (prev - 1 + results.length) % results.length);
+      if (candidates.length > 0) {
+        setActiveIndex(
+          (prev) => (prev - 1 + candidates.length) % candidates.length,
+        );
       }
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (activeResult) {
-        onSelect(activeResult);
+      if (activeCandidate) {
+        activateCandidate(activeCandidate);
       }
     }
   };
+
+  const enterHint = useMemo(() => {
+    if (!activeCandidate) return tr("跳转");
+    if (activeCandidate.kind === "calc" || activeCandidate.kind === "conversion") {
+      return tr("复制结果");
+    }
+    if (activeCandidate.kind === "weather") {
+      return tr("添加到画布");
+    }
+    if (activeCandidate.kind === "schedule") {
+      return activeCandidate.entry.source === "matter" ? tr("跳转") : tr("打开日程");
+    }
+    if (isExecutableApp(activeCandidate.result.card)) {
+      return tr("执行");
+    }
+    return tr("跳转");
+  }, [activeCandidate]);
+
+  const calendarGroupLabel = useMemo(() => {
+    if (!calendarQuery) return "";
+    if (calendarQuery.range) {
+      return `${tr("日程")} · ${calendarQuery.range.label}`;
+    }
+    return tr("日程 · 按临近日期与重要程度");
+  }, [calendarQuery]);
+
+  const isEmptyQuery = !query.trim();
 
   return (
     <ModalBackdrop
@@ -615,7 +1447,7 @@ export function SpotlightSearch({
             aria-activedescendant={activeOptionId}
             aria-autocomplete="list"
             aria-label={tr("Spotlight 搜索")}
-            placeholder={tr("搜索所有画布的标题与内容…")}
+            placeholder={tr("搜索组件、日程、天气、汇率或直接输入算式…")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -643,93 +1475,297 @@ export function SpotlightSearch({
             role="listbox"
             aria-label={tr("搜索结果")}
           >
-            {results.length === 0 ? (
+            {candidates.length === 0 ? (
               <div className="spotlight-empty">
                 <Search size={24} />
                 <p>
-                  {query.trim()
-                    ? tr("未找到匹配的组件")
-                    : tr("当前工作区暂无组件")}
+                  {calendarQuery?.mode === "calendar-command"
+                    ? tr("当前筛选范围内暂无日程")
+                    : query.trim()
+                      ? tr("未找到匹配的结果")
+                      : tr("当前工作区暂无组件")}
                 </p>
               </div>
             ) : (
-              results.map((result, idx) => {
-                const showGroupHeader =
-                  idx === 0 || results[idx - 1].distance !== result.distance;
+              candidates.map((cand, idx) => {
                 const selected = idx === safeIndex;
+                const prev = idx > 0 ? candidates[idx - 1] : undefined;
+                const showEmptyDistHeader =
+                  isEmptyQuery &&
+                  cand.kind === "card" &&
+                  (!prev ||
+                    prev.kind !== "card" ||
+                    prev.result.distance !== cand.result.distance);
+                const showCalendarHeader =
+                  Boolean(calendarQuery) &&
+                  cand.kind === "schedule" &&
+                  (!prev || prev.kind !== "schedule");
+                const showQuickToolHeader =
+                  !isEmptyQuery &&
+                  idx === 0 &&
+                  (cand.kind === "calc" ||
+                    cand.kind === "conversion" ||
+                    cand.kind === "weather");
+
+                const onPointerMove = (e: React.PointerEvent) => {
+                  const last = lastPointerRef.current;
+                  if (last && last.x === e.clientX && last.y === e.clientY) {
+                    return;
+                  }
+                  lastPointerRef.current = { x: e.clientX, y: e.clientY };
+                  if (!selected) setActiveIndex(idx);
+                };
+
                 return (
-                  <Fragment key={result.key}>
-                    {showGroupHeader && (
-                      <div
-                        className="spotlight-group-label"
-                        role="presentation"
-                      >
-                        {distanceBadgeText(result.distance)}
+                  <Fragment key={cand.key}>
+                    {showQuickToolHeader && (
+                      <div className="spotlight-group-label" role="presentation">
+                        {tr("快捷工具")}
                       </div>
                     )}
-                    <div
-                      id={`${listboxId}-opt-${idx}`}
-                      role="option"
-                      aria-selected={selected}
-                      data-card-id={result.cardId}
-                      data-distance={result.distance}
-                      data-spotlight-index={idx}
-                      className={`spotlight-option${selected ? " is-selected" : ""}`}
-                      onPointerMove={(e) => {
-                        const prev = lastPointerRef.current;
-                        if (
-                          prev &&
-                          prev.x === e.clientX &&
-                          prev.y === e.clientY
-                        ) {
-                          return;
-                        }
-                        lastPointerRef.current = { x: e.clientX, y: e.clientY };
-                        if (!selected) setActiveIndex(idx);
-                      }}
-                      onClick={() => onSelect(result)}
-                    >
-                      <div className="spotlight-option-icon">
-                        <SpotlightIcon
-                          category={result.category}
-                          card={result.card}
-                          size={16}
-                        />
+                    {showCalendarHeader && (
+                      <div className="spotlight-group-label" role="presentation">
+                        {calendarGroupLabel}
                       </div>
-                      <div className="spotlight-option-main">
-                        <div className="spotlight-option-head">
-                          <span className="spotlight-option-title">
-                            <HighlightText
-                              text={result.title}
-                              ranges={result.titleMatches}
-                            />
-                          </span>
-                          {result.card.pin && (
-                            <Pin
-                              size={11}
-                              className="spotlight-option-pin"
-                              aria-label={tr("已置顶")}
-                            />
-                          )}
+                    )}
+                    {showEmptyDistHeader && cand.kind === "card" && (
+                      <div className="spotlight-group-label" role="presentation">
+                        {distanceBadgeText(cand.result.distance)}
+                      </div>
+                    )}
+
+                    {cand.kind === "calc" && (
+                      <div
+                        id={`${listboxId}-opt-${idx}`}
+                        role="option"
+                        aria-selected={selected}
+                        data-spotlight-kind="calc"
+                        data-spotlight-index={idx}
+                        className={`spotlight-option is-tool${selected ? " is-selected" : ""}`}
+                        onPointerMove={onPointerMove}
+                        onClick={() => activateCandidate(cand)}
+                      >
+                        <div className="spotlight-option-icon">
+                          <Calculator size={16} className="ft-icon ft-icon-tool" />
                         </div>
-                        {result.snippet && (
-                          <div className="spotlight-option-snippet">
-                            <HighlightText
-                              text={result.snippet.text}
-                              ranges={result.snippet.matches}
-                            />
+                        <div className="spotlight-option-main">
+                          <div className="spotlight-option-head">
+                            <span className="spotlight-option-title is-mono">
+                              = {cand.calc.formatted}
+                            </span>
+                            <span className="spotlight-option-type">
+                              {tr("计算器")}
+                            </span>
                           </div>
-                        )}
-                        <div className="spotlight-option-meta">
-                          <span className="spotlight-option-path">
-                            {result.canvasBreadcrumb}
-                          </span>
-                          <span className="spotlight-option-type">
-                            {result.typeLabel}
-                          </span>
+                          <div className="spotlight-option-snippet is-mono">
+                            {cand.calc.expression}
+                          </div>
                         </div>
                       </div>
-                    </div>
+                    )}
+
+                    {cand.kind === "conversion" && (
+                      <div
+                        id={`${listboxId}-opt-${idx}`}
+                        role="option"
+                        aria-selected={selected}
+                        data-spotlight-kind="conversion"
+                        data-spotlight-index={idx}
+                        className={`spotlight-option is-tool${selected ? " is-selected" : ""}`}
+                        onPointerMove={onPointerMove}
+                        onClick={() => activateCandidate(cand)}
+                      >
+                        <div className="spotlight-option-icon">
+                          <ArrowLeftRight
+                            size={16}
+                            className="ft-icon ft-icon-tool"
+                          />
+                        </div>
+                        <div className="spotlight-option-main">
+                          <div className="spotlight-option-head">
+                            <span className="spotlight-option-title is-mono">
+                              {cand.loading
+                                ? tr("正在获取汇率…")
+                                : cand.value !== undefined &&
+                                    Number.isFinite(cand.value)
+                                  ? `${formatConversionOutput(cand.conversion, cand.value)} ${conversionUnitDisplay(cand.conversion.mode, cand.conversion.to)}`
+                                  : cand.error || "—"}
+                            </span>
+                            <span className="spotlight-option-type">
+                              {cand.conversion.mode === "currency"
+                                ? tr("汇率转换")
+                                : cand.conversion.mode === "temperature"
+                                  ? tr("温度转换")
+                                  : tr("距离转换")}
+                            </span>
+                          </div>
+                          <div className="spotlight-option-snippet is-mono">
+                            {cand.conversion.amountText}{" "}
+                            {conversionUnitDisplay(
+                              cand.conversion.mode,
+                              cand.conversion.from,
+                            )}{" "}
+                            →{" "}
+                            {conversionUnitDisplay(
+                              cand.conversion.mode,
+                              cand.conversion.to,
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {cand.kind === "weather" && (
+                      <div
+                        id={`${listboxId}-opt-${idx}`}
+                        role="option"
+                        aria-selected={selected}
+                        data-spotlight-kind="weather"
+                        data-spotlight-index={idx}
+                        className={`spotlight-option is-tool${selected ? " is-selected" : ""}`}
+                        onPointerMove={onPointerMove}
+                        onClick={() => activateCandidate(cand)}
+                      >
+                        <div className="spotlight-option-icon">
+                          <CloudSun size={16} className="ft-icon ft-icon-tool" />
+                        </div>
+                        <div className="spotlight-option-main">
+                          <div className="spotlight-option-head">
+                            <span className="spotlight-option-title">
+                              {cand.place.name} {tr("天气")}
+                            </span>
+                            <span className="spotlight-option-type is-mono">
+                              {cand.data
+                                ? `${degrees(cand.data.current.temperature_2m)} · ${tr(condition(cand.data.current.weather_code, cand.data.current.is_day).name)}`
+                                : cand.loading
+                                  ? tr("查询中…")
+                                  : tr("天气")}
+                            </span>
+                          </div>
+                          <div className="spotlight-option-snippet">
+                            {cand.data
+                              ? tr(
+                                  "最高 {0} · 最低 {1}",
+                                  degrees(cand.data.daily.temperature_2m_max[0]),
+                                  degrees(cand.data.daily.temperature_2m_min[0]),
+                                )
+                              : cand.error || cand.place.displayName}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {cand.kind === "schedule" && (
+                      <div
+                        id={`${listboxId}-opt-${idx}`}
+                        role="option"
+                        aria-selected={selected}
+                        data-spotlight-kind="schedule"
+                        data-schedule-id={cand.entry.item.id}
+                        data-spotlight-index={idx}
+                        className={`spotlight-option${selected ? " is-selected" : ""}`}
+                        onPointerMove={onPointerMove}
+                        onClick={() => activateCandidate(cand)}
+                      >
+                        <div className="spotlight-option-icon">
+                          <CalendarDays
+                            size={16}
+                            className="ft-icon ft-icon-matter"
+                          />
+                        </div>
+                        <div className="spotlight-option-main">
+                          <div className="spotlight-option-head">
+                            <span className="spotlight-option-title">
+                              <HighlightText
+                                text={cand.entry.item.title || tr("未命名日程")}
+                                ranges={cand.titleMatches}
+                              />
+                            </span>
+                            <span
+                              className={`spotlight-tone-dot ${scheduleToneClass(cand.entry.item)}`}
+                              title={scheduleToneLabel(cand.entry.item.tone)}
+                            >
+                              {scheduleToneLabel(cand.entry.item.tone)}
+                            </span>
+                          </div>
+                          {cand.snippet && (
+                            <div className="spotlight-option-snippet">
+                              <HighlightText
+                                text={cand.snippet.text}
+                                ranges={cand.snippet.matches}
+                              />
+                            </div>
+                          )}
+                          <div className="spotlight-option-meta">
+                            <span className="spotlight-option-path">
+                              {cand.entry.displayPath}
+                            </span>
+                            <span className="spotlight-option-type is-mono">
+                              {relativeDateBadge(cand.entry.deltaDays)}
+                              {cand.entry.item.time
+                                ? ` · ${cand.entry.item.time}`
+                                : ""}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {cand.kind === "card" && (
+                      <div
+                        id={`${listboxId}-opt-${idx}`}
+                        role="option"
+                        aria-selected={selected}
+                        data-spotlight-kind="card"
+                        data-card-id={cand.result.cardId}
+                        data-distance={cand.result.distance}
+                        data-spotlight-index={idx}
+                        className={`spotlight-option${selected ? " is-selected" : ""}`}
+                        onPointerMove={onPointerMove}
+                        onClick={() => activateCandidate(cand)}
+                      >
+                        <div className="spotlight-option-icon">
+                          <SpotlightIcon
+                            category={cand.result.category}
+                            card={cand.result.card}
+                            size={16}
+                          />
+                        </div>
+                        <div className="spotlight-option-main">
+                          <div className="spotlight-option-head">
+                            <span className="spotlight-option-title">
+                              <HighlightText
+                                text={cand.result.title}
+                                ranges={cand.result.titleMatches}
+                              />
+                            </span>
+                            {cand.result.card.pin && (
+                              <Pin
+                                size={11}
+                                className="spotlight-option-pin"
+                                aria-label={tr("已置顶")}
+                              />
+                            )}
+                          </div>
+                          {cand.result.snippet && (
+                            <div className="spotlight-option-snippet">
+                              <HighlightText
+                                text={cand.result.snippet.text}
+                                ranges={cand.result.snippet.matches}
+                              />
+                            </div>
+                          )}
+                          <div className="spotlight-option-meta">
+                            <span className="spotlight-option-path">
+                              {cand.result.canvasBreadcrumb}
+                            </span>
+                            <span className="spotlight-option-type">
+                              {cand.result.typeLabel}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </Fragment>
                 );
               })
@@ -741,70 +1777,350 @@ export function SpotlightSearch({
             data-testid="spotlight-preview"
             aria-label={tr("组件预览")}
           >
-            {activeResult ? (
+            {activeCandidate?.kind === "calc" && (
+              <>
+                <div className="spotlight-preview-header">
+                  <div className="spotlight-preview-title-row">
+                    <Calculator size={18} className="ft-icon ft-icon-tool" />
+                    <h3>{tr("计算器")}</h3>
+                  </div>
+                </div>
+                <div
+                  ref={previewCardRef}
+                  className="spotlight-preview-card spotlight-tool-preview"
+                >
+                  <div className="spotlight-calc-expr">
+                    {activeCandidate.calc.expression}
+                  </div>
+                  <div className="spotlight-calc-value">
+                    = {activeCandidate.calc.formatted}
+                  </div>
+                </div>
+                <div className="spotlight-preview-cta">
+                  {onAddCalculatorCard && (
+                    <button
+                      type="button"
+                      className="spotlight-secondary-btn"
+                      onClick={() =>
+                        onAddCalculatorCard(activeCandidate.calc.expression)
+                      }
+                    >
+                      <Plus size={14} />
+                      <span>{tr("添加到画布")}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="spotlight-jump-btn"
+                    onClick={() => activateCandidate(activeCandidate)}
+                  >
+                    <Copy size={14} />
+                    <span>{tr("复制结果")}</span>
+                  </button>
+                </div>
+              </>
+            )}
+
+            {activeCandidate?.kind === "conversion" && (
+              <>
+                <div className="spotlight-preview-header">
+                  <div className="spotlight-preview-title-row">
+                    <ArrowLeftRight
+                      size={18}
+                      className="ft-icon ft-icon-tool"
+                    />
+                    <h3>
+                      {activeCandidate.conversion.mode === "currency"
+                        ? tr("汇率转换")
+                        : activeCandidate.conversion.mode === "temperature"
+                          ? tr("温度转换")
+                          : tr("距离转换")}
+                    </h3>
+                  </div>
+                </div>
+                <div
+                  ref={previewCardRef}
+                  className="spotlight-preview-card spotlight-tool-preview"
+                >
+                  <div className="spotlight-calc-expr">
+                    {activeCandidate.conversion.amountText}{" "}
+                    {conversionUnitDisplay(
+                      activeCandidate.conversion.mode,
+                      activeCandidate.conversion.from,
+                    )}
+                  </div>
+                  <div className="spotlight-calc-value">
+                    {activeCandidate.loading
+                      ? tr("正在获取汇率…")
+                      : activeCandidate.value !== undefined &&
+                          Number.isFinite(activeCandidate.value)
+                        ? `= ${formatConversionOutput(activeCandidate.conversion, activeCandidate.value)} ${conversionUnitDisplay(activeCandidate.conversion.mode, activeCandidate.conversion.to)}`
+                        : activeCandidate.error || "—"}
+                  </div>
+                  {activeCandidate.conversion.mode === "currency" &&
+                    activeCandidate.unitRate !== undefined && (
+                      <p className="spotlight-preview-muted">
+                        1 {activeCandidate.conversion.from} ={" "}
+                        {Number(activeCandidate.unitRate.toPrecision(6))}{" "}
+                        {activeCandidate.conversion.to}
+                        {activeCandidate.rateDate
+                          ? ` · ${activeCandidate.rateDate}`
+                          : ""}
+                        {activeCandidate.stale ? tr("（缓存）") : ""}
+                      </p>
+                    )}
+                </div>
+                <div className="spotlight-preview-cta">
+                  <button
+                    type="button"
+                    className="spotlight-jump-btn"
+                    disabled={
+                      activeCandidate.value === undefined ||
+                      !Number.isFinite(activeCandidate.value)
+                    }
+                    onClick={() => activateCandidate(activeCandidate)}
+                  >
+                    <Copy size={14} />
+                    <span>{tr("复制结果")}</span>
+                  </button>
+                </div>
+              </>
+            )}
+
+            {activeCandidate?.kind === "weather" && (
+              <>
+                <div className="spotlight-preview-header">
+                  <div className="spotlight-preview-title-row">
+                    <CloudSun size={18} className="ft-icon ft-icon-tool" />
+                    <h3>{activeCandidate.place.name}</h3>
+                    <button
+                      type="button"
+                      className="spotlight-weather-refresh"
+                      aria-label={tr("刷新天气")}
+                      disabled={activeCandidate.loading}
+                      onClick={() => setWeatherRefresh((n) => n + 1)}
+                    >
+                      <RotateCw
+                        size={14}
+                        motionBusy={activeCandidate.loading}
+                      />
+                    </button>
+                  </div>
+                  <div className="spotlight-preview-path">
+                    <span>{activeCandidate.place.displayName}</span>
+                  </div>
+                </div>
+                <div
+                  ref={previewCardRef}
+                  className="spotlight-preview-card spotlight-weather-preview"
+                >
+                  {activeCandidate.data ? (
+                    <Forecast data={activeCandidate.data} showDaily />
+                  ) : activeCandidate.loading ? (
+                    <p className="spotlight-preview-muted">
+                      {tr("正在获取天气…")}
+                    </p>
+                  ) : (
+                    <p className="spotlight-preview-muted">
+                      {activeCandidate.error || tr("暂时无法获取天气")}
+                    </p>
+                  )}
+                  <div className="spotlight-weather-attribution">
+                    <span>
+                      {activeCandidate.error && activeCandidate.data
+                        ? activeCandidate.error
+                        : ""}
+                    </span>
+                    <a
+                      className="tool-attribution"
+                      href="https://open-meteo.com/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open-Meteo · CC BY 4.0
+                    </a>
+                  </div>
+                </div>
+                <div className="spotlight-preview-cta">
+                  {onAddWeatherCard && (
+                    <button
+                      type="button"
+                      className="spotlight-jump-btn"
+                      onClick={() => onAddWeatherCard(activeCandidate.place)}
+                    >
+                      <Plus size={14} />
+                      <span>{tr("添加到画布")}</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+
+            {activeCandidate?.kind === "schedule" && (
+              <>
+                <div className="spotlight-preview-header">
+                  <div className="spotlight-preview-title-row">
+                    <CalendarDays
+                      size={18}
+                      className="ft-icon ft-icon-matter"
+                    />
+                    <h3>
+                      <HighlightText
+                        text={
+                          activeCandidate.entry.item.title || tr("未命名日程")
+                        }
+                        ranges={activeCandidate.titleMatches}
+                      />
+                    </h3>
+                  </div>
+                  <div className="spotlight-preview-badges">
+                    <span
+                      className={`spotlight-badge spotlight-tone-badge ${scheduleToneClass(activeCandidate.entry.item)}`}
+                    >
+                      {scheduleToneLabel(activeCandidate.entry.item.tone)}
+                    </span>
+                    <span className="spotlight-badge is-distance">
+                      {relativeDateBadge(activeCandidate.entry.deltaDays)}
+                    </span>
+                    {activeCandidate.entry.completed && (
+                      <span className="spotlight-status-tag">
+                        {tr("已完成")}
+                      </span>
+                    )}
+                  </div>
+                  <div className="spotlight-preview-path">
+                    <CalendarDays size={12} />
+                    <span>{activeCandidate.entry.displayPath}</span>
+                  </div>
+                </div>
+                <div
+                  ref={previewCardRef}
+                  className="spotlight-preview-card spotlight-schedule-preview"
+                >
+                  <div className="spotlight-matter-meta">
+                    <span>{activeCandidate.entry.occurrenceDate}</span>
+                    {activeCandidate.entry.item.time && (
+                      <span>{activeCandidate.entry.item.time}</span>
+                    )}
+                    {activeCandidate.entry.item.repeat &&
+                      activeCandidate.entry.item.repeat !== "none" && (
+                        <span>
+                          {formatRepeatSummary(
+                            activeCandidate.entry.item,
+                            locale(),
+                          )}
+                        </span>
+                      )}
+                  </div>
+                  {activeCandidate.entry.item.details ? (
+                    <pre className="spotlight-preview-text">
+                      <QueryHighlight
+                        text={activeCandidate.entry.item.details}
+                        query={
+                          calendarQuery?.mode === "calendar-command"
+                            ? calendarQuery.keyword
+                            : query
+                        }
+                      />
+                    </pre>
+                  ) : (
+                    <p className="spotlight-preview-muted">
+                      {tr("暂无详细备注")}
+                    </p>
+                  )}
+                </div>
+                <div className="spotlight-preview-cta">
+                  <button
+                    type="button"
+                    className="spotlight-jump-btn"
+                    onClick={() => activateCandidate(activeCandidate)}
+                  >
+                    <ArrowUpRight size={14} />
+                    <span>
+                      {activeCandidate.entry.source === "matter"
+                        ? tr("前往此组件")
+                        : tr("前往日程")}
+                    </span>
+                  </button>
+                </div>
+              </>
+            )}
+
+            {activeCandidate?.kind === "card" && (
               <>
                 <div className="spotlight-preview-header">
                   <div className="spotlight-preview-title-row">
                     <SpotlightIcon
-                      category={activeResult.category}
-                      card={activeResult.card}
+                      category={activeCandidate.result.category}
+                      card={activeCandidate.result.card}
                       size={18}
                     />
-                    <h3 title={activeResult.title}>
+                    <h3 title={activeCandidate.result.title}>
                       <HighlightText
-                        text={activeResult.title}
-                        ranges={activeResult.titleMatches}
+                        text={activeCandidate.result.title}
+                        ranges={activeCandidate.result.titleMatches}
                       />
                     </h3>
                   </div>
                   <div className="spotlight-preview-badges">
                     <span className="spotlight-badge">
-                      {activeResult.typeLabel}
+                      {activeCandidate.result.typeLabel}
                     </span>
                     <span className="spotlight-badge is-distance">
-                      {distanceBadgeText(activeResult.distance)}
+                      {distanceBadgeText(activeCandidate.result.distance)}
                     </span>
                   </div>
                   <div className="spotlight-preview-path">
                     <PanelsTopLeft size={12} />
-                    <span>{activeResult.canvasBreadcrumb}</span>
+                    <span>{activeCandidate.result.canvasBreadcrumb}</span>
                   </div>
                 </div>
 
                 <div
+                  ref={previewCardRef}
                   className="spotlight-preview-card"
                   data-custom-color={
-                    !activeResult.card.locked && !activeResult.card.masked
-                      ? customColor(activeResult.card.color)
+                    !activeCandidate.result.card.locked &&
+                    !activeCandidate.result.card.masked
+                      ? customColor(activeCandidate.result.card.color)
                       : undefined
                   }
                   style={
-                    !activeResult.card.locked && !activeResult.card.masked
-                      ? { background: surfaceColor(activeResult.card.color) }
+                    !activeCandidate.result.card.locked &&
+                    !activeCandidate.result.card.masked
+                      ? {
+                          background: surfaceColor(
+                            activeCandidate.result.card.color,
+                          ),
+                        }
                       : undefined
                   }
                 >
-                  <SpotlightPreviewBody result={activeResult} query={query} />
+                  <SpotlightCardPreviewBody
+                    result={activeCandidate.result}
+                    query={query}
+                  />
                 </div>
 
-                {!activeResult.card.locked &&
-                  !activeResult.card.masked &&
-                  (activeResult.card.remark || activeResult.card.pin) && (
+                {!activeCandidate.result.card.locked &&
+                  !activeCandidate.result.card.masked &&
+                  (activeCandidate.result.card.remark ||
+                    activeCandidate.result.card.pin) && (
                     <div className="spotlight-preview-extra">
-                      {activeResult.card.pin && (
+                      {activeCandidate.result.card.pin && (
                         <div>
                           <Pin size={12} />
-                          <span>{activeResult.card.pin}</span>
+                          <span>{activeCandidate.result.card.pin}</span>
                         </div>
                       )}
-                      {activeResult.card.remark && (
+                      {activeCandidate.result.card.remark && (
                         <div>
                           <span className="spotlight-preview-muted">
                             {tr("备注")}
                           </span>
                           <span>
                             <QueryHighlight
-                              text={activeResult.card.remark}
+                              text={activeCandidate.result.card.remark}
                               query={query}
                             />
                           </span>
@@ -814,17 +2130,44 @@ export function SpotlightSearch({
                   )}
 
                 <div className="spotlight-preview-cta">
-                  <button
-                    type="button"
-                    className="spotlight-jump-btn"
-                    onClick={() => onSelect(activeResult)}
-                  >
-                    <ArrowUpRight size={14} />
-                    <span>{tr("前往此组件")}</span>
-                  </button>
+                  {isExecutableApp(activeCandidate.result.card) ? (
+                    <>
+                      <button
+                        type="button"
+                        className="spotlight-secondary-btn"
+                        onClick={() => onSelect(activeCandidate.result)}
+                      >
+                        <ArrowUpRight size={14} />
+                        <span>{tr("前往")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="spotlight-jump-btn"
+                        onClick={() =>
+                          onExecuteApplication
+                            ? onExecuteApplication(activeCandidate.result.card)
+                            : onSelect(activeCandidate.result)
+                        }
+                      >
+                        <Play size={14} />
+                        <span>{tr("执行")}</span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="spotlight-jump-btn"
+                      onClick={() => onSelect(activeCandidate.result)}
+                    >
+                      <ArrowUpRight size={14} />
+                      <span>{tr("前往此组件")}</span>
+                    </button>
+                  )}
                 </div>
               </>
-            ) : (
+            )}
+
+            {!activeCandidate && (
               <div className="spotlight-preview-empty">
                 <Search size={28} />
                 <p>{tr("选择候选项以预览内容")}</p>
@@ -840,14 +2183,14 @@ export function SpotlightSearch({
               <kbd>↓</kbd> {tr("循环切换")}
             </span>
             <span>
-              <kbd>Enter</kbd> {tr("跳转")}
+              <kbd>Enter</kbd> {enterHint}
             </span>
             <span>
               <kbd>Esc</kbd> {tr("关闭")}
             </span>
           </div>
           <span className="spotlight-count">
-            {tr("共 {0} 项", results.length)}
+            {tr("共 {0} 项", candidates.length)}
           </span>
         </div>
       </section>

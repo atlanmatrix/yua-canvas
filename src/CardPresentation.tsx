@@ -38,7 +38,7 @@ import { ApplicationCard } from "./ApplicationCard";
 import { ToolCard, TOOL_ICONS } from "./ToolCard";
 import { isToolKind } from "./tools";
 import { surfaceColor, customColor } from "./presentation";
-import { isMarkdownFile, isTextFile } from "./clipboard";
+import { isMarkdownFile, isTextFile, shouldHideTextCardTitle } from "./clipboard";
 import { LockedContent } from "./ComponentLock";
 
 export function isDiagramKind(kind: Card["kind"]) {
@@ -105,7 +105,9 @@ export function TypeIcon({
     ...TOOL_ICONS,
   }[card.kind];
   const typeIconLabel =
-    card.title || (card.kind === "flowchart" ? tr("流程图") : "");
+    card.kind === "image" || shouldHideTextCardTitle(card)
+      ? ""
+      : card.title || (card.kind === "flowchart" ? tr("流程图") : "");
   return (
     <div
       className="component-type-icon"

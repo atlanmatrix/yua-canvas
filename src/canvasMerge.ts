@@ -123,6 +123,7 @@ const CARD_SCALARS = [
   "linkDisabled",
   "textAutoHeight",
   "editableFile",
+  "autoTitle",
   "miniatureView",
   "pdfPage",
   "slidePage",

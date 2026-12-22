@@ -1,5 +1,5 @@
 import type { Card } from "./storage";
-import { languageForFile } from "./textFormats";
+import { languageForFile, splitFileName } from "./textFormats";
 export type ClipboardCopy = { items: ClipboardItem[]; message: string };
 export class FileClipboardUnsupported extends Error {
   constructor(public files: Card[]) {
@@ -16,6 +16,20 @@ export const isTextFile = (
   /\.(txt|md|markdown|mdown|csv|json|xml|yaml|yml|log|js|ts|tsx|jsx|css|html|svg)$/i.test(
     card.title || "",
   );
+export const shouldHideTextCardTitle = (
+  card: Partial<
+    Pick<Card, "kind" | "title" | "mime" | "editableFile" | "autoTitle">
+  >,
+): boolean => {
+  if (card.kind !== "file" || !isTextFile(card)) return false;
+  if (card.autoTitle === true) return true;
+  if (card.autoTitle === false) return false;
+  if (card.editableFile) {
+    const stem = splitFileName(card.title || "").stem.trim().toLowerCase();
+    return !stem || stem === "未命名" || stem === "untitled" || stem === "pasted";
+  }
+  return false;
+};
 export const isMarkdownFile = (card: Card) =>
   card.kind === "file" &&
   (card.mime === "text/markdown" || /\.(md|markdown|mdown)$/i.test(card.title));

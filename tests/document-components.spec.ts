@@ -92,9 +92,11 @@ test("ordinary prose creates a .txt file and invalid diagram source remains edit
 }) => {
   await paste(page, "flowchart is an ordinary word in this sentence");
   await expect(page.locator(".card-file")).toHaveCount(1);
-  await expect(page.locator(".card-file .attachment-title")).toHaveText(
+  await expect(page.locator(".card-file")).toHaveAttribute(
+    "aria-label",
     "pasted.txt",
   );
+  await expect(page.locator(".card-file .attachment-title")).toHaveCount(0);
   await paste(page, "```mermaid\nnot valid mermaid\n```");
   const card = page.locator(".card-mermaid");
   await expect(card.locator('[data-diagram-state="error"]')).toHaveCount(1);

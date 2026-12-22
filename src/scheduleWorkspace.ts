@@ -67,7 +67,7 @@ export const CONTENT_GROUP_LABELS: Record<ContentGroupKey, string> = {
   mermaid: "Mermaid",
   agent: "Agent",
   miniature: "Miniature",
-  application: "应用关联",
+  application: "本地应用",
   tool: "工具",
   relax: "Relax",
 };
@@ -206,7 +206,9 @@ export function cardLinkLabel(card: Card): string {
     case "iterm2": {
       if (title) return truncateLabel(title);
       const line = firstNonEmptyLine(card.text);
-      return truncateLabel(line || (card.kind === "vscode" ? "VS Code" : "iTerm2"));
+      return truncateLabel(
+        line || (card.kind === "vscode" ? "VS Code" : tr("命令执行")),
+      );
     }
     case "agent":
       return truncateLabel(title || "Agent");

@@ -53,8 +53,28 @@ export function cardDownload(card: Card): { blob: Blob; name: string } {
       blob: new Blob([card.text], { type: "text/vnd.mermaid" }),
       name: textDownloadName().replace(/\.txt$/, ".mmd"),
     };
-  if (card.blob && card.kind !== "miniature")
-    return { blob: card.blob, name: card.title };
+  if (card.blob && card.kind !== "miniature") {
+    let name = card.title;
+    if (card.kind === "image") {
+      const trimmed = (name || "").trim();
+      if (!trimmed || !/\.[a-z0-9]{1,8}$/i.test(trimmed)) {
+        const mime = (card.mime || card.blob.type || "").toLowerCase();
+        const extMap: Record<string, string> = {
+          "image/png": ".png",
+          "image/jpeg": ".jpg",
+          "image/jpg": ".jpg",
+          "image/webp": ".webp",
+          "image/gif": ".gif",
+          "image/svg+xml": ".svg",
+          "image/avif": ".avif",
+          "image/bmp": ".bmp",
+        };
+        const ext = extMap[mime] || ".png";
+        name = `${trimmed || tr("图片")}${ext}`;
+      }
+    }
+    return { blob: card.blob, name };
+  }
   const text =
     card.kind === "todo"
       ? (card.tasks || [])

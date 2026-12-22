@@ -257,7 +257,7 @@ test("after a click, vertical hover switches rows immediately on either side of 
       position: { x: firstBox.width - clickX, y: firstBox.height / 2 },
     });
     await first.click({ position: { x: clickX, y: firstBox.height / 2 } });
-    for (const label of ["新建工具", "新建应用关联", "新建工具"]) {
+    for (const label of ["新建工具", "本地应用", "新建工具"]) {
       const trigger = page.getByRole("menuitem", { name: label, exact: true });
       const row = (await trigger.boundingBox())!;
       await page.mouse.move(firstBox.x + clickX, row.y + row.height / 2);
@@ -287,15 +287,15 @@ test("switching submenu rows moves and resizes the open panel in place", async (
     content: ".shared-submenu { --motion-state: 10s; }",
   });
   const apps = page.getByRole("menuitem", {
-    name: "新建应用关联",
+    name: "本地应用",
     exact: true,
   });
   await apps.hover();
   const next = page.getByRole("menu", {
-    name: "新建应用关联组件",
+    name: "本地应用组件",
     exact: true,
   });
-  await expect(next.getByRole("menuitem")).toHaveText(["VS Code", "iTerm2"]);
+  await expect(next.getByRole("menuitem")).toHaveText(["VS Code", "命令执行"]);
   expect(await next.evaluate((el, first) => el === first, original)).toBe(true);
   const mid = await next.evaluate((el) => {
     for (const animation of el.getAnimations()) {

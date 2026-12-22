@@ -103,6 +103,7 @@ export type FileEditorPatch = Partial<
     | "mime"
     | "title"
     | "editableFile"
+    | "autoTitle"
     | "textMode"
     | "markdownMode"
     | "contentAspectRatio"
@@ -375,6 +376,7 @@ export function InlineFileEditor({
   const originalBlobRef = useRef<Blob | undefined>(card.blob);
   const originalTextRef = useRef("");
   const originalTitleRef = useRef(card.title || "未命名.txt");
+  const explicitlyRenamedRef = useRef(card.autoTitle === false);
   const originalTextModeRef = useRef<Card["textMode"]>(card.textMode);
   const originalMarkdownModeRef = useRef<Card["markdownMode"]>(
     card.markdownMode,
@@ -660,6 +662,7 @@ export function InlineFileEditor({
           ...(renamed && declaredMime === "application/octet-stream"
             ? { editableFile: true }
             : {}),
+          ...(explicitlyRenamedRef.current ? { autoTitle: false } : {}),
         },
         { changed, hasContent },
       );
@@ -1196,6 +1199,9 @@ export function InlineFileEditor({
       previousNameRef.current,
     );
     const next = card.meeting ? withFileExtension(rawNext, "md") : rawNext;
+    if (next !== previousNameRef.current) {
+      explicitlyRenamedRef.current = true;
+    }
     latestDraftRef.current = { ...latestDraftRef.current, name: next };
     setName(next);
     setNameDraft("");

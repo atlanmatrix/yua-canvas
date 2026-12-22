@@ -209,6 +209,7 @@ export async function createArchive(fragment: Fragment): Promise<Blob> {
           pdfPage: card.pdfPage,
           slidePage: card.slidePage,
           editableFile: card.editableFile,
+          autoTitle: card.autoTitle,
           strokes: card.strokes,
           strokesHidden: card.strokesHidden,
           anchors: card.anchors,

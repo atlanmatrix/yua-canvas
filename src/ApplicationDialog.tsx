@@ -29,7 +29,7 @@ export function ApplicationDialog({
 }) {
   const [value, setValue] = useState(draft.text);
   const [error, setError] = useState("");
-  const name = draft.kind === "vscode" ? "VS Code" : "iTerm2";
+  const name = draft.kind === "vscode" ? "VS Code" : tr("命令执行");
   const save = () => {
     if (
       !isApplicationKind(draft.kind) ||

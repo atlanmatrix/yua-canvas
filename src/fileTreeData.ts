@@ -173,7 +173,7 @@ export function cardTypeLabel(card: Card, category = cardCategory(card)): string
     case "matter":
       return tr("事项");
     case "application":
-      return card.kind === "vscode" ? "VS Code" : "iTerm2";
+      return card.kind === "vscode" ? "VS Code" : tr("命令执行");
     case "agent":
       return "Agent";
     case "tool":

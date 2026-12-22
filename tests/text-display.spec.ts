@@ -38,7 +38,8 @@ test("pasted text creates an editable .txt file with wrap/scroll toggling in act
   const card = page.locator(".card-file").last();
   await expect(card).toBeVisible();
   await expect(page.locator(".card-text")).toHaveCount(0);
-  await expect(card.locator(".attachment-title")).toHaveText("pasted.txt");
+  await expect(card).toHaveAttribute("aria-label", "pasted.txt");
+  await expect(card.locator(".attachment-title")).toHaveCount(0);
   const body = card.locator(".file-content-thumbnail");
   await expect(body).toHaveClass(/\bfile-text-wrap\b/);
   expect(parseFloat(await card.evaluate((el) => el.style.width))).toBe(460);

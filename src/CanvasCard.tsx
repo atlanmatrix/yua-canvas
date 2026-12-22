@@ -24,7 +24,12 @@ import type { Card, Task } from "./storage";
 import type { ContactEntry } from "./contactsData";
 import { replaceBoard, type useCanvasWorkspace } from "./workspace";
 import { cardRect } from "./geometry";
-import { isTextFile, isMarkdownFile, isPdfFile } from "./clipboard";
+import {
+  isTextFile,
+  isMarkdownFile,
+  isPdfFile,
+  shouldHideTextCardTitle,
+} from "./clipboard";
 import { isXlsxFile, officeKind } from "./files";
 import { sameEndpoint, type Endpoint } from "./connections";
 import { isApplicationKind } from "./appAssociations";
@@ -305,9 +310,17 @@ export const CanvasCard = memo(function CanvasCard({
           ? "待办名称"
           : c.kind === "flowchart"
             ? "流程图名称"
-            : "画布名称",
+            : c.kind === "image"
+              ? "图片名称"
+              : "画布名称",
       )}
-      placeholder={c.kind === "flowchart" ? tr("流程图名称") : undefined}
+      placeholder={
+        c.kind === "flowchart"
+          ? tr("流程图名称")
+          : c.kind === "image"
+            ? tr("图片名称")
+            : undefined
+      }
       allowEmpty={c.kind === "flowchart"}
       onCancel={() => setRenamingCard(undefined)}
       onSave={(title) => {
@@ -830,10 +843,12 @@ export const CanvasCard = memo(function CanvasCard({
                   )
                 }
               />
-              <div className="attachment-title">
-                <FileText size={16} />
-                <span>{c.title}</span>
-              </div>
+              {!shouldHideTextCardTitle(c) && (
+                <div className="attachment-title">
+                  <FileText size={16} />
+                  <span>{c.title}</span>
+                </div>
+              )}
             </>
           )}
           {c.kind === "file" && !isTextFile(c) && !isPdfFile(c) && (
@@ -847,6 +862,18 @@ export const CanvasCard = memo(function CanvasCard({
         </PreviewFrame>
       )}
       <CardStrokeLayer card={c} rect={rect} />
+      {!c.masked &&
+        !c.locked &&
+        c.kind === "image" &&
+        renaming && (
+          <div
+            className="flowchart-card-title"
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            {nameEditor}
+          </div>
+        )}
       {!c.masked &&
         c.kind === "flowchart" &&
         (renaming || (c.displayMode !== "small" && c.title)) && (

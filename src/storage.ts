@@ -112,6 +112,7 @@ export type Card = {
   pdfPage?: number;
   slidePage?: number;
   editableFile?: boolean;
+  autoTitle?: boolean;
   strokes?: CardStroke[];
   strokesHidden?: boolean;
   anchors?: ImageAnchor[];
@@ -309,6 +310,7 @@ export function convertLegacyTextCard(
     mime: "text/plain",
     blob: new Blob([String(c.text || "")], { type: "text/plain" }),
     editableFile: true,
+    ...(!String(c.title || "").trim() ? { autoTitle: true } : {}),
     ...(typeof c.width === "number" ? { width: c.width } : {}),
     ...(typeof c.height === "number" ? { height: c.height } : {}),
     ...(preserveExplicitSize
@@ -1037,6 +1039,11 @@ export async function importBoard(
       )
         throw Error("文件编辑设置无效");
       if (
+        c.autoTitle !== undefined &&
+        (c.kind !== "file" || typeof c.autoTitle !== "boolean")
+      )
+        throw Error("文件标题设置无效");
+      if (
         c.strokesHidden !== undefined &&
         typeof c.strokesHidden !== "boolean"
       )
@@ -1340,6 +1347,9 @@ export async function importBoard(
         pdfPage: c.pdfPage as number | undefined,
         slidePage: c.slidePage as number | undefined,
         editableFile: c.editableFile as boolean | undefined,
+        ...(c.autoTitle !== undefined
+          ? { autoTitle: c.autoTitle as boolean }
+          : {}),
         ...(c.strokes !== undefined ? { strokes: c.strokes as CardStroke[] } : {}),
         ...(c.strokesHidden !== undefined
           ? { strokesHidden: c.strokesHidden as boolean }

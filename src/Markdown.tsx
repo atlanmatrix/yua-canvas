@@ -24,6 +24,7 @@ import {
 } from "./previewCache";
 import { cachedMarkdownParser, virtualMarkdownChunks } from "./markdownPreview";
 import { remarkBareTaskListItems, rehypeTaskListLines } from "./markdownTasks";
+import { highlightRangesForText } from "./spotlightSearch";
 let mermaidModule: Promise<typeof import("mermaid")> | undefined;
 let mermaidTheme: string | undefined;
 function loadMermaid(dark: boolean) {
@@ -306,17 +307,99 @@ const baseMarkdownComponents: Components = {
   ...({ "markdown-chunk": MarkdownChunk } as Components),
 };
 const remarkPlugins = [remarkGfm, cachedMarkdownParser, remarkBareTaskListItems],
-  rehypePlugins = [rehypeTaskListLines, virtualMarkdownChunks];
+  defaultRehypePlugins = [rehypeTaskListLines, virtualMarkdownChunks],
+  unvirtualizedRehypePlugins = [rehypeTaskListLines];
+
+type HastNode = {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+};
+
+const SKIP_HIGHLIGHT_TAGS = new Set(["script", "style", "svg", "mark"]);
+
+function isDiagramCodeElement(node: HastNode): boolean {
+  if (node.type !== "element" || node.tagName !== "code") return false;
+  const cls = node.properties?.className;
+  const list = Array.isArray(cls) ? cls : typeof cls === "string" ? [cls] : [];
+  return list.some((c) => {
+    const lang = String(c).replace(/^language-/, "").toLowerCase();
+    return ["mermaid", "flowchart", "flowchart.js", "flow"].includes(lang);
+  });
+}
+
+function createRehypeHighlight(query: string) {
+  return () => (tree: HastNode) => {
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    const visit = (node: HastNode, skip: boolean) => {
+      if (skip || !node.children?.length) return;
+      if (
+        node.type === "element" &&
+        ((node.tagName && SKIP_HIGHLIGHT_TAGS.has(node.tagName)) ||
+          isDiagramCodeElement(node))
+      ) {
+        return;
+      }
+      const next: HastNode[] = [];
+      let changed = false;
+      for (const child of node.children) {
+        if (child.type === "text" && typeof child.value === "string") {
+          const ranges = highlightRangesForText(child.value, trimmed);
+          if (ranges.length === 0) {
+            next.push(child);
+            continue;
+          }
+          changed = true;
+          let cursor = 0;
+          for (const [start, end] of ranges) {
+            if (start > cursor) {
+              next.push({ type: "text", value: child.value.slice(cursor, start) });
+            }
+            next.push({
+              type: "element",
+              tagName: "mark",
+              properties: { className: ["spotlight-mark"] },
+              children: [{ type: "text", value: child.value.slice(start, end) }],
+            });
+            cursor = end;
+          }
+          if (cursor < child.value.length) {
+            next.push({ type: "text", value: child.value.slice(cursor) });
+          }
+        } else {
+          visit(child, false);
+          next.push(child);
+        }
+      }
+      if (changed) node.children = next;
+    };
+    visit(tree, false);
+  };
+}
+
 export const Markdown = memo(function Markdown({
   children,
   onToggleTask,
+  highlightQuery,
+  virtualized = true,
 }: {
   children: string;
   onToggleTask?: (line: number, checked: boolean) => void;
+  highlightQuery?: string;
+  virtualized?: boolean;
 }) {
   const toggleTaskRef = useRef(onToggleTask);
   toggleTaskRef.current = onToggleTask;
   const interactive = Boolean(onToggleTask);
+  const trimmedHighlight = highlightQuery?.trim() || "";
+  const rehypePlugins = useMemo(() => {
+    const base = virtualized ? defaultRehypePlugins : unvirtualizedRehypePlugins;
+    if (!trimmedHighlight) return base;
+    return [...base, createRehypeHighlight(trimmedHighlight)];
+  }, [virtualized, trimmedHighlight]);
   const components = useMemo<Components>(
     () => ({
       ...baseMarkdownComponents,
