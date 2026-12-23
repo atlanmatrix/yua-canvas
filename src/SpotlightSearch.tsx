@@ -72,6 +72,13 @@ import {
   type SpotlightScheduleEntry,
 } from "./spotlightCalendar";
 import {
+  computeInlineCompletion,
+  matchSlashCommands,
+  parseSlashInput,
+  type SpotlightCommandDef,
+  type SpotlightCommandIconKind,
+} from "./spotlightCommands";
+import {
   collectSpotlightItems,
   cropSnippet,
   fuzzyMatchLine,
@@ -148,6 +155,14 @@ function saveLastSpotlightQuery(value: string): void {
 
 type SpotlightCandidate =
   | {
+      kind: "command";
+      key: string;
+      command: SpotlightCommandDef;
+      score: number;
+      nameMatches: MatchRange[];
+      labelMatches: MatchRange[];
+    }
+  | {
       kind: "calc";
       key: string;
       calc: SpotlightCalcResult;
@@ -184,6 +199,115 @@ type SpotlightCandidate =
       key: string;
       result: SpotlightResult;
     };
+
+function SpotlightCommandIcon({
+  icon,
+  size = 16,
+}: {
+  icon: SpotlightCommandIconKind;
+  size?: number;
+}) {
+  switch (icon) {
+    case "calendar":
+      return <CalendarDays size={size} className="ft-icon ft-icon-matter" />;
+    case "calc":
+      return <Calculator size={size} className="ft-icon ft-icon-tool" />;
+    case "conversion":
+      return <ArrowLeftRight size={size} className="ft-icon ft-icon-tool" />;
+    case "weather":
+      return <CloudSun size={size} className="ft-icon ft-icon-tool" />;
+    case "vscode":
+      return <Code2 size={size} className="ft-icon ft-icon-app" />;
+    case "iterm2":
+      return <Terminal size={size} className="ft-icon ft-icon-app" />;
+    default:
+      return <SpotlightIcon category={icon} size={size} />;
+  }
+}
+
+function SpotlightCommandPreview({
+  command,
+  onUse,
+  onSelectExample,
+}: {
+  command: SpotlightCommandDef;
+  onUse?: () => void;
+  onSelectExample: (example: string) => void;
+}) {
+  return (
+    <>
+      <div className="spotlight-preview-header">
+        <div className="spotlight-preview-title-row">
+          <SpotlightCommandIcon icon={command.icon} size={18} />
+          <h3>/{command.name}</h3>
+        </div>
+        <div className="spotlight-preview-badges">
+          <span className="spotlight-badge is-distance">
+            {command.mode === "tool" ? tr("组件处理") : tr("按组件检索")}
+          </span>
+          <span className="spotlight-badge">{tr(command.label)}</span>
+        </div>
+      </div>
+      <div className="spotlight-preview-card spotlight-command-preview">
+        <p className="spotlight-command-desc">{tr(command.description)}</p>
+        <div className="spotlight-command-section">
+          <div className="spotlight-preview-muted">{tr("支持的参数")}</div>
+          <div className="spotlight-command-syntax">
+            <code>
+              /{command.name} {tr(command.paramsHint)}
+            </code>
+          </div>
+        </div>
+        {command.aliases.length > 0 && (
+          <div className="spotlight-command-section">
+            <div className="spotlight-preview-muted">{tr("缩写 / 别名")}</div>
+            <div className="spotlight-command-aliases">
+              {command.aliases.map((alias) => (
+                <button
+                  key={alias}
+                  type="button"
+                  className="spotlight-example-btn"
+                  onClick={() => onSelectExample(`/${alias} `)}
+                >
+                  /{alias}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {command.examples.length > 0 && (
+          <div className="spotlight-command-section">
+            <div className="spotlight-preview-muted">{tr("示例")}</div>
+            <div className="spotlight-command-aliases">
+              {command.examples.map((example) => (
+                <button
+                  key={example}
+                  type="button"
+                  className="spotlight-example-btn"
+                  onClick={() => onSelectExample(example)}
+                >
+                  {example}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      {onUse && (
+        <div className="spotlight-preview-cta">
+          <button
+            type="button"
+            className="spotlight-jump-btn"
+            onClick={onUse}
+          >
+            <ArrowUpRight size={14} />
+            <span>{tr("使用命令")}</span>
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
 
 function SpotlightIcon({
   category,
@@ -975,18 +1099,73 @@ export function SpotlightSearch({
     return () => controller.abort();
   }, [root]);
 
-  const calcResult = useMemo(() => evaluateSpotlightCalc(query), [query]);
-  const conversionQuery = useMemo(() => parseConversionQuery(query), [query]);
-  const calendarQuery = useMemo(
-    () => parseCalendarQuery(query, effectiveNow),
-    [query, effectiveNow],
-  );
-  const builtinWeather = useMemo(() => matchBuiltinPlace(query), [query]);
+  const slashState = useMemo(() => parseSlashInput(query), [query]);
+  const isCommandPicker = slashState?.phase === "command-picker";
+  const activeSlash =
+    slashState?.phase === "command-active" ? slashState : null;
+  const activeToolCmd =
+    activeSlash && activeSlash.command.mode === "tool"
+      ? activeSlash.command
+      : null;
+  const activeFilterCmd =
+    activeSlash && activeSlash.command.mode === "filter"
+      ? activeSlash.command
+      : null;
+
+  const calcResult = useMemo(() => {
+    if (slashState) {
+      return activeSlash && activeToolCmd?.name === "calc"
+        ? evaluateSpotlightCalc(activeSlash.arg, { explicit: true })
+        : null;
+    }
+    return evaluateSpotlightCalc(query);
+  }, [query, slashState, activeSlash, activeToolCmd]);
+
+  const conversionQuery = useMemo(() => {
+    if (slashState) {
+      return activeSlash &&
+        (activeToolCmd?.name === "convert" || activeToolCmd?.name === "calc")
+        ? parseConversionQuery(activeSlash.arg)
+        : null;
+    }
+    return parseConversionQuery(query);
+  }, [query, slashState, activeSlash, activeToolCmd]);
+
+  const calendarQuery = useMemo(() => {
+    if (slashState) {
+      if (!activeSlash || activeToolCmd?.name !== "calendar") return null;
+      return parseCalendarQuery(
+        activeSlash.arg ? `calendar ${activeSlash.arg}` : "calendar",
+        effectiveNow,
+      );
+    }
+    return parseCalendarQuery(query, effectiveNow);
+  }, [query, slashState, activeSlash, activeToolCmd, effectiveNow]);
+
+  const builtinWeather = useMemo(() => {
+    if (slashState) {
+      return activeSlash && activeToolCmd?.name === "weather"
+        ? matchBuiltinPlace(activeSlash.arg, { forceExplicit: true })
+        : null;
+    }
+    return matchBuiltinPlace(query);
+  }, [query, slashState, activeSlash, activeToolCmd]);
+
   const geocodeIntent = useMemo(() => {
+    if (slashState) {
+      if (!activeSlash || activeToolCmd?.name !== "weather") return null;
+      if (builtinWeather) return null;
+      return shouldGeocodePlace(activeSlash.arg, { forceExplicit: true });
+    }
     if (calendarQuery?.mode === "calendar-command") return null;
     if (builtinWeather) return null;
     return shouldGeocodePlace(query);
-  }, [calendarQuery, builtinWeather, query]);
+  }, [slashState, activeSlash, activeToolCmd, calendarQuery, builtinWeather, query]);
+
+  const weatherQueryKey =
+    slashState?.phase === "command-active" && activeToolCmd?.name === "weather"
+      ? slashState.arg
+      : query.trim();
 
   // Fetch currency exchange rates when a currency conversion is detected
   useEffect(() => {
@@ -1029,12 +1208,12 @@ export function SpotlightSearch({
       geocodeSpotlightPlace(q, language, geocodeIntent.explicit, controller.signal)
         .then((place) => {
           if (!controller.signal.aborted) {
-            setGeocodedPlace({ query: query.trim(), place });
+            setGeocodedPlace({ query: weatherQueryKey, place });
           }
         })
         .catch(() => {
           if (!controller.signal.aborted) {
-            setGeocodedPlace({ query: query.trim(), place: null });
+            setGeocodedPlace({ query: weatherQueryKey, place: null });
           }
         });
     }, 240);
@@ -1042,20 +1221,34 @@ export function SpotlightSearch({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [geocodeIntent?.placeQuery, geocodeIntent?.explicit, language, query]);
+  }, [
+    geocodeIntent?.placeQuery,
+    geocodeIntent?.explicit,
+    language,
+    weatherQueryKey,
+  ]);
 
   const resolvedWeatherPlace = useMemo(() => {
     if (calendarQuery?.mode === "calendar-command") return null;
+    if (slashState && activeToolCmd?.name !== "weather") return null;
     if (builtinWeather) return builtinWeather.place;
     if (
       geocodeIntent &&
-      geocodedPlace.query === query.trim() &&
+      geocodedPlace.query === weatherQueryKey &&
       geocodedPlace.place
     ) {
       return geocodedPlace.place;
     }
     return null;
-  }, [calendarQuery, builtinWeather, geocodeIntent, geocodedPlace, query]);
+  }, [
+    calendarQuery,
+    slashState,
+    activeToolCmd,
+    builtinWeather,
+    geocodeIntent,
+    geocodedPlace,
+    weatherQueryKey,
+  ]);
 
   // Fetch Open-Meteo forecast for the resolved place (reusing WeatherTool cache)
   useEffect(() => {
@@ -1103,15 +1296,52 @@ export function SpotlightSearch({
     () => collectSpotlightItems(root, activePath, decodedTexts),
     [root, activePath, decodedTexts],
   );
-  const cardResults = useMemo(
-    () => searchSpotlight(items, query),
-    [items, query],
-  );
+  const cardResults = useMemo(() => {
+    if (slashState) {
+      if (
+        slashState.phase === "command-active" &&
+        activeFilterCmd?.matchesItem
+      ) {
+        const filtered = items.filter(activeFilterCmd.matchesItem);
+        return searchSpotlight(filtered, slashState.arg);
+      }
+      return [];
+    }
+    return searchSpotlight(items, query);
+  }, [items, query, slashState, activeFilterCmd]);
+
+  const effectiveHighlightQuery = useMemo(() => {
+    if (slashState?.phase === "command-active") {
+      if (activeToolCmd?.name === "calendar") {
+        return calendarQuery?.keyword || "";
+      }
+      return slashState.arg;
+    }
+    if (calendarQuery?.mode === "calendar-command") {
+      return calendarQuery.keyword;
+    }
+    return query;
+  }, [slashState, activeToolCmd, calendarQuery, query]);
 
   const candidates = useMemo<SpotlightCandidate[]>(() => {
     const trimmed = query.trim();
 
-    // Explicit `calendar` command: show schedule entries sorted by proximity & importance
+    if (slashState?.phase === "command-picker") {
+      return matchSlashCommands(slashState.rawToken).map((m) => ({
+        kind: "command",
+        key: `cmd:${m.command.name}`,
+        command: m.command,
+        score: m.score,
+        nameMatches: m.nameMatches,
+        labelMatches: m.labelMatches,
+      }));
+    }
+
+    if (slashState?.phase === "command-unknown") {
+      return [];
+    }
+
+    // Explicit `calendar` command (or `/calendar` / `/cal`)
     if (calendarQuery?.mode === "calendar-command") {
       const entries = queryCalendarEntries(root, calendarQuery, effectiveNow);
       return entries.map((entry) => ({
@@ -1136,17 +1366,8 @@ export function SpotlightSearch({
       }));
     }
 
-    const topTools: SpotlightCandidate[] = [];
-
-    if (calcResult) {
-      topTools.push({
-        kind: "calc",
-        key: `calc:${calcResult.normalized}`,
-        calc: calcResult,
-      });
-    }
-
-    if (conversionQuery) {
+    const buildConversionCandidate = (): SpotlightCandidate | null => {
+      if (!conversionQuery) return null;
       if (conversionQuery.mode === "currency") {
         const sameUnit = conversionQuery.from === conversionQuery.to;
         const stored =
@@ -1174,7 +1395,7 @@ export function SpotlightSearch({
                 rate,
               )
             : undefined;
-        topTools.push({
+        return {
           kind: "conversion",
           key: `conv:${conversionQuery.rawExpression}`,
           conversion: conversionQuery,
@@ -1184,7 +1405,9 @@ export function SpotlightSearch({
           stale:
             currencyState.base === conversionQuery.from
               ? currencyState.stale
-              : Boolean(cachedRates && stored && Date.now() - stored.saved >= 3600000),
+              : Boolean(
+                  cachedRates && stored && Date.now() - stored.saved >= 3600000,
+                ),
           loading:
             !sameUnit &&
             !matchedRates &&
@@ -1194,35 +1417,81 @@ export function SpotlightSearch({
             currencyState.base === conversionQuery.from
               ? currencyState.error
               : undefined,
-        });
-      } else {
-        const value = convertValue(
-          conversionQuery.mode,
-          conversionQuery.amount,
-          conversionQuery.from,
-          conversionQuery.to,
-        );
-        topTools.push({
-          kind: "conversion",
-          key: `conv:${conversionQuery.rawExpression}`,
-          conversion: conversionQuery,
-          value,
-        });
+        };
       }
-    }
+      const value = convertValue(
+        conversionQuery.mode,
+        conversionQuery.amount,
+        conversionQuery.from,
+        conversionQuery.to,
+      );
+      return {
+        kind: "conversion",
+        key: `conv:${conversionQuery.rawExpression}`,
+        conversion: conversionQuery,
+        value,
+      };
+    };
 
-    if (resolvedWeatherPlace) {
+    const buildWeatherCandidate = (): SpotlightCandidate | null => {
+      if (!resolvedWeatherPlace) return null;
       const wKey = `weather:${resolvedWeatherPlace.latitude.toFixed(3)}:${resolvedWeatherPlace.longitude.toFixed(3)}`;
       const matchesKey = weatherState.key === wKey;
-      topTools.push({
+      return {
         kind: "weather",
         key: wKey,
         place: resolvedWeatherPlace,
         data: matchesKey ? weatherState.data : undefined,
         loading: !matchesKey || weatherState.loading,
         error: matchesKey ? weatherState.error : undefined,
+      };
+    };
+
+    if (slashState?.phase === "command-active") {
+      if (activeToolCmd?.name === "calc") {
+        if (calcResult) {
+          return [
+            {
+              kind: "calc",
+              key: `calc:${calcResult.normalized}`,
+              calc: calcResult,
+            },
+          ];
+        }
+        const conv = buildConversionCandidate();
+        return conv ? [conv] : [];
+      }
+      if (activeToolCmd?.name === "convert") {
+        const conv = buildConversionCandidate();
+        return conv ? [conv] : [];
+      }
+      if (activeToolCmd?.name === "weather") {
+        const w = buildWeatherCandidate();
+        return w ? [w] : [];
+      }
+      // Scoped component filter command
+      return cardResults.map((result) => ({
+        kind: "card",
+        key: result.key,
+        result,
+      }));
+    }
+
+    const topTools: SpotlightCandidate[] = [];
+
+    if (calcResult) {
+      topTools.push({
+        kind: "calc",
+        key: `calc:${calcResult.normalized}`,
+        calc: calcResult,
       });
     }
+
+    const convCand = buildConversionCandidate();
+    if (convCand) topTools.push(convCand);
+
+    const weatherCand = buildWeatherCandidate();
+    if (weatherCand) topTools.push(weatherCand);
 
     // Standalone time range shortcut (today / this week / etc.)
     if (calendarQuery?.mode === "range-shortcut") {
@@ -1290,6 +1559,8 @@ export function SpotlightSearch({
     return [...topTools, ...merged.map((m) => m.candidate)];
   }, [
     query,
+    slashState,
+    activeToolCmd,
     calendarQuery,
     calcResult,
     conversionQuery,
@@ -1308,7 +1579,18 @@ export function SpotlightSearch({
     ? `${listboxId}-opt-${safeIndex}`
     : undefined;
 
+  const inlineCompletion = useMemo(
+    () =>
+      computeInlineCompletion(
+        query,
+        slashState,
+        activeCandidate?.kind === "command" ? activeCandidate.command : null,
+      ),
+    [query, slashState, activeCandidate],
+  );
+
   const inlineResultText = useMemo(() => {
+    if (inlineCompletion) return "";
     if (calcResult) {
       return `= ${calcResult.formatted}`;
     }
@@ -1324,11 +1606,32 @@ export function SpotlightSearch({
       }
     }
     return "";
-  }, [calcResult, conversionQuery, candidates]);
+  }, [inlineCompletion, calcResult, conversionQuery, candidates]);
 
   const updateQuery = (next: string) => {
     setQuery(next);
     saveLastSpotlightQuery(next);
+  };
+
+  const applyCommandCompletion = (commandName: string) => {
+    const next = `/${commandName} `;
+    updateQuery(next);
+    requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(next.length, next.length);
+    });
+  };
+
+  const applyExampleQuery = (example: string) => {
+    updateQuery(example);
+    requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(example.length, example.length);
+    });
   };
 
   useEffect(() => {
@@ -1345,6 +1648,12 @@ export function SpotlightSearch({
   }, [query]);
 
   useEffect(() => {
+    if (ghostRef.current && inputRef.current) {
+      ghostRef.current.scrollLeft = inputRef.current.scrollLeft;
+    }
+  }, [query, inlineCompletion, inlineResultText]);
+
+  useEffect(() => {
     if (!activeOptionId) return;
     const el = listRef.current?.querySelector<HTMLElement>(
       `[id="${CSS.escape(activeOptionId)}"]`,
@@ -1355,7 +1664,7 @@ export function SpotlightSearch({
   useEffect(() => {
     const el = previewCardRef.current;
     if (!el) return;
-    if (!query.trim()) {
+    if (!effectiveHighlightQuery.trim()) {
       el.scrollTop = 0;
       return;
     }
@@ -1368,7 +1677,7 @@ export function SpotlightSearch({
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [activeCandidate?.key, query]);
+  }, [activeCandidate?.key, effectiveHighlightQuery]);
 
   const copyText = (text: string, label: string) => {
     void navigator.clipboard?.writeText(text).then(
@@ -1378,6 +1687,10 @@ export function SpotlightSearch({
   };
 
   const activateCandidate = (candidate: SpotlightCandidate) => {
+    if (candidate.kind === "command") {
+      applyCommandCompletion(candidate.command.name);
+      return;
+    }
     if (candidate.kind === "calc") {
       copyText(candidate.calc.formatted, tr("已复制计算结果：{0}", candidate.calc.formatted));
       onClose();
@@ -1445,7 +1758,13 @@ export function SpotlightSearch({
       return;
     }
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    if (e.key === "ArrowDown") {
+    if (e.key === "Tab") {
+      if (activeCandidate?.kind === "command") {
+        e.preventDefault();
+        applyCommandCompletion(activeCandidate.command.name);
+        return;
+      }
+    } else if (e.key === "ArrowDown") {
       e.preventDefault();
       if (candidates.length > 0) {
         setActiveIndex((prev) => (prev + 1) % candidates.length);
@@ -1467,6 +1786,9 @@ export function SpotlightSearch({
 
   const enterHint = useMemo(() => {
     if (!activeCandidate) return tr("跳转");
+    if (activeCandidate.kind === "command") {
+      return tr("调用命令");
+    }
     if (activeCandidate.kind === "calc" || activeCandidate.kind === "conversion") {
       return tr("复制结果");
     }
@@ -1509,7 +1831,13 @@ export function SpotlightSearch({
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="spotlight-input-bar">
-          <Search size={18} className="spotlight-input-icon" />
+          {slashState?.phase === "command-active" ? (
+            <span className="spotlight-input-icon" aria-hidden="true">
+              <SpotlightCommandIcon icon={slashState.command.icon} size={18} />
+            </span>
+          ) : (
+            <Search size={18} className="spotlight-input-icon" />
+          )}
           <div className="spotlight-input-wrap">
             <input
               ref={inputRef}
@@ -1520,7 +1848,7 @@ export function SpotlightSearch({
               aria-activedescendant={activeOptionId}
               aria-autocomplete="list"
               aria-label={tr("Spotlight 搜索")}
-              placeholder={tr("搜索组件、日程、天气、汇率或直接输入算式…")}
+              placeholder={tr("搜索组件、日程、天气、算式，或输入 / 指定命令…")}
               value={query}
               onChange={(e) => updateQuery(e.target.value)}
               onScroll={(e) => {
@@ -1529,19 +1857,28 @@ export function SpotlightSearch({
                 }
               }}
             />
-            {inlineResultText && (
+            {(inlineCompletion || inlineResultText) && (
               <div
                 ref={ghostRef}
                 className="spotlight-inline-ghost"
                 aria-hidden="true"
               >
                 <span className="spotlight-inline-mirror">{query}</span>
-                <span
-                  className="spotlight-inline-answer"
-                  data-testid="spotlight-inline-result"
-                >
-                  {inlineResultText}
-                </span>
+                {inlineCompletion ? (
+                  <span
+                    className={`spotlight-inline-completion${inlineCompletion.spaced ? " is-spaced" : ""}`}
+                    data-testid="spotlight-inline-completion"
+                  >
+                    {inlineCompletion.text}
+                  </span>
+                ) : (
+                  <span
+                    className="spotlight-inline-answer"
+                    data-testid="spotlight-inline-result"
+                  >
+                    {inlineResultText}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -1573,17 +1910,50 @@ export function SpotlightSearch({
               <div className="spotlight-empty">
                 <Search size={24} />
                 <p>
-                  {calendarQuery?.mode === "calendar-command"
-                    ? tr("当前筛选范围内暂无日程")
-                    : query.trim()
-                      ? tr("未找到匹配的结果")
-                      : tr("当前工作区暂无组件")}
+                  {slashState?.phase === "command-picker"
+                    ? tr("未找到匹配的命令 /{0}", slashState.rawToken)
+                    : slashState?.phase === "command-unknown"
+                      ? tr("未找到命令 /{0}", slashState.rawToken)
+                      : slashState?.phase === "command-active" &&
+                          activeToolCmd?.name === "calc" &&
+                          !slashState.arg
+                        ? tr("请输入数学表达式")
+                        : slashState?.phase === "command-active" &&
+                            activeToolCmd?.name === "convert" &&
+                            !slashState.arg
+                          ? tr("请输入换算表达式")
+                          : slashState?.phase === "command-active" &&
+                              activeToolCmd?.name === "weather" &&
+                              !slashState.arg
+                            ? tr("请输入城市名称")
+                            : calendarQuery?.mode === "calendar-command"
+                              ? tr("当前筛选范围内暂无日程")
+                              : query.trim()
+                                ? tr("未找到匹配的结果")
+                                : tr("当前工作区暂无组件")}
                 </p>
               </div>
             ) : (
               candidates.map((cand, idx) => {
                 const selected = idx === safeIndex;
                 const prev = idx > 0 ? candidates[idx - 1] : undefined;
+                const showCommandModeHeader =
+                  slashState?.phase === "command-picker" &&
+                  !slashState.rawToken &&
+                  cand.kind === "command" &&
+                  (!prev ||
+                    prev.kind !== "command" ||
+                    prev.command.mode !== cand.command.mode);
+                const showCommandSearchHeader =
+                  slashState?.phase === "command-picker" &&
+                  Boolean(slashState.rawToken) &&
+                  idx === 0 &&
+                  cand.kind === "command";
+                const showFilterScopeHeader =
+                  slashState?.phase === "command-active" &&
+                  Boolean(activeFilterCmd) &&
+                  idx === 0 &&
+                  cand.kind === "card";
                 const showEmptyDistHeader =
                   isEmptyQuery &&
                   cand.kind === "card" &&
@@ -1608,6 +1978,23 @@ export function SpotlightSearch({
 
                 return (
                   <Fragment key={cand.key}>
+                    {showCommandModeHeader && cand.kind === "command" && (
+                      <div className="spotlight-group-label" role="presentation">
+                        {cand.command.mode === "tool"
+                          ? tr("组件处理")
+                          : tr("按组件检索")}
+                      </div>
+                    )}
+                    {showCommandSearchHeader && (
+                      <div className="spotlight-group-label" role="presentation">
+                        {tr("斜杠命令")}
+                      </div>
+                    )}
+                    {showFilterScopeHeader && activeFilterCmd && (
+                      <div className="spotlight-group-label" role="presentation">
+                        /{activeFilterCmd.name} · {tr(activeFilterCmd.label)}
+                      </div>
+                    )}
                     {showQuickToolHeader && (
                       <div className="spotlight-group-label" role="presentation">
                         {tr("快捷工具")}
@@ -1621,6 +2008,58 @@ export function SpotlightSearch({
                     {showEmptyDistHeader && cand.kind === "card" && (
                       <div className="spotlight-group-label" role="presentation">
                         {distanceBadgeText(cand.result.distance)}
+                      </div>
+                    )}
+
+                    {cand.kind === "command" && (
+                      <div
+                        id={`${listboxId}-opt-${idx}`}
+                        role="option"
+                        aria-selected={selected}
+                        data-spotlight-kind="command"
+                        data-command-name={cand.command.name}
+                        data-spotlight-index={idx}
+                        className={`spotlight-option is-command${selected ? " is-selected" : ""}`}
+                        onMouseDown={onOptionMouseDown}
+                        onClick={() => setActiveIndex(idx)}
+                        onDoubleClick={() => activateCandidate(cand)}
+                      >
+                        <div className="spotlight-option-icon">
+                          <SpotlightCommandIcon
+                            icon={cand.command.icon}
+                            size={16}
+                          />
+                        </div>
+                        <div className="spotlight-option-main">
+                          <div className="spotlight-option-head">
+                            <span className="spotlight-option-title">
+                              /
+                              <HighlightText
+                                text={cand.command.name}
+                                ranges={cand.nameMatches}
+                              />
+                            </span>
+                            <span className="spotlight-option-cmd-label">
+                              <HighlightText
+                                text={tr(cand.command.label)}
+                                ranges={cand.labelMatches}
+                              />
+                            </span>
+                            <span className="spotlight-option-type">
+                              {cand.command.aliases.length > 0
+                                ? cand.command.aliases
+                                    .slice(0, 2)
+                                    .map((a) => `/${a}`)
+                                    .join(" ")
+                                : cand.command.mode === "tool"
+                                  ? tr("组件处理")
+                                  : tr("按组件检索")}
+                            </span>
+                          </div>
+                          <div className="spotlight-command-params">
+                            {tr(cand.command.paramsHint)}
+                          </div>
+                        </div>
                       </div>
                     )}
 
@@ -1872,6 +2311,14 @@ export function SpotlightSearch({
             data-testid="spotlight-preview"
             aria-label={tr("组件预览")}
           >
+            {activeCandidate?.kind === "command" && (
+              <SpotlightCommandPreview
+                command={activeCandidate.command}
+                onUse={() => applyCommandCompletion(activeCandidate.command.name)}
+                onSelectExample={applyExampleQuery}
+              />
+            )}
+
             {activeCandidate?.kind === "calc" && (
               <>
                 <div className="spotlight-preview-header">
@@ -2111,11 +2558,7 @@ export function SpotlightSearch({
                     <pre className="spotlight-preview-text">
                       <QueryHighlight
                         text={activeCandidate.entry.item.details}
-                        query={
-                          calendarQuery?.mode === "calendar-command"
-                            ? calendarQuery.keyword
-                            : query
-                        }
+                        query={effectiveHighlightQuery}
                       />
                     </pre>
                   ) : (
@@ -2193,7 +2636,7 @@ export function SpotlightSearch({
                 >
                   <SpotlightCardPreviewBody
                     result={activeCandidate.result}
-                    query={query}
+                    query={effectiveHighlightQuery}
                   />
                 </div>
 
@@ -2216,7 +2659,7 @@ export function SpotlightSearch({
                           <span>
                             <QueryHighlight
                               text={activeCandidate.result.card.remark}
-                              query={query}
+                              query={effectiveHighlightQuery}
                             />
                           </span>
                         </div>
@@ -2262,7 +2705,14 @@ export function SpotlightSearch({
               </>
             )}
 
-            {!activeCandidate && (
+            {!activeCandidate && slashState?.phase === "command-active" && (
+              <SpotlightCommandPreview
+                command={slashState.command}
+                onSelectExample={applyExampleQuery}
+              />
+            )}
+
+            {!activeCandidate && slashState?.phase !== "command-active" && (
               <div className="spotlight-preview-empty">
                 <Search size={28} />
                 <p>{tr("选择候选项以预览内容")}</p>
@@ -2277,6 +2727,11 @@ export function SpotlightSearch({
               <kbd>↑</kbd>
               <kbd>↓</kbd> {tr("循环切换")}
             </span>
+            {isCommandPicker && (
+              <span>
+                <kbd>Tab</kbd> {tr("补全命令")}
+              </span>
+            )}
             <span>
               <kbd>Enter</kbd> {enterHint}
             </span>

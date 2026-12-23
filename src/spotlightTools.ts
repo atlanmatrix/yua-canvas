@@ -233,12 +233,14 @@ const MATH_ALLOWED_RE = /^[0-9a-zA-Z\s.+\-*/×÷−^%(),，π]+$/;
 
 export function evaluateSpotlightCalc(
   rawQuery: string,
+  options?: { explicit?: boolean },
 ): SpotlightCalcResult | null {
   const trimmed = rawQuery.trim();
   if (!trimmed || trimmed.length > 240) return null;
   if (parseConversionQuery(trimmed)) return null;
 
   const hasLeadingEq = trimmed.startsWith("=") || trimmed.startsWith("＝");
+  const explicit = hasLeadingEq || Boolean(options?.explicit);
   let expr = trimmed;
   if (hasLeadingEq) expr = expr.slice(1).trim();
   if (expr.endsWith("=") || expr.endsWith("＝")) {
@@ -257,11 +259,11 @@ export function evaluateSpotlightCalc(
     .replaceAll("，", "");
 
   if (!MATH_ALLOWED_RE.test(normalized)) return null;
-  if (!hasLeadingEq && !MATH_SIGNAL_RE.test(normalized)) return null;
+  if (!explicit && !MATH_SIGNAL_RE.test(normalized)) return null;
 
-  // Reject pure bare words like "sin" or "pi" unless prefixed with "=" or paired with numbers/ops
+  // Reject pure bare words like "sin" or "pi" unless explicit / prefixed with "=" or paired with numbers/ops
   if (
-    !hasLeadingEq &&
+    !explicit &&
     !/\d/.test(normalized) &&
     !/[+\-*/^%()]/.test(normalized)
   ) {
@@ -272,7 +274,7 @@ export function evaluateSpotlightCalc(
     const value = calculate(normalized);
     if (!Number.isFinite(value)) return null;
     const formatted = numberText(value);
-    if (!hasLeadingEq && formatted === normalized.trim()) return null;
+    if (!explicit && formatted === normalized.trim()) return null;
     return {
       expression: expr,
       normalized,

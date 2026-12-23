@@ -228,6 +228,7 @@ const RESERVED_KEYWORDS = new Set([
 
 function extractWeatherTrigger(
   rawQuery: string,
+  forceExplicit = false,
 ): { placeQuery: string; explicit: boolean } | null {
   const trimmed = rawQuery.trim();
   if (!trimmed) return null;
@@ -248,13 +249,17 @@ function extractWeatherTrigger(
     return { placeQuery: suffixEn[1].trim(), explicit: true };
   }
 
-  return { placeQuery: trimmed, explicit: false };
+  return { placeQuery: trimmed, explicit: forceExplicit };
 }
 
 export function matchBuiltinPlace(
   rawQuery: string,
+  options?: { forceExplicit?: boolean },
 ): { place: SpotlightPlace; explicit: boolean } | null {
-  const extracted = extractWeatherTrigger(rawQuery);
+  const extracted = extractWeatherTrigger(
+    rawQuery,
+    Boolean(options?.forceExplicit),
+  );
   if (!extracted || !extracted.placeQuery) return null;
 
   if (!extracted.explicit) {
@@ -277,10 +282,12 @@ const CLEAN_PLACE_RE = /^(?:[\u4e00-\u9fff]{2,16}|[a-zA-Z][a-zA-Z\s'’-]{1,28})
 
 export function shouldGeocodePlace(
   rawQuery: string,
+  options?: { forceExplicit?: boolean },
 ): { placeQuery: string; explicit: boolean } | null {
-  const extracted = extractWeatherTrigger(rawQuery);
+  const forceExplicit = Boolean(options?.forceExplicit);
+  const extracted = extractWeatherTrigger(rawQuery, forceExplicit);
   if (!extracted || !extracted.placeQuery) return null;
-  if (matchBuiltinPlace(rawQuery)) return null;
+  if (matchBuiltinPlace(rawQuery, options)) return null;
 
   if (extracted.explicit) {
     return extracted.placeQuery.length >= 2 ? extracted : null;

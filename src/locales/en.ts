@@ -1631,6 +1631,8 @@ export const english: Record<string, string> = {
   "搜索所有画布的标题与内容…": "Search titles and content across all canvases…",
   "搜索组件、日程、天气、汇率或直接输入算式…":
     "Search components, schedule, weather, currency, or math…",
+  "搜索组件、日程、天气、算式，或输入 / 指定命令…":
+    "Search components, schedule, weather, math, or type / for commands…",
   搜索结果: "Search results",
   当前工作区暂无组件: "No components in this workspace yet",
   当前筛选范围内暂无日程: "No events in this range",
@@ -1673,4 +1675,124 @@ export const english: Record<string, string> = {
   暂无详细备注: "No details",
   "{0} 天后": "In {0}d",
   "{0} 天前": "{0}d ago",
+
+  // Spotlight slash commands
+  组件处理: "Tools & handlers",
+  按组件检索: "Filter by component",
+  斜杠命令: "Commands",
+  补全命令: "Autocomplete",
+  调用命令: "Run command",
+  使用命令: "Use command",
+  支持的参数: "Parameters",
+  "缩写 / 别名": "Aliases",
+  示例: "Examples",
+  "未找到匹配的命令 /{0}": "No matching command /{0}",
+  "未找到命令 /{0}": "Unknown command /{0}",
+  请输入数学表达式: "Enter a math expression",
+  请输入换算表达式: "Enter a conversion expression",
+  请输入城市名称: "Enter a city name",
+  单位换算: "Convert",
+  休闲游戏: "Games",
+  "[today | tomorrow | this week | YYYY-MM-DD | 关键词]":
+    "[today | tomorrow | this week | YYYY-MM-DD | keyword]",
+  "today | 明天 | 关键词": "today | tomorrow | keyword",
+  "查看或按时间范围与关键词筛选日程和关联事项。":
+    "Browse or filter schedule events and linked matters by date range or keyword.",
+  "<数学表达式，如 (12 + 8) * 3 | sqrt(16)>":
+    "<expression, e.g. (12 + 8) * 3 | sqrt(16)>",
+  "使用计算器直接计算数学表达式，也支持单位与汇率换算。":
+    "Evaluate math expressions with the calculator; also supports unit and currency conversions.",
+  "<数值 源单位 to 目标单位，如 100 CNY to USD | 10 km to m>":
+    "<amount from to target, e.g. 100 CNY to USD | 10 km to m>",
+  "进行汇率、距离和温度单位转换。":
+    "Convert between currencies, distances, and temperatures.",
+  "<城市名 / 拼音 / 缩写，如 北京 | Tokyo | nyc>":
+    "<city / pinyin / code, e.g. Beijing | Tokyo | nyc>",
+  "查询指定城市的实时天气与未来预报。":
+    "Look up current weather and forecast for a city.",
+  "[关键词] · 仅检索文件与文档组件":
+    "[keyword] · Search file and document components only",
+  "关键词（可选）": "keyword (optional)",
+  "仅检索文本、Markdown、PDF 及 Office 等文件组件。":
+    "Search only text, Markdown, PDF, and Office file components.",
+  "[关键词] · 仅检索任务待办组件":
+    "[keyword] · Search todo list components only",
+  "仅检索待办清单组件及其任务项内容。":
+    "Search only todo list components and their task items.",
+  "[关键词] · 仅检索会议纪要组件":
+    "[keyword] · Search meeting minutes only",
+  "仅检索会议纪要组件的主题、参会人与正文内容。":
+    "Search only meeting minutes topics, attendees, and body content.",
+  "[关键词] · 仅检索事项卡片组件":
+    "[keyword] · Search matter cards only",
+  "仅检索画布上的事项卡片组件。":
+    "Search only matter card components on the canvas.",
+  "[关键词] · 仅检索子画布":
+    "[keyword] · Search subcanvases only",
+  "仅检索工作区中的子画布组件。":
+    "Search only subcanvas components in the workspace.",
+  "[关键词] · 仅检索图片组件":
+    "[keyword] · Search image components only",
+  "仅检索画布中的图片组件。":
+    "Search only image components on the canvas.",
+  "[关键词] · 仅检索图集组件":
+    "[keyword] · Search gallery components only",
+  "仅检索图集组件及其中图片名称。":
+    "Search only gallery components and their image titles.",
+  "[关键词] · 仅检索思维导图组件":
+    "[keyword] · Search mind map components only",
+  "仅检索思维导图组件及其节点文字。":
+    "Search only mind map components and their node text.",
+  "[关键词] · 仅检索流程图组件":
+    "[keyword] · Search flowchart components only",
+  "仅检索流程图组件及其节点与连线标签。":
+    "Search only flowchart components, nodes, and edge labels.",
+  "[关键词] · 仅检索 Mermaid 图表":
+    "[keyword] · Search Mermaid diagrams only",
+  "仅检索 Mermaid 图表组件及 .mmd/.mermaid 文件。":
+    "Search only Mermaid diagram components and .mmd/.mermaid files.",
+  "[关键词] · 仅检索 VS Code 与命令执行组件":
+    "[keyword] · Search VS Code and terminal command cards only",
+  "仅检索本地应用关联组件（VS Code / 命令执行）。":
+    "Search only local application components (VS Code / terminal commands).",
+  "[关键词] · 仅检索 VS Code 项目组件":
+    "[keyword] · Search VS Code project cards only",
+  "仅检索 VS Code 本地项目入口组件。":
+    "Search only VS Code local project cards.",
+  "[关键词] · 仅检索命令执行组件":
+    "[keyword] · Search terminal command cards only",
+  "仅检索终端命令执行组件。":
+    "Search only terminal command execution cards.",
+  "[关键词] · 仅检索 PDF 文档":
+    "[keyword] · Search PDF documents only",
+  "仅检索 PDF 文档组件。":
+    "Search only PDF document components.",
+  "[关键词] · 仅检索 Word 文档":
+    "[keyword] · Search Word documents only",
+  "仅检索 Word 文档组件。":
+    "Search only Word document components.",
+  "[关键词] · 仅检索 Excel 表格":
+    "[keyword] · Search Excel spreadsheets only",
+  "仅检索 Excel 表格组件。":
+    "Search only Excel spreadsheet components.",
+  "[关键词] · 仅检索 PPT 演示文稿":
+    "[keyword] · Search PowerPoint decks only",
+  "仅检索 PPT 演示文稿组件。":
+    "Search only PowerPoint presentation components.",
+  "[关键词] · 仅检索 Miniature 组件":
+    "[keyword] · Search Miniature components only",
+  "仅检索 Miniature 3D 微缩场景组件。":
+    "Search only Miniature 3D scene components.",
+  "[关键词] · 仅检索 Agent 组件":
+    "[keyword] · Search Agent components only",
+  "仅检索 Agent 智能体组件。":
+    "Search only Agent components.",
+  "[关键词] · 仅检索画布上的计算器 / 天气卡片":
+    "[keyword] · Search calculator / weather cards on canvas",
+  "仅检索画布中已添加的工具类组件卡片。":
+    "Search only tool cards placed on the canvas.",
+  "[关键词] · 仅检索休闲游戏组件":
+    "[keyword] · Search mini-game components only",
+  "仅检索扫雷、贪吃蛇、2048 等休闲游戏组件。":
+    "Search only Minesweeper, Snake, and 2048 game cards.",
 };

@@ -1013,3 +1013,356 @@ test("supports English locale, dark theme, and leaves Markdown editor Mod-k inta
     page.getByRole("combobox", { name: "Spotlight search", exact: true }),
   ).toBeVisible();
 });
+
+test("supports / slash command list, fuzzy matching, inline grey ghost completion, Tab autocomplete, and Enter invocation", async ({
+  page,
+}) => {
+  const today = new Date();
+  const fmt = (offset: number) => {
+    const d = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() + offset,
+    );
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const todayIso = fmt(0);
+  const tomorrowIso = fmt(1);
+
+  const board = {
+    ...spotlightBoard,
+    schedule: {
+      version: 1,
+      month: todayIso.slice(0, 7),
+      selectedDate: todayIso,
+      items: [
+        {
+          id: "sch-today",
+          date: todayIso,
+          time: "10:00",
+          title: "今日评审",
+          tone: "danger",
+        },
+        {
+          id: "sch-tomorrow",
+          date: tomorrowIso,
+          time: "14:00",
+          title: "明日同步",
+          tone: "info",
+        },
+      ],
+    },
+  };
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+  await importWorkspace(page, board);
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByTestId("spotlight-dialog");
+  const input = dialog.getByRole("combobox", { name: "Spotlight 搜索" });
+  const options = dialog.locator('[role="option"]');
+  const ghost = dialog.getByTestId("spotlight-inline-completion");
+  const preview = page.getByTestId("spotlight-preview");
+
+  // Typing `/` opens command list with 2nd-line parameter hints and inline ghost completion
+  await input.fill("/");
+  await expect(options.first()).toHaveAttribute("data-spotlight-kind", "command");
+  await expect(options.first()).toHaveAttribute("data-command-name", "calendar");
+  await expect(options.first().locator(".spotlight-command-params")).toContainText(
+    "today",
+  );
+  await expect(ghost).toHaveText("calendar");
+
+  // ArrowDown moves selection to /calc and updates ghost text
+  await page.keyboard.press("ArrowDown");
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(options.nth(1)).toHaveAttribute("data-command-name", "calc");
+  await expect(ghost).toHaveText("calc");
+
+  // Typing `/cal` ranks /calendar first and shows flush `endar` ghost with identical font metrics
+  await input.fill("/cal");
+  await expect(options.first()).toHaveAttribute("data-command-name", "calendar");
+  await expect(ghost).toHaveText("endar");
+
+  const metrics = await page.evaluate(() => {
+    const inp = document.querySelector(
+      '[data-testid="spotlight-dialog"] input',
+    ) as HTMLInputElement;
+    const comp = document.querySelector(
+      '[data-testid="spotlight-inline-completion"]',
+    ) as HTMLElement;
+    const csInp = getComputedStyle(inp);
+    const csComp = getComputedStyle(comp);
+    return {
+      inputFontSize: csInp.fontSize,
+      ghostFontSize: csComp.fontSize,
+      inputFontWeight: csInp.fontWeight,
+      ghostFontWeight: csComp.fontWeight,
+      inputLineHeight: csInp.lineHeight,
+      ghostLineHeight: csComp.lineHeight,
+      inputFontFamily: csInp.fontFamily,
+      ghostFontFamily: csComp.fontFamily,
+      inputColor: csInp.color,
+      ghostColor: csComp.color,
+      ghostMarginLeft: csComp.marginLeft,
+    };
+  });
+  expect(metrics.ghostFontSize).toBe(metrics.inputFontSize);
+  expect(metrics.ghostFontWeight).toBe(metrics.inputFontWeight);
+  expect(metrics.ghostLineHeight).toBe(metrics.inputLineHeight);
+  expect(metrics.ghostFontFamily).toBe(metrics.inputFontFamily);
+  expect(metrics.ghostColor).not.toBe(metrics.inputColor);
+  expect(metrics.ghostMarginLeft).toBe("0px");
+
+  // ArrowDown on `/cal` moves to /calc and updates flush ghost suffix to `c`
+  await page.keyboard.press("ArrowDown");
+  await expect(options.nth(1)).toHaveAttribute("data-command-name", "calc");
+  await expect(ghost).toHaveText("c");
+
+  // ArrowUp returns to /calendar; Tab autocompletes to `/calendar ` and shows schedule entries
+  await page.keyboard.press("ArrowUp");
+  await expect(ghost).toHaveText("endar");
+  await page.keyboard.press("Tab");
+  await expect(input).toHaveValue("/calendar ");
+  await expect(input).toBeFocused();
+  const caret = await input.evaluate((el: HTMLInputElement) => el.selectionStart);
+  expect(caret).toBe("/calendar ".length);
+  await expect(options).toHaveCount(2);
+  await expect(options.first()).toHaveAttribute("data-spotlight-kind", "schedule");
+
+  // Narrowing to today
+  await input.fill("/calendar today");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toContainText("今日评审");
+
+  // Direct Enter invocation on fuzzy/alias match `/td` switches to /todo scoped mode
+  await input.fill("/td");
+  await expect(options.first()).toHaveAttribute("data-command-name", "todo");
+  await expect(ghost).toHaveText("→ /todo");
+  await page.keyboard.press("Enter");
+  await expect(input).toHaveValue("/todo ");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAttribute("data-card-id", "a-far");
+
+  // Clicking an example in command preview populates and executes it
+  await input.fill("/cal");
+  await preview.getByRole("button", { name: "/calendar today", exact: true }).click();
+  await expect(input).toHaveValue("/calendar today");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toContainText("今日评审");
+});
+
+test("scopes / tool commands and component abbreviations strictly without cross-leaking", async ({
+  page,
+}) => {
+  await page.route("https://api.open-meteo.com/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(mockWeatherPayload),
+    }),
+  );
+  await page.route("https://api.frankfurter.dev/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        base: "CNY",
+        date: "2026-12-22",
+        rates: { USD: 0.14 },
+      }),
+    }),
+  );
+
+  const board = {
+    ...spotlightBoard,
+    cards: [
+      ...spotlightBoard.cards,
+      {
+        id: "meeting-slash",
+        kind: "file",
+        mime: "text/markdown",
+        x: 700,
+        y: 80,
+        width: 300,
+        height: 180,
+        color: "#ffffff",
+        title: "评审纪要.md",
+        text: "",
+        blob: mdBlob("# 发布评审\n\n确认 发布里程碑"),
+        meeting: {
+          scheduleItemId: "sch-slash",
+          topic: "发布评审",
+          attendees: ["Alice"],
+          date: "2026-12-22",
+          time: "10:00",
+        },
+        createdAt: 1700000010000,
+      },
+      {
+        id: "mind-slash",
+        kind: "mindmap",
+        x: 700,
+        y: 300,
+        width: 300,
+        height: 180,
+        color: "#ffffff",
+        title: "搜索脑图",
+        text: JSON.stringify({
+          view: "map",
+          checkboxes: false,
+          root: {
+            id: "r",
+            text: "核心",
+            children: [{ id: "c1", text: "搜索体验", children: [] }],
+          },
+        }),
+        createdAt: 1700000011000,
+      },
+      {
+        id: "flow-slash",
+        kind: "flowchart",
+        x: 700,
+        y: 520,
+        width: 300,
+        height: 180,
+        color: "#ffffff",
+        title: "发布流程",
+        text: JSON.stringify({
+          version: 1,
+          nodes: [
+            {
+              id: "n1",
+              x: 0,
+              y: 0,
+              width: 140,
+              height: 54,
+              shape: "process",
+              label: "构建验证",
+              tone: "blue",
+            },
+          ],
+          edges: [],
+        }),
+        createdAt: 1700000012000,
+      },
+      {
+        id: "vsc-slash",
+        kind: "vscode",
+        title: "my-project",
+        text: "/Users/alice/my-project",
+        x: 700,
+        y: 740,
+        width: 300,
+        height: 44,
+        color: "#ffffff",
+        createdAt: 1700000013000,
+      },
+    ],
+  };
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+  await importWorkspace(page, board);
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByTestId("spotlight-dialog");
+  const input = dialog.getByRole("combobox", { name: "Spotlight 搜索" });
+  const options = dialog.locator('[role="option"]');
+  const inlineResult = dialog.getByTestId("spotlight-inline-result");
+
+  // /c evaluates math expressions only
+  await input.fill("/c (12 + 8) * 3");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAttribute("data-spotlight-kind", "calc");
+  await expect(inlineResult).toHaveText("= 60");
+
+  // /calc explicit mode evaluates bare constant pi
+  await input.fill("/calc pi");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAttribute("data-spotlight-kind", "calc");
+  await expect(options.first()).toContainText("3.14159");
+
+  // /fx converts currency only
+  await input.fill("/fx 100 CNY to USD");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAttribute(
+    "data-spotlight-kind",
+    "conversion",
+  );
+  await expect(inlineResult).toHaveText("= 14.00 USD");
+
+  // /w bypasses unit token check (km -> 昆明) and never leaks cards
+  await input.fill("/w km");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAttribute("data-spotlight-kind", "weather");
+  await expect(options.first()).toContainText("昆明");
+
+  // /w Tokyo fetches weather only
+  await input.fill("/w Tokyo");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toContainText("东京");
+
+  // /td alpha_keyword returns ONLY todo cards
+  await input.fill("/td alpha_keyword");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAttribute("data-card-id", "a-far");
+
+  // /file alpha_keyword returns ONLY file cards (excludes todo a-far)
+  await input.fill("/file alpha_keyword");
+  await expect(options).toHaveCount(4);
+  const fileIds = await options.evaluateAll((els) =>
+    els.map((el) => el.getAttribute("data-card-id")),
+  );
+  expect(fileIds).not.toContain("a-far");
+  expect(fileIds).toContain("a1-child");
+
+  // /todo 北京 must NOT trigger weather lookup
+  await input.fill("/todo 北京");
+  await expect(options).toHaveCount(0);
+  await expect(dialog.locator('[data-spotlight-kind="weather"]')).toHaveCount(0);
+
+  // Component abbreviations
+  await input.fill("/mm 搜索体验");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAttribute("data-card-id", "mind-slash");
+
+  await input.fill("/fc 构建验证");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAttribute("data-card-id", "flow-slash");
+
+  await input.fill("/mt 发布里程碑");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAttribute("data-card-id", "meeting-slash");
+
+  await input.fill("/vsc my-project");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toHaveAttribute("data-card-id", "vsc-slash");
+
+  // Unknown command shows explicit message with zero leaked cards
+  await input.fill("/unknowncmd alpha_keyword");
+  await expect(options).toHaveCount(0);
+  await expect(dialog.locator(".spotlight-empty")).toContainText(
+    "未找到命令 /unknowncmd",
+  );
+
+  // Switch to English locale and verify translated slash command UI
+  await page.keyboard.press("Escape");
+  await openSettings(page);
+  await page.getByRole("slider", { name: "语言", exact: true }).press("End");
+  await page.keyboard.press("Escape");
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const enInput = dialog.getByRole("combobox", { name: "Spotlight search" });
+  await enInput.fill("/");
+  await expect(dialog.locator(".spotlight-group-label").first()).toHaveText(
+    "Tools & handlers",
+  );
+  await expect(options.first()).toContainText("Schedule");
+  await expect(dialog.locator(".spotlight-hints")).toContainText("Autocomplete");
+});
