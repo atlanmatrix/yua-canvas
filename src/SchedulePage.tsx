@@ -11,7 +11,14 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { ChevronsLeft, ChevronsRight, Clock, Repeat } from "lucide-react";
+import {
+  Briefcase,
+  ChevronsLeft,
+  ChevronsRight,
+  Clock,
+  MapPin,
+  Repeat,
+} from "lucide-react";
 import {
   ArrowUpRight,
   Bell,
@@ -43,12 +50,12 @@ import {
   buildPresetScheduleItem,
   collectScheduleHeaderSummary,
   DEFAULT_MEETING_REMINDER_RULES,
-  defaultTimeRange,
   diffDaysIso,
   effectiveItemReminder,
   formatClockTime,
   formatDateRange,
   formatFullDate,
+  formatHalfDayRange,
   formatIsoDate,
   formatIsoMonth,
   formatMonthDay,
@@ -59,6 +66,7 @@ import {
   getReimbursementStatusOnDate,
   getScheduleItemsForDate,
   hasActiveReminderRules,
+  isHalfDayScheduleKind,
   isRecurringItem,
   isScheduleItemCompleted,
   itemSpanDays,
@@ -72,8 +80,12 @@ import {
   parseStartMinutes,
   REIMBURSEMENT_STATUS_LABELS,
   REIMBURSEMENT_STATUSES,
+  REIMBURSEMENT_TYPE_LABELS,
+  resolveScheduleItemKind,
   resolveSchedulePanAxis,
+  SCHEDULE_KIND_LABELS,
   SCHEDULE_TONE_LABELS,
+  scheduleKindBadgeChar,
   schedulePanDeltaMonths,
   setReimbursementStatusOnDate,
   shiftIsoMonthChecked,
@@ -82,6 +94,7 @@ import {
   type ReimbursementStatus,
   type ScheduleHalfDay,
   type ScheduleItem,
+  type ScheduleItemKind,
   type SchedulePresetKind,
   type ScheduleState,
   type ScheduleSummaryEntry,
@@ -510,6 +523,7 @@ type ItemDragState = {
   itemId: string;
   itemTitle: string;
   timeLabel: string;
+  kind: ScheduleItemKind;
   tone: ScheduleTone;
   occStart: string;
   spanDays: number;
@@ -596,6 +610,22 @@ function formatDisplayTime(time: string): string {
   if (!trimmed) return "";
   if (/^全天$|^all[\s-]*day$/i.test(trimmed)) return tr("全天");
   return trimmed;
+}
+
+function renderKindBadge(
+  kind: ScheduleItemKind,
+  lang: "zh-CN" | "en-US",
+) {
+  return (
+    <span
+      className="schedule-kind-badge"
+      data-kind={kind}
+      title={tr(SCHEDULE_KIND_LABELS[kind])}
+      aria-hidden="true"
+    >
+      {scheduleKindBadgeChar(kind, lang)}
+    </span>
+  );
 }
 
 function resolvePanTarget(
@@ -798,6 +828,7 @@ function renderDayItemsStackView(
         const reimbDayStatus = isReimb
           ? getReimbursementStatusOnDate(item, dateIso)
           : undefined;
+        const itemKind = resolveScheduleItemKind(item);
         const reimbAmountText =
           isReimb && reimb.amount !== undefined
             ? formatReimbursementAmount(reimb.amount, ctx.lang)
@@ -903,6 +934,7 @@ function renderDayItemsStackView(
                   : "schedule-item schedule-cell-item"
               }
               data-item-id={item.id}
+              data-kind={itemKind}
               data-tone={item.tone || "normal"}
               data-source={linkedMatter ? "matter" : undefined}
               data-matter-card-id={linkedMatter?.cardId}
@@ -1005,6 +1037,7 @@ function renderDayItemsStackView(
                   )}
                   <div className="schedule-modal-item-main">
                     <div className="schedule-modal-item-title-row">
+                      {renderKindBadge(itemKind, ctx.lang)}
                       <span className="schedule-item-title">{item.title}</span>
                       {reimbAmountText && (
                         <span className="schedule-reimb-amount">
@@ -1115,6 +1148,7 @@ function renderDayItemsStackView(
               ) : (
                 <>
                   {checkEl}
+                  {renderKindBadge(itemKind, ctx.lang)}
                   <span className="schedule-item-title">{item.title}</span>
                   {reimbAmountText && (
                     <span className="schedule-reimb-amount">
@@ -1155,6 +1189,7 @@ function renderWeekSpanBarView(
   ctx: DayItemsStackContext,
 ) {
   const { item, occStart, occEnd } = bar;
+  const itemKind = resolveScheduleItemKind(item);
   const linkedMatter = ctx.mattersByItemId.get(item.id);
   const checkboxDisabled =
     !ctx.editable || (!!linkedMatter && !ctx.hasToggleMatterCompleted);
@@ -1198,6 +1233,7 @@ function renderWeekSpanBarView(
         className="schedule-item schedule-cell-item schedule-span-bar"
         style={barStyle}
         data-span-bar="true"
+        data-kind="reimbursement"
         data-span-start={bar.segStartIso}
         data-span-end={bar.segEndIso}
         data-occurrence-start={occStart}
@@ -1282,6 +1318,7 @@ function renderWeekSpanBarView(
           })}
         </div>
         <div className="schedule-reimb-bar-content">
+          {renderKindBadge("reimbursement", ctx.lang)}
           <span className="schedule-item-title">{item.title}</span>
           {amountText && (
             <span className="schedule-reimb-amount">{amountText}</span>
@@ -1345,6 +1382,7 @@ function renderWeekSpanBarView(
         gridRow: bar.lane + 1,
       }}
       data-span-bar="true"
+      data-kind={itemKind}
       data-span-start={bar.segStartIso}
       data-span-end={bar.segEndIso}
       data-occurrence-start={occStart}
@@ -1460,6 +1498,7 @@ function renderWeekSpanBarView(
             onChange={() => {}}
           />
         ))}
+      {renderKindBadge(itemKind, ctx.lang)}
       <span className="schedule-item-title">{item.title}</span>
       {hasDetails && ctx.interactive && !bar.endsAfterWeek && (
         <button
@@ -3689,11 +3728,12 @@ export function SchedulePage({
       key: `meeting-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       preset: "meeting",
       initial: {
+        kind: "meeting",
         date: dateIso,
-        time: defaultTimeRange(new Date()),
+        time: formatClockTime(new Date()),
         title: tr("会议"),
         tone: "normal",
-        checkable: true,
+        checkable: false,
         reminder: { ...DEFAULT_MEETING_REMINDER_RULES },
       },
     });
@@ -4031,6 +4071,7 @@ export function SchedulePage({
       itemId: payload.item.id,
       itemTitle: payload.item.title,
       timeLabel: payload.timeLabel,
+      kind: resolveScheduleItemKind(payload.item),
       tone: payload.item.tone || "normal",
       occStart: payload.occStart,
       spanDays,
@@ -4254,8 +4295,12 @@ export function SchedulePage({
       key: `edit-${item.id}`,
       initial: {
         id: item.id,
+        kind: resolveScheduleItemKind(item),
         date: item.date,
         endDate: item.endDate,
+        startHalf: item.startHalf,
+        endHalf: item.endHalf,
+        location: item.location,
         time: item.time,
         title: item.title,
         details: item.details,
@@ -4267,6 +4312,7 @@ export function SchedulePage({
         reminder: effectiveItemReminder(item, state.reminderRules),
         presetKind: item.presetKind,
         reimbursement: item.reimbursement,
+        meetingCardId: item.meetingCardId,
       },
     });
   };
@@ -4382,8 +4428,10 @@ export function SchedulePage({
     const existing = payload.id
       ? state.items.find((i) => i.id === payload.id)
       : undefined;
+    const savedKind = payload.kind ?? (existing ? resolveScheduleItemKind(existing) : undefined);
     const entry: ScheduleItem = {
       id: payload.id || makeItemId(),
+      ...(savedKind ? { kind: savedKind } : {}),
       date: payload.date,
       time: payload.time,
       title: payload.title,
@@ -4394,18 +4442,27 @@ export function SchedulePage({
       entry.details = payload.details.trim();
     }
     if (payload.reimbursement) {
+      entry.kind = "reimbursement";
       entry.presetKind = "reimbursement";
       entry.reimbursement = payload.reimbursement;
     } else {
       const preservedPreset =
         payload.presetKind && payload.presetKind !== "reimbursement"
           ? payload.presetKind
-          : existing?.presetKind && existing.presetKind !== "reimbursement"
-            ? existing.presetKind
-            : undefined;
+          : savedKind &&
+              ["trip", "comp-leave", "leave", "overtime"].includes(savedKind)
+            ? (savedKind as SchedulePresetKind)
+            : existing?.presetKind && existing.presetKind !== "reimbursement"
+              ? existing.presetKind
+              : undefined;
       if (preservedPreset) entry.presetKind = preservedPreset;
       if (payload.endDate && payload.endDate > payload.date) {
         entry.endDate = payload.endDate;
+      }
+      if (payload.startHalf) entry.startHalf = payload.startHalf;
+      if (payload.endHalf) entry.endHalf = payload.endHalf;
+      if (payload.location && payload.location.trim()) {
+        entry.location = payload.location.trim();
       }
       if (payload.repeat && payload.repeat !== "none") {
         entry.repeat = payload.repeat;
@@ -4479,6 +4536,7 @@ export function SchedulePage({
     const shouldRequestPermission =
       hasActiveReminderRules(payload.reminder) ||
       (permission === "default" &&
+        (!savedKind || savedKind === "reminder" || savedKind === "meeting") &&
         hasUpcomingOccurrence &&
         entryStart !== undefined &&
         entryStart >= 0);
@@ -4638,6 +4696,14 @@ export function SchedulePage({
     ? workspaceEntries.createdCountByDate.get(dayModalDate) || 0
     : 0;
 
+  const tripItems = useMemo(
+    () =>
+      state.items
+        .filter((i) => resolveScheduleItemKind(i) === "trip")
+        .sort((a, b) => b.date.localeCompare(a.date)),
+    [state.items],
+  );
+
   const activePopoverItem = detailPopover
     ? combinedItems.find((i) => i.id === detailPopover.itemId)
     : undefined;
@@ -4672,6 +4738,7 @@ export function SchedulePage({
               entry.dateIso;
             const clickedDate = entry.clickedDate || entry.dateIso;
             const isReimb = !!item.reimbursement;
+            const itemKind = resolveScheduleItemKind(item);
             const reimbCanFullEdit = !isReimb || clickedDate === item.date;
             const timeLabel =
               span > 0
@@ -4683,6 +4750,7 @@ export function SchedulePage({
                 className="schedule-item schedule-collapsed-item"
                 role="button"
                 tabIndex={0}
+                data-kind={itemKind}
                 data-tone={item.tone || "normal"}
                 data-reimbursement={isReimb ? "true" : undefined}
                 data-reimbursement-status={
@@ -4739,6 +4807,7 @@ export function SchedulePage({
                 {timeLabel && !isReimb && (
                   <span className="schedule-item-time">{timeLabel}</span>
                 )}
+                {renderKindBadge(itemKind, lang)}
                 <span className="schedule-item-title">{item.title}</span>
                 {isReimb && item.reimbursement && (
                   <>
@@ -4892,6 +4961,15 @@ export function SchedulePage({
               const isCreationDay = targetDate === item.date;
               const isPaid = reimb.status === "paid";
               const statusOnDate = getReimbursementStatusOnDate(item, targetDate);
+              const reimbType = reimb.reimbursementType || "general";
+              const linkedTrip =
+                reimbType === "trip" && reimb.linkedTripId
+                  ? state.items.find((i) => i.id === reimb.linkedTripId)
+                  : undefined;
+              const showBreakdown =
+                !!reimb.amounts?.length &&
+                (reimb.amounts.length > 1 ||
+                  reimb.amounts.some((a) => Boolean(a.label?.trim())));
               const amountText =
                 reimb.amount !== undefined
                   ? formatReimbursementAmount(reimb.amount, lang)
@@ -4907,6 +4985,7 @@ export function SchedulePage({
                   className="schedule-item-popover"
                   role="dialog"
                   aria-label={tr("报销状态")}
+                  data-kind="reimbursement"
                   data-tone={item.tone || "normal"}
                   data-reimbursement="true"
                   data-reimbursement-status={statusOnDate}
@@ -4927,11 +5006,15 @@ export function SchedulePage({
                 >
                   <div className="schedule-popover-head">
                     <div className="schedule-popover-title-row">
+                      {renderKindBadge("reimbursement", lang)}
                       <span
                         className="schedule-reimb-status-pill"
                         data-reimbursement-status={statusOnDate}
                       >
                         {tr(REIMBURSEMENT_STATUS_LABELS[statusOnDate])}
+                      </span>
+                      <span className="schedule-reimb-type-pill">
+                        {tr(REIMBURSEMENT_TYPE_LABELS[reimbType])}
                       </span>
                       {amountText && (
                         <span className="schedule-reimb-amount is-popover">
@@ -4960,6 +5043,24 @@ export function SchedulePage({
                     </div>
                   )}
 
+                  {showBreakdown && reimb.amounts && (
+                    <div className="schedule-reimb-amounts-breakdown">
+                      {reimb.amounts.map((entry, idx) => (
+                        <div
+                          key={entry.id || idx}
+                          className="schedule-reimb-breakdown-row"
+                        >
+                          <span className="schedule-reimb-breakdown-label">
+                            {entry.label || tr("金额 {0}", String(idx + 1))}
+                          </span>
+                          <span className="schedule-reimb-breakdown-val">
+                            {formatReimbursementAmount(entry.amount, lang)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="schedule-popover-meta">
                     <div className="schedule-popover-meta-row">
                       <CalendarDays size={13} aria-hidden="true" />
@@ -4969,6 +5070,19 @@ export function SchedulePage({
                           : `${formatFullDate(targetDate, lang)} · ${tr("创建于 {0}", item.date)}`}
                       </span>
                     </div>
+                    {linkedTrip && (
+                      <div className="schedule-popover-meta-row">
+                        <Briefcase size={13} aria-hidden="true" />
+                        <span>
+                          {tr(
+                            "关联出差：{0}",
+                            linkedTrip.location
+                              ? `${linkedTrip.title} · ${linkedTrip.location}`
+                              : linkedTrip.title,
+                          )}
+                        </span>
+                      </div>
+                    )}
                     {isPaid && reimb.paidDate && (
                       <div className="schedule-popover-meta-row">
                         <Check size={13} aria-hidden="true" />
@@ -5031,6 +5145,28 @@ export function SchedulePage({
                 document.body,
               );
             }
+            const itemKind = resolveScheduleItemKind(item);
+            const itemIsHalfDay = isHalfDayScheduleKind(itemKind);
+            const itemIsRecordOrTodo =
+              itemKind === "record" || itemKind === "todo";
+            const showImportancePill =
+              !!linkedMatter ||
+              itemKind === "reminder" ||
+              itemKind === "record" ||
+              itemKind === "todo";
+            const showTimeMeta = !itemIsRecordOrTodo;
+            const showReminderMeta =
+              !!linkedMatter || (!itemIsRecordOrTodo && !itemIsHalfDay);
+            const dateDisplay =
+              itemIsHalfDay && (item.startHalf || item.endHalf)
+                ? formatHalfDayRange(
+                    occStart,
+                    item.startHalf,
+                    occEnd,
+                    item.endHalf,
+                    lang,
+                  )
+                : formatDateRange(occStart, occEnd, lang);
             const itemReminder = effectiveItemReminder(
               item,
               state.reminderRules,
@@ -5047,6 +5183,7 @@ export function SchedulePage({
                 className="schedule-item-popover"
                 role="dialog"
                 aria-label={tr("日程详情")}
+                data-kind={itemKind}
                 data-tone={item.tone || "normal"}
                 data-source={linkedMatter ? "matter" : undefined}
                 style={computePopoverStyle(detailPopover.rect)}
@@ -5078,11 +5215,20 @@ export function SchedulePage({
                       />
                     )}
                     <span
-                      className="schedule-popover-tone"
-                      data-tone={item.tone || "normal"}
+                      className="schedule-popover-kind"
+                      data-kind={itemKind}
                     >
-                      {tr(SCHEDULE_TONE_LABELS[item.tone || "normal"])}
+                      {renderKindBadge(itemKind, lang)}
+                      <span>{tr(SCHEDULE_KIND_LABELS[itemKind])}</span>
                     </span>
+                    {showImportancePill && (
+                      <span
+                        className="schedule-popover-tone"
+                        data-tone={item.tone || "normal"}
+                      >
+                        {tr(SCHEDULE_TONE_LABELS[item.tone || "normal"])}
+                      </span>
+                    )}
                     {linkedMatter && (
                       <span className="schedule-popover-source">
                         {tr("关联事项")}
@@ -5118,14 +5264,22 @@ export function SchedulePage({
                 <div className="schedule-popover-meta">
                   <div className="schedule-popover-meta-row">
                     <CalendarDays size={13} aria-hidden="true" />
-                    <span>{formatDateRange(occStart, occEnd, lang)}</span>
+                    <span>{dateDisplay}</span>
                   </div>
-                  <div className="schedule-popover-meta-row">
-                    <Clock size={13} aria-hidden="true" />
-                    <span>
-                      {formatDisplayTime(item.time) || tr("未指定时间")}
-                    </span>
-                  </div>
+                  {itemKind === "trip" && item.location && (
+                    <div className="schedule-popover-meta-row">
+                      <MapPin size={13} aria-hidden="true" />
+                      <span>{item.location}</span>
+                    </div>
+                  )}
+                  {showTimeMeta && (
+                    <div className="schedule-popover-meta-row">
+                      <Clock size={13} aria-hidden="true" />
+                      <span>
+                        {formatDisplayTime(item.time) || tr("未指定时间")}
+                      </span>
+                    </div>
+                  )}
                   {recurring && (
                     <div className="schedule-popover-meta-row">
                       <Repeat size={13} aria-hidden="true" />
@@ -5137,18 +5291,20 @@ export function SchedulePage({
                       </span>
                     </div>
                   )}
-                  <div className="schedule-popover-meta-row">
-                    {reminderEnabled ? (
-                      <Bell size={13} aria-hidden="true" />
-                    ) : (
-                      <BellOff size={13} aria-hidden="true" />
-                    )}
-                    <span>
-                      {reminderEnabled
-                        ? tr("提醒：{0}", formatReminderLead(itemReminder, lang))
-                        : tr("提醒：已关闭")}
-                    </span>
-                  </div>
+                  {showReminderMeta && (
+                    <div className="schedule-popover-meta-row">
+                      {reminderEnabled ? (
+                        <Bell size={13} aria-hidden="true" />
+                      ) : (
+                        <BellOff size={13} aria-hidden="true" />
+                      )}
+                      <span>
+                        {reminderEnabled
+                          ? tr("提醒：{0}", formatReminderLead(itemReminder, lang))
+                          : tr("提醒：已关闭")}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {(editable || linkedMatter) && (
@@ -5380,6 +5536,7 @@ export function SchedulePage({
             initial={editorDraft.initial}
             defaultDate={editorDraft.defaultDate}
             defaultEndDate={editorDraft.defaultEndDate}
+            tripItems={tripItems}
             now={now}
             onSave={saveDraft}
             onDelete={
@@ -5437,6 +5594,7 @@ export function SchedulePage({
               ref={dragGhostRef}
               className="schedule-drag-ghost"
               aria-hidden="true"
+              data-kind={itemDrag.kind}
               data-tone={itemDrag.tone}
               style={{
                 width: itemDrag.sourceWidth,
@@ -5450,6 +5608,7 @@ export function SchedulePage({
               {itemDrag.timeLabel && (
                 <span className="schedule-item-time">{itemDrag.timeLabel}</span>
               )}
+              {renderKindBadge(itemDrag.kind, lang)}
               <span className="schedule-item-title">{itemDrag.itemTitle}</span>
               {itemDrag.spanDays > 0 && (
                 <span className="schedule-drag-ghost-span">
@@ -5635,6 +5794,10 @@ export function SchedulePage({
                               >
                                 {tr(toneLabel)}
                               </span>
+                              {renderKindBadge(
+                                resolveScheduleItemKind(entry.item),
+                                lang,
+                              )}
                               <span className="schedule-summary-row-title">
                                 {entry.item.title}
                               </span>

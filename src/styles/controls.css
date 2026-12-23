@@ -750,6 +750,10 @@
     gap: 8px;
   }
 
+  .app-time-popover[data-single-time="true"] .app-time-columns-wrap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .app-time-side {
     display: flex;
     flex-direction: column;

@@ -34,6 +34,14 @@ const QUICK_TIME_RANGES = [
   "19:00-20:00",
 ] as const;
 
+const QUICK_SINGLE_TIMES = [
+  "09:00",
+  "10:00",
+  "14:00",
+  "15:00",
+  "16:00",
+] as const;
+
 function useFloatingPosition(
   open: boolean,
   anchorRef: React.RefObject<HTMLElement | null>,
@@ -409,6 +417,7 @@ export function TimeRangePickerField({
   placeholder,
   placement = "popover",
   compact = false,
+  singleTime = false,
   className,
 }: {
   label?: string;
@@ -418,6 +427,7 @@ export function TimeRangePickerField({
   placeholder?: string;
   placement?: "popover" | "portal";
   compact?: boolean;
+  singleTime?: boolean;
   className?: string;
 }) {
   usePreferences();
@@ -428,14 +438,19 @@ export function TimeRangePickerField({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [open, setOpen] = useState(false);
-  const floatingStyle = useFloatingPosition(open, controlRef, 326, 320);
+  const floatingStyle = useFloatingPosition(
+    open,
+    controlRef,
+    singleTime ? 200 : 326,
+    320,
+  );
 
   const startMins = parseStartMinutes(value);
-  const endMins = parseEndMinutes(value);
-  const isAllDay = startMins === -1;
+  const endMins = singleTime ? undefined : parseEndMinutes(value);
+  const isAllDay = !singleTime && startMins === -1;
   const startParts = splitMinutes(startMins);
   const endParts = splitMinutes(endMins);
-  const isStartOnly = !!startParts && !endParts && !isAllDay;
+  const isStartOnly = !singleTime && !!startParts && !endParts && !isAllDay;
 
   useEffect(() => {
     if (!open) return;
@@ -464,7 +479,7 @@ export function TimeRangePickerField({
   }, [open]);
 
   const setStart = (nextH: string, nextM: string) => {
-    if (endParts) {
+    if (!singleTime && endParts) {
       onChange(`${nextH}:${nextM}-${endParts.h}:${endParts.m}`);
     } else {
       onChange(`${nextH}:${nextM}`);
@@ -485,6 +500,7 @@ export function TimeRangePickerField({
       role="dialog"
       aria-label={tr("选择时间")}
       className="app-picker-popover app-time-popover"
+      data-single-time={singleTime ? "true" : undefined}
       style={floatingStyle}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
@@ -502,44 +518,52 @@ export function TimeRangePickerField({
     >
       <div className="app-time-popover-top">
         <span className="app-time-preview">
-          {isAllDay
-            ? allDayLabel
-            : startParts && endParts
-              ? `${startParts.h}:${startParts.m} — ${endParts.h}:${endParts.m}`
-              : startParts
-                ? `${startParts.h}:${startParts.m}`
-                : "--:--"}
+          {singleTime
+            ? startParts
+              ? `${startParts.h}:${startParts.m}`
+              : "--:--"
+            : isAllDay
+              ? allDayLabel
+              : startParts && endParts
+                ? `${startParts.h}:${startParts.m} — ${endParts.h}:${endParts.m}`
+                : startParts
+                  ? `${startParts.h}:${startParts.m}`
+                  : "--:--"}
         </span>
         <div className="app-time-top-actions">
-          <button
-            type="button"
-            className="app-time-mode-btn"
-            data-active={isStartOnly ? "true" : undefined}
-            aria-pressed={isStartOnly}
-            onClick={() => {
-              if (isStartOnly && startParts) {
-                const end = addHourClamped(startParts.h, startParts.m);
-                onChange(`${startParts.h}:${startParts.m}-${end.h}:${end.m}`);
-              } else if (startParts) {
-                onChange(`${startParts.h}:${startParts.m}`);
-              } else {
-                onChange(formatClockTime(new Date()));
-              }
-            }}
-          >
-            {tr("仅开始")}
-          </button>
-          <button
-            type="button"
-            className="app-time-mode-btn"
-            data-active={isAllDay ? "true" : undefined}
-            onClick={() => {
-              onChange(isAllDay ? "" : allDayLabel);
-              if (!isAllDay) setOpen(false);
-            }}
-          >
-            {allDayLabel}
-          </button>
+          {!singleTime && (
+            <>
+              <button
+                type="button"
+                className="app-time-mode-btn"
+                data-active={isStartOnly ? "true" : undefined}
+                aria-pressed={isStartOnly}
+                onClick={() => {
+                  if (isStartOnly && startParts) {
+                    const end = addHourClamped(startParts.h, startParts.m);
+                    onChange(`${startParts.h}:${startParts.m}-${end.h}:${end.m}`);
+                  } else if (startParts) {
+                    onChange(`${startParts.h}:${startParts.m}`);
+                  } else {
+                    onChange(formatClockTime(new Date()));
+                  }
+                }}
+              >
+                {tr("仅开始")}
+              </button>
+              <button
+                type="button"
+                className="app-time-mode-btn"
+                data-active={isAllDay ? "true" : undefined}
+                onClick={() => {
+                  onChange(isAllDay ? "" : allDayLabel);
+                  if (!isAllDay) setOpen(false);
+                }}
+              >
+                {allDayLabel}
+              </button>
+            </>
+          )}
           {value && (
             <button
               type="button"
@@ -593,49 +617,53 @@ export function TimeRangePickerField({
           </div>
         </div>
 
-        <span className="app-time-sep" aria-hidden="true">
-          —
-        </span>
+        {!singleTime && (
+          <>
+            <span className="app-time-sep" aria-hidden="true">
+              —
+            </span>
 
-        <div className="app-time-side">
-          <span className="app-time-side-label">{tr("结束时间（可选）")}</span>
-          <div className="app-time-pair">
-            <div
-              className="app-time-col"
-              role="listbox"
-              aria-label={tr("结束小时")}
-            >
-              {HOURS.map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  role="option"
-                  aria-selected={endParts?.h === h}
-                  onClick={() => setEnd(h, endParts?.m || "00")}
+            <div className="app-time-side">
+              <span className="app-time-side-label">{tr("结束时间（可选）")}</span>
+              <div className="app-time-pair">
+                <div
+                  className="app-time-col"
+                  role="listbox"
+                  aria-label={tr("结束小时")}
                 >
-                  {h}
-                </button>
-              ))}
-            </div>
-            <div
-              className="app-time-col"
-              role="listbox"
-              aria-label={tr("结束分钟")}
-            >
-              {MINUTES.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  role="option"
-                  aria-selected={endParts?.m === m}
-                  onClick={() => setEnd(endParts?.h || "10", m)}
+                  {HOURS.map((h) => (
+                    <button
+                      key={h}
+                      type="button"
+                      role="option"
+                      aria-selected={endParts?.h === h}
+                      onClick={() => setEnd(h, endParts?.m || "00")}
+                    >
+                      {h}
+                    </button>
+                  ))}
+                </div>
+                <div
+                  className="app-time-col"
+                  role="listbox"
+                  aria-label={tr("结束分钟")}
                 >
-                  {m}
-                </button>
-              ))}
+                  {MINUTES.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      role="option"
+                      aria-selected={endParts?.m === m}
+                      onClick={() => setEnd(endParts?.h || "10", m)}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          </>
+        )}
       </div>
 
       <div className="app-picker-popover-footer app-time-footer">
@@ -644,23 +672,25 @@ export function TimeRangePickerField({
           role="group"
           aria-label={tr("常用时间段")}
         >
-          {QUICK_TIME_RANGES.map((preset) => {
-            const presetLabel = preset === "全天" ? allDayLabel : preset;
-            return (
-              <button
-                key={preset}
-                type="button"
-                className="app-time-preset-chip"
-                data-active={value === presetLabel ? "true" : undefined}
-                onClick={() => {
-                  onChange(presetLabel);
-                  setOpen(false);
-                }}
-              >
-                {presetLabel}
-              </button>
-            );
-          })}
+          {(singleTime ? QUICK_SINGLE_TIMES : QUICK_TIME_RANGES).map(
+            (preset) => {
+              const presetLabel = preset === "全天" ? allDayLabel : preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  className="app-time-preset-chip"
+                  data-active={value === presetLabel ? "true" : undefined}
+                  onClick={() => {
+                    onChange(presetLabel);
+                    setOpen(false);
+                  }}
+                >
+                  {presetLabel}
+                </button>
+              );
+            },
+          )}
         </div>
         <button
           type="button"
@@ -700,7 +730,12 @@ export function TimeRangePickerField({
           className="app-picker-input"
           aria-label={ariaLabel || label}
           maxLength={80}
-          placeholder={placeholder || tr("例如 09:00、09:00-10:00 或 全天")}
+          placeholder={
+            placeholder ||
+            (singleTime
+              ? tr("例如 09:00 或 14:30")
+              : tr("例如 09:00、09:00-10:00 或 全天"))
+          }
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {

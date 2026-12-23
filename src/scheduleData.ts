@@ -68,6 +68,110 @@ export const SCHEDULE_PRESET_KINDS = [
 ] as const;
 export type SchedulePresetKind = (typeof SCHEDULE_PRESET_KINDS)[number];
 
+export const SCHEDULE_ITEM_KINDS = [
+  "reminder",
+  "record",
+  "todo",
+  "overtime",
+  "leave",
+  "comp-leave",
+  "meeting",
+  "reimbursement",
+  "trip",
+] as const;
+export type ScheduleItemKind = (typeof SCHEDULE_ITEM_KINDS)[number];
+
+export const SWITCHABLE_SCHEDULE_KINDS = [
+  "reminder",
+  "record",
+  "todo",
+] as const satisfies readonly ScheduleItemKind[];
+
+export function isSwitchableScheduleKind(kind: ScheduleItemKind): boolean {
+  return (SWITCHABLE_SCHEDULE_KINDS as readonly string[]).includes(kind);
+}
+
+export const SCHEDULE_KIND_LABELS: Record<ScheduleItemKind, string> = {
+  reminder: "提醒事项",
+  record: "记录",
+  todo: "待办",
+  overtime: "加班",
+  leave: "请假",
+  "comp-leave": "调休",
+  meeting: "会议",
+  reimbursement: "报销",
+  trip: "出差",
+};
+
+export const SCHEDULE_KIND_BADGES_ZH: Record<ScheduleItemKind, string> = {
+  reminder: "提",
+  record: "记",
+  todo: "待",
+  overtime: "加",
+  leave: "请",
+  "comp-leave": "调",
+  meeting: "会",
+  reimbursement: "报",
+  trip: "出",
+};
+
+export const SCHEDULE_KIND_BADGES_EN: Record<ScheduleItemKind, string> = {
+  reminder: "R",
+  record: "N",
+  todo: "T",
+  overtime: "O",
+  leave: "L",
+  "comp-leave": "C",
+  meeting: "M",
+  reimbursement: "E",
+  trip: "B",
+};
+
+export function scheduleKindBadgeChar(
+  kind: ScheduleItemKind,
+  lang: "zh-CN" | "en-US" = "zh-CN",
+): string {
+  return lang === "en-US"
+    ? SCHEDULE_KIND_BADGES_EN[kind]
+    : SCHEDULE_KIND_BADGES_ZH[kind];
+}
+
+export const SCHEDULE_HALF_DAY_SLOTS = ["am", "pm"] as const;
+export type ScheduleHalfDaySlot = (typeof SCHEDULE_HALF_DAY_SLOTS)[number];
+
+export const SCHEDULE_HALF_DAY_SLOT_LABELS: Record<
+  ScheduleHalfDaySlot,
+  string
+> = {
+  am: "上午",
+  pm: "下午",
+};
+
+export const HALF_DAY_SCHEDULE_KINDS = [
+  "overtime",
+  "leave",
+  "comp-leave",
+  "trip",
+] as const satisfies readonly ScheduleItemKind[];
+
+export function isHalfDayScheduleKind(kind: ScheduleItemKind): boolean {
+  return (HALF_DAY_SCHEDULE_KINDS as readonly string[]).includes(kind);
+}
+
+export const REIMBURSEMENT_TYPES = ["general", "trip"] as const;
+export type ReimbursementType = (typeof REIMBURSEMENT_TYPES)[number];
+
+export const REIMBURSEMENT_TYPE_LABELS: Record<ReimbursementType, string> = {
+  general: "一般",
+  trip: "出差",
+};
+
+export type ReimbursementAmountEntry = {
+  id: string;
+  label?: string;
+  amount: number;
+};
+
 export const REIMBURSEMENT_STATUSES = [
   "unsubmitted",
   "submitted",
@@ -89,16 +193,46 @@ export type ReimbursementStatusChange = {
 };
 
 export type ScheduleReimbursement = {
+  reimbursementType?: ReimbursementType;
+  linkedTripId?: string;
+  amounts?: ReimbursementAmountEntry[];
   amount?: number;
   status: ReimbursementStatus;
   history: ReimbursementStatusChange[];
   paidDate?: string; // YYYY-MM-DD when marked paid
 };
 
+export function resolveScheduleItemKind(
+  item: Pick<
+    ScheduleItem,
+    "kind" | "presetKind" | "reimbursement" | "meetingCardId"
+  >,
+): ScheduleItemKind {
+  if (
+    item.kind &&
+    (SCHEDULE_ITEM_KINDS as readonly string[]).includes(item.kind)
+  ) {
+    return item.kind;
+  }
+  if (item.reimbursement) return "reimbursement";
+  if (
+    item.presetKind &&
+    (SCHEDULE_PRESET_KINDS as readonly string[]).includes(item.presetKind)
+  ) {
+    return item.presetKind;
+  }
+  if (item.meetingCardId) return "meeting";
+  return "reminder";
+}
+
 export type ScheduleItem = {
   id: string;
+  kind?: ScheduleItemKind; // Typed schedule item category
   date: string; // YYYY-MM-DD (start date)
   endDate?: string; // Optional inclusive YYYY-MM-DD end date for multi-day items (> date)
+  startHalf?: ScheduleHalfDaySlot; // Optional AM/PM start slot for half-day kinds
+  endHalf?: ScheduleHalfDaySlot; // Optional AM/PM end slot for half-day kinds
+  location?: string; // Optional location (used by trip)
   time: string; // Time range, e.g. "08:30-12:00", "全天", ""
   title: string;
   details?: string;
@@ -469,13 +603,63 @@ function compactReimbursementHistory(
   return result;
 }
 
+export function sumReimbursementAmounts(
+  amounts?: ReimbursementAmountEntry[],
+): number | undefined {
+  if (!amounts || amounts.length === 0) return undefined;
+  let sum = 0;
+  let hasValid = false;
+  for (const entry of amounts) {
+    if (Number.isFinite(entry.amount) && entry.amount >= 0) {
+      sum += entry.amount;
+      hasValid = true;
+    }
+  }
+  return hasValid ? Math.round(sum * 100) / 100 : undefined;
+}
+
 export function normalizeReimbursement(
   raw: unknown,
   startDate: string,
 ): ScheduleReimbursement | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const obj = raw as Record<string, unknown>;
-  const amount = normalizeReimbursementAmount(obj.amount);
+  const reimbursementType = REIMBURSEMENT_TYPES.includes(
+    obj.reimbursementType as ReimbursementType,
+  )
+    ? (obj.reimbursementType as ReimbursementType)
+    : undefined;
+  const linkedTripId =
+    reimbursementType === "trip" &&
+    typeof obj.linkedTripId === "string" &&
+    obj.linkedTripId.trim()
+      ? obj.linkedTripId.trim().slice(0, 128)
+      : undefined;
+  let amounts: ReimbursementAmountEntry[] | undefined;
+  if (Array.isArray(obj.amounts)) {
+    const parsed: ReimbursementAmountEntry[] = [];
+    for (let i = 0; i < obj.amounts.length && parsed.length < 100; i++) {
+      const entry = obj.amounts[i];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const e = entry as Record<string, unknown>;
+      const amt = normalizeReimbursementAmount(e.amount);
+      if (amt === undefined) continue;
+      const id =
+        typeof e.id === "string" && e.id.trim()
+          ? e.id.trim().slice(0, 64)
+          : `amt-${i + 1}`;
+      const label =
+        typeof e.label === "string" && e.label.trim()
+          ? e.label.trim().slice(0, 100)
+          : undefined;
+      parsed.push({ id, ...(label ? { label } : {}), amount: amt });
+    }
+    if (parsed.length > 0) amounts = parsed;
+  }
+  const amount =
+    amounts && amounts.length > 0
+      ? sumReimbursementAmounts(amounts)
+      : normalizeReimbursementAmount(obj.amount);
   const rawStatus = REIMBURSEMENT_STATUSES.includes(
     obj.status as ReimbursementStatus,
   )
@@ -517,6 +701,13 @@ export function normalizeReimbursement(
   const firstPaidInHistory = history.find((e) => e.status === "paid");
   const isPaid = rawStatus === "paid" || !!firstPaidInHistory;
 
+  const extraFields = {
+    ...(reimbursementType ? { reimbursementType } : {}),
+    ...(linkedTripId ? { linkedTripId } : {}),
+    ...(amounts ? { amounts } : {}),
+    ...(amount !== undefined ? { amount } : {}),
+  };
+
   if (isPaid) {
     const paidDate = firstPaidInHistory
       ? firstPaidInHistory.date
@@ -527,7 +718,7 @@ export function normalizeReimbursement(
     truncated.push({ date: paidDate, status: "paid" });
     history = compactReimbursementHistory(truncated, startDate);
     return {
-      ...(amount !== undefined ? { amount } : {}),
+      ...extraFields,
       status: "paid",
       history,
       paidDate,
@@ -536,7 +727,7 @@ export function normalizeReimbursement(
 
   const latestStatus = history[history.length - 1]?.status || "unsubmitted";
   return {
-    ...(amount !== undefined ? { amount } : {}),
+    ...extraFields,
     status: latestStatus,
     history,
   };
@@ -592,6 +783,15 @@ export function setReimbursementStatusOnDate(
   }
   map.set(effectiveDate, nextStatus);
 
+  const preservedFields = {
+    ...(reimb.reimbursementType
+      ? { reimbursementType: reimb.reimbursementType }
+      : {}),
+    ...(reimb.linkedTripId ? { linkedTripId: reimb.linkedTripId } : {}),
+    ...(reimb.amounts?.length ? { amounts: reimb.amounts } : {}),
+    ...(reimb.amount !== undefined ? { amount: reimb.amount } : {}),
+  };
+
   let nextReimb: ScheduleReimbursement;
   if (nextStatus === "paid") {
     for (const d of [...map.keys()]) {
@@ -603,7 +803,7 @@ export function setReimbursementStatusOnDate(
     }));
     const history = compactReimbursementHistory(entries, item.date);
     nextReimb = {
-      ...(reimb.amount !== undefined ? { amount: reimb.amount } : {}),
+      ...preservedFields,
       status: "paid",
       history,
       paidDate: effectiveDate,
@@ -624,7 +824,7 @@ export function setReimbursementStatusOnDate(
       if (entry.date <= refToday) latestStatus = entry.status;
     }
     nextReimb = {
-      ...(reimb.amount !== undefined ? { amount: reimb.amount } : {}),
+      ...preservedFields,
       status: latestStatus,
       history,
     };
@@ -632,6 +832,7 @@ export function setReimbursementStatusOnDate(
 
   const next: ScheduleItem = {
     ...item,
+    kind: "reimbursement",
     presetKind: "reimbursement",
     reimbursement: nextReimb,
   };
@@ -1289,12 +1490,37 @@ export function normalizeScheduleState(
           item.reimbursement,
           item.date,
         );
+        const rawKind = SCHEDULE_ITEM_KINDS.includes(
+          item.kind as ScheduleItemKind,
+        )
+          ? (item.kind as ScheduleItemKind)
+          : undefined;
         const presetKind = reimbursement
           ? "reimbursement"
           : SCHEDULE_PRESET_KINDS.includes(
                 item.presetKind as SchedulePresetKind,
               )
             ? (item.presetKind as SchedulePresetKind)
+            : rawKind &&
+                (SCHEDULE_PRESET_KINDS as readonly string[]).includes(rawKind)
+              ? (rawKind as SchedulePresetKind)
+              : undefined;
+        const kind: ScheduleItemKind | undefined = reimbursement
+          ? "reimbursement"
+          : rawKind;
+        const startHalf = SCHEDULE_HALF_DAY_SLOTS.includes(
+          item.startHalf as ScheduleHalfDaySlot,
+        )
+          ? (item.startHalf as ScheduleHalfDaySlot)
+          : undefined;
+        const endHalf = SCHEDULE_HALF_DAY_SLOTS.includes(
+          item.endHalf as ScheduleHalfDaySlot,
+        )
+          ? (item.endHalf as ScheduleHalfDaySlot)
+          : undefined;
+        const location =
+          typeof item.location === "string" && item.location.trim()
+            ? item.location.trim().slice(0, 200)
             : undefined;
         const parsed: ScheduleItem = {
           id: item.id,
@@ -1303,6 +1529,7 @@ export function normalizeScheduleState(
           title: item.title,
           tone,
         };
+        if (kind) parsed.kind = kind;
         if (typeof item.details === "string" && item.details.trim()) {
           parsed.details = item.details.trim().slice(0, 4000);
         }
@@ -1312,6 +1539,9 @@ export function normalizeScheduleState(
         } else {
           if (presetKind) parsed.presetKind = presetKind;
           if (endDate) parsed.endDate = endDate;
+          if (startHalf) parsed.startHalf = startHalf;
+          if (endHalf) parsed.endHalf = endHalf;
+          if (location) parsed.location = location;
           if (repeat) parsed.repeat = repeat;
           if (repeatWeekdays) parsed.repeatWeekdays = repeatWeekdays;
           if (repeatUntil) parsed.repeatUntil = repeatUntil;
@@ -1384,8 +1614,56 @@ function validReimbursementObject(
 ): boolean {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
   const r = raw as Record<string, unknown>;
-  const allowedKeys = new Set(["amount", "status", "history", "paidDate"]);
+  const allowedKeys = new Set([
+    "reimbursementType",
+    "linkedTripId",
+    "amounts",
+    "amount",
+    "status",
+    "history",
+    "paidDate",
+  ]);
   if (Object.keys(r).some((k) => !allowedKeys.has(k))) return false;
+  if (
+    r.reimbursementType !== undefined &&
+    !REIMBURSEMENT_TYPES.includes(r.reimbursementType as ReimbursementType)
+  ) {
+    return false;
+  }
+  if (
+    r.linkedTripId !== undefined &&
+    (typeof r.linkedTripId !== "string" || r.linkedTripId.length > 128)
+  ) {
+    return false;
+  }
+  if (r.amounts !== undefined) {
+    if (!Array.isArray(r.amounts) || r.amounts.length > 100) return false;
+    for (const entry of r.amounts) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        return false;
+      }
+      const e = entry as Record<string, unknown>;
+      const eKeys = Object.keys(e);
+      if (eKeys.some((k) => k !== "id" && k !== "label" && k !== "amount")) {
+        return false;
+      }
+      if (typeof e.id !== "string" || !e.id || e.id.length > 64) return false;
+      if (
+        e.label !== undefined &&
+        (typeof e.label !== "string" || e.label.length > 100)
+      ) {
+        return false;
+      }
+      if (
+        typeof e.amount !== "number" ||
+        !Number.isFinite(e.amount) ||
+        e.amount < 0 ||
+        e.amount > 1e12
+      ) {
+        return false;
+      }
+    }
+  }
   if (!REIMBURSEMENT_STATUSES.includes(r.status as ReimbursementStatus)) {
     return false;
   }
@@ -1449,8 +1727,12 @@ export function validScheduleState(data: unknown): boolean {
       const item = raw as Record<string, unknown>;
       const itemKeys = new Set([
         "id",
+        "kind",
         "date",
         "endDate",
+        "startHalf",
+        "endHalf",
+        "location",
         "period",
         "time",
         "title",
@@ -1477,11 +1759,31 @@ export function validScheduleState(data: unknown): boolean {
       )
         return false;
       seen.add(item.id);
+      if (
+        item.kind !== undefined &&
+        !SCHEDULE_ITEM_KINDS.includes(item.kind as ScheduleItemKind)
+      )
+        return false;
       if (!isValidIsoDate(item.date)) return false;
       if (item.endDate !== undefined) {
         if (!isValidIsoDate(item.endDate) || item.endDate < item.date)
           return false;
       }
+      if (
+        item.startHalf !== undefined &&
+        !SCHEDULE_HALF_DAY_SLOTS.includes(item.startHalf as ScheduleHalfDaySlot)
+      )
+        return false;
+      if (
+        item.endHalf !== undefined &&
+        !SCHEDULE_HALF_DAY_SLOTS.includes(item.endHalf as ScheduleHalfDaySlot)
+      )
+        return false;
+      if (
+        item.location !== undefined &&
+        (typeof item.location !== "string" || item.location.length > 200)
+      )
+        return false;
       if (
         item.period !== undefined &&
         !SCHEDULE_PERIODS.includes(item.period as SchedulePeriod)
@@ -2101,6 +2403,76 @@ export const SCHEDULE_HALF_DAY_TIMES: Record<ScheduleHalfDay, string> = {
   allDay: "全天",
 };
 
+export function deriveTimeFromHalfDayRange(
+  startDate: string,
+  startHalf: ScheduleHalfDaySlot,
+  endDate: string | undefined,
+  endHalf: ScheduleHalfDaySlot,
+): string {
+  if (!endDate || endDate <= startDate) {
+    if (startHalf === "am" && endHalf === "am") {
+      return SCHEDULE_HALF_DAY_TIMES.am;
+    }
+    if (startHalf === "pm" && endHalf === "pm") {
+      return SCHEDULE_HALF_DAY_TIMES.pm;
+    }
+    return "全天";
+  }
+  return "全天";
+}
+
+export function inferHalfDaySlotsFromItem(
+  item: Pick<ScheduleItem, "date" | "endDate" | "time" | "startHalf" | "endHalf">,
+): { startHalf: ScheduleHalfDaySlot; endHalf: ScheduleHalfDaySlot } {
+  if (item.startHalf && item.endHalf) {
+    return { startHalf: item.startHalf, endHalf: item.endHalf };
+  }
+  const isSingleDay = !item.endDate || item.endDate <= item.date;
+  if (isSingleDay) {
+    const trimmed = item.time.trim();
+    if (trimmed === SCHEDULE_HALF_DAY_TIMES.am) {
+      return { startHalf: "am", endHalf: "am" };
+    }
+    if (trimmed === SCHEDULE_HALF_DAY_TIMES.pm) {
+      return { startHalf: "pm", endHalf: "pm" };
+    }
+  }
+  return {
+    startHalf: item.startHalf ?? "am",
+    endHalf: item.endHalf ?? "pm",
+  };
+}
+
+export function formatHalfDayRange(
+  startIso: string,
+  startHalf: ScheduleHalfDaySlot | undefined,
+  endIso: string | undefined,
+  endHalf: ScheduleHalfDaySlot | undefined,
+  lang: "zh-CN" | "en-US" = "zh-CN",
+): string {
+  const sHalf: ScheduleHalfDaySlot = startHalf ?? "am";
+  const eHalf: ScheduleHalfDaySlot = endHalf ?? "pm";
+  const slotLabel = (slot: ScheduleHalfDaySlot) =>
+    lang === "en-US" ? (slot === "am" ? "AM" : "PM") : SCHEDULE_HALF_DAY_SLOT_LABELS[slot];
+
+  if (!endIso || endIso <= startIso) {
+    if (sHalf === eHalf) {
+      return `${formatFullDate(startIso, lang)} ${slotLabel(sHalf)}`;
+    }
+    return `${formatFullDate(startIso, lang)} ${lang === "en-US" ? "All day" : "全天"}`;
+  }
+
+  const sameYear = startIso.slice(0, 4) === endIso.slice(0, 4);
+  if (lang === "en-US") {
+    return sameYear
+      ? `${formatMonthDay(startIso, lang)} ${slotLabel(sHalf)} – ${formatMonthDay(endIso, lang)} ${slotLabel(eHalf)}, ${startIso.slice(0, 4)}`
+      : `${startIso} ${slotLabel(sHalf)} – ${endIso} ${slotLabel(eHalf)}`;
+  }
+  return sameYear
+    ? `${startIso.slice(0, 4)}年${formatMonthDay(startIso, lang)} ${slotLabel(sHalf)} – ${formatMonthDay(endIso, lang)} ${slotLabel(eHalf)}`
+    : `${startIso} ${slotLabel(sHalf)} – ${endIso} ${slotLabel(eHalf)}`;
+}
+
 export const SCHEDULE_PRESET_LABELS: Record<SchedulePresetKind, string> = {
   trip: "出差",
   "comp-leave": "调休",
@@ -2110,9 +2482,14 @@ export const SCHEDULE_PRESET_LABELS: Record<SchedulePresetKind, string> = {
 };
 
 export function classifySchedulePreset(
-  item: Pick<ScheduleItem, "title" | "presetKind" | "reimbursement">,
+  item: Pick<ScheduleItem, "title" | "kind" | "presetKind" | "reimbursement">,
 ): SchedulePresetKind | undefined {
   if (item.reimbursement) return "reimbursement";
+  if (item.kind) {
+    return (SCHEDULE_PRESET_KINDS as readonly string[]).includes(item.kind)
+      ? (item.kind as SchedulePresetKind)
+      : undefined;
+  }
   if (item.presetKind) return item.presetKind;
   const title = item.title.trim();
   if (/^(?:报销|reimbursement)(?:\s|[（(·:：\-]|$)/i.test(title)) {
@@ -2152,12 +2529,18 @@ export function buildPresetScheduleItem(params: {
   let title: string;
   let time: string;
   let tone: ScheduleTone;
+  let startHalf: ScheduleHalfDaySlot | undefined;
+  let endHalf: ScheduleHalfDaySlot | undefined;
+  let itemLocation: string | undefined;
   let reimbursement: ScheduleReimbursement | undefined;
 
   switch (params.kind) {
     case "trip": {
       time = SCHEDULE_HALF_DAY_TIMES[halfDay];
       tone = "info";
+      startHalf = halfDay === "pm" ? "pm" : "am";
+      endHalf = halfDay === "am" ? "am" : "pm";
+      if (location) itemLocation = location.slice(0, 200);
       const baseTitle = isEn
         ? halfDay === "am"
           ? "Business trip (AM)"
@@ -2175,6 +2558,8 @@ export function buildPresetScheduleItem(params: {
     case "comp-leave": {
       time = SCHEDULE_HALF_DAY_TIMES[halfDay];
       tone = "muted";
+      startHalf = halfDay === "pm" ? "pm" : "am";
+      endHalf = halfDay === "am" ? "am" : "pm";
       title = isEn
         ? halfDay === "am"
           ? "Comp leave (AM)"
@@ -2191,6 +2576,8 @@ export function buildPresetScheduleItem(params: {
     case "leave": {
       time = SCHEDULE_HALF_DAY_TIMES[halfDay];
       tone = "muted";
+      startHalf = halfDay === "pm" ? "pm" : "am";
+      endHalf = halfDay === "am" ? "am" : "pm";
       title = isEn
         ? halfDay === "am"
           ? "Leave (AM)"
@@ -2207,6 +2594,8 @@ export function buildPresetScheduleItem(params: {
     case "overtime": {
       time = "";
       tone = "danger";
+      startHalf = "am";
+      endHalf = "pm";
       title = isEn ? "Overtime" : "加班";
       break;
     }
@@ -2217,7 +2606,10 @@ export function buildPresetScheduleItem(params: {
       title = note ? `${baseTitle} · ${note}` : baseTitle;
       const amount = normalizeReimbursementAmount(params.amount);
       reimbursement = {
-        ...(amount !== undefined ? { amount } : {}),
+        reimbursementType: "general",
+        ...(amount !== undefined
+          ? { amount, amounts: [{ id: "amt-1", amount }] }
+          : {}),
         status: "unsubmitted",
         history: [{ date: params.date, status: "unsubmitted" }],
       };
@@ -2227,11 +2619,15 @@ export function buildPresetScheduleItem(params: {
 
   return {
     id: params.id,
+    kind: params.kind,
     date: params.date,
     time,
     title,
     tone,
     presetKind: params.kind,
+    ...(startHalf ? { startHalf } : {}),
+    ...(endHalf ? { endHalf } : {}),
+    ...(itemLocation ? { location: itemLocation } : {}),
     ...(reimbursement ? { reimbursement } : {}),
     reminder: { ...DEFAULT_SCHEDULE_REMINDER_RULES, enabled: false },
   };

@@ -2856,9 +2856,12 @@ test("right-clicking a date cell opens context menu to directly add presets (出
   await cellMenu.getByRole("menuitem", { name: "出差（下半天）" }).click();
   await expect(cellMenu).toHaveCount(0);
   const tripPm = cell("2026-12-10").locator('.schedule-item[data-tone="info"]', {
-    hasText: /^出差（下半天）$/,
+    has: page.locator(".schedule-item-title", {
+      hasText: /^出差（下半天）$/,
+    }),
   });
   await expect(tripPm).toBeVisible();
+  await expect(tripPm.locator(".schedule-kind-badge")).toHaveText("出");
   await tripPm.click();
   await expect(detailBubble).toContainText("13:30-18:00");
   await page.keyboard.press("Escape");
@@ -3729,8 +3732,16 @@ test("quick-add 会议 defaults to 15-min once-only reminder and fires immediate
 
   const meetingForm = page.getByRole("form", { name: "新建会议" });
   await expect(meetingForm).toBeVisible();
+  await expect(meetingForm).toHaveAttribute("data-kind", "meeting");
   await expect(meetingForm.getByLabel("标题", { exact: true })).toHaveValue("会议");
-  await expect(meetingForm.getByLabel("需确认完成")).toBeChecked();
+  await expect(meetingForm.getByLabel("详情", { exact: true })).toBeVisible();
+  await expect(meetingForm.getByLabel("需确认完成")).toHaveCount(0);
+  await expect(
+    meetingForm.getByRole("combobox", { name: "日程重要性" }),
+  ).toHaveCount(0);
+  await expect(
+    meetingForm.getByRole("combobox", { name: "重复频率" }),
+  ).toHaveCount(0);
   await expect(meetingForm.getByLabel("开启提醒")).toBeChecked();
   await expect(meetingForm.getByLabel("提前提醒数值")).toHaveValue("15");
   await expect(
@@ -3739,7 +3750,7 @@ test("quick-add 会议 defaults to 15-min once-only reminder and fires immediate
   await expect(meetingForm.getByLabel("仅提醒一次")).toBeChecked();
 
   await meetingForm.getByLabel("标题", { exact: true }).fill("十点周会");
-  await meetingForm.getByLabel("时间", { exact: true }).fill("10:00");
+  await meetingForm.getByLabel("开始时间", { exact: true }).fill("10:00");
   await meetingForm.getByRole("button", { name: "保存日程" }).click();
   await expect(meetingForm).toHaveCount(0);
 
@@ -3778,7 +3789,7 @@ test("quick-add 会议 defaults to 15-min once-only reminder and fires immediate
   await cellMenu.getByRole("menuitem", { name: "会议" }).click();
   const urgentForm = page.getByRole("form", { name: "新建会议" });
   await urgentForm.getByLabel("标题", { exact: true }).fill("临时会议");
-  await urgentForm.getByLabel("时间", { exact: true }).fill("10:10");
+  await urgentForm.getByLabel("开始时间", { exact: true }).fill("10:10");
   await urgentForm.getByRole("button", { name: "保存日程" }).click();
 
   await expect
@@ -3933,4 +3944,375 @@ test("supports reimbursement preset with dynamic cross-day span, status gradient
   await expect(reloadedBar).toHaveAttribute("data-reimbursement-status", "paid");
   await expect(reloadedBar).toHaveAttribute("data-reimbursement-gradient", "true");
   await expect(reloadedBar).toContainText("¥400");
+});
+
+test("supports 9 typed schedule kinds with tailored forms, circled badges, todo completion circle, and post-creation switching rules", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 10, 9, 30, 0) });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/");
+  const schedule = await openSchedule(page);
+  const cell = (dateIso: string) =>
+    schedule.locator(`.schedule-month-cell[data-date="${dateIso}"]`);
+  const popover = page.locator(".schedule-item-popover");
+  const kindGroup = (form: ReturnType<typeof page.locator>) =>
+    form.getByRole("radiogroup", { name: "日程类型" });
+
+  // 1. 记录: only 标题 / 详情 / 重要性
+  await openNewScheduleForm(schedule, "2026-12-03");
+  let form = page.locator(".schedule-editor-form");
+  await expect(kindGroup(form).getByRole("radio")).toHaveCount(9);
+  await kindGroup(form).getByRole("radio", { name: /记录/ }).click();
+  await expect(form).toHaveAttribute("data-kind", "record");
+  await expect(form.getByLabel("标题", { exact: true })).toBeVisible();
+  await expect(form.getByLabel("详情", { exact: true })).toBeVisible();
+  await expect(form.getByRole("combobox", { name: "日程重要性" })).toBeVisible();
+  await expect(form.getByLabel("日程日期")).toHaveCount(0);
+  await expect(form.getByLabel("时间", { exact: true })).toHaveCount(0);
+  await expect(form.getByLabel("需确认完成")).toHaveCount(0);
+  await expect(form.locator(".schedule-editor-rules")).toHaveCount(0);
+  await form.getByLabel("标题", { exact: true }).fill("项目复盘记录");
+  await form.getByLabel("详情", { exact: true }).fill("整理本月里程碑");
+  await form.getByRole("button", { name: "保存日程" }).click();
+
+  const recordItem = cell("2026-12-03").locator('.schedule-item[data-kind="record"]', {
+    has: page.locator(".schedule-item-title", { hasText: "项目复盘记录" }),
+  });
+  await expect(recordItem).toBeVisible();
+  await expect(recordItem.locator(".schedule-kind-badge")).toHaveText("记");
+  await expect(recordItem.locator(".schedule-item-check")).toHaveCount(0);
+
+  // 2. 待办: only 标题 / 详情 / 重要性 in form, circular checkbox in calendar
+  await openNewScheduleForm(schedule, "2026-12-03");
+  form = page.locator(".schedule-editor-form");
+  await kindGroup(form).getByRole("radio", { name: /待办/ }).click();
+  await expect(form).toHaveAttribute("data-kind", "todo");
+  await expect(form.getByLabel("标题", { exact: true })).toBeVisible();
+  await expect(form.getByLabel("详情", { exact: true })).toBeVisible();
+  await expect(form.getByRole("combobox", { name: "日程重要性" })).toBeVisible();
+  await expect(form.getByLabel("日程日期")).toHaveCount(0);
+  await expect(form.getByLabel("需确认完成")).toHaveCount(0);
+  await form.getByLabel("标题", { exact: true }).fill("提交周报");
+  await form.getByRole("button", { name: "保存日程" }).click();
+
+  const todoItem = cell("2026-12-03").locator('.schedule-item[data-kind="todo"]', {
+    has: page.locator(".schedule-item-title", { hasText: "提交周报" }),
+  });
+  await expect(todoItem).toBeVisible();
+  await expect(todoItem.locator(".schedule-kind-badge")).toHaveText("待");
+  const todoCheck = todoItem.locator(".schedule-item-check");
+  await expect(todoCheck).toBeVisible();
+  const radius = await todoCheck.evaluate((el) => getComputedStyle(el).borderRadius);
+  expect(radius).toBe("50%");
+  await todoCheck.check();
+  await expect(todoItem).toHaveAttribute("data-completed", "true");
+
+  // 3. 提醒事项: default kind with badge 提
+  await openNewScheduleForm(schedule, "2026-12-03");
+  form = page.locator(".schedule-editor-form");
+  await expect(form).toHaveAttribute("data-kind", "reminder");
+  await form.getByLabel("标题", { exact: true }).fill("交水电费提醒");
+  await form.getByRole("button", { name: "保存日程" }).click();
+  const reminderItem = cell("2026-12-03").locator(
+    '.schedule-item[data-kind="reminder"]',
+    { has: page.locator(".schedule-item-title", { hasText: "交水电费提醒" }) },
+  );
+  await expect(reminderItem).toBeVisible();
+  await expect(reminderItem.locator(".schedule-kind-badge")).toHaveText("提");
+
+  // 4. Switching rules: 记录 <-> 待办 <-> 提醒事项 only
+  await todoItem.click();
+  await popover.getByRole("button", { name: "编辑日程" }).click();
+  form = page.locator(".schedule-editor-form");
+  await expect(kindGroup(form).getByRole("radio")).toHaveCount(3);
+  await expect(kindGroup(form).getByRole("radio")).toContainText([
+    "提醒事项",
+    "记录",
+    "待办",
+  ]);
+  // Switch 待办 -> 记录 removes checkbox
+  await kindGroup(form).getByRole("radio", { name: /记录/ }).click();
+  await form.getByRole("button", { name: "保存日程" }).click();
+  const convertedRecord = cell("2026-12-03").locator(
+    '.schedule-item[data-kind="record"]',
+    { has: page.locator(".schedule-item-title", { hasText: "提交周报" }) },
+  );
+  await expect(convertedRecord).toBeVisible();
+  await expect(convertedRecord.locator(".schedule-kind-badge")).toHaveText("记");
+  await expect(convertedRecord.locator(".schedule-item-check")).toHaveCount(0);
+
+  // Switch 记录 -> 待办 restores checkbox
+  await convertedRecord.click();
+  await popover.getByRole("button", { name: "编辑日程" }).click();
+  form = page.locator(".schedule-editor-form");
+  await kindGroup(form).getByRole("radio", { name: /待办/ }).click();
+  await form.getByRole("button", { name: "保存日程" }).click();
+  const convertedTodo = cell("2026-12-03").locator(
+    '.schedule-item[data-kind="todo"]',
+    { has: page.locator(".schedule-item-title", { hasText: "提交周报" }) },
+  );
+  await expect(convertedTodo.locator(".schedule-item-check")).toBeVisible();
+
+  // Switch 待办 -> 提醒事项
+  await convertedTodo.click();
+  await popover.getByRole("button", { name: "编辑日程" }).click();
+  form = page.locator(".schedule-editor-form");
+  await kindGroup(form).getByRole("radio", { name: /提醒事项/ }).click();
+  await form.getByRole("button", { name: "保存日程" }).click();
+  await expect(
+    cell("2026-12-03").locator('.schedule-item[data-kind="reminder"]', {
+      has: page.locator(".schedule-item-title", { hasText: "提交周报" }),
+    }),
+  ).toBeVisible();
+
+  // 5. 加班: 标题/详情/加班开始时间(日期+上下午)/结束时间(日期+上下午) + validation
+  await openNewScheduleForm(schedule, "2026-12-04");
+  form = page.locator(".schedule-editor-form");
+  await kindGroup(form).getByRole("radio", { name: /加班/ }).click();
+  await expect(form.getByLabel("详情", { exact: true })).toBeVisible();
+  await form.getByLabel("标题", { exact: true }).fill("发版值班加班");
+  await form.getByLabel("详情", { exact: true }).fill("线上切换监控");
+  await form
+    .getByRole("group", { name: "加班开始时段" })
+    .getByRole("button", { name: "下午" })
+    .click();
+  await form
+    .getByRole("group", { name: "加班结束时段" })
+    .getByRole("button", { name: "上午" })
+    .click();
+  await form.getByRole("button", { name: "保存日程" }).click();
+  await expect(form.getByRole("alert")).toHaveText("结束时间不能早于开始时间");
+
+  await form
+    .getByRole("group", { name: "加班结束时段" })
+    .getByRole("button", { name: "下午" })
+    .click();
+  await form.getByRole("button", { name: "保存日程" }).click();
+  const otItem = cell("2026-12-04").locator('.schedule-item[data-kind="overtime"]', {
+    has: page.locator(".schedule-item-title", { hasText: "发版值班加班" }),
+  });
+  await expect(otItem).toBeVisible();
+  await expect(otItem.locator(".schedule-kind-badge")).toHaveText("加");
+
+  // Editing non-switchable 加班 shows locked bar and no radiogroup
+  await otItem.click();
+  await expect(popover).toContainText("2026年12月4日 周五 下午");
+  await popover.getByRole("button", { name: "编辑日程" }).click();
+  form = page.locator(".schedule-editor-form");
+  await expect(kindGroup(form)).toHaveCount(0);
+  await expect(form.locator('[data-kind-locked="true"]')).toHaveAttribute(
+    "data-kind",
+    "overtime",
+  );
+  await form.getByRole("button", { name: "取消" }).click();
+
+  // 6. 请假 & 调休: omit 详情, show 标题 + 开始/结束日期与上下午, locked on edit
+  await openNewScheduleForm(schedule, "2026-12-05");
+  form = page.locator(".schedule-editor-form");
+  await kindGroup(form).getByRole("radio", { name: /请假/ }).click();
+  await expect(form.getByLabel("详情", { exact: true })).toHaveCount(0);
+  await form.getByLabel("标题", { exact: true }).fill("年假休息");
+  await form.getByRole("button", { name: "保存日程" }).click();
+  const leaveItem = cell("2026-12-05").locator('.schedule-item[data-kind="leave"]', {
+    has: page.locator(".schedule-item-title", { hasText: "年假休息" }),
+  });
+  await expect(leaveItem).toBeVisible();
+  await expect(leaveItem.locator(".schedule-kind-badge")).toHaveText("请");
+  await leaveItem.click();
+  await popover.getByRole("button", { name: "编辑日程" }).click();
+  await expect(page.locator('.schedule-editor-form [data-kind-locked="true"]')).toHaveAttribute(
+    "data-kind",
+    "leave",
+  );
+  await page.locator(".schedule-editor-form").getByRole("button", { name: "取消" }).click();
+
+  await openNewScheduleForm(schedule, "2026-12-06");
+  form = page.locator(".schedule-editor-form");
+  await kindGroup(form).getByRole("radio", { name: /调休/ }).click();
+  await expect(form.getByLabel("详情", { exact: true })).toHaveCount(0);
+  await form.getByLabel("标题", { exact: true }).fill("倒休半天");
+  await form
+    .getByRole("group", { name: "结束时段" })
+    .getByRole("button", { name: "上午" })
+    .click();
+  await form.getByRole("button", { name: "保存日程" }).click();
+  const compItem = cell("2026-12-06").locator(
+    '.schedule-item[data-kind="comp-leave"]',
+    { has: page.locator(".schedule-item-title", { hasText: "倒休半天" }) },
+  );
+  await expect(compItem).toBeVisible();
+  await expect(compItem.locator(".schedule-kind-badge")).toHaveText("调");
+
+  // 7. 会议: single-time picker + badge 会 + locked on edit
+  await openNewScheduleForm(schedule, "2026-12-07");
+  form = page.locator(".schedule-editor-form");
+  await kindGroup(form).getByRole("radio", { name: /会议/ }).click();
+  await expect(form.getByLabel("开始时间", { exact: true })).toBeVisible();
+  await form.getByRole("button", { name: "选择时间" }).click();
+  const singleTimePop = form.getByRole("dialog", { name: "选择时间" });
+  await expect(singleTimePop).toHaveAttribute("data-single-time", "true");
+  await expect(singleTimePop.getByRole("listbox", { name: "结束小时" })).toHaveCount(0);
+  await singleTimePop.getByRole("button", { name: "14:00", exact: true }).click();
+  await expect(form.getByLabel("开始时间", { exact: true })).toHaveValue("14:00");
+  await form.getByLabel("标题", { exact: true }).fill("产品评审会");
+  await form.getByRole("button", { name: "保存日程" }).click();
+  const meetingItem = cell("2026-12-07").locator('.schedule-item[data-kind="meeting"]', {
+    has: page.locator(".schedule-item-title", { hasText: "产品评审会" }),
+  });
+  await expect(meetingItem).toBeVisible();
+  await expect(meetingItem.locator(".schedule-kind-badge")).toHaveText("会");
+  await meetingItem.click();
+  await popover.getByRole("button", { name: "编辑日程" }).click();
+  await expect(page.locator('.schedule-editor-form [data-kind-locked="true"]')).toHaveAttribute(
+    "data-kind",
+    "meeting",
+  );
+  await page.locator(".schedule-editor-form").getByRole("button", { name: "取消" }).click();
+
+  // Check day modal also renders circle badge before title
+  await cell("2026-12-03").dblclick();
+  const dayModal = page.locator(".schedule-day-modal");
+  await expect(dayModal).toBeVisible();
+  await expect(
+    dayModal.locator('.schedule-modal-item[data-kind="record"] .schedule-kind-badge'),
+  ).toHaveText("记");
+  await dayModal.getByRole("button", { name: "关闭" }).first().click();
+
+  // Reload persistence
+  await waitScheduleSaved(page);
+  await page.reload();
+  const reloaded = page.locator(".schedule-page");
+  await expect(reloaded).toBeVisible();
+  await expect(
+    reloaded.locator('.schedule-item[data-kind="overtime"] .schedule-kind-badge'),
+  ).toHaveText("加");
+  await expect(
+    reloaded.locator('.schedule-item[data-kind="leave"] .schedule-kind-badge'),
+  ).toHaveText("请");
+  await expect(
+    reloaded.locator('.schedule-item[data-kind="comp-leave"] .schedule-kind-badge'),
+  ).toHaveText("调");
+  await expect(
+    reloaded.locator('.schedule-item[data-kind="meeting"] .schedule-kind-badge'),
+  ).toHaveText("会");
+});
+
+test("supports trip location with multi-day half-day span and reimbursement linking to trip with multiple amounts", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date(2026, 11, 15, 10, 0, 0) });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/");
+  const schedule = await openSchedule(page);
+  const popover = page.locator(".schedule-item-popover");
+
+  // 1. Create a multi-day 出差 item (2026-12-08 PM -> 2026-12-10 AM, 地点: 杭州)
+  await openNewScheduleForm(schedule, "2026-12-08");
+  let form = page.locator(".schedule-editor-form");
+  await form
+    .getByRole("radiogroup", { name: "日程类型" })
+    .getByRole("radio", { name: /出差/ })
+    .click();
+  await form.getByLabel("标题", { exact: true }).fill("客户现场拜访");
+  await form.getByLabel("详情", { exact: true }).fill("沟通年度续费");
+  await form
+    .getByRole("group", { name: "开始时段" })
+    .getByRole("button", { name: "下午" })
+    .click();
+  await form.getByLabel("结束日期").fill("2026-12-10");
+  await form
+    .getByRole("group", { name: "结束时段" })
+    .getByRole("button", { name: "上午" })
+    .click();
+  await form.getByLabel("地点", { exact: true }).fill("杭州");
+  await form.getByRole("button", { name: "保存日程" }).click();
+
+  const tripBar = schedule.locator('.schedule-span-bar[data-kind="trip"]');
+  await expect(tripBar).toBeVisible();
+  await expect(tripBar).toHaveAttribute("data-span-start", "2026-12-08");
+  await expect(tripBar).toHaveAttribute("data-span-end", "2026-12-10");
+  await expect(tripBar.locator(".schedule-kind-badge")).toHaveText("出");
+  await expect(tripBar).toContainText("客户现场拜访");
+
+  await tripBar.click();
+  await expect(popover).toContainText("2026年12月8日 下午 – 12月10日 上午");
+  await expect(popover).toContainText("杭州");
+  await popover.getByRole("button", { name: "编辑日程" }).click();
+  await expect(page.locator('.schedule-editor-form [data-kind-locked="true"]')).toHaveAttribute(
+    "data-kind",
+    "trip",
+  );
+  await page.locator(".schedule-editor-form").getByRole("button", { name: "取消" }).click();
+
+  // 2. Create a 出差 报销 linked to that trip with multiple amount rows
+  await openNewScheduleForm(schedule, "2026-12-12");
+  form = page.locator(".schedule-editor-form");
+  await form
+    .getByRole("radiogroup", { name: "日程类型" })
+    .getByRole("radio", { name: /报销/ })
+    .click();
+  await form
+    .getByRole("group", { name: "报销类型" })
+    .getByRole("button", { name: "出差" })
+    .click();
+
+  // Select linked trip
+  await form.getByRole("combobox", { name: "关联出差日程" }).click();
+  await page
+    .getByRole("listbox", { name: "关联出差日程" })
+    .getByRole("option", { name: /客户现场拜访/ })
+    .click();
+
+  // Fill 3 amounts then remove 1 -> 2 rows left (高铁 240 + 酒店 560.50 = ¥800.50)
+  await form.getByLabel("金额说明", { exact: true }).fill("高铁票");
+  await form.getByLabel("报销金额", { exact: true }).fill("240");
+  await form.getByRole("button", { name: "新增金额" }).click();
+  await form.getByLabel("金额说明 2").fill("临时项");
+  await form.getByLabel("报销金额 2").fill("100");
+  await form.getByRole("button", { name: "删除金额 2" }).click();
+  await form.getByRole("button", { name: "新增金额" }).click();
+  await form.getByLabel("金额说明 2").fill("酒店住宿");
+  await form.getByLabel("报销金额 2").fill("560.5");
+  await expect(form.locator(".schedule-reimb-total-preview")).toContainText("¥800.50");
+  await form.getByRole("button", { name: "保存日程" }).click();
+
+  const reimbBar = schedule.locator(
+    '.schedule-span-bar[data-kind="reimbursement"][data-span-start="2026-12-12"]',
+  );
+  await expect(reimbBar).toBeVisible();
+  await expect(reimbBar.locator(".schedule-kind-badge")).toHaveText("报");
+  await expect(reimbBar).toContainText("¥800.50");
+
+  // Click creation day to inspect linked trip & itemized breakdown
+  await reimbBar
+    .locator('.schedule-reimb-day-hit[data-reimbursement-day="2026-12-12"]')
+    .click();
+  await expect(popover).toContainText("出差");
+  await expect(popover).toContainText("关联出差：客户现场拜访 · 杭州");
+  await expect(popover.locator(".schedule-reimb-breakdown-row")).toHaveCount(2);
+  await expect(popover).toContainText("高铁票");
+  await expect(popover).toContainText("¥240");
+  await expect(popover).toContainText("酒店住宿");
+  await expect(popover).toContainText("¥560.50");
+
+  // Status update preserves linked trip and amounts breakdown
+  await popover.getByRole("button", { name: "已提交" }).click();
+  await expect(reimbBar).toHaveAttribute("data-reimbursement-status", "submitted");
+  await expect(reimbBar).toContainText("¥800.50");
+
+  // Reload persistence
+  await waitScheduleSaved(page);
+  await page.reload();
+  const reloaded = page.locator(".schedule-page");
+  const reloadedReimb = reloaded.locator(
+    '.schedule-span-bar[data-kind="reimbursement"][data-span-start="2026-12-12"]',
+  );
+  await expect(reloadedReimb).toContainText("¥800.50");
+  await expect(reloadedReimb).toHaveAttribute("data-reimbursement-status", "submitted");
+  await reloadedReimb
+    .locator('.schedule-reimb-day-hit[data-reimbursement-day="2026-12-12"]')
+    .click();
+  await expect(popover).toContainText("关联出差：客户现场拜访 · 杭州");
+  await expect(popover.locator(".schedule-reimb-breakdown-row")).toHaveCount(2);
 });

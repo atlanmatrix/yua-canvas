@@ -627,8 +627,49 @@ export function queryCalendarEntries(
 
 function resolveItemDayDuration(
   item: ScheduleItem,
+  dateIso: string,
   lang: "zh-CN" | "en-US",
 ): { durationDays: number; slotLabel: string } {
+  if (item.startHalf || item.endHalf) {
+    const startHalf = item.startHalf ?? "am";
+    const endHalf = item.endHalf ?? "pm";
+    const endDate =
+      item.endDate && item.endDate > item.date ? item.endDate : item.date;
+    if (endDate === item.date) {
+      if (startHalf === "am" && endHalf === "am") {
+        return {
+          durationDays: 0.5,
+          slotLabel: lang === "en-US" ? "AM (0.5d)" : "上午",
+        };
+      }
+      if (startHalf === "pm" && endHalf === "pm") {
+        return {
+          durationDays: 0.5,
+          slotLabel: lang === "en-US" ? "PM (0.5d)" : "下午",
+        };
+      }
+      return {
+        durationDays: 1,
+        slotLabel: lang === "en-US" ? "All day" : "全天",
+      };
+    }
+    if (dateIso === item.date && startHalf === "pm") {
+      return {
+        durationDays: 0.5,
+        slotLabel: lang === "en-US" ? "PM (0.5d)" : "下午",
+      };
+    }
+    if (dateIso === endDate && endHalf === "am") {
+      return {
+        durationDays: 0.5,
+        slotLabel: lang === "en-US" ? "AM (0.5d)" : "上午",
+      };
+    }
+    return {
+      durationDays: 1,
+      slotLabel: lang === "en-US" ? "All day" : "全天",
+    };
+  }
   const title = item.title;
   const time = item.time.trim();
   const isAmTitle = /上半天|\(AM\)/i.test(title);
@@ -779,7 +820,11 @@ export function queryCalendarPresetSummary(
       const dateIso = `${monthIso}-${String(day).padStart(2, "0")}`;
       if (!occursOnDate(item, dateIso, todayIso)) continue;
       if (!firstHitDate) firstHitDate = dateIso;
-      const { durationDays, slotLabel } = resolveItemDayDuration(item, lang);
+      const { durationDays, slotLabel } = resolveItemDayDuration(
+        item,
+        dateIso,
+        lang,
+      );
       totalDays += durationDays;
       rows.push({
         key: `${rec.source}:${item.id}:${dateIso}`,
