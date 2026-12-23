@@ -2659,9 +2659,8 @@
   }
 
   .context-menu .schedule-cell-menu .schedule-preset-direct-btn .schedule-kind-badge {
-    width: 16px;
-    height: 16px;
-    font-size: 10px;
+    width: 14px;
+    height: 14px;
   }
 
   /* Details info icon button, details bubble & reorder drop indicator */
@@ -3238,23 +3237,25 @@
     line-height: 1.4;
   }
 
-  /* Circled first-character kind badges */
+  /* Semantic schedule kind icons */
   .schedule-kind-badge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 15px;
-    height: 15px;
+    width: 14px;
+    height: 14px;
     flex-shrink: 0;
-    border-radius: 50%;
-    border: 1.25px solid currentColor;
-    background: color-mix(in srgb, currentColor 13%, var(--surface));
     color: var(--sch-kind-reminder);
-    font-size: 9.5px;
-    font-weight: 700;
     line-height: 1;
     text-decoration: none;
     user-select: none;
+  }
+
+  .schedule-kind-badge > svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    flex-shrink: 0;
   }
 
   .schedule-kind-badge[data-kind="reminder"] {
@@ -3295,11 +3296,16 @@
 
   .schedule-modal-item .schedule-kind-badge,
   .schedule-popover-kind .schedule-kind-badge,
+  .schedule-popover-title-row .schedule-kind-badge,
   .schedule-kind-select .schedule-kind-badge,
   .schedule-kind-locked-bar .schedule-kind-badge {
-    width: 17px;
-    height: 17px;
-    font-size: 10.5px;
+    width: 15px;
+    height: 15px;
+  }
+
+  .schedule-modal-item-title-row .schedule-kind-badge {
+    vertical-align: -2.5px;
+    margin-right: 5px;
   }
 
   /* Circular completion checkbox for Todo schedule items */
@@ -3344,7 +3350,7 @@
     align-items: center;
     gap: 6px;
     width: fit-content;
-    padding: 4px 10px 4px 6px;
+    padding: 4px 10px 4px 8px;
     border: 1px solid var(--sch-border);
     border-radius: var(--radius-pill);
     background: var(--surface-muted);

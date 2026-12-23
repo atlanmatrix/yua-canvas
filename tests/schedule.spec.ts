@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openSettings } from "./settings-helper.mjs";
 
 function localIso(offsetDays = 0): string {
@@ -35,6 +35,17 @@ async function waitScheduleSaved(page: Page) {
     "data-save-state",
     "已保存至本地",
   );
+}
+
+async function expectKindBadgeIcon(
+  badge: Locator,
+  kind: string,
+  iconName: string,
+) {
+  await expect(badge).toHaveAttribute("data-kind", kind);
+  await expect(badge).toHaveAttribute("data-icon", iconName);
+  await expect(badge).toHaveText("");
+  await expect(badge.locator("svg")).toBeVisible();
 }
 
 async function openNewScheduleForm(
@@ -2843,6 +2854,35 @@ test("right-clicking a date cell opens context menu to directly add presets (出
   await expect(cellMenu.getByRole("menuitem", { name: "出差（上半天）" })).toHaveCount(0);
   await expect(cellMenu.getByRole("menuitem", { name: "添加报销" })).toHaveCount(0);
   await expect(cellMenu.locator(".schedule-preset-direct-btn")).toHaveCount(9);
+  const menuBadges = cellMenu.locator(
+    ".schedule-preset-direct-btn .schedule-kind-badge",
+  );
+  await expect(menuBadges).toHaveCount(9);
+  await expect(menuBadges.locator("svg")).toHaveCount(9);
+  const menuBadgeInfo = await menuBadges.evaluateAll((els) =>
+    els.map((el) => ({
+      kind: el.getAttribute("data-kind"),
+      icon: el.getAttribute("data-icon"),
+      text: el.textContent,
+      borderStyle: getComputedStyle(el).borderStyle,
+    })),
+  );
+  expect(menuBadgeInfo.every((b) => b.text === "")).toBe(true);
+  expect(menuBadgeInfo.every((b) => b.borderStyle === "none")).toBe(true);
+  expect(new Set(menuBadgeInfo.map((b) => b.icon)).size).toBe(9);
+  expect(menuBadgeInfo).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: "reminder", icon: "bell" }),
+      expect.objectContaining({ kind: "record", icon: "notebook-pen" }),
+      expect.objectContaining({ kind: "todo", icon: "list-todo" }),
+      expect.objectContaining({ kind: "overtime", icon: "clock-plus" }),
+      expect.objectContaining({ kind: "leave", icon: "calendar-off" }),
+      expect.objectContaining({ kind: "comp-leave", icon: "calendar-sync" }),
+      expect.objectContaining({ kind: "meeting", icon: "users" }),
+      expect.objectContaining({ kind: "reimbursement", icon: "receipt-text" }),
+      expect.objectContaining({ kind: "trip", icon: "plane" }),
+    ]),
+  );
 
   await cellMenu.locator('[data-preset="trip"]').click();
   await expect(cellMenu).toHaveCount(0);
@@ -2856,7 +2896,7 @@ test("right-clicking a date cell opens context menu to directly add presets (出
     hasText: "上海拜访",
   });
   await expect(tripItem).toBeVisible();
-  await expect(tripItem.locator(".schedule-kind-badge")).toHaveText("出");
+  await expectKindBadgeIcon(tripItem.locator(".schedule-kind-badge"), "trip", "plane");
   await tripItem.click();
   await expect(detailBubble).toContainText("上海");
   await page.keyboard.press("Escape");
@@ -3906,7 +3946,7 @@ test("supports reimbursement preset with dynamic cross-day span, status gradient
   await expect(reloadedBar).toContainText("¥400");
 });
 
-test("supports 9 typed schedule kinds with tailored forms, circled badges, todo completion circle, and post-creation switching rules", async ({
+test("supports 9 typed schedule kinds with tailored forms, semantic kind icons, todo completion circle, and post-creation switching rules", async ({
   page,
 }) => {
   await page.clock.install({ time: new Date(2026, 11, 10, 9, 30, 0) });
@@ -3930,8 +3970,19 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
   await openNewScheduleForm(schedule, "2026-12-03");
   let form = page.locator(".schedule-editor-form");
   await kindSelect(form).click();
-  await expect(page.getByRole("listbox", { name: "日程类型" }).getByRole("option")).toHaveCount(9);
-  await page.getByRole("listbox", { name: "日程类型" }).getByRole("option", { name: "记录", exact: true }).click();
+  const kindListbox = page.getByRole("listbox", { name: "日程类型" });
+  await expect(kindListbox.getByRole("option")).toHaveCount(9);
+  await expect(
+    kindListbox.getByRole("option").locator(".schedule-kind-badge svg"),
+  ).toHaveCount(9);
+  await expectKindBadgeIcon(
+    kindListbox
+      .getByRole("option", { name: "记录", exact: true })
+      .locator(".schedule-kind-badge"),
+    "record",
+    "notebook-pen",
+  );
+  await kindListbox.getByRole("option", { name: "记录", exact: true }).click();
   await expect(form).toHaveAttribute("data-kind", "record");
   await expect(form.getByLabel("标题", { exact: true })).toBeVisible();
   await expect(form.getByLabel("详情", { exact: true })).toBeVisible();
@@ -3948,7 +3999,16 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
     has: page.locator(".schedule-item-title", { hasText: "项目复盘记录" }),
   });
   await expect(recordItem).toBeVisible();
-  await expect(recordItem.locator(".schedule-kind-badge")).toHaveText("记");
+  await expectKindBadgeIcon(
+    recordItem.locator(".schedule-kind-badge"),
+    "record",
+    "notebook-pen",
+  );
+  expect(
+    await recordItem
+      .locator(".schedule-kind-badge")
+      .evaluate((el) => getComputedStyle(el).borderStyle),
+  ).toBe("none");
   await expect(recordItem.locator(".schedule-item-check")).toHaveCount(0);
 
   // 2. 待办: only 标题 / 详情 / 重要性 in form, circular checkbox in calendar
@@ -3968,7 +4028,11 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
     has: page.locator(".schedule-item-title", { hasText: "提交周报" }),
   });
   await expect(todoItem).toBeVisible();
-  await expect(todoItem.locator(".schedule-kind-badge")).toHaveText("待");
+  await expectKindBadgeIcon(
+    todoItem.locator(".schedule-kind-badge"),
+    "todo",
+    "list-todo",
+  );
   const todoCheck = todoItem.locator(".schedule-item-check");
   await expect(todoCheck).toBeVisible();
   const radius = await todoCheck.evaluate((el) => getComputedStyle(el).borderRadius);
@@ -3976,7 +4040,7 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
   await todoCheck.check();
   await expect(todoItem).toHaveAttribute("data-completed", "true");
 
-  // 3. 提醒事项: default kind with badge 提
+  // 3. 提醒事项: default kind with bell icon
   await openNewScheduleForm(schedule, "2026-12-03");
   form = page.locator(".schedule-editor-form");
   await expect(form).toHaveAttribute("data-kind", "reminder");
@@ -3987,7 +4051,11 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
     { has: page.locator(".schedule-item-title", { hasText: "交水电费提醒" }) },
   );
   await expect(reminderItem).toBeVisible();
-  await expect(reminderItem.locator(".schedule-kind-badge")).toHaveText("提");
+  await expectKindBadgeIcon(
+    reminderItem.locator(".schedule-kind-badge"),
+    "reminder",
+    "bell",
+  );
 
   // 4. Switching rules: 记录 <-> 待办 <-> 提醒事项 only
   await todoItem.click();
@@ -4008,7 +4076,11 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
     { has: page.locator(".schedule-item-title", { hasText: "提交周报" }) },
   );
   await expect(convertedRecord).toBeVisible();
-  await expect(convertedRecord.locator(".schedule-kind-badge")).toHaveText("记");
+  await expectKindBadgeIcon(
+    convertedRecord.locator(".schedule-kind-badge"),
+    "record",
+    "notebook-pen",
+  );
   await expect(convertedRecord.locator(".schedule-item-check")).toHaveCount(0);
 
   // Switch 记录 -> 待办 restores checkbox
@@ -4062,7 +4134,11 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
     has: page.locator(".schedule-item-title", { hasText: "发版值班加班" }),
   });
   await expect(otItem).toBeVisible();
-  await expect(otItem.locator(".schedule-kind-badge")).toHaveText("加");
+  await expectKindBadgeIcon(
+    otItem.locator(".schedule-kind-badge"),
+    "overtime",
+    "clock-plus",
+  );
 
   // Editing non-switchable 加班 shows locked bar and no radiogroup
   await otItem.click();
@@ -4070,9 +4146,12 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
   await popover.getByRole("button", { name: "编辑日程" }).click();
   form = page.locator(".schedule-editor-form");
   await expect(kindSelect(form)).toHaveCount(0);
-  await expect(form.locator('[data-kind-locked="true"]')).toHaveAttribute(
-    "data-kind",
+  const lockedBar = form.locator('[data-kind-locked="true"]');
+  await expect(lockedBar).toHaveAttribute("data-kind", "overtime");
+  await expectKindBadgeIcon(
+    lockedBar.locator(".schedule-kind-badge"),
     "overtime",
+    "clock-plus",
   );
   await form.getByRole("button", { name: "取消" }).click();
 
@@ -4087,7 +4166,11 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
     has: page.locator(".schedule-item-title", { hasText: "年假休息" }),
   });
   await expect(leaveItem).toBeVisible();
-  await expect(leaveItem.locator(".schedule-kind-badge")).toHaveText("请");
+  await expectKindBadgeIcon(
+    leaveItem.locator(".schedule-kind-badge"),
+    "leave",
+    "calendar-off",
+  );
   await leaveItem.click();
   await popover.getByRole("button", { name: "编辑日程" }).click();
   await expect(page.locator('.schedule-editor-form [data-kind-locked="true"]')).toHaveAttribute(
@@ -4111,9 +4194,13 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
     { has: page.locator(".schedule-item-title", { hasText: "倒休半天" }) },
   );
   await expect(compItem).toBeVisible();
-  await expect(compItem.locator(".schedule-kind-badge")).toHaveText("调");
+  await expectKindBadgeIcon(
+    compItem.locator(".schedule-kind-badge"),
+    "comp-leave",
+    "calendar-sync",
+  );
 
-  // 7. 会议: single-time picker + badge 会 + locked on edit
+  // 7. 会议: single-time picker + users icon + locked on edit
   await openNewScheduleForm(schedule, "2026-12-07");
   form = page.locator(".schedule-editor-form");
   await selectKind(form, "会议");
@@ -4130,7 +4217,11 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
     has: page.locator(".schedule-item-title", { hasText: "产品评审会" }),
   });
   await expect(meetingItem).toBeVisible();
-  await expect(meetingItem.locator(".schedule-kind-badge")).toHaveText("会");
+  await expectKindBadgeIcon(
+    meetingItem.locator(".schedule-kind-badge"),
+    "meeting",
+    "users",
+  );
   await meetingItem.click();
   await popover.getByRole("button", { name: "编辑日程" }).click();
   await expect(page.locator('.schedule-editor-form [data-kind-locked="true"]')).toHaveAttribute(
@@ -4139,13 +4230,15 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
   );
   await page.locator(".schedule-editor-form").getByRole("button", { name: "取消" }).click();
 
-  // Check day modal also renders circle badge before title
+  // Check day modal also renders semantic kind icon before title
   await cell("2026-12-03").dblclick();
   const dayModal = page.locator(".schedule-day-modal");
   await expect(dayModal).toBeVisible();
-  await expect(
+  await expectKindBadgeIcon(
     dayModal.locator('.schedule-modal-item[data-kind="record"] .schedule-kind-badge'),
-  ).toHaveText("记");
+    "record",
+    "notebook-pen",
+  );
   await dayModal.getByRole("button", { name: "关闭" }).first().click();
 
   // Reload persistence
@@ -4153,18 +4246,26 @@ test("supports 9 typed schedule kinds with tailored forms, circled badges, todo 
   await page.reload();
   const reloaded = page.locator(".schedule-page");
   await expect(reloaded).toBeVisible();
-  await expect(
+  await expectKindBadgeIcon(
     reloaded.locator('.schedule-item[data-kind="overtime"] .schedule-kind-badge'),
-  ).toHaveText("加");
-  await expect(
+    "overtime",
+    "clock-plus",
+  );
+  await expectKindBadgeIcon(
     reloaded.locator('.schedule-item[data-kind="leave"] .schedule-kind-badge'),
-  ).toHaveText("请");
-  await expect(
+    "leave",
+    "calendar-off",
+  );
+  await expectKindBadgeIcon(
     reloaded.locator('.schedule-item[data-kind="comp-leave"] .schedule-kind-badge'),
-  ).toHaveText("调");
-  await expect(
+    "comp-leave",
+    "calendar-sync",
+  );
+  await expectKindBadgeIcon(
     reloaded.locator('.schedule-item[data-kind="meeting"] .schedule-kind-badge'),
-  ).toHaveText("会");
+    "meeting",
+    "users",
+  );
 });
 
 test("supports trip location with multi-day half-day span and reimbursement linking to trip with multiple amounts", async ({
@@ -4199,7 +4300,11 @@ test("supports trip location with multi-day half-day span and reimbursement link
   await expect(tripBar).toBeVisible();
   await expect(tripBar).toHaveAttribute("data-span-start", "2026-12-08");
   await expect(tripBar).toHaveAttribute("data-span-end", "2026-12-10");
-  await expect(tripBar.locator(".schedule-kind-badge")).toHaveText("出");
+  await expectKindBadgeIcon(
+    tripBar.locator(".schedule-kind-badge"),
+    "trip",
+    "plane",
+  );
   await expect(tripBar).toContainText("客户现场拜访");
 
   await tripBar.click();
@@ -4246,7 +4351,11 @@ test("supports trip location with multi-day half-day span and reimbursement link
     '.schedule-span-bar[data-kind="reimbursement"][data-span-start="2026-12-12"]',
   );
   await expect(reimbBar).toBeVisible();
-  await expect(reimbBar.locator(".schedule-kind-badge")).toHaveText("报");
+  await expectKindBadgeIcon(
+    reimbBar.locator(".schedule-kind-badge"),
+    "reimbursement",
+    "receipt-text",
+  );
   await expect(reimbBar).toContainText("客户现场拜访");
   await expect(reimbBar).not.toContainText("报销 · ");
   await expect(reimbBar).toContainText("¥800.50");

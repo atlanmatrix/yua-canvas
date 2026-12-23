@@ -134,39 +134,6 @@ export const SCHEDULE_KIND_LABELS: Record<ScheduleItemKind, string> = {
   trip: "出差",
 };
 
-export const SCHEDULE_KIND_BADGES_ZH: Record<ScheduleItemKind, string> = {
-  reminder: "提",
-  record: "记",
-  todo: "待",
-  overtime: "加",
-  leave: "请",
-  "comp-leave": "调",
-  meeting: "会",
-  reimbursement: "报",
-  trip: "出",
-};
-
-export const SCHEDULE_KIND_BADGES_EN: Record<ScheduleItemKind, string> = {
-  reminder: "R",
-  record: "N",
-  todo: "T",
-  overtime: "O",
-  leave: "L",
-  "comp-leave": "C",
-  meeting: "M",
-  reimbursement: "E",
-  trip: "B",
-};
-
-export function scheduleKindBadgeChar(
-  kind: ScheduleItemKind,
-  lang: "zh-CN" | "en-US" = "zh-CN",
-): string {
-  return lang === "en-US"
-    ? SCHEDULE_KIND_BADGES_EN[kind]
-    : SCHEDULE_KIND_BADGES_ZH[kind];
-}
-
 export const SCHEDULE_HALF_DAY_SLOTS = ["am", "pm"] as const;
 export type ScheduleHalfDaySlot = (typeof SCHEDULE_HALF_DAY_SLOTS)[number];
 

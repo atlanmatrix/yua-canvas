@@ -83,7 +83,6 @@ import {
   resolveSchedulePanAxis,
   SCHEDULE_KIND_LABELS,
   SCHEDULE_TONE_LABELS,
-  scheduleKindBadgeChar,
   schedulePanDeltaMonths,
   setReimbursementStatusOnDate,
   shiftIsoMonthChecked,
@@ -99,6 +98,7 @@ import {
   type WeekRowLayout,
   type WeekSpanBar,
 } from "./scheduleData";
+import { ScheduleKindBadge } from "./ScheduleKindBadge";
 import {
   getNotificationPermission,
   type ReminderPermission,
@@ -610,22 +610,6 @@ function formatDisplayTime(time: string): string {
   return trimmed;
 }
 
-function renderKindBadge(
-  kind: ScheduleItemKind,
-  lang: "zh-CN" | "en-US",
-) {
-  return (
-    <span
-      className="schedule-kind-badge"
-      data-kind={kind}
-      title={tr(SCHEDULE_KIND_LABELS[kind])}
-      aria-hidden="true"
-    >
-      {scheduleKindBadgeChar(kind, lang)}
-    </span>
-  );
-}
-
 function resolvePanTarget(
   baseMonth: string,
   offsetX: number,
@@ -1035,7 +1019,7 @@ function renderDayItemsStackView(
                   )}
                   <div className="schedule-modal-item-main">
                     <div className="schedule-modal-item-title-row">
-                      {renderKindBadge(itemKind, ctx.lang)}
+                      <ScheduleKindBadge kind={itemKind} showTitle />
                       <span className="schedule-item-title">{item.title}</span>
                       {reimbAmountText && (
                         <span className="schedule-reimb-amount">
@@ -1146,7 +1130,7 @@ function renderDayItemsStackView(
               ) : (
                 <>
                   {checkEl}
-                  {renderKindBadge(itemKind, ctx.lang)}
+                  <ScheduleKindBadge kind={itemKind} showTitle />
                   <span className="schedule-item-title">{item.title}</span>
                   {reimbAmountText && (
                     <span className="schedule-reimb-amount">
@@ -1316,7 +1300,7 @@ function renderWeekSpanBarView(
           })}
         </div>
         <div className="schedule-reimb-bar-content">
-          {renderKindBadge("reimbursement", ctx.lang)}
+          <ScheduleKindBadge kind="reimbursement" showTitle />
           <span className="schedule-item-title">{item.title}</span>
           {amountText && (
             <span className="schedule-reimb-amount">{amountText}</span>
@@ -1496,7 +1480,7 @@ function renderWeekSpanBarView(
             onChange={() => {}}
           />
         ))}
-      {renderKindBadge(itemKind, ctx.lang)}
+      <ScheduleKindBadge kind={itemKind} showTitle />
       <span className="schedule-item-title">{item.title}</span>
       {hasDetails && ctx.interactive && !bar.endsAfterWeek && (
         <button
@@ -4765,7 +4749,7 @@ export function SchedulePage({
                 {timeLabel && !isReimb && (
                   <span className="schedule-item-time">{timeLabel}</span>
                 )}
-                {renderKindBadge(itemKind, lang)}
+                <ScheduleKindBadge kind={itemKind} showTitle />
                 <span className="schedule-item-title">{item.title}</span>
                 {isReimb && item.reimbursement && (
                   <>
@@ -4964,7 +4948,7 @@ export function SchedulePage({
                 >
                   <div className="schedule-popover-head">
                     <div className="schedule-popover-title-row">
-                      {renderKindBadge("reimbursement", lang)}
+                      <ScheduleKindBadge kind="reimbursement" showTitle />
                       <span
                         className="schedule-reimb-status-pill"
                         data-reimbursement-status={statusOnDate}
@@ -5176,7 +5160,7 @@ export function SchedulePage({
                       className="schedule-popover-kind"
                       data-kind={itemKind}
                     >
-                      {renderKindBadge(itemKind, lang)}
+                      <ScheduleKindBadge kind={itemKind} showTitle />
                       <span>{tr(SCHEDULE_KIND_LABELS[itemKind])}</span>
                     </span>
                     {showImportancePill && (
@@ -5564,7 +5548,7 @@ export function SchedulePage({
               {itemDrag.timeLabel && (
                 <span className="schedule-item-time">{itemDrag.timeLabel}</span>
               )}
-              {renderKindBadge(itemDrag.kind, lang)}
+              <ScheduleKindBadge kind={itemDrag.kind} showTitle />
               <span className="schedule-item-title">{itemDrag.itemTitle}</span>
               {itemDrag.spanDays > 0 && (
                 <span className="schedule-drag-ghost-span">
@@ -5750,10 +5734,10 @@ export function SchedulePage({
                               >
                                 {tr(toneLabel)}
                               </span>
-                              {renderKindBadge(
-                                resolveScheduleItemKind(entry.item),
-                                lang,
-                              )}
+                              <ScheduleKindBadge
+                                kind={resolveScheduleItemKind(entry.item)}
+                                showTitle
+                              />
                               <span className="schedule-summary-row-title">
                                 {entry.item.title}
                               </span>

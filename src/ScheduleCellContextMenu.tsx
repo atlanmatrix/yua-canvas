@@ -5,9 +5,9 @@ import {
   formatFullDate,
   SCHEDULE_ITEM_KINDS,
   SCHEDULE_KIND_LABELS,
-  scheduleKindBadgeChar,
   type ScheduleItemKind,
 } from "./scheduleData";
+import { ScheduleKindBadge } from "./ScheduleKindBadge";
 
 export function ScheduleCellContextMenu({
   dateIso,
@@ -46,13 +46,7 @@ export function ScheduleCellContextMenu({
               role="menuitem"
               onClick={() => onAddKind(kind)}
             >
-              <span
-                className="schedule-kind-badge"
-                data-kind={kind}
-                aria-hidden="true"
-              >
-                {scheduleKindBadgeChar(kind, lang)}
-              </span>
+              <ScheduleKindBadge kind={kind} />
               <span>{tr(SCHEDULE_KIND_LABELS[kind])}</span>
             </button>
           ))}

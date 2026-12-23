@@ -42,7 +42,6 @@ import {
   SCHEDULE_REPEAT_LABELS,
   SCHEDULE_REPEAT_MODES,
   SCHEDULE_TONE_LABELS,
-  scheduleKindBadgeChar,
   setReimbursementStatusOnDate,
   sumReimbursementAmounts,
   SUNDAY_FIRST_WEEKDAY_INDICES,
@@ -63,6 +62,7 @@ import {
   type ScheduleRepeat,
   type ScheduleTone,
 } from "./scheduleData";
+import { ScheduleKindBadge } from "./ScheduleKindBadge";
 import {
   formatParsedCandidateLabel,
   parseDateTimeCandidates,
@@ -1146,13 +1146,7 @@ export function ScheduleItemEditor({
                 data-kind={effectiveKind}
                 data-kind-locked="true"
               >
-                <span
-                  className="schedule-kind-badge"
-                  data-kind={effectiveKind}
-                  aria-hidden="true"
-                >
-                  {scheduleKindBadgeChar(effectiveKind, lang)}
-                </span>
+                <ScheduleKindBadge kind={effectiveKind} />
                 <span className="schedule-kind-locked-label">
                   {tr(SCHEDULE_KIND_LABELS[effectiveKind])}
                 </span>
@@ -1172,15 +1166,7 @@ export function ScheduleItemEditor({
                 options={allowedKinds.map((k) => ({
                   value: k,
                   label: tr(SCHEDULE_KIND_LABELS[k]),
-                  leading: (
-                    <span
-                      className="schedule-kind-badge"
-                      data-kind={k}
-                      aria-hidden="true"
-                    >
-                      {scheduleKindBadgeChar(k, lang)}
-                    </span>
-                  ),
+                  leading: <ScheduleKindBadge kind={k} />,
                 }))}
                 onChange={(value) =>
                   handleKindChange(value as ScheduleItemKind)
