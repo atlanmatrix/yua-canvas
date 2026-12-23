@@ -28,7 +28,7 @@ const MiniCard = memo(function MiniCard({
     if (
       card.masked ||
       card.displayMode === "small" ||
-      !["image", "miniature", "gallery"].includes(card.kind) ||
+      !["image", "gallery"].includes(card.kind) ||
       !previewBlob
     ) {
       setImage("");

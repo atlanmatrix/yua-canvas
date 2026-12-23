@@ -204,7 +204,7 @@ test("bottom toolbar presents primary tools in order without search bar", async 
 }) => {
   await page.goto("/");
   const tools = page.locator(".toolbar button");
-  await expect(tools).toHaveCount(6);
+  await expect(tools).toHaveCount(5);
   const names = await tools.evaluateAll((buttons) =>
     buttons.map((b) => b.getAttribute("aria-label") || b.textContent),
   );
@@ -214,7 +214,6 @@ test("bottom toolbar presents primary tools in order without search bar", async 
     "上传文件",
     "导入目录",
     "创建子画布",
-    "添加 miniature",
   ]);
   await expect(page.locator(".search")).toHaveCount(0);
 });

@@ -95,7 +95,7 @@ async function previewImage(frame: HTMLElement) {
         !(
           n instanceof Element &&
           n.matches(
-            ".component-remark,.flowchart-card-title,.card-paint-strokes,.pdf-navigation,.agent-readonly,button:not(.canvas-card-preview button),input,textarea,select",
+            ".component-remark,.flowchart-card-title,.card-paint-strokes,.pdf-navigation,button:not(.canvas-card-preview button),input,textarea,select",
           )
         ),
     });

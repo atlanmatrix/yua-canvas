@@ -364,19 +364,13 @@
     width: 460px;
   }
 
-  .application-dialog label,
-  .miniature-dialog label {
+  .application-dialog label {
     display: block;
     font-size: var(--text-base);
     color: var(--ink);
   }
 
-  .miniature-dialog label + label {
-    margin-top: 12px;
-  }
-
-  .application-dialog :is(input, textarea),
-  .miniature-dialog :is(input, textarea) {
+  .application-dialog :is(input, textarea) {
     display: block;
     width: 100%;
     margin: 6px 0 0;
@@ -384,8 +378,7 @@
     border-color: var(--field-border);
   }
 
-  .application-dialog input,
-  .miniature-dialog input {
+  .application-dialog input {
     height: var(--field-height);
     min-height: var(--field-height);
     padding: 0 12px;
@@ -398,13 +391,8 @@
     font: var(--text-base) / 1.5 var(--font-mono);
   }
 
-  .miniature-dialog textarea {
-    resize: vertical;
-  }
-
   .application-dialog [role="alert"],
-  .local-launcher-dialog [role="alert"],
-  .miniature-dialog [role="alert"] {
+  .local-launcher-dialog [role="alert"] {
     margin: 8px 0 0;
     color: var(--danger);
     font-size: var(--text-sm);

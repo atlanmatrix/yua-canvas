@@ -76,8 +76,6 @@ test("hover and click open all component types; text is created at zoomed right-
     "Excel 表格",
     "Word 文档",
     "PPT 演示文稿",
-    "Agent",
-    "Miniature",
   ]);
   await trigger.click();
   await expect(submenu).toBeVisible();
@@ -225,7 +223,7 @@ test("diagonal pointer travel reaches the last child on either side of a scrolli
     await page.mouse.click(x, 180, { button: "right" });
     const trigger = page.getByRole("menuitem", { name: "新建", exact: true });
     await trigger.hover();
-    const item = page.getByRole("menuitem", { name: "Miniature", exact: true });
+    const item = page.getByRole("menuitem", { name: "文件", exact: true });
     const rect = (await item.boundingBox())!;
     await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2, {
       steps: 24,
@@ -233,10 +231,10 @@ test("diagonal pointer travel reaches the last child on either side of a scrolli
     await expect(item).toBeVisible();
     await page.mouse.down();
     await page.mouse.up();
-    const dialog = page.getByRole("dialog", { name: "添加 miniature" });
-    await expect(dialog).toBeVisible();
+    const editor = page.getByRole("textbox", { name: "文件内容" });
+    await expect(editor).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
+    await expect(editor).toHaveCount(0);
   }
 });
 

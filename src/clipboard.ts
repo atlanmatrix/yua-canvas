@@ -98,9 +98,7 @@ export function clipboardCopy(cards: Card[]): ClipboardCopy {
         return `${c.title || "图库"} (${(c.gallery || []).length})`;
       return c.kind === "canvas"
         ? c.title || "子画布"
-        : c.kind === "miniature"
-          ? c.miniatureView || c.text
-          : c.text;
+        : c.text;
     }),
   ).then((parts) => new Blob([parts.join("\n\n")], { type: "text/plain" }));
   return {

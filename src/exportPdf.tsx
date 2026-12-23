@@ -78,7 +78,7 @@ async function content(
         mime={card.mime}
       />
     );
-  if (card.blob && (card.kind === "image" || card.kind === "miniature")) {
+  if (card.blob && card.kind === "image") {
     const imageBlob =
       card.kind === "image" && hasExportableCardStrokes(card)
         ? (await exportAnnotatedImage(card)).blob

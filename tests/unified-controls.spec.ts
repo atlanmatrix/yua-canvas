@@ -217,7 +217,7 @@ test("zoom steps, limits and sparse dots survive a reload", async ({
   await expect(plus).toBeDisabled();
 });
 
-test("schedule editor, unit converter, agent settings, file editor, and cloud controls keep unified height, border, and alignment", async ({
+test("schedule editor, unit converter, file editor, and cloud controls keep unified height, border, and alignment", async ({
   page,
 }) => {
   const shotDir = process.env.CONTROL_QA_DIR || "";
@@ -373,34 +373,6 @@ test("schedule editor, unit converter, agent settings, file editor, and cloud co
   }
   await page.keyboard.press("Escape");
   await expect(convDialog).toHaveCount(0);
-
-  // 3. Agent settings: URL input, protocol SelectField, model input, and API key input share height & radius
-  await page
-    .locator(".canvas")
-    .click({ button: "right", position: { x: 960, y: 420 } });
-  await page.getByRole("menuitem", { name: "新建", exact: true }).hover();
-  await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
-  const agentCard = page.locator(".card-agent").last();
-  await agentCard.getByRole("button", { name: "配置 Agent", exact: true }).click();
-  const urlInput = agentCard.getByLabel("接口地址");
-  const protocolSelect = agentCard.getByRole("combobox", { name: "接口协议" });
-  const modelInput = agentCard.getByLabel("模型");
-  const keyInput = agentCard.getByLabel("API Key");
-  const agentHeights = await Promise.all([
-    urlInput.boundingBox(),
-    protocolSelect.boundingBox(),
-    modelInput.boundingBox(),
-    keyInput.boundingBox(),
-  ]);
-  for (const box of agentHeights) {
-    expect(box!.height).toBeCloseTo(34, 1);
-  }
-  await expect(protocolSelect).toHaveCSS("justify-content", "space-between");
-  await expect(urlInput).toHaveCSS("border-radius", "8px");
-  await expect(protocolSelect).toHaveCSS("border-radius", "8px");
-  if (shotDir) {
-    await agentCard.screenshot({ path: `${shotDir}/agent-settings.png` });
-  }
 
   // 4. InlineFileEditor active toolbar: filename button, file type combobox, preview/edit buttons share 28px height & alignment
   await page.getByTestId("files").setInputFiles({

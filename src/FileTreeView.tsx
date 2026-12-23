@@ -97,8 +97,6 @@ function CategoryIcon({
       return <Workflow size={size} className="ft-icon ft-icon-flowchart" />;
     case "mermaid":
       return <Network size={size} className="ft-icon ft-icon-mermaid" />;
-    case "miniature":
-      return <Box size={size} className="ft-icon ft-icon-miniature" />;
     case "matter":
       return <CalendarDays size={size} className="ft-icon ft-icon-matter" />;
     case "application":
@@ -107,8 +105,6 @@ function CategoryIcon({
       ) : (
         <Code2 size={size} className="ft-icon ft-icon-app" />
       );
-    case "agent":
-      return <Bot size={size} className="ft-icon ft-icon-agent" />;
     case "tool":
       return card?.kind === "weather" ? (
         <CloudSun size={size} className="ft-icon ft-icon-tool" />

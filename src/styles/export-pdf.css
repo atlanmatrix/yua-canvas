@@ -41,8 +41,6 @@
       .todo-list,
       .tool-component,
       .tool-body,
-      .agent-card,
-      .agent-messages,
       .file-text
     ) {
     height: auto;
@@ -53,7 +51,7 @@
   }
 
   .pdf-export
-    :is(.file-text, .mermaid-preview, .tool-component, .agent-card, .todo-list) {
+    :is(.file-text, .mermaid-preview, .tool-component, .todo-list) {
     margin: 0;
     padding: 0;
     background: transparent;
@@ -95,10 +93,6 @@
     display: block;
     width: 100%;
     height: auto;
-  }
-
-  .pdf-export .agent-readonly {
-    display: none;
   }
 
   .pdf-export .pdf-flowchart-title {

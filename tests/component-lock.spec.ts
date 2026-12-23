@@ -948,7 +948,6 @@ test("every editable component kind encrypts and restores; malformed envelopes a
     const { createLockProfile, lockCard, unlockCard } =
       await import("/src/encryption.ts");
     const { exportBoard, importBoard } = await import("/src/storage.ts");
-    const { defaultAgent } = await import("/src/agent.ts");
     const profile = await createLockProfile(password);
     const base = {
       id: "test",
@@ -975,8 +974,6 @@ test("every editable component kind encrypts and restores; malformed envelopes a
         blob: new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }),
       },
       { kind: "mermaid", text: "flowchart LR\n A --> B" },
-      { kind: "miniature", text: "https://example.com/scene" },
-      { kind: "agent", text: JSON.stringify(defaultAgent) },
       { kind: "vscode", text: "/private/project" },
       { kind: "iterm2", text: "echo private" },
       {
@@ -1059,7 +1056,7 @@ test("every editable component kind encrypts and restores; malformed envelopes a
     }
     return { restored, unique: new Set(ids).size, rejected };
   }, password);
-  expect(result.restored).toHaveLength(15);
-  expect(result.unique).toBe(15);
+  expect(result.restored).toHaveLength(13);
+  expect(result.unique).toBe(13);
   expect(result.rejected).toBe(5);
 });

@@ -47,9 +47,7 @@ import {
 import {
   addDaysIso,
   buildMonthWeekLayouts,
-  buildPresetScheduleItem,
   collectScheduleHeaderSummary,
-  DEFAULT_MEETING_REMINDER_RULES,
   diffDaysIso,
   effectiveItemReminder,
   formatClockTime,
@@ -92,7 +90,6 @@ import {
   sortScheduleItems,
   toggleScheduleItemCompleted,
   type ReimbursementStatus,
-  type ScheduleHalfDay,
   type ScheduleItem,
   type ScheduleItemKind,
   type SchedulePresetKind,
@@ -506,6 +503,7 @@ function computeBubbleLayout(anchor: AnchorRect, width = 300) {
 type ScheduleEditorState = {
   key: string;
   preset?: "meeting";
+  defaultKind?: ScheduleItemKind;
   initial?: ScheduleItemDraftInput;
   defaultDate?: string;
   defaultEndDate?: string;
@@ -3709,7 +3707,11 @@ export function SchedulePage({
     }
   };
 
-  const openNewDraft = (date?: string, endDate?: string) => {
+  const openNewDraft = (
+    date?: string,
+    endDate?: string,
+    defaultKind?: ScheduleItemKind,
+  ) => {
     if (!editable) return;
     setDetailPopover(null);
     setCellMenu(null);
@@ -3717,25 +3719,7 @@ export function SchedulePage({
       key: `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       defaultDate: date,
       defaultEndDate: endDate,
-    });
-  };
-
-  const openMeetingDraft = (dateIso: string) => {
-    if (!editable) return;
-    setDetailPopover(null);
-    setCellMenu(null);
-    setEditorDraft({
-      key: `meeting-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      preset: "meeting",
-      initial: {
-        kind: "meeting",
-        date: dateIso,
-        time: formatClockTime(new Date()),
-        title: tr("会议"),
-        tone: "normal",
-        checkable: false,
-        reminder: { ...DEFAULT_MEETING_REMINDER_RULES },
-      },
+      ...(defaultKind ? { defaultKind } : {}),
     });
   };
 
@@ -4317,32 +4301,6 @@ export function SchedulePage({
     });
   };
 
-  const addPresetItem = (
-    dateIso: string,
-    kind: SchedulePresetKind,
-    halfDay?: ScheduleHalfDay,
-    location?: string,
-    extra?: { amount?: number; note?: string },
-  ) => {
-    if (!editable) return;
-    const entry = buildPresetScheduleItem({
-      id: makeItemId(),
-      date: dateIso,
-      kind,
-      halfDay,
-      location,
-      amount: extra?.amount,
-      note: extra?.note,
-      lang,
-    });
-    commit({
-      ...state,
-      selectedDate: dateIso,
-      items: [...state.items, entry],
-    });
-    setCellMenu(null);
-  };
-
   const updateReimbursementStatus = (
     itemId: string,
     targetDate: string,
@@ -4447,14 +4405,14 @@ export function SchedulePage({
       entry.reimbursement = payload.reimbursement;
     } else {
       const preservedPreset =
-        payload.presetKind && payload.presetKind !== "reimbursement"
-          ? payload.presetKind
-          : savedKind &&
-              ["trip", "comp-leave", "leave", "overtime"].includes(savedKind)
-            ? (savedKind as SchedulePresetKind)
-            : existing?.presetKind && existing.presetKind !== "reimbursement"
-              ? existing.presetKind
-              : undefined;
+        savedKind &&
+        ["trip", "comp-leave", "leave", "overtime"].includes(savedKind)
+          ? (savedKind as SchedulePresetKind)
+          : !savedKind &&
+              payload.presetKind &&
+              payload.presetKind !== "reimbursement"
+            ? payload.presetKind
+            : undefined;
       if (preservedPreset) entry.presetKind = preservedPreset;
       if (payload.endDate && payload.endDate > payload.date) {
         entry.endDate = payload.endDate;
@@ -5533,6 +5491,7 @@ export function SchedulePage({
             key={editorDraft.key}
             mode="schedule"
             preset={editorDraft.preset}
+            defaultKind={editorDraft.defaultKind}
             initial={editorDraft.initial}
             defaultDate={editorDraft.defaultDate}
             defaultEndDate={editorDraft.defaultEndDate}
@@ -5562,14 +5521,11 @@ export function SchedulePage({
                 x={cellMenu.x}
                 y={cellMenu.y}
                 lang={lang}
-                onAddPreset={(kind, halfDay, location, extra) =>
-                  addPresetItem(cellMenu.dateIso, kind, halfDay, location, extra)
-                }
-                onNewMeeting={() => {
+                onAddKind={(kind) => {
                   const dateIso = cellMenu.dateIso;
                   setCellMenu(null);
                   selectDay(dateIso);
-                  openMeetingDraft(dateIso);
+                  openNewDraft(dateIso, undefined, kind);
                 }}
                 onNewSchedule={() => {
                   const dateIso = cellMenu.dateIso;

@@ -24,10 +24,8 @@ export type FileTreeCategory =
   | "mindmap"
   | "flowchart"
   | "mermaid"
-  | "miniature"
   | "matter"
   | "application"
-  | "agent"
   | "tool"
   | "relax"
   | "locked";
@@ -130,9 +128,7 @@ export function cardCategory(card: Card): FileTreeCategory {
     case "mindmap":
     case "flowchart":
     case "mermaid":
-    case "miniature":
     case "matter":
-    case "agent":
       return card.kind;
     default:
       return "file";
@@ -168,14 +164,10 @@ export function cardTypeLabel(card: Card, category = cardCategory(card)): string
       return tr("流程图");
     case "mermaid":
       return "Mermaid";
-    case "miniature":
-      return "Miniature";
     case "matter":
       return tr("事项");
     case "application":
       return card.kind === "vscode" ? "VS Code" : tr("命令执行");
-    case "agent":
-      return "Agent";
     case "tool":
       return isToolKind(card.kind) ? tr(TOOL_NAMES[card.kind]) : tr("工具");
     case "relax":

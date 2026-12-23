@@ -87,6 +87,37 @@ export const SWITCHABLE_SCHEDULE_KINDS = [
   "todo",
 ] as const satisfies readonly ScheduleItemKind[];
 
+export function hasUrlFeature(
+  feature: string,
+  loc?: { search?: string; hash?: string },
+): boolean {
+  const target = feature.trim().toLowerCase();
+  if (!target) return false;
+  const source =
+    loc ??
+    (globalThis as { location?: { search?: string; hash?: string } }).location;
+  if (!source) return false;
+  const searchSources: string[] = [];
+  if (source.search) searchSources.push(source.search);
+  if (source.hash) {
+    const hashQueryIndex = source.hash.indexOf("?");
+    if (hashQueryIndex >= 0) {
+      searchSources.push(source.hash.slice(hashQueryIndex));
+    }
+  }
+  for (const raw of searchSources) {
+    const params = new URLSearchParams(raw.startsWith("?") ? raw : `?${raw}`);
+    for (const value of params.getAll("feature")) {
+      const tokens = value
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      if (tokens.includes(target)) return true;
+    }
+  }
+  return false;
+}
+
 export function isSwitchableScheduleKind(kind: ScheduleItemKind): boolean {
   return (SWITCHABLE_SCHEDULE_KINDS as readonly string[]).includes(kind);
 }
@@ -2552,7 +2583,7 @@ export function buildPresetScheduleItem(params: {
           : halfDay === "pm"
             ? "出差（下半天）"
             : "出差";
-      title = location ? `${baseTitle} · ${location}` : baseTitle;
+      title = location || baseTitle;
       break;
     }
     case "comp-leave": {
@@ -2603,7 +2634,7 @@ export function buildPresetScheduleItem(params: {
       time = "";
       tone = "normal";
       const baseTitle = isEn ? "Reimbursement" : "报销";
-      title = note ? `${baseTitle} · ${note}` : baseTitle;
+      title = note || baseTitle;
       const amount = normalizeReimbursementAmount(params.amount);
       reimbursement = {
         reimbursementType: "general",

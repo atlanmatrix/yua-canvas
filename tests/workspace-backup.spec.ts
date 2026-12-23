@@ -115,11 +115,11 @@ async function seed(page: Page) {
               },
               {
                 ...note("scene", 400),
-                kind: "miniature",
-                title: "城市",
-                text: "https://atlanmatrix.github.io/codex-playground/city/",
-                width: 640,
-                height: 520,
+                kind: "mermaid",
+                title: "流程图",
+                text: "flowchart LR\n  A --> B",
+                width: 360,
+                height: 240,
               },
               {
                 ...note("deep-node", 80, 800),

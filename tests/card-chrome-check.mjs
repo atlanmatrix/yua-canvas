@@ -25,7 +25,7 @@ test("auditCardChromeCss flags host overflow clipping, clip-path, contain, paddi
     ],
     [
       "host overflow-x: clip",
-      "@layer features { .card-agent { overflow-x: clip; } }",
+      "@layer features { .card-matter { overflow-x: clip; } }",
       "overflow-x",
     ],
     [
@@ -60,12 +60,12 @@ test("auditCardChromeCss flags host overflow clipping, clip-path, contain, paddi
     ],
     [
       "component-viewport z-index override",
-      "@layer features { .card-agent .component-viewport { z-index: 10; } }",
+      "@layer features { .card-matter .component-viewport { z-index: 10; } }",
       "z-index",
     ],
     [
       "component-viewport isolation override",
-      "@layer features { .card-agent .component-viewport { isolation: auto; } }",
+      "@layer features { .card-matter .component-viewport { isolation: auto; } }",
       "isolation",
     ],
   ];

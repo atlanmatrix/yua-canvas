@@ -1214,16 +1214,13 @@
   /* Scrollers handled before canvas pan/zoom gestures */
   .canvas
     :is(
-      .agent-messages,
-      .agent-settings,
       .inline-file-textarea,
       .inline-file-preview,
       .todo-list,
       .file-content-thumbnail,
       .markdown-file-preview,
       .app-terminal pre
-    ),
-  .share-surface :is(.agent-messages, .agent-settings) {
+    ) {
     touch-action: none;
   }
 
@@ -1507,7 +1504,7 @@
     .canvas {
       -webkit-touch-callout: none;
     }
-    .canvas :is(input, textarea, [contenteditable], .agent-messages) {
+    .canvas :is(input, textarea, [contenteditable]) {
       -webkit-touch-callout: default;
     }
   }

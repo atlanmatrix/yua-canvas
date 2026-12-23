@@ -170,22 +170,6 @@ for (const dpr of [1, 2])
           height: 400,
           text: "{}",
         },
-        {
-          ...note("agent"),
-          kind: "agent",
-          displayMode: "medium",
-          x: 1070,
-          y: 420,
-          width: 640,
-          height: 400,
-          text: JSON.stringify({
-            baseUrl: "https://api.openai.com/v1",
-            model: "test-model",
-            protocol: "responses",
-            instructions: "",
-            messages: [{ role: "user", content: "对话文字" }],
-          }),
-        },
       ]);
       await page.locator(".zoom-percentage").click();
       const noteBody = page.locator(
@@ -202,16 +186,11 @@ for (const dpr of [1, 2])
         code,
         page.locator(".todo-row [data-task-text]"),
         page.locator(".app-terminal pre"),
-        page.getByRole("textbox", { name: "发送给 Agent" }),
-        page.locator(".agent-message > div"),
       ]) {
         await expect(el).toHaveCSS("font-size", "13px");
         expect(await visualFont(el)).toBeCloseTo(13, 2);
       }
       await expect(page.locator(".calculator-display")).toHaveCSS("font-size", "24px");
-      expect(
-        await page.locator(".agent-messages").evaluate((el) => el.clientHeight),
-      ).toBeGreaterThanOrEqual(48);
       const wrapped = await page
         .locator('[data-card-id="short"] .file-content-thumbnail')
         .evaluate((el) => ({

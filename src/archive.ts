@@ -176,26 +176,13 @@ export async function createArchive(fragment: Fragment): Promise<Blob> {
                   2,
                 ),
               )
-            : card.kind === "miniature"
-              ? strToU8(card.text)
               : new Uint8Array(await downloaded.blob.arrayBuffer());
-        let coverFile: string | undefined;
-        if (card.kind === "miniature" && card.blob) {
-          const extension = card.blob.type === "image/webp" ? "webp" : "png";
-          coverFile = `${prefix}${stem}.cover.${extension}`;
-          let coverIndex = 2;
-          while (used.has(coverFile.toLowerCase()))
-            coverFile = `${prefix}${stem}.cover (${coverIndex++}).${extension}`;
-          used.add(coverFile.toLowerCase());
-          entries[coverFile] = new Uint8Array(await card.blob.arrayBuffer());
-        }
         return {
           lock: card.lock,
           locked: card.locked,
           id: card.id,
           kind: card.kind,
           file: path,
-          coverFile,
           displayMode: card.displayMode,
           customSize: card.customSize,
           previewWidth: card.previewWidth,
@@ -205,7 +192,6 @@ export async function createArchive(fragment: Fragment): Promise<Blob> {
           remark: card.remark,
           textStyle: card.textStyle,
           textRuns: card.textRuns,
-          miniatureView: card.miniatureView,
           pdfPage: card.pdfPage,
           slidePage: card.slidePage,
           editableFile: card.editableFile,
@@ -356,28 +342,16 @@ export async function readArchive(
         if (typeof meta.file !== "string" || !content)
           throw Error("ZIP 中缺少元数据引用的文件");
         used.add(filePath);
-        let coverPath: string | undefined;
-        if (meta.kind === "miniature" && meta.coverFile !== undefined) {
-          if (
-            typeof meta.coverFile !== "string" ||
-            !entries.has(prefix + meta.coverFile)
-          )
-            throw Error("ZIP 中缺少场景封面");
-          coverPath = prefix + meta.coverFile;
-          used.add(coverPath);
-        }
         let text = "",
           tasks;
         if (
           !meta.locked &&
           (meta.kind === "text" ||
-            meta.kind === "miniature" ||
             meta.kind === "mermaid" ||
             meta.kind === "flowchart" ||
             meta.kind === "mindmap" ||
             meta.kind === "vscode" ||
             meta.kind === "iterm2" ||
-            meta.kind === "agent" ||
             meta.kind === "schedule" ||
             meta.kind === "calendar" ||
             meta.kind === "matter" ||
@@ -412,12 +386,12 @@ export async function readArchive(
           text,
           tasks,
           blob: undefined,
-          archiveFile: meta.kind === "miniature" ? coverPath : filePath,
+          archiveFile: filePath,
           mime: meta.locked
             ? undefined
             : typeof meta.mime === "string"
               ? meta.mime
-              : meta.blobType !== undefined || meta.kind === "miniature"
+              : meta.blobType !== undefined
                 ? undefined
                 : fileMime(meta.file),
         };

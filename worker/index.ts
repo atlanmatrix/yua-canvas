@@ -1,6 +1,5 @@
 import { parseFlowchart } from "../src/flowchartData";
 import { parseMindMap } from "../src/mindMapData";
-import { validAgentText } from "../src/agent";
 import { validMatterText, validScheduleState } from "../src/scheduleData";
 import {
   validImageAnchors,
@@ -8,7 +7,6 @@ import {
   validStrokes,
 } from "../src/presentation";
 import { TOOL_KINDS, isToolKind, validToolText } from "../src/tools";
-import { miniatureUrl, miniatureViewUrl } from "../src/miniatureScene";
 import { validEnvelope, validLockProfile } from "../src/encryptionSchema";
 import { validContacts } from "../src/contactsData";
 import { validMeetingMeta, validMeetingTodoLink } from "../src/meetingMinutes";
@@ -136,13 +134,11 @@ function validateSnapshot(data: any): string[] {
           "file",
           "todo",
           "canvas",
-          "miniature",
           "mermaid",
           "flowchart",
           "mindmap",
           "vscode",
           "iterm2",
-          "agent",
           "matter",
           ...TOOL_KINDS,
         ].includes(c.kind) ||
@@ -175,8 +171,6 @@ function validateSnapshot(data: any): string[] {
           fail(400, "流程图数据无效");
         }
       }
-      if (c.kind === "agent" && !validAgentText(c.text))
-        fail(400, "Agent 配置无效");
       if (c.kind === "matter" && !validMatterText(c.text))
         fail(400, "事项数据无效");
       if (c.meeting !== undefined && (c.kind !== "file" || !validMeetingMeta(c.meeting)))
@@ -212,8 +206,6 @@ function validateSnapshot(data: any): string[] {
         fail(400, "工具配置无效");
       if (isApplicationKind(c.kind) && !validApplicationText(c.kind, c.text))
         fail(400, "应用关联配置无效");
-      if (c.kind === "miniature" && !miniatureUrl(c.text))
-        fail(400, "3D 场景地址无效");
       if (
         c.pdfPage !== undefined &&
         (c.kind !== "file" || !Number.isSafeInteger(c.pdfPage) || c.pdfPage < 1)
@@ -225,15 +217,9 @@ function validateSnapshot(data: any): string[] {
       )
         fail(400, "文件编辑设置无效");
       if (
-        c.miniatureView !== undefined &&
-        (c.kind !== "miniature" || !miniatureViewUrl(c.text, c.miniatureView))
-      )
-        fail(400, "3D 场景视图无效");
-      if (
         c.locked === true ||
         c.kind === "file" ||
-        c.kind === "image" ||
-        (c.kind === "miniature" && c.archiveFile !== undefined)
+        c.kind === "image"
       ) {
         if (
           typeof c.archiveFile !== "string" ||

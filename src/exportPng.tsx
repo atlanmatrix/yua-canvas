@@ -326,10 +326,7 @@ export async function withExportScene(
                       top: r.y,
                       width: r.width,
                       height: r.height,
-                      background:
-                        c.kind === "miniature"
-                          ? "transparent"
-                          : surfaceColor(c.color),
+                      background: surfaceColor(c.color),
                       ...diagramFrameStyle(c),
                       transform: "none",
                     }}

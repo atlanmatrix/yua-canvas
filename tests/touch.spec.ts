@@ -9,7 +9,7 @@ const camera = (page: Page, selector = ".world") =>
     const m = new DOMMatrix(getComputedStyle(el).transform);
     return { x: m.e, y: m.f, z: m.a };
   });
-async function setup(page: Page, agent = false, group = false) {
+async function setup(page: Page, _unused = false, group = false) {
   await page.goto("/");
   const state = {
     baseUrl: "https://api.openai.com/v1",
@@ -36,22 +36,7 @@ async function setup(page: Page, agent = false, group = false) {
               },
             ]
           : [],
-        cards: agent
-          ? [
-              {
-                id: "agent",
-                kind: "agent",
-                title: "Agent",
-                text: JSON.stringify(state),
-                x: 100,
-                y: 80,
-                width: 400,
-                height: 560,
-                displayMode: "large",
-                color: "#ffffff",
-              },
-            ]
-          : [
+        cards: [
               {
                 id: "a",
                 group: group ? "g" : undefined,
@@ -144,7 +129,7 @@ test("one finger pans empty canvas, two fingers zoom around their midpoint, and 
   await touch.close();
 });
 
-test("touch drags a node, double-tap edits once, long-press opens node and background menus, and Agent is creatable without a mouse", async ({
+test("touch drags a node, double-tap edits once, and long-press opens node and background menus", async ({
   page,
 }) => {
   await setup(page);
@@ -184,15 +169,8 @@ test("touch drags a node, double-tap edits once, long-press opens node and backg
   ).toBeVisible();
   await touch.send("touchEnd", []);
   await page.getByRole("menuitem", { name: "新建", exact: true }).tap();
-  await page.getByRole("menuitem", { name: "Agent", exact: true }).tap();
-  await expect(page.locator(".card-agent")).toHaveCount(1);
-  await expect(page.locator(".card-agent .port-e")).toHaveCSS("opacity", "1");
-  await page.getByRole("button", { name: "配置 Agent", exact: true }).tap();
-  await page.getByLabel("API Key", { exact: true }).fill("fake-touch-key");
-  await page.getByRole("button", { name: "保存配置", exact: true }).tap();
-  await expect(
-    page.getByRole("textbox", { name: "发送给 Agent" }),
-  ).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Agent", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Miniature", exact: true })).toHaveCount(0);
   await touch.close();
 });
 
@@ -250,50 +228,6 @@ test("double-tapping empty canvas creates exactly one text and touch ports make 
   );
   expect(links).toHaveLength(1);
   expect(links![0].to.card).toBe(await third.getAttribute("data-card-id"));
-  await touch.close();
-});
-
-test("touch scrolls Agent history and settings without moving the canvas, inputs remain focusable, and pinch cancels paint", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 430, height: 900 });
-  await setup(page, true);
-  const touch = await touches(page),
-    before = await camera(page),
-    original = await layout(page);
-  const log = page.getByRole("log", { name: "对话记录" }),
-    r = (await log.boundingBox())!;
-  await log.evaluate((el) => {
-    el.scrollTop = 0;
-  });
-  const start = { id: 1, x: r.x + r.width / 2, y: r.y + r.height * 0.8 };
-  await touch.send("touchStart", [start]);
-  await touch.send("touchMove", [{ ...start, y: start.y - 100 }]);
-  await touch.send("touchEnd", []);
-  expect(await log.evaluate((el) => el.scrollTop)).toBeGreaterThan(50);
-  expect(await camera(page)).toEqual(before);
-  expect(await layout(page)).toEqual(original);
-  await page.getByRole("textbox", { name: "发送给 Agent" }).tap();
-  await expect(
-    page.getByRole("textbox", { name: "发送给 Agent" }),
-  ).toBeFocused();
-  await page.getByRole("button", { name: "Agent 设置", exact: true }).tap();
-  await page.getByLabel("API Key", { exact: true }).tap();
-  await expect(page.getByLabel("API Key", { exact: true })).toBeFocused();
-  await page.getByRole("button", { name: "返回", exact: true }).tap();
-  await page.getByRole("button", { name: "画笔", exact: true }).tap();
-  const a = { id: 1, x: 30, y: 280 },
-    b = { id: 2, x: 130, y: 280 };
-  await touch.send("touchStart", [a]);
-  await touch.send("touchMove", [{ ...a, y: 300 }]);
-  await touch.send("touchStart", [{ ...a, y: 300 }, b]);
-  await touch.send("touchMove", [
-    { ...a, x: 20, y: 320 },
-    { ...b, x: 150, y: 300 },
-  ]);
-  await touch.send("touchEnd", []);
-  await expect(page.locator(".paint-strokes path")).toHaveCount(0);
-  await page.screenshot({ path: "/tmp/yua-touch-agent.png" });
   await touch.close();
 });
 

@@ -1,7 +1,6 @@
 import { parseFlowchart } from "./flowchartData";
 import { parseMindMap } from "./mindMapData";
 import { locateBoard, migrateGroups } from "./canvasHierarchy";
-import { validAgentText } from "./agent";
 import { sealBoard, protectedNavigation, hasProtected } from "./encryption";
 import { protectPreviewCaches } from "./previewDisk";
 import {
@@ -25,7 +24,6 @@ import {
 export type { ImageAnchor };
 import { pruneConnections, validEndpoint, type Connection } from "./connections";
 import { cardRect } from "./geometry";
-import { miniatureUrl, miniatureViewUrl } from "./miniatureScene";
 import { isApplicationKind, validApplicationText } from "./appAssociations";
 import { TOOL_KINDS, isToolKind, validToolText, type ToolKind } from "./tools";
 import {
@@ -72,13 +70,11 @@ export type Card = {
     | "file"
     | "todo"
     | "canvas"
-    | "miniature"
     | "mindmap"
     | "mermaid"
     | "flowchart"
     | "vscode"
     | "iterm2"
-    | "agent"
     | "matter"
     | ToolKind;
   title: string;
@@ -108,7 +104,6 @@ export type Card = {
   gallery?: GalleryImage[];
   galleryViewMode?: "stack" | "icon";
   canvas?: Board;
-  miniatureView?: string;
   pdfPage?: number;
   slidePage?: number;
   editableFile?: boolean;
@@ -121,6 +116,24 @@ export type Card = {
   createdAt?: number;
   updatedAt?: number;
 };
+export const VALID_CARD_KINDS: readonly Card["kind"][] = [
+  "image",
+  "gallery",
+  "file",
+  "todo",
+  "canvas",
+  "mindmap",
+  "mermaid",
+  "flowchart",
+  "vscode",
+  "iterm2",
+  "matter",
+  ...TOOL_KINDS,
+];
+const VALID_CARD_KIND_SET = new Set<string>(VALID_CARD_KINDS);
+export function isValidCardKind(kind: unknown): kind is Card["kind"] {
+  return typeof kind === "string" && VALID_CARD_KIND_SET.has(kind);
+}
 export type Task = { id: string; text: string; done: boolean };
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Group = {
@@ -442,6 +455,57 @@ export function migrateLegacySchedule(
   return stripped;
 }
 
+export function hasInvalidCardKinds(board: Board): boolean {
+  return board.cards.some(
+    (c) =>
+      !c ||
+      !isValidCardKind(c.kind) ||
+      (c.canvas ? hasInvalidCardKinds(c.canvas) : false),
+  );
+}
+
+export function pruneInvalidCardKinds(board: Board): Board {
+  if (!hasInvalidCardKinds(board)) return board;
+  const removedIds = new Set<string>();
+  let changed = false;
+  const cards: Card[] = [];
+  for (const card of board.cards) {
+    if (!card || !isValidCardKind(card.kind)) {
+      changed = true;
+      if (card && typeof card.id === "string") removedIds.add(card.id);
+      continue;
+    }
+    if (card.canvas) {
+      const nextCanvas = pruneInvalidCardKinds(card.canvas);
+      if (nextCanvas !== card.canvas) {
+        changed = true;
+        cards.push({ ...card, canvas: nextCanvas });
+        continue;
+      }
+    }
+    cards.push(card);
+  }
+  if (!changed) return board;
+  const groups = removedIds.size
+    ? board.groups.map((g) =>
+        g.activeCard && removedIds.has(g.activeCard)
+          ? { ...g, activeCard: undefined }
+          : g,
+      )
+    : board.groups;
+  return pruneConnections({
+    ...board,
+    cards,
+    groups,
+  });
+}
+
+function migrateBoard(board: Board): Board {
+  return migrateGroups(
+    pruneInvalidCardKinds(migrateLegacySchedule(migrateLegacyText(board))),
+  );
+}
+
 export type LocalBoardMeta = {
   localVersion: number;
   updatedAt: number;
@@ -512,6 +576,7 @@ async function runBoardMigrations(
     !!b.groups.length ||
     hasLegacySchedule(b) ||
     hasLegacyText(b) ||
+    hasInvalidCardKinds(b) ||
     b.cards.some((c) => c.canvas && needsMigration(c.canvas));
   let result = initial;
   if (result && needsMigration(result))
@@ -524,9 +589,7 @@ async function runBoardMigrations(
       r.onsuccess = () => {
         try {
           if (!r.result) return;
-          board = migrateGroups(
-            migrateLegacySchedule(migrateLegacyText(r.result)),
-          );
+          board = migrateBoard(r.result);
           if (board === r.result) return;
           store.put(board, "main");
           const nav = store.get("navigation");
@@ -659,9 +722,7 @@ export async function writeBoardAtomic(params: {
               result = {
                 ok: false,
                 currentBoard: currentBoard
-                  ? migrateGroups(
-                      migrateLegacySchedule(migrateLegacyText(currentBoard)),
-                    )
+                  ? migrateBoard(currentBoard)
                   : undefined,
                 currentMeta,
               };
@@ -923,29 +984,31 @@ export async function importBoard(
     await Promise.all(
       data.cards.map(
         async (c: Record<string, unknown>): Promise<Card | null> => {
+          if (!c || typeof c !== "object") throw new Error("卡片数据无效");
           const isLegacyCal = isCalendarKind(c.kind as string);
           const isLegacyText = c.kind === "text";
+          const isObsoleteKind =
+            !isLegacyCal &&
+            !isLegacyText &&
+            typeof c.kind === "string" &&
+            c.kind.length > 0 &&
+            !isValidCardKind(c.kind);
           if (
             typeof c.id !== "string" ||
+            !c.id ||
             ids.has(c.id) ||
             (!isLegacyCal &&
               !isLegacyText &&
-              ![
-                "image",
-                "gallery",
-                "file",
-                "todo",
-                "canvas",
-                "miniature",
-                "mermaid",
-                "flowchart",
-                "mindmap",
-                "vscode",
-                "iterm2",
-                "agent",
-                "matter",
-                ...TOOL_KINDS,
-              ].includes(c.kind as string)) ||
+              !isObsoleteKind &&
+              !isValidCardKind(c.kind))
+          )
+            throw new Error("卡片数据无效");
+          if (isObsoleteKind) {
+            ids.add(c.id);
+            droppedLegacyIds.add(c.id);
+            return null;
+          }
+          if (
             typeof c.title !== "string" ||
             typeof c.text !== "string" ||
             !Number.isFinite(c.x) ||
@@ -999,8 +1062,6 @@ export async function importBoard(
             !validToolText(c.kind as ToolKind, c.text)
           )
             throw Error("工具配置无效");
-          if (c.kind === "agent" && !validAgentText(c.text))
-            throw Error("Agent 配置无效");
           if (c.kind === "matter" && !validMatterText(c.text))
             throw Error("事项数据无效");
           if (
@@ -1054,8 +1115,6 @@ export async function importBoard(
         throw Error("附件 MIME 类型无效");
       if (c.blobType !== undefined && typeof c.blobType !== "string")
         throw Error("附件类型无效");
-      if (c.kind === "miniature" && !miniatureUrl(c.text as string))
-        throw Error("3D 场景地址无效");
       if (
         (c.width !== undefined &&
           (!Number.isFinite(c.width) ||
@@ -1138,7 +1197,6 @@ export async function importBoard(
         attachment &&
         (c.kind === "file" ||
           c.kind === "image" ||
-          c.kind === "miniature" ||
           c.locked === true) &&
         typeof c.archiveFile === "string"
           ? attachment(
@@ -1174,18 +1232,6 @@ export async function importBoard(
       if ((c.kind === "image" || c.kind === "file") && !blob)
         throw new Error("缺少附件");
       if (c.locked && (!blob || blob.size < 16)) throw Error("缺少加密内容");
-      if (
-        c.kind === "miniature" &&
-        blob &&
-        !["image/png", "image/webp"].includes(blob.type)
-      )
-        throw Error("3D 场景封面格式无效");
-      if (
-        c.miniatureView !== undefined &&
-        (c.kind !== "miniature" ||
-          !miniatureViewUrl(c.text as string, c.miniatureView))
-      )
-        throw Error("3D 场景视图无效");
       let gallery: GalleryImage[] | undefined;
       if (c.kind === "gallery") {
         if (c.gallery !== undefined && !Array.isArray(c.gallery))
@@ -1343,7 +1389,6 @@ export async function importBoard(
         ...(sanitizedPin !== undefined ? { pin: sanitizedPin } : {}),
         pinColor: sanitizedPinColor,
         kind: c.kind as Card["kind"],
-        miniatureView: c.miniatureView as string | undefined,
         pdfPage: c.pdfPage as number | undefined,
         slidePage: c.slidePage as number | undefined,
         editableFile: c.editableFile as boolean | undefined,
@@ -1459,6 +1504,13 @@ export async function importBoard(
     ...(normalizedSchedule ? [normalizedSchedule] : []),
     ...legacySchedules,
   ]);
+  const sanitizedGroups = droppedLegacyIds.size
+    ? groups.map((g) =>
+        g.activeCard && droppedLegacyIds.has(g.activeCard)
+          ? { ...g, activeCard: undefined }
+          : g,
+      )
+    : groups;
   const result = migrateGroups({
     ...(data.lockProfile
       ? { lockProfile: data.lockProfile as LockProfile }
@@ -1477,7 +1529,7 @@ export async function importBoard(
       ? { contacts: normalizedContacts }
       : {}),
     cards,
-    groups,
+    groups: sanitizedGroups,
     ...(data.connections !== undefined ? { connections } : {}),
     ...(sync ? { sync } : {}),
   });
@@ -1605,9 +1657,7 @@ export async function readRecoverySnapshot(
       resolve(
         entry && {
           ...entry,
-          board: migrateGroups(
-            migrateLegacySchedule(migrateLegacyText(entry.board)),
-          ),
+          board: migrateBoard(entry.board),
         },
       );
     };
@@ -1637,11 +1687,7 @@ export async function readRecovery(): Promise<Board | undefined> {
       .transaction("boards")
       .objectStore("boards")
       .get("cloud-recovery");
-    r.onsuccess = () =>
-      resolve(
-        r.result &&
-          migrateGroups(migrateLegacySchedule(migrateLegacyText(r.result))),
-      );
+    r.onsuccess = () => resolve(r.result && migrateBoard(r.result));
     r.onerror = () => reject(r.error);
   });
 }
@@ -1665,11 +1711,7 @@ export async function readSyncBase(
       .transaction("boards")
       .objectStore("boards")
       .get("cloud-base:" + serverId);
-    r.onsuccess = () =>
-      resolve(
-        r.result &&
-          migrateGroups(migrateLegacySchedule(migrateLegacyText(r.result))),
-      );
+    r.onsuccess = () => resolve(r.result && migrateBoard(r.result));
     r.onerror = () => reject(r.error);
   });
 }
@@ -1702,9 +1744,7 @@ export async function readSyncState(
       ...fromDb,
       ...(fromDb.baseBoard
         ? {
-            baseBoard: migrateGroups(
-              migrateLegacySchedule(migrateLegacyText(fromDb.baseBoard)),
-            ),
+            baseBoard: migrateBoard(fromDb.baseBoard),
           }
         : {}),
     };
@@ -1898,9 +1938,7 @@ export async function readCanvasClipboard(): Promise<
       resolve(
         copy && {
           ...copy,
-          fragment: migrateGroups(
-            migrateLegacyText({ version: 1, ...copy.fragment }),
-          ),
+          fragment: migrateBoard({ version: 1, ...copy.fragment }),
         },
       );
     };

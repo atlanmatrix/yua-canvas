@@ -98,38 +98,6 @@
     border-radius: var(--radius-lg);
   }
 
-  .share-card.share-miniature {
-    padding: 0;
-    height: auto;
-    overflow: visible;
-    border: 1px dashed transparent;
-    box-shadow: none;
-  }
-
-  .share-card.share-miniature:has(.miniature-placeholder) {
-    border-color: var(--border);
-    background: var(--surface);
-  }
-
-  .share-card.share-miniature:is(:hover, :focus-within) {
-    border-color: var(--muted);
-  }
-
-  .share-miniature:is(:hover, :focus-within) .miniature-labels {
-    visibility: visible;
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .share-miniature .miniature {
-    position: absolute;
-    inset: 0;
-  }
-
-  .share-miniature .component-viewport {
-    overflow: visible;
-  }
-
   .share-card > .component-mask {
     z-index: var(--z-card);
   }

@@ -1,6 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { extractCardKinds } from "../scripts/check-card-chrome.mjs";
-import { defaultAgent } from "../src/agent";
 import { newFlowchart } from "../src/flowchartData";
 import { newMindMap } from "../src/mindMapData";
 import { newGame } from "../src/relaxGames";
@@ -143,17 +142,6 @@ const CARD_FIXTURES: Record<string, FixtureFactory> = {
     color: "#ffffff",
     canvas: { version: 1, cards: [], groups: [] },
   }),
-  miniature: (id, x, y) => ({
-    id,
-    kind: "miniature",
-    title: "3D 场景",
-    text: "https://example.com/scene",
-    x,
-    y,
-    width: 220,
-    height: 150,
-    color: "#ffffff",
-  }),
   mindmap: (id, x, y) => ({
     id,
     kind: "mindmap",
@@ -207,17 +195,6 @@ const CARD_FIXTURES: Record<string, FixtureFactory> = {
     y,
     width: 240,
     height: 140,
-    color: "#ffffff",
-  }),
-  agent: (id, x, y) => ({
-    id,
-    kind: "agent",
-    title: "Agent",
-    text: JSON.stringify(defaultAgent),
-    x,
-    y,
-    width: 260,
-    height: 180,
     color: "#ffffff",
   }),
   matter: (id, x, y) => ({
@@ -363,7 +340,6 @@ async function assertHostAndViewportContract(card: Locator) {
       vpIsolation: vpCs?.isolation ?? null,
       vpZIndex: vpCs?.zIndex ?? null,
       diagramFrame: el.hasAttribute("data-diagram-frame"),
-      isMiniature: el.classList.contains("card-miniature"),
     };
   });
 
@@ -380,8 +356,6 @@ async function assertHostAndViewportContract(card: Locator) {
   if (styles.diagramFrame) {
     expect(styles.afterBorderStyle).toBe("dashed");
     expect(styles.afterZIndex).toBe("1");
-  } else if (styles.isMiniature) {
-    expect(styles.borderTopColor).not.toBe("rgba(0, 0, 0, 0)");
   } else {
     expect(styles.outlineStyle).toBe("solid");
     expect(styles.outlineWidth).toBeGreaterThanOrEqual(2);
@@ -566,11 +540,10 @@ test("every card kind preserves visible overflow, isolated viewport, selection o
   test.setTimeout(90_000);
   const batches: string[][] = [
     ["image", "file", "todo", "canvas"],
-    ["miniature", "mindmap", "mermaid", "flowchart"],
-    ["vscode", "iterm2", "agent", "matter"],
-    ["calculator", "weather", "distance", "temperature"],
-    ["currency", "minesweeper", "snake", "2048"],
-    ["gallery"],
+    ["mindmap", "mermaid", "flowchart", "vscode"],
+    ["iterm2", "matter", "calculator", "weather"],
+    ["distance", "temperature", "currency", "minesweeper"],
+    ["snake", "2048", "gallery"],
   ];
 
   const slots = [
@@ -616,7 +589,7 @@ test("every card kind preserves visible overflow, isolated viewport, selection o
 test("hostile inner z-index: 99999 elements inside .component-viewport cannot occlude ports, toolbar, or resize handles", async ({
   page,
 }) => {
-  const variants = ["matter", "agent", "calculator", "file", "weather"];
+  const variants = ["matter", "todo", "calculator", "file", "weather"];
   const slots = [
     { x: 0, y: 0 },
     { x: 340, y: 0 },

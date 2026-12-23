@@ -128,60 +128,47 @@ test("native nested content scrolls in both axes and blocks overscroll at all fo
     .toBeGreaterThan(before.z);
 });
 
-test("Agent history keeps native vertical scrolling and traps exhausted trackpad gestures", async ({
+test("scrollable file card keeps native vertical scrolling and traps exhausted trackpad gestures", async ({
   page,
 }) => {
   await page.goto("/");
-  const state = {
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-5-mini",
-    protocol: "responses",
-    instructions: "",
-    messages: Array.from({ length: 24 }, (_, i) => ({
-      role: i % 2 ? "assistant" : "user",
-      content: `消息 ${i}\n用于检查内部滚动。\n保留画布位置。`,
-    })),
-  };
-  await page
-    .getByTestId("import")
-    .setInputFiles({
-      name: "agent-scroll.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(
-        JSON.stringify({
-          version: 1,
-          groups: [],
-          cards: [
-            {
-              id: "agent",
-              kind: "agent",
-              title: "Agent",
-              text: JSON.stringify(state),
-              x: 100,
-              y: 80,
-              width: 400,
-              height: 500,
-              displayMode: "large",
-              color: "#ffffff",
-            },
-          ],
-        }),
-      ),
-    });
+  const longText = Array.from({ length: 40 }, (_, i) => `第 ${i + 1} 行：用于检查内部滚动并保留画布位置。`).join("\n");
+  await page.getByTestId("import").setInputFiles({
+    name: "scroll-file.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        version: 1,
+        groups: [],
+        cards: [
+          {
+            id: "scroll-note",
+            kind: "text",
+            title: "长文本.txt",
+            text: longText,
+            textMode: "scroll",
+            x: 100,
+            y: 80,
+            width: 360,
+            height: 240,
+            displayMode: "large",
+            color: "#ffffff",
+          },
+        ],
+      }),
+    ),
+  });
   await page.getByRole("button", { name: "确认替换", exact: true }).click();
-  const history = page.locator(".agent-messages");
-  await expect(history).toBeVisible();
-  await history.evaluate((n) => (n.scrollTop = 0));
+  const body = page.locator(".file-content-thumbnail");
+  await expect(body).toBeVisible();
+  await body.evaluate((n) => (n.scrollTop = 0));
   const before = await camera(page);
-  await history.hover();
+  await body.hover();
   await page.mouse.wheel(0, 100);
-  await expect
-    .poll(() => history.evaluate((n) => n.scrollTop))
-    .toBeGreaterThan(0);
+  await expect.poll(() => body.evaluate((n) => n.scrollTop)).toBeGreaterThan(0);
   expect(await camera(page)).toEqual(before);
-  await history.evaluate((n) => (n.scrollTop = n.scrollHeight));
-  expect(await wheel(page, ".agent-messages", 0, 120)).toBe(true);
-  expect(await wheel(page, ".agent-messages", 160, 0)).toBe(true);
+  await body.evaluate((n) => (n.scrollTop = n.scrollHeight));
+  expect(await wheel(page, ".file-content-thumbnail", 0, 120)).toBe(true);
   expect(await camera(page)).toEqual(before);
 });
 

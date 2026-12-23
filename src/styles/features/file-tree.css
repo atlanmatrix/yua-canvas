@@ -360,9 +360,6 @@
   .ft-icon-locked {
     color: var(--status-warn);
   }
-  .ft-icon-agent {
-    color: #4f46e5;
-  }
   .ft-icon-relax {
     color: #d97706;
   }
@@ -397,9 +394,6 @@
   }
   :root[data-theme="dark"] .ft-icon-matter {
     color: #fb7185;
-  }
-  :root[data-theme="dark"] .ft-icon-agent {
-    color: #a5b4fc;
   }
 
   /* Right Detail Pane */

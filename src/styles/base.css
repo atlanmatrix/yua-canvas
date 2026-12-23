@@ -271,7 +271,7 @@
     box-shadow: none;
   }
 
-  button:is(.primary, .agent-primary, .cloud-primary):focus-visible {
+  button:is(.primary, .cloud-primary):focus-visible {
     outline: var(--focus-width) solid var(--primary-ink);
     outline-offset: -4px;
     box-shadow: none;

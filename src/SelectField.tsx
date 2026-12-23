@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "./icons";
@@ -14,6 +15,7 @@ export type SelectOption = {
   label: string;
   shortLabel?: string;
   group?: string;
+  leading?: ReactNode;
 };
 
 /** App-rendered select: the same choices and keyboard behavior on desktop and touch. */
@@ -194,7 +196,10 @@ export function SelectField({
               onPointerMove={() => setActive(i)}
               onClick={() => choose(i)}
             >
-              <span>{o.label}</span>
+              <span className="app-select-option-main">
+                {o.leading}
+                <span>{o.label}</span>
+              </span>
               {o.value === value && <Check size={15} />}
             </button>
           </div>
@@ -314,7 +319,8 @@ export function SelectField({
           className="app-select-value"
           title={currentOption?.shortLabel ? currentOption.label : undefined}
         >
-          {currentOption?.shortLabel ?? currentOption?.label ?? ""}
+          {currentOption?.leading}
+          <span>{currentOption?.shortLabel ?? currentOption?.label ?? ""}</span>
         </span>
         <ChevronDown size={compact ? 14 : 16} />
       </button>

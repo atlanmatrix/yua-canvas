@@ -16,6 +16,7 @@ import {
   formatFullDate,
   formatIsoDate,
   formatReimbursementAmount,
+  hasUrlFeature,
   inferHalfDaySlotsFromItem,
   isHalfDayScheduleKind,
   isSwitchableScheduleKind,
@@ -201,6 +202,7 @@ function createInitialDraft(
   initial: ScheduleItemDraftInput | undefined,
   defaultDate: string | undefined,
   defaultEndDate: string | undefined,
+  defaultKindProp: ScheduleItemKind | undefined,
   now: Date,
 ): ItemDraftState {
   if (initial) {
@@ -278,28 +280,46 @@ function createInitialDraft(
     defaultEndDate && defaultEndDate > initialDate,
   );
   const defaultKind: ScheduleItemKind =
-    mode === "matter" ? "reminder" : preset === "meeting" ? "meeting" : "reminder";
+    mode === "matter"
+      ? "reminder"
+      : preset === "meeting"
+        ? "meeting"
+        : defaultKindProp || "reminder";
+  const initialTone: ScheduleTone =
+    defaultKind === "overtime"
+      ? "danger"
+      : defaultKind === "trip"
+        ? "info"
+        : "normal";
   return {
     kind: defaultKind,
     date: initialDate,
-    crossDay: hasDraggedRange,
-    endDate: hasDraggedRange ? defaultEndDate! : "",
+    crossDay:
+      hasDraggedRange &&
+      (defaultKind === "reminder" || isHalfDayScheduleKind(defaultKind)),
+    endDate: hasDraggedRange
+      ? defaultEndDate!
+      : isHalfDayScheduleKind(defaultKind)
+        ? initialDate
+        : "",
     startHalf: "am",
     endHalf: "pm",
     location: "",
     time:
       defaultKind === "meeting"
         ? formatClockTime(openedAt)
-        : hasDraggedRange
-          ? tr("全天")
-          : defaultTimeRange(openedAt),
+        : defaultKind === "reminder"
+          ? hasDraggedRange
+            ? tr("全天")
+            : defaultTimeRange(openedAt)
+          : "",
     title: "",
     details: "",
-    tone: "normal",
+    tone: initialTone,
     repeat: "none",
     repeatWeekdays: [weekdayIndexIso(initialDate)],
     repeatUntil: "",
-    checkable: defaultKind === "reminder",
+    checkable: defaultKind === "reminder" || defaultKind === "todo",
     reminder:
       defaultKind === "meeting"
         ? { ...DEFAULT_MEETING_REMINDER_RULES }
@@ -317,6 +337,7 @@ export function ScheduleItemEditor({
   initial,
   defaultDate,
   defaultEndDate,
+  defaultKind,
   tripItems = [],
   now,
   onSave,
@@ -328,6 +349,7 @@ export function ScheduleItemEditor({
   initial?: ScheduleItemDraftInput;
   defaultDate?: string;
   defaultEndDate?: string;
+  defaultKind?: ScheduleItemKind;
   tripItems?: ScheduleItem[];
   now: Date;
   onSave: (payload: ScheduleItemSavePayload) => void | Promise<void>;
@@ -340,7 +362,15 @@ export function ScheduleItemEditor({
   const isMatter = mode === "matter";
 
   const [draft, setDraft] = useState<ItemDraftState>(() =>
-    createInitialDraft(mode, preset, initial, defaultDate, defaultEndDate, now),
+    createInitialDraft(
+      mode,
+      preset,
+      initial,
+      defaultDate,
+      defaultEndDate,
+      defaultKind,
+      now,
+    ),
   );
   const [draftError, setDraftError] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -361,12 +391,16 @@ export function ScheduleItemEditor({
   const isReminderOrMatter = isMatter || effectiveKind === "reminder";
   const showSmartDetection = isReminderOrMatter || isMeeting;
 
+  const allowAllKindSwitch = !isMatter && hasUrlFeature("calendar");
   const baseInitialKind = draft.initialKind ?? draft.kind;
   const lockedKind =
-    !isMatter && isEdit && !isSwitchableScheduleKind(baseInitialKind);
+    !isMatter &&
+    isEdit &&
+    !allowAllKindSwitch &&
+    !isSwitchableScheduleKind(baseInitialKind);
   const allowedKinds: readonly ScheduleItemKind[] = isMatter
     ? []
-    : !isEdit
+    : !isEdit || allowAllKindSwitch
       ? SCHEDULE_ITEM_KINDS
       : isSwitchableScheduleKind(baseInitialKind)
         ? SWITCHABLE_SCHEDULE_KINDS
@@ -412,8 +446,7 @@ export function ScheduleItemEditor({
   const saveLabel = tr(isMatter ? "保存事项" : "保存日程");
 
   const handleKindChange = (nextKind: ScheduleItemKind) => {
-    if (isMatter || lockedKind) return;
-    if (isEdit && !isSwitchableScheduleKind(nextKind)) return;
+    if (isMatter || lockedKind || !allowedKinds.includes(nextKind)) return;
     setDraftError(null);
     setDraft((prev) => {
       if (prev.kind === nextKind) return prev;
@@ -725,7 +758,7 @@ export function ScheduleItemEditor({
         ? tripItems.find((t) => t.id === linkedTripId)
         : undefined;
       const fallbackTitle = linkedTrip
-        ? tr("报销 · {0}", linkedTrip.title)
+        ? linkedTrip.title
         : draft.reimbursementType === "trip"
           ? tr("出差报销")
           : tr("报销");
@@ -1129,36 +1162,30 @@ export function ScheduleItemEditor({
                 </span>
               </div>
             ) : (
-              <div
-                className="schedule-kind-selector"
-                role="radiogroup"
-                aria-label={tr("日程类型")}
-              >
-                {allowedKinds.map((k) => {
-                  const active = effectiveKind === k;
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      role="radio"
-                      className="schedule-kind-pill"
-                      aria-checked={active}
+              <SelectField
+                label={tr("日程类型")}
+                ariaLabel={tr("日程类型")}
+                compact
+                placement="popover"
+                className="schedule-kind-select"
+                value={effectiveKind}
+                options={allowedKinds.map((k) => ({
+                  value: k,
+                  label: tr(SCHEDULE_KIND_LABELS[k]),
+                  leading: (
+                    <span
+                      className="schedule-kind-badge"
                       data-kind={k}
-                      data-active={active ? "true" : undefined}
-                      onClick={() => handleKindChange(k)}
+                      aria-hidden="true"
                     >
-                      <span
-                        className="schedule-kind-badge"
-                        data-kind={k}
-                        aria-hidden="true"
-                      >
-                        {scheduleKindBadgeChar(k, lang)}
-                      </span>
-                      <span>{tr(SCHEDULE_KIND_LABELS[k])}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                      {scheduleKindBadgeChar(k, lang)}
+                    </span>
+                  ),
+                }))}
+                onChange={(value) =>
+                  handleKindChange(value as ScheduleItemKind)
+                }
+              />
             )}
           </div>
         )}

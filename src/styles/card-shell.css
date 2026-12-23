@@ -23,13 +23,13 @@
 
   /* Guarantee card selection/painting/drop-target outlines and halo stay above
      isolated component content (z-index: 0) and below chrome handles/ports. */
-  .card.selected:not(:is(.card-miniature, [data-diagram-frame])) {
+  .card.selected:not([data-diagram-frame]) {
     border-color: var(--accent);
     outline: 2px solid var(--accent);
     outline-offset: -1px;
   }
 
-  .card.selected:not(:is(.card-miniature, [data-diagram-frame]))::after {
+  .card.selected:not([data-diagram-frame])::after {
     content: "";
     pointer-events: none;
     position: absolute;

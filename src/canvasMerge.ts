@@ -124,7 +124,6 @@ const CARD_SCALARS = [
   "textAutoHeight",
   "editableFile",
   "autoTitle",
-  "miniatureView",
   "pdfPage",
   "slidePage",
   "meeting",

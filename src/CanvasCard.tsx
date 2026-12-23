@@ -1,7 +1,6 @@
 import { FlowchartPreview } from "./Flowchart";
 import { MindMap } from "./MindMap";
 import { cardPorts } from "./connectionPorts";
-import { AgentCard } from "./AgentCard";
 import { MatterCard } from "./MatterCard";
 import { LockedContent } from "./ComponentLock";
 import React, { memo, useEffect, useRef, useState } from "react";
@@ -37,8 +36,6 @@ import { ApplicationCard } from "./ApplicationCard";
 import { Attachment } from "./Attachment";
 import { GalleryCard } from "./GalleryCard";
 import { Diagram } from "./Markdown";
-import { Miniature } from "./Miniature";
-import { miniatureViewUrl } from "./miniatureScene";
 import {
   decodeTextFile,
   encodeTextFile,
@@ -85,7 +82,6 @@ export type CanvasCardActions = {
   setSelectedConnection: (id?: string) => void;
   setSelection: React.Dispatch<React.SetStateAction<string[]>>;
   setDetail: (id?: string) => void;
-  setActiveMiniature: (id?: string) => void;
   setRenamingCard: (id?: string) => void;
   pointerDown: (e: React.PointerEvent, id?: string, group?: string) => void;
   resizeCard: (e: React.PointerEvent, card: Card, edge: string) => void;
@@ -165,7 +161,6 @@ export const CanvasCard = memo(function CanvasCard({
   editingTaskOffset,
   editingFileActivation,
   renaming,
-  miniatureActive,
   flowchartSource = false,
   gallerySource = false,
   groupName,
@@ -189,7 +184,6 @@ export const CanvasCard = memo(function CanvasCard({
   editingTaskOffset?: number;
   editingFileActivation?: MarkdownActivationPoint;
   renaming: boolean;
-  miniatureActive: boolean;
   flowchartSource?: boolean;
   gallerySource?: boolean;
   groupName: string;
@@ -210,7 +204,6 @@ export const CanvasCard = memo(function CanvasCard({
     setSelectedGroup,
     setSelectedConnection,
     setSelection,
-    setActiveMiniature,
     setRenamingCard,
     pointerDown,
     resizeCard,
@@ -408,11 +401,10 @@ export const CanvasCard = memo(function CanvasCard({
         width: rect.width,
         height: rect.height,
         background:
-          c.kind === "miniature" ||
-          (c.kind === "gallery" &&
-            !c.masked &&
-            !c.locked &&
-            c.displayMode !== "small")
+          c.kind === "gallery" &&
+          !c.masked &&
+          !c.locked &&
+          c.displayMode !== "small"
             ? "transparent"
             : surfaceColor(c.color),
         ...diagramFrame,
@@ -545,17 +537,6 @@ export const CanvasCard = memo(function CanvasCard({
                 );
               }}
             />
-          ) : c.kind === "agent" ? (
-            <AgentCard
-              card={c}
-              onChange={(text) =>
-                updateCards((cards) =>
-                  cards.map((card) =>
-                    card.id === c.id ? { ...card, text } : card,
-                  ),
-                )
-              }
-            />
           ) : c.kind === "matter" ? (
             <MatterCard
               card={c}
@@ -576,72 +557,6 @@ export const CanvasCard = memo(function CanvasCard({
             />
           ) : isApplicationKind(c.kind) ? (
             <ApplicationCard card={c} />
-          ) : c.kind === "miniature" ? (
-              <Miniature
-                card={c}
-                active={miniatureActive}
-                onActiveChange={(active) =>
-                  setActiveMiniature(active ? c.id : undefined)
-                }
-                onSelect={() => {
-                  setSelection([c.id]);
-                  setSelectedGroup(undefined);
-                  setSelectedConnection(undefined);
-                }}
-                onLabelChange={(field, value) => {
-                  updateCards((cards) =>
-                    cards.map((card) =>
-                      card.id === c.id
-                        ? {
-                            ...card,
-                            [field]: value,
-                            ...(field === "text" && card.text !== value
-                              ? {
-                                  blob: undefined,
-                                  mime: undefined,
-                                  miniatureView: undefined,
-                                }
-                              : {}),
-                          }
-                        : card,
-                    ),
-                  );
-                }}
-                onSnapshot={({ view, cover }) => {
-                  if (!miniatureViewUrl(c.text, view)) return;
-                  workspace.updateRoot(
-                    (root) =>
-                      replaceBoard(root, path, (board) => {
-                        const target = board.cards.find(
-                          (card) =>
-                            card.id === c.id &&
-                            card.kind === "miniature" &&
-                            card.text === c.text,
-                        );
-                        if (
-                          !target ||
-                          (target.miniatureView === view &&
-                            target.blob === cover)
-                        )
-                          return board;
-                        return {
-                          ...board,
-                          cards: board.cards.map((card) =>
-                            card === target
-                              ? {
-                                  ...card,
-                                  miniatureView: view,
-                                  blob: cover,
-                                  mime: cover?.type,
-                                }
-                              : card,
-                          ),
-                        };
-                      }),
-                    { preserveLayout: true, recordHistory: false },
-                  );
-                }}
-              />
           ) : c.kind === "canvas" ? (
             <>
               <svg

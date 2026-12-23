@@ -121,7 +121,7 @@
   }
 
   /* 3. Card Surfaces: unified elevation without moving anchor geometry. */
-  .card:not(:is(.card-canvas, .card-miniature, .card-vscode, .card-iterm2, .card-gallery)) {
+  .card:not(:is(.card-canvas, .card-vscode, .card-iterm2, .card-gallery)) {
     --element-radius: var(--radius-card);
     border: 1px solid var(--card-outline);
     box-shadow: var(--card-rest-shadow);
@@ -131,7 +131,7 @@
       opacity 160ms ease;
   }
 
-  .card:not(:is(.card-canvas, .card-miniature, .card-vscode, .card-iterm2, .card-gallery)):is(
+  .card:not(:is(.card-canvas, .card-vscode, .card-iterm2, .card-gallery)):is(
     :hover,
     :focus-within,
     [data-menu-open]
@@ -152,13 +152,13 @@
     background: var(--mask-surface) !important;
   }
 
-  .card.selected:not(:is(.card-miniature, [data-diagram-frame])) {
+  .card.selected:not([data-diagram-frame]) {
     border-color: var(--accent);
     outline: 2px solid var(--accent);
     outline-offset: -1px;
   }
 
-  .card.selected:not(:is(.card-miniature, [data-diagram-frame]))::after {
+  .card.selected:not([data-diagram-frame])::after {
     content: "";
     pointer-events: none;
     position: absolute;

@@ -193,7 +193,6 @@ const RESERVED_KEYWORDS = new Set([
   "iterm",
   "iterm2",
   "canvas",
-  "agent",
   "weather",
   "calc",
   "calculator",

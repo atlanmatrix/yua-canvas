@@ -280,7 +280,6 @@ test("every component type offers icon mode and masking; child canvases omit siz
     "file",
     "todo",
     "canvas",
-    "miniature",
     "mermaid",
     "vscode",
     "iterm2",
@@ -293,9 +292,7 @@ test("every component type offers icon mode and masking; child canvases omit siz
         ? "/Users/alice/project"
         : kind === "iterm2"
           ? "echo hello"
-          : kind === "miniature"
-            ? "https://example.com/scene/"
-            : kind === "mermaid"
+: kind === "mermaid"
               ? "flowchart LR\nA-->B"
               : "内容",
     x: 80 + (i % 5) * 130,
@@ -338,7 +335,7 @@ test("every component type offers icon mode and masking; child canvases omit siz
   }
   await saved(page);
   await page.reload();
-  await expect(page.locator(".card>.component-mask")).toHaveCount(8);
+  await expect(page.locator(".card>.component-mask")).toHaveCount(7);
 });
 test("shared boards retain masks, notes, list selection and brush strokes without exposing masked content", async ({
   page,

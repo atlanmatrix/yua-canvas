@@ -549,11 +549,7 @@ export function auditCardChromeCss(css, filename, cardKinds) {
           });
         }
 
-        const isMiniatureOutlineExemption =
-          normalizedFile === "src/styles/cards.css" &&
-          rule.selector.includes(".card-miniature.selected");
-        if (!isMiniatureOutlineExemption) {
-          if (decl.prop === "outline" && /^(none|0|0px)$/i.test(decl.value)) {
+        if (decl.prop === "outline" && /^(none|0|0px)$/i.test(decl.value)) {
             violations.push({
               file: normalizedFile,
               line: decl.line,
@@ -587,7 +583,6 @@ export function auditCardChromeCss(css, filename, cardKinds) {
                 "Card host must not zero out outline-width outside card-shell.css.",
             });
           }
-        }
       }
     }
 

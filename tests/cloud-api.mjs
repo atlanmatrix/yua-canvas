@@ -282,52 +282,6 @@ test("attachment integrity and share-scoped access", async () => {
   assert.equal((await get(id)).status, 404);
 });
 
-test("miniature snapshots sync and share; unsafe scene URLs are rejected", async () => {
-  const snapshot = board(
-    "https://atlanmatrix.github.io/codex-playground/city/",
-  );
-  snapshot.cards[0].kind = "miniature";
-  snapshot.cards[0].title = "被自然收回的城市街角";
-  for (const text of [
-    "javascript:alert(1)",
-    "data:text/html,unsafe",
-    "/relative",
-  ]) {
-    const invalid = structuredClone(snapshot);
-    invalid.cards[0].text = text;
-    assert.equal(
-      (
-        await request(
-          "/canvas",
-          "PUT",
-          { baseRevision: 0, snapshot: invalid },
-          other,
-        )
-      ).status,
-      400,
-    );
-  }
-  assert.equal(
-    (await request("/canvas", "PUT", { baseRevision: 0, snapshot }, other))
-      .status,
-    200,
-  );
-  const shared = await request(
-    "/shares",
-    "POST",
-    { expiresInDays: 7, expectedRevision: 1 },
-    other,
-  );
-  assert.equal(shared.status, 200);
-  const resolved = await request(
-    "/shares/resolve",
-    "POST",
-    { token: shared.data.token },
-    null,
-  );
-  assert.deepEqual(resolved.data.snapshot.cards, snapshot.cards);
-});
-
 test("Diagrams and document metadata sync and share with lossless PDF attachments", async () => {
   const bytes = pdfFixture(),
     id = hash(bytes);
@@ -520,79 +474,6 @@ test("local application associations sync as data and reject invalid paths or co
   assert.deepEqual(resolved.data.snapshot.cards, snapshot.cards);
 });
 
-test("miniature covers remain share-scoped assets and saved views stay on the configured scene", async () => {
-  const bytes = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
-      "base64",
-    ),
-    id = hash(bytes);
-  const uploaded = await fetch(origin + "/api/assets/" + id, {
-    method: "PUT",
-    headers: { Origin: origin, Cookie: "yua_session=" + other },
-    body: bytes,
-  });
-  assert.equal(uploaded.status, 200);
-  const current = await request("/canvas", "GET", undefined, other),
-    revision = current.data.revision;
-  const snapshot = board(
-    "https://atlanmatrix.github.io/codex-playground/city/",
-  );
-  Object.assign(snapshot.cards[0], {
-    kind: "miniature",
-    title: "城市",
-    mime: "image/png",
-    blobType: "image/png",
-    archiveFile: id,
-    miniatureView: "https://other.example/city/?view=saved",
-  });
-  assert.equal(
-    (
-      await request(
-        "/canvas",
-        "PUT",
-        { baseRevision: revision, snapshot },
-        other,
-      )
-    ).status,
-    400,
-  );
-  snapshot.cards[0].miniatureView = snapshot.cards[0].text + "?view=saved";
-  assert.equal(
-    (
-      await request(
-        "/canvas",
-        "PUT",
-        { baseRevision: revision, snapshot },
-        other,
-      )
-    ).status,
-    200,
-  );
-  const shared = await request(
-    "/shares",
-    "POST",
-    { expiresInDays: 7, expectedRevision: revision + 1 },
-    other,
-  );
-  assert.equal(shared.status, 200);
-  const image = await fetch(origin + "/api/assets/" + id, {
-    headers: { "X-Share-Token": shared.data.token },
-  });
-  assert.equal(image.status, 200);
-  assert.deepEqual(Buffer.from(await image.arrayBuffer()), bytes);
-  assert.equal(
-    (
-      await request(
-        "/shares/resolve",
-        "POST",
-        { token: shared.data.token },
-        null,
-      )
-    ).data.snapshot.cards[0].miniatureView,
-    snapshot.cards[0].miniatureView,
-  );
-});
-
 test("all five tool states and workspace schedule sync and share while malformed settings are rejected atomically", async () => {
   const states = {
     calculator: { expression: "2^3", history: ["2^3 = 8"] },
@@ -681,24 +562,13 @@ test("all five tool states and workspace schedule sync and share while malformed
   assert.deepEqual(resolved.data.snapshot.schedule, snapshot.schedule);
 });
 
-test("Agent conversations sync and share without accepting embedded credentials", async () => {
+test("removed agent and miniature card kinds are rejected by worker validation", async () => {
   const revision = (await request("/canvas")).data.revision;
-  const state = {
-    baseUrl: "https://api.openai.com/v1", model: "gpt-5-mini", protocol: "responses", instructions: "Answer briefly",
-    messages: [{ role: "user", content: "Hello" }, { role: "assistant", content: "Hi" }],
-  };
-  const snapshot = board(JSON.stringify(state));
-  snapshot.cards[0].kind = "agent";
-  for (const extra of [{ apiKey: "fake-key" }, { baseUrl: "javascript:alert(1)" }, { messages: [{ role: "system", content: "Invalid role" }] }]) {
-    const invalid = structuredClone(snapshot);
-    invalid.cards[0].text = JSON.stringify({ ...state, ...extra });
+  for (const removedKind of ["agent", "miniature"]) {
+    const invalid = board("https://example.com/scene");
+    invalid.cards[0].kind = removedKind;
     assert.equal((await request("/canvas", "PUT", { baseRevision: revision, snapshot: invalid })).status, 400);
   }
-  assert.equal((await request("/canvas", "PUT", { baseRevision: revision, snapshot })).status, 200);
-  const shared = await request("/shares", "POST", { expiresInDays: 7, expectedRevision: revision + 1 });
-  assert.equal(shared.status, 200);
-  const resolved = await request("/shares/resolve", "POST", { token: shared.data.token }, null);
-  assert.deepEqual(JSON.parse(resolved.data.snapshot.cards[0].text), state);
 });
 
 test("encrypted components validate as opaque ciphertext assets and shares keep the envelope without accepting plaintext fields", async () => {

@@ -4,7 +4,6 @@ import { MindMap } from "./MindMap";
 import { useCanvasTouch } from "./useCanvasTouch";
 import { LockedContent } from "./ComponentLock";
 import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
-import { AgentCard } from "./AgentCard";
 import { MatterCard } from "./MatterCard";
 import { Attachment } from "./Attachment";
 import { GalleryCard } from "./GalleryCard";
@@ -42,7 +41,6 @@ import { Diagram } from "./Markdown";
 import { isXlsxFile, officeKind } from "./files";
 import { PdfPreview } from "./PdfPreview";
 import { isPdfFile, isTextFile } from "./clipboard";
-import { Miniature } from "./Miniature";
 import { ApplicationCard } from "./ApplicationCard";
 import { isApplicationKind } from "./appAssociations";
 
@@ -417,7 +415,6 @@ export function ReadOnlyBoardSurface({
               <article
                 className={
                   "share-card" +
-                  (c.kind === "miniature" ? " share-miniature" : "") +
                   (c.kind === "gallery" &&
                   !c.masked &&
                   !c.locked &&
@@ -441,11 +438,10 @@ export function ReadOnlyBoardSurface({
                   minHeight: r.height,
                   height: r.height,
                   background:
-                    c.kind === "miniature" ||
-                    (c.kind === "gallery" &&
-                      !c.masked &&
-                      !c.locked &&
-                      c.displayMode !== "small")
+                    c.kind === "gallery" &&
+                    !c.masked &&
+                    !c.locked &&
+                    c.displayMode !== "small"
                       ? "transparent"
                       : surfaceColor(c.color),
                   ...diagramFrameStyle(c),
@@ -459,16 +455,12 @@ export function ReadOnlyBoardSurface({
                   <TypeIcon card={c} showName />
                 ) : (
                   <PreviewFrame card={c}>
-                    {c.kind === "agent" ? (
-                      <AgentCard card={c} />
-                    ) : c.kind === "matter" ? (
+                    {c.kind === "matter" ? (
                       <MatterCard card={c} />
                     ) : isToolKind(c.kind) ? (
                       <ToolCard card={c} />
                     ) : isApplicationKind(c.kind) ? (
                       <ApplicationCard card={c} />
-                    ) : c.kind === "miniature" ? (
-                      <Miniature card={c} />
                     ) : c.kind === "canvas" ? (
                       <button
                         type="button"

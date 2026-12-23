@@ -4,7 +4,6 @@ import { ModalBackdrop } from "./ModalBackdrop";
 import { findCardPath, moveIntoCanvas } from "./canvasHierarchy";
 import { useCanvasTouch } from "./useCanvasTouch";
 import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
-import { defaultAgent } from "./agent";
 import {
   effectiveItemReminder,
   formatClockTime,
@@ -325,8 +324,6 @@ import { installIconMotion } from "./iconMotion";
 import { registerPwa } from "./pwa";
 void registerPwa();
 import { ShareViewer } from "./ShareViewer";
-import { MiniatureDialog } from "./Miniature";
-import { miniatureViewUrl } from "./miniatureScene";
 import { GalleryDialog } from "./GalleryDialog";
 import {
   GalleryBottomDock,
@@ -456,8 +453,6 @@ function App({
       cardId: string;
       imageId: string;
     }>(),
-    [miniatureDraft, setMiniatureDraft] = useState<Card>(),
-    [activeMiniature, setActiveMiniature] = useState<string>(),
     [renamingCard, setRenamingCard] = useState<string>(),
     [renamingCurrentCanvas, setRenamingCurrentCanvas] = useState(false),
     [editingCard, setEditingCard] = useState<string>(),
@@ -2058,10 +2053,8 @@ function App({
     setMenu(null);
     setDetail(undefined);
     setGalleryPreview(undefined);
-    setMiniatureDraft(undefined);
     setApplicationDraft(undefined);
     setLauncherSetup(undefined);
-    setActiveMiniature(undefined);
 
     setRenamingCard(undefined);
     setRenamingCurrentCanvas(false);
@@ -2159,33 +2152,24 @@ function App({
       setMatterDraft({ path: [...path], x: point.x, y: point.y });
     } else if (kind === "file") {
       addFile(point, { keepEmpty: true });
-    } else if (kind === "agent" || isToolKind(kind)) {
+    } else if (isToolKind(kind)) {
       const game = isGameKind(kind) ? newGame(kind) : undefined;
       if (game) saveNextChangeImmediately();
       const card: Card = {
         id: uid(),
         kind,
         createdAt: Date.now(),
-        title: kind === "agent" ? "Agent" : tr(TOOL_NAMES[kind]),
-        text: JSON.stringify(
-          kind === "agent" ? defaultAgent : (game ?? {}),
-        ),
+        title: tr(TOOL_NAMES[kind]),
+        text: JSON.stringify(game ?? {}),
         color: colors[0],
-        displayMode: kind === "agent" || game ? "large" : "medium",
-        width:
-          kind === "agent"
-            ? 400
-            : kind === "calculator"
-              ? 268
-              : 360,
+        displayMode: game ? "large" : "medium",
+        width: kind === "calculator" ? 268 : 360,
         height:
-          kind === "agent"
-            ? 560
-            : kind === "calculator"
-              ? 380
-              : kind === "weather"
-                ? 370
-                : 290,
+          kind === "calculator"
+            ? 380
+            : kind === "weather"
+              ? 370
+              : 290,
         ...(game && { width: 312, height: 424 }),
         ...point,
       };
@@ -2237,7 +2221,6 @@ function App({
       setSelection([id]);
       setSelectedGroup(undefined);
     } else if (kind === "canvas") addCanvas(point);
-    else if (kind === "miniature") addMiniature(point);
     else if (kind === "gallery") addGallery(point);
     else {
       pendingUpload.current = point;
@@ -2262,21 +2245,6 @@ function App({
     if (!workspace.canCreateParent) return;
     clearCanvasUI();
     workspace.wrapParent();
-  };
-  const addMiniature = (point?: { x: number; y: number }) => {
-    const middle = center();
-    setMiniatureDraft({
-      id: "",
-      kind: "miniature",
-      displayMode: "medium",
-      title: "",
-      text: "",
-      color: colors[0],
-      width: 640,
-      height: 520,
-      ...(point || { x: middle.x - 200, y: middle.y - 205 }),
-    });
-    setMenu(null);
   };
   const syncFlowchartCard = (cardId: string, text: string) => {
     setBoard(
@@ -2327,7 +2295,7 @@ function App({
         }),
         { preserveLayout: true },
       );
-    if (card.kind === "agent" || isToolKind(card.kind)) return;
+    if (isToolKind(card.kind)) return;
     if (card.kind === "matter") {
       openMatterEditor(card.id, [...path]);
       return;
@@ -2341,7 +2309,6 @@ function App({
         text: card.text,
       });
     else if (card.kind === "canvas") navigateCanvas([...path, card.id]);
-    else if (card.kind === "miniature") setActiveMiniature(card.id);
     else if (card.kind === "flowchart") {
       if (tool === "draw") setTool("select");
       if (paintingCardId) setPaintingCardId(undefined);
@@ -2491,7 +2458,7 @@ function App({
   const scheduleRevealElRef = useRef<Element | null>(null);
   const [scheduleClosing, setScheduleClosing] = useState(false);
   const openSchedulePage = (originEl?: Element | null) => {
-    if (location.hash === "#/schedule") return;
+    if (isScheduleHash(location.hash)) return;
     scheduleRevealElRef.current = originEl ?? null;
     setScheduleClosing(false);
     scheduleRevealRef.current = captureScheduleRevealOrigin(originEl);
@@ -2499,7 +2466,7 @@ function App({
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
   const closeSchedulePage = () => {
-    if (location.hash !== "#/schedule") return;
+    if (!isScheduleHash(location.hash)) return;
     history.replaceState(null, "", location.pathname + location.search);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
@@ -3706,7 +3673,6 @@ function App({
         };
         if (g.createKind === "canvas") addCanvas(point);
         else if (g.createKind === "todo") addTodo(point);
-        else if (g.createKind === "miniature") addMiniature(point);
         else if (g.createKind === "gallery") addGallery(point);
         else {
           pendingUpload.current = point;
@@ -4108,13 +4074,11 @@ function App({
 
         setRemarkDraft(undefined);
         setDetail(undefined);
-        setMiniatureDraft(undefined);
         if (launcherSetup) {
           setLauncherSetup(undefined);
           return;
         }
         setApplicationDraft(undefined);
-        setActiveMiniature(undefined);
         setConfirmImport(null);
         setSelection([]);
         (document.activeElement as HTMLElement)?.blur();
@@ -4202,7 +4166,7 @@ function App({
       }
       if (
         target?.closest(
-          ".tool-body, .agent-card, .relax-body, .pdf-page-controls, .xlsx-preview, .office-scroll",
+          ".tool-body, .relax-body, .pdf-page-controls, .xlsx-preview, .office-scroll",
         )
       )
         return;
@@ -4784,7 +4748,6 @@ function App({
       setSelectedConnection,
       setSelection,
       setDetail,
-      setActiveMiniature,
       setRenamingCard,
       pointerDown,
       resizeCard,
@@ -5522,7 +5485,6 @@ function App({
                   editingCard === c.id ? editingFileActivation : undefined
                 }
                 renaming={renamingCard === c.id}
-                miniatureActive={activeMiniature === c.id}
                 flowchartSource={flowMode.cardId === c.id}
                 gallerySource={galleryMode.cardId === c.id}
                 groupName={
@@ -5840,16 +5802,6 @@ function App({
                 onClick={() => toolbarClick(() => addCanvas())}
               >
                 <PanelsTopLeft size={18} />
-              </button>
-              <button
-                tabIndex={-1}
-                data-tooltip={tr("添加 miniature · 3D 场景")}
-                aria-label={tr("添加 miniature")}
-                disabled={!ready}
-                onPointerDown={(e) => startToolbarDrag(e, "miniature")}
-                onClick={() => toolbarClick(() => addMiniature())}
-              >
-                <Box size={18} />
               </button>
             </div>
             <button
@@ -6186,22 +6138,6 @@ function App({
                       {tr(kind === "docx" ? "Word 文档" : "PPT 演示文稿")}
                     </button>
                   ))}
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("agent")}
-                  >
-                    <Bot size={14} />
-                    Agent
-                  </button>
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("miniature")}
-                  >
-                    <Box size={14} />
-                    Miniature
-                  </button>
                 </ContextSubmenu>
                 <ContextSubmenu label={tr("新建图表")}>
                   <button
@@ -6335,7 +6271,6 @@ function App({
               {menuCard && (
                 <MenuSection label={tr("内容操作")}>
                   {(menuCard.kind === "canvas" ||
-                    menuCard.kind === "miniature" ||
                     isDiagramKind(menuCard.kind) ||
                     menuCard.kind === "file" ||
                     isApplicationKind(menuCard.kind)) && (
@@ -7262,51 +7197,6 @@ function App({
           </div>
         </ModalBackdrop>
       )}
-      {miniatureDraft && (
-        <MiniatureDialog
-          key={miniatureDraft.id}
-          card={miniatureDraft}
-          onClose={() => setMiniatureDraft(undefined)}
-          onSave={(title, src) => {
-            const fresh = !miniatureDraft.id;
-            const sceneChanged = miniatureDraft.text !== src;
-            const resetCover = sceneChanged
-              ? { blob: undefined, mime: undefined, miniatureView: undefined }
-              : {};
-            const card = {
-              ...miniatureDraft,
-              id: miniatureDraft.id || uid(),
-              title,
-              text: src,
-              ...resetCover,
-            };
-            setBoard((b) => ({
-              ...b,
-              cards: fresh
-                ? [
-                    ...b.cards,
-                    {
-                      ...card,
-                      createdAt: card.createdAt || Date.now(),
-                      displayMode:
-                        card.kind === "canvas"
-                          ? undefined
-                          : card.displayMode || "medium",
-                      group: containingGroup(card, b.groups),
-                    },
-                  ]
-                : b.cards.map((c) =>
-                    c.id === card.id
-                      ? { ...c, title, text: src, ...resetCover }
-                      : c,
-                  ),
-            }));
-            setSelection([card.id]);
-            setSelectedGroup(undefined);
-            setMiniatureDraft(undefined);
-          }}
-        />
-      )}
       {createPreview && (
         <div
           className="creation-preview"
@@ -7320,8 +7210,6 @@ function App({
         >
           {createPreview.kind === "canvas" ? (
             <PanelsTopLeft />
-          ) : createPreview.kind === "miniature" ? (
-            <Box />
           ) : createPreview.kind === "todo" ? (
             <ListTodo />
           ) : createPreview.kind === "image" ? (
@@ -7540,6 +7428,9 @@ function App({
     ),
   ];
 }
+function isScheduleHash(hash: string): boolean {
+  return hash === "#/schedule" || hash.startsWith("#/schedule?");
+}
 function Router() {
   useEffect(installIconMotion, []);
   useEffect(installTooltips, []);
@@ -7552,7 +7443,7 @@ function Router() {
   return hash.startsWith("#/s/") ? (
     <ShareViewer key={hash} token={hash.slice(4)} />
   ) : (
-    <App scheduleOpen={hash === "#/schedule"} />
+    <App scheduleOpen={isScheduleHash(hash)} />
   );
 }
 createRoot(document.getElementById("root")!).render(<Router />);

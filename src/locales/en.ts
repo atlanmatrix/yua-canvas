@@ -643,10 +643,6 @@ export const english: Record<string, string> = {
   "3D 场景": "3D scene",
   "3D 场景 {0}": "3D scene {0}",
   "Miniature · 3D 场景": "Miniature · 3D scene",
-  "添加 miniature": "Add miniature",
-  "添加 miniature · 3D 场景": "Add miniature · 3D scene",
-  "编辑 miniature": "Edit miniature",
-  "关闭 miniature": "Close miniature",
   保存场景: "Save scene",
   场景名称: "Scene name",
   场景链接: "Scene link",
@@ -1863,5 +1859,4 @@ export const english: Record<string, string> = {
   "金额 {0}": "Item {0}",
   "报销事项（可选，默认使用报销类型）": "Subject (optional, defaults to type)",
   "例如 09:00 或 14:30": "e.g. 09:00 or 14:30",
-  "报销 · {0}": "Reimbursement · {0}",
 };

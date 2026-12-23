@@ -45,7 +45,6 @@ export function cardDownload(card: Card): { blob: Blob; name: string } {
       blob: new Blob([card.text], { type: "application/json" }),
       name: `${flowchartExportBaseName(card.title, tr("流程图"))}.json`,
     };
-  if (card.kind === "agent") return { blob: new Blob([card.text], { type: "application/json" }), name: "agent.json" };
   if (card.kind === "matter") return { blob: new Blob([card.text], { type: "application/json" }), name: "matter.json" };
   if (isToolKind(card.kind)) return { blob: new Blob([card.text], { type: "application/json" }), name: `${card.kind}.json` };
   if (card.kind === "mermaid")
@@ -53,7 +52,7 @@ export function cardDownload(card: Card): { blob: Blob; name: string } {
       blob: new Blob([card.text], { type: "text/vnd.mermaid" }),
       name: textDownloadName().replace(/\.txt$/, ".mmd"),
     };
-  if (card.blob && card.kind !== "miniature") {
+  if (card.blob) {
     let name = card.title;
     if (card.kind === "image") {
       const trimmed = (name || "").trim();
@@ -80,9 +79,7 @@ export function cardDownload(card: Card): { blob: Blob; name: string } {
       ? (card.tasks || [])
           .map((t) => `- [${t.done ? "x" : " "}] ${t.text}`)
           .join("\n")
-      : card.kind === "miniature"
-        ? card.miniatureView || card.text
-        : card.text;
+      : card.text;
   return {
     blob: new Blob([text], { type: "text/plain;charset=utf-8" }),
     name: textDownloadName(),

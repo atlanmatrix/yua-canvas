@@ -44,8 +44,6 @@ export const CONTENT_GROUP_ORDER = [
   "mindmap",
   "flowchart",
   "mermaid",
-  "agent",
-  "miniature",
   "application",
   "tool",
   "relax",
@@ -65,8 +63,6 @@ export const CONTENT_GROUP_LABELS: Record<ContentGroupKey, string> = {
   mindmap: "思维导图",
   flowchart: "流程图",
   mermaid: "Mermaid",
-  agent: "Agent",
-  miniature: "Miniature",
   application: "本地应用",
   tool: "工具",
   relax: "Relax",
@@ -87,8 +83,6 @@ export const CONTENT_GROUP_ICONS: Record<
   mindmap: Network,
   flowchart: Workflow,
   mermaid: Network,
-  agent: Bot,
-  miniature: Box,
   application: Code2,
   tool: Calculator,
   relax: Play,
@@ -146,8 +140,6 @@ export function classifyCardGroup(card: Card): ContentGroupKey {
     case "mindmap":
     case "flowchart":
     case "mermaid":
-    case "agent":
-    case "miniature":
       return card.kind;
     default:
       return "file";
@@ -210,10 +202,6 @@ export function cardLinkLabel(card: Card): string {
         line || (card.kind === "vscode" ? "VS Code" : tr("命令执行")),
       );
     }
-    case "agent":
-      return truncateLabel(title || "Agent");
-    case "miniature":
-      return truncateLabel(title || firstNonEmptyLine(card.text) || "Miniature");
     case "matter": {
       const first = firstNonEmptyLine(parseMatterState(card.text).title);
       return truncateLabel(first || title || tr("事项"));

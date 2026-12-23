@@ -20,7 +20,7 @@
   }
 
   /* Filled inputs and secondary buttons inside panels & cards. */
-  :where(.modal, .agent-card, .tool-component, .text-format-toolbar, .pdf-page-controls)
+  :where(.modal, .tool-component, .text-format-toolbar, .pdf-page-controls)
     :where(
       input:not([type="color"]):not([type="checkbox"]):not([type="radio"]):not(
         [type="range"]
@@ -33,10 +33,9 @@
     backdrop-filter: var(--glass-field-filter);
   }
 
-  :where(.modal, .tool-component, .agent-card)
+  :where(.modal, .tool-component)
     button:where(
       :not([aria-pressed="true"]):not([aria-checked="true"]):not(.primary):not(
-        .agent-primary
       ):not(.cloud-primary):not(.cloud-login):not(.cloud-icon-button):not(
         .cloud-switch
       ):not(.app-select-trigger):not(.app-select-option):not(
@@ -46,9 +45,9 @@
     background-color: var(--glass-field);
   }
 
-  :where(.modal, .tool-component, .agent-card)
+  :where(.modal, .tool-component)
     button:where(
-      :not(.primary):not(.agent-primary):not(.cloud-primary):not(
+      :not(.primary):not(.cloud-primary):not(
         .cloud-login
       ):not(.cloud-switch):not(.app-select-trigger):not(.app-select-option):not(
         .app-picker-trigger
@@ -95,12 +94,12 @@
     color: var(--ink);
   }
 
-  :is(button.primary, button.agent-primary, button.cloud-primary, .primary) {
+  :is(button.primary, button.cloud-primary, .primary) {
     background: var(--accent);
     color: var(--primary-ink);
   }
 
-  :is(button.primary, button.agent-primary, button.cloud-primary, .primary):enabled:hover {
+  :is(button.primary, button.cloud-primary, .primary):enabled:hover {
     background: var(--accent-strong);
     color: var(--primary-ink);
   }
@@ -427,10 +426,20 @@
   }
 
   .app-select-value {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .app-select-option-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
   }
 
   .app-select-options {

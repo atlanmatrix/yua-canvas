@@ -1,6 +1,5 @@
 import { FlowchartPreview } from "./Flowchart";
 import { MindMap } from "./MindMap";
-import { AgentCard } from "./AgentCard";
 import { MatterCard } from "./MatterCard";
 import { t as tr } from "./i18n";
 import {
@@ -33,7 +32,6 @@ import {
 } from "./geometry";
 import { Diagram } from "./Markdown";
 import { Attachment } from "./Attachment";
-import { Miniature } from "./Miniature";
 import { ApplicationCard } from "./ApplicationCard";
 import { ToolCard, TOOL_ICONS } from "./ToolCard";
 import { isToolKind } from "./tools";
@@ -94,13 +92,11 @@ export function TypeIcon({
     file: FileText,
     todo: ListTodo,
     canvas: PanelsTopLeft,
-    miniature: Box,
     mindmap: Network,
     mermaid: Network,
     flowchart: Workflow,
     vscode: Code2,
     iterm2: Terminal,
-    agent: Bot,
     matter: CalendarCheck,
     ...TOOL_ICONS,
   }[card.kind];
@@ -242,8 +238,6 @@ export function StaticContent({
   onToggleTask,
   onUnlock,
   onToolChange,
-  activeMiniature,
-  onActiveMiniatureChange,
 }: {
   card: Card;
   onPdfPageChange?: (page: number) => void;
@@ -251,19 +245,10 @@ export function StaticContent({
   onToggleTask?: (card: Card, id: string) => void;
   onUnlock?: (card: Card) => void;
   onToolChange?: (card: Card, text: string) => void;
-  activeMiniature?: boolean;
-  onActiveMiniatureChange?: (active: boolean) => void;
 }) {
   if (card.locked)
     return (
       <LockedContent onUnlock={onUnlock ? () => onUnlock(card) : undefined} />
-    );
-  if (card.kind === "agent")
-    return (
-      <AgentCard
-        card={card}
-        onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
-      />
     );
   if (card.kind === "matter")
     return (
@@ -326,15 +311,6 @@ export function StaticContent({
     ) : (
       <TypeIcon card={card} />
     );
-  if (card.kind === "miniature" && onActiveMiniatureChange)
-    return (
-      <Miniature
-        card={card}
-        active={activeMiniature}
-        onActiveChange={onActiveMiniatureChange}
-      />
-    );
-  if (card.kind === "miniature" && !card.blob) return <TypeIcon card={card} />;
   if (card.kind === "gallery") {
     const cover = card.gallery?.[0];
     if (!cover?.blob) return <TypeIcon card={card} />;
@@ -347,7 +323,7 @@ export function StaticContent({
   return (
     <Attachment
       onPdfPageChange={onPdfPageChange}
-      card={card.kind === "miniature" ? { ...card, kind: "image" } : card}
+      card={card}
     />
   );
 }

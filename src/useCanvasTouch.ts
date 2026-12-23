@@ -179,7 +179,7 @@ export function useCanvasTouch(options: {
     if (
       latest.current.tapsEnabled &&
       !target.closest(
-        `${controls},.agent-messages,.agent-settings,.canvas-editor`,
+        `${controls},.canvas-editor`,
       )
     ) {
       clearTimer();
@@ -293,7 +293,7 @@ export function useCanvasTouch(options: {
       scroll.current = undefined;
       if (
         latest.current.tapsEnabled &&
-        !contact.target.closest(`${controls},.agent-card,.canvas-editor`)
+        !contact.target.closest(`${controls},.canvas-editor`)
       ) {
         const cardId = contact.target.closest<HTMLElement>("[data-card-id]")
           ?.dataset.cardId;
@@ -330,7 +330,7 @@ export function useCanvasTouch(options: {
       e.type !== "pointercancel" &&
       !contact.moved &&
       latest.current.tapsEnabled &&
-      !contact.target.closest(`${controls},.agent-card,.canvas-editor`)
+      !contact.target.closest(`${controls},.canvas-editor`)
     ) {
       const previous = lastTap.current,
         now = performance.now();
@@ -393,7 +393,7 @@ export function useCanvasTouch(options: {
       if (
         contacts.current.size &&
         !(e.target as Element).closest(
-          "input,textarea,[contenteditable=true],.agent-messages",
+          "input,textarea,[contenteditable=true]",
         )
       ) {
         e.preventDefault();
