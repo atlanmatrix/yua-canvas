@@ -56,19 +56,25 @@ import { ModalBackdrop } from "./ModalBackdrop";
 import { customColor, surfaceColor } from "./presentation";
 import { readPreviewText } from "./previewCache";
 import {
+  formatReimbursementAmount,
   formatRepeatSummary,
   parseMatterState,
+  REIMBURSEMENT_STATUS_LABELS,
+  REIMBURSEMENT_STATUSES,
   type ScheduleItem,
 } from "./scheduleData";
 import {
   collectSpotlightScheduleEntries,
+  formatDaysCount,
   formatSchedulePath,
   importanceRank,
   nearestOccurrenceDate,
   parseCalendarQuery,
   queryCalendarEntries,
+  queryCalendarPresetSummary,
   relativeDateBadge,
   scheduleToneLabel,
+  type CalendarPresetSummary,
   type SpotlightScheduleEntry,
 } from "./spotlightCalendar";
 import {
@@ -185,6 +191,11 @@ type SpotlightCandidate =
       data?: WeatherData;
       loading?: boolean;
       error?: string;
+    }
+  | {
+      kind: "schedule-preset-summary";
+      key: string;
+      summary: CalendarPresetSummary;
     }
   | {
       kind: "schedule";
@@ -1343,6 +1354,37 @@ export function SpotlightSearch({
 
     // Explicit `calendar` command (or `/calendar` / `/cal`)
     if (calendarQuery?.mode === "calendar-command") {
+      if (calendarQuery.presetQuery) {
+        const summary = queryCalendarPresetSummary(
+          root,
+          calendarQuery.presetQuery,
+          effectiveNow,
+          locale(),
+        );
+        const entryCandidates: SpotlightCandidate[] = summary.entries.map(
+          (entry) => ({
+            kind: "schedule",
+            key: entry.key,
+            entry,
+            score: 900,
+            titleMatches: [],
+            snippet: entry.item.details?.trim()
+              ? {
+                  text: entry.item.details.trim().slice(0, 90),
+                  matches: [],
+                }
+              : undefined,
+          }),
+        );
+        return [
+          {
+            kind: "schedule-preset-summary",
+            key: `preset:${summary.kind}:${summary.monthIso}`,
+            summary,
+          },
+          ...entryCandidates,
+        ];
+      }
       const entries = queryCalendarEntries(root, calendarQuery, effectiveNow);
       return entries.map((entry) => ({
         kind: "schedule",
@@ -1712,6 +1754,20 @@ export function SpotlightSearch({
       }
       return;
     }
+    if (candidate.kind === "schedule-preset-summary") {
+      const { summary } = candidate;
+      const firstDate =
+        summary.mode === "reimbursement"
+          ? summary.rows[0]?.createdDate
+          : summary.rows[0]?.dateIso;
+      const targetDate = firstDate || `${summary.monthIso}-01`;
+      if (onOpenScheduleDate) {
+        onOpenScheduleDate(targetDate);
+      } else {
+        onClose();
+      }
+      return;
+    }
     if (candidate.kind === "schedule") {
       const { entry } = candidate;
       if (entry.source === "matter" && entry.cardId && entry.parentPath) {
@@ -1795,6 +1851,9 @@ export function SpotlightSearch({
     if (activeCandidate.kind === "weather") {
       return tr("添加到画布");
     }
+    if (activeCandidate.kind === "schedule-preset-summary") {
+      return tr("打开日程");
+    }
     if (activeCandidate.kind === "schedule") {
       return activeCandidate.entry.source === "matter" ? tr("跳转") : tr("打开日程");
     }
@@ -1806,11 +1865,21 @@ export function SpotlightSearch({
 
   const calendarGroupLabel = useMemo(() => {
     if (!calendarQuery) return "";
+    if (calendarQuery.presetQuery) {
+      const firstSummary = candidates.find(
+        (c): c is Extract<SpotlightCandidate, { kind: "schedule-preset-summary" }> =>
+          c.kind === "schedule-preset-summary",
+      )?.summary;
+      if (firstSummary) {
+        return `${tr("日程")} · ${firstSummary.monthLabel} · ${firstSummary.presetLabel}`;
+      }
+      return `${tr("日程")} · ${calendarQuery.presetQuery.monthLabel}`;
+    }
     if (calendarQuery.range) {
       return `${tr("日程")} · ${calendarQuery.range.label}`;
     }
     return tr("日程 · 按临近日期与重要程度");
-  }, [calendarQuery]);
+  }, [calendarQuery, candidates]);
 
   const isEmptyQuery = !query.trim();
 
@@ -1962,8 +2031,11 @@ export function SpotlightSearch({
                     prev.result.distance !== cand.result.distance);
                 const showCalendarHeader =
                   Boolean(calendarQuery) &&
-                  cand.kind === "schedule" &&
-                  (!prev || prev.kind !== "schedule");
+                  (cand.kind === "schedule" ||
+                    cand.kind === "schedule-preset-summary") &&
+                  (!prev ||
+                    (prev.kind !== "schedule" &&
+                      prev.kind !== "schedule-preset-summary"));
                 const showQuickToolHeader =
                   !isEmptyQuery &&
                   idx === 0 &&
@@ -2187,6 +2259,61 @@ export function SpotlightSearch({
                       </div>
                     )}
 
+                    {cand.kind === "schedule-preset-summary" && (() => {
+                      const s = cand.summary;
+                      const badgeText =
+                        s.mode === "reimbursement"
+                          ? s.hasAnyAmount
+                            ? formatReimbursementAmount(s.totalAmount)
+                            : tr("共 {0} 笔", s.rows.length)
+                          : tr("共 {0} 天", formatDaysCount(s.totalDays));
+                      const snippetText =
+                        s.rows.length === 0
+                          ? tr("该月份暂无{0}记录", s.presetLabel)
+                          : s.mode === "reimbursement"
+                            ? tr("共 {0} 笔 · {1}", s.rows.length, REIMBURSEMENT_STATUSES.filter((st) => s.statusCounts[st] > 0).map((st) => `${tr(REIMBURSEMENT_STATUS_LABELS[st])} ${s.statusCounts[st]}`).join(" / "))
+                            : s.rows
+                                .slice(0, 4)
+                                .map((r) => r.dateIso.slice(5))
+                                .join("、") +
+                              (s.rows.length > 4 ? "…" : "");
+                      return (
+                        <div
+                          id={`${listboxId}-opt-${idx}`}
+                          role="option"
+                          aria-selected={selected}
+                          data-spotlight-kind="schedule-preset-summary"
+                          data-preset-kind={s.kind}
+                          data-preset-month={s.monthIso}
+                          data-spotlight-index={idx}
+                          className={`spotlight-option is-tool${selected ? " is-selected" : ""}`}
+                          onMouseDown={onOptionMouseDown}
+                          onClick={() => setActiveIndex(idx)}
+                          onDoubleClick={() => activateCandidate(cand)}
+                        >
+                          <div className="spotlight-option-icon">
+                            <CalendarDays
+                              size={16}
+                              className="ft-icon ft-icon-matter"
+                            />
+                          </div>
+                          <div className="spotlight-option-main">
+                            <div className="spotlight-option-head">
+                              <span className="spotlight-option-title">
+                                {s.monthLabel} {s.presetLabel}
+                              </span>
+                              <span className="spotlight-option-type is-mono">
+                                {badgeText}
+                              </span>
+                            </div>
+                            <div className="spotlight-option-snippet">
+                              {snippetText}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     {cand.kind === "schedule" && (
                       <div
                         id={`${listboxId}-opt-${idx}`}
@@ -2214,12 +2341,27 @@ export function SpotlightSearch({
                                 ranges={cand.titleMatches}
                               />
                             </span>
-                            <span
-                              className={`spotlight-tone-dot ${scheduleToneClass(cand.entry.item)}`}
-                              title={scheduleToneLabel(cand.entry.item.tone)}
-                            >
-                              {scheduleToneLabel(cand.entry.item.tone)}
-                            </span>
+                            {cand.entry.item.reimbursement ? (
+                              <span
+                                className="spotlight-reimb-status"
+                                data-reimbursement-status={
+                                  cand.entry.item.reimbursement.status
+                                }
+                              >
+                                {tr(
+                                  REIMBURSEMENT_STATUS_LABELS[
+                                    cand.entry.item.reimbursement.status
+                                  ],
+                                )}
+                              </span>
+                            ) : (
+                              <span
+                                className={`spotlight-tone-dot ${scheduleToneClass(cand.entry.item)}`}
+                                title={scheduleToneLabel(cand.entry.item.tone)}
+                              >
+                                {scheduleToneLabel(cand.entry.item.tone)}
+                              </span>
+                            )}
                           </div>
                           {cand.snippet && (
                             <div className="spotlight-option-snippet">
@@ -2234,10 +2376,9 @@ export function SpotlightSearch({
                               {cand.entry.displayPath}
                             </span>
                             <span className="spotlight-option-type is-mono">
-                              {relativeDateBadge(cand.entry.deltaDays)}
-                              {cand.entry.item.time
-                                ? ` · ${cand.entry.item.time}`
-                                : ""}
+                              {cand.entry.item.reimbursement?.amount !== undefined
+                                ? `${cand.entry.item.date} · ${formatReimbursementAmount(cand.entry.item.reimbursement.amount)}`
+                                : `${relativeDateBadge(cand.entry.deltaDays)}${cand.entry.item.time ? ` · ${cand.entry.item.time}` : ""}`}
                             </span>
                           </div>
                         </div>
@@ -2498,6 +2639,176 @@ export function SpotlightSearch({
               </>
             )}
 
+            {activeCandidate?.kind === "schedule-preset-summary" && (() => {
+              const s = activeCandidate.summary;
+              const openRowDate = (dateIso: string) => {
+                if (onOpenScheduleDate) {
+                  onOpenScheduleDate(dateIso);
+                } else {
+                  onClose();
+                }
+              };
+              return (
+                <>
+                  <div className="spotlight-preview-header">
+                    <div className="spotlight-preview-title-row">
+                      <CalendarDays
+                        size={18}
+                        className="ft-icon ft-icon-matter"
+                      />
+                      <h3>
+                        {s.monthLabel} · {s.presetLabel}
+                      </h3>
+                    </div>
+                    <div className="spotlight-preview-badges">
+                      {s.mode === "reimbursement" ? (
+                        <>
+                          <span className="spotlight-badge">
+                            {tr("共 {0} 笔", s.rows.length)}
+                          </span>
+                          {s.hasAnyAmount && (
+                            <span className="spotlight-badge is-distance">
+                              {tr(
+                                "总金额：{0}",
+                                formatReimbursementAmount(s.totalAmount),
+                              )}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <span className="spotlight-badge">
+                            {tr("共 {0} 条日期记录", s.rows.length)}
+                          </span>
+                          <span className="spotlight-badge is-distance">
+                            {tr(
+                              "总时长：{0} 天",
+                              formatDaysCount(s.totalDays),
+                            )}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div
+                    ref={previewCardRef}
+                    className="spotlight-preview-card spotlight-preset-summary"
+                    data-testid="spotlight-preset-summary"
+                    data-preset-kind={s.kind}
+                    data-preset-month={s.monthIso}
+                  >
+                    {s.rows.length === 0 ? (
+                      <p className="spotlight-preview-muted">
+                        {tr("该月份暂无{0}记录", s.presetLabel)}
+                      </p>
+                    ) : s.mode === "reimbursement" ? (
+                      <>
+                        <div className="spotlight-preset-table">
+                          {s.rows.map((row) => (
+                            <button
+                              key={row.key}
+                              type="button"
+                              className="spotlight-preset-row is-reimbursement"
+                              data-created-date={row.createdDate}
+                              data-reimbursement-status={row.status}
+                              onClick={() => openRowDate(row.createdDate)}
+                            >
+                              <span className="spotlight-preset-date is-mono">
+                                {row.createdDate}
+                              </span>
+                              <span className="spotlight-preset-title">
+                                {row.title}
+                              </span>
+                              <span
+                                className="spotlight-reimb-status"
+                                data-reimbursement-status={row.status}
+                              >
+                                {tr(REIMBURSEMENT_STATUS_LABELS[row.status])}
+                              </span>
+                              <span className="spotlight-preset-amount is-mono">
+                                {row.amount !== undefined
+                                  ? formatReimbursementAmount(row.amount)
+                                  : tr("未填金额")}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                        <div className="spotlight-preset-total">
+                          <div className="spotlight-preset-status-breakdown">
+                            {REIMBURSEMENT_STATUSES.filter(
+                              (st) => s.statusCounts[st] > 0,
+                            ).map((st) => (
+                              <span
+                                key={st}
+                                className="spotlight-reimb-status"
+                                data-reimbursement-status={st}
+                              >
+                                {tr(REIMBURSEMENT_STATUS_LABELS[st])}{" "}
+                                {s.statusCounts[st]}
+                              </span>
+                            ))}
+                          </div>
+                          <strong className="is-mono">
+                            {s.hasAnyAmount
+                              ? tr(
+                                  "总金额：{0}",
+                                  formatReimbursementAmount(s.totalAmount),
+                                )
+                              : tr("共 {0} 笔", s.rows.length)}
+                          </strong>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="spotlight-preset-table">
+                          {s.rows.map((row) => (
+                            <button
+                              key={row.key}
+                              type="button"
+                              className="spotlight-preset-row"
+                              data-row-date={row.dateIso}
+                              onClick={() => openRowDate(row.dateIso)}
+                            >
+                              <span className="spotlight-preset-date is-mono">
+                                {row.dateIso}
+                              </span>
+                              <span className="spotlight-preset-title">
+                                {row.title}
+                              </span>
+                              <span className="spotlight-preset-slot">
+                                {row.slotLabel}
+                              </span>
+                              <span className="spotlight-preset-duration is-mono">
+                                {tr("{0} 天", formatDaysCount(row.durationDays))}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                        <div className="spotlight-preset-total">
+                          <span className="spotlight-preview-muted">
+                            {tr("共 {0} 条日期记录", s.rows.length)}
+                          </span>
+                          <strong className="is-mono">
+                            {tr("总时长：{0} 天", formatDaysCount(s.totalDays))}
+                          </strong>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  <div className="spotlight-preview-cta">
+                    <button
+                      type="button"
+                      className="spotlight-jump-btn"
+                      onClick={() => activateCandidate(activeCandidate)}
+                    >
+                      <ArrowUpRight size={14} />
+                      <span>{tr("前往日程")}</span>
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+
             {activeCandidate?.kind === "schedule" && (
               <>
                 <div className="spotlight-preview-header">
@@ -2516,19 +2827,45 @@ export function SpotlightSearch({
                     </h3>
                   </div>
                   <div className="spotlight-preview-badges">
-                    <span
-                      className={`spotlight-badge spotlight-tone-badge ${scheduleToneClass(activeCandidate.entry.item)}`}
-                    >
-                      {scheduleToneLabel(activeCandidate.entry.item.tone)}
-                    </span>
+                    {activeCandidate.entry.item.reimbursement ? (
+                      <>
+                        <span
+                          className="spotlight-reimb-status"
+                          data-reimbursement-status={
+                            activeCandidate.entry.item.reimbursement.status
+                          }
+                        >
+                          {tr(
+                            REIMBURSEMENT_STATUS_LABELS[
+                              activeCandidate.entry.item.reimbursement.status
+                            ],
+                          )}
+                        </span>
+                        {activeCandidate.entry.item.reimbursement.amount !==
+                          undefined && (
+                          <span className="spotlight-badge is-distance">
+                            {formatReimbursementAmount(
+                              activeCandidate.entry.item.reimbursement.amount,
+                            )}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span
+                        className={`spotlight-badge spotlight-tone-badge ${scheduleToneClass(activeCandidate.entry.item)}`}
+                      >
+                        {scheduleToneLabel(activeCandidate.entry.item.tone)}
+                      </span>
+                    )}
                     <span className="spotlight-badge is-distance">
                       {relativeDateBadge(activeCandidate.entry.deltaDays)}
                     </span>
-                    {activeCandidate.entry.completed && (
-                      <span className="spotlight-status-tag">
-                        {tr("已完成")}
-                      </span>
-                    )}
+                    {!activeCandidate.entry.item.reimbursement &&
+                      activeCandidate.entry.completed && (
+                        <span className="spotlight-status-tag">
+                          {tr("已完成")}
+                        </span>
+                      )}
                   </div>
                   <div className="spotlight-preview-path">
                     <CalendarDays size={12} />

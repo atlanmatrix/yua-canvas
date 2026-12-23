@@ -59,6 +59,42 @@ export const SCHEDULE_REMINDER_UNIT_LABELS: Record<
   day: "天",
 };
 
+export const SCHEDULE_PRESET_KINDS = [
+  "trip",
+  "comp-leave",
+  "leave",
+  "overtime",
+  "reimbursement",
+] as const;
+export type SchedulePresetKind = (typeof SCHEDULE_PRESET_KINDS)[number];
+
+export const REIMBURSEMENT_STATUSES = [
+  "unsubmitted",
+  "submitted",
+  "revision",
+  "paid",
+] as const;
+export type ReimbursementStatus = (typeof REIMBURSEMENT_STATUSES)[number];
+
+export const REIMBURSEMENT_STATUS_LABELS: Record<ReimbursementStatus, string> = {
+  unsubmitted: "未提交",
+  submitted: "已提交",
+  revision: "待整改",
+  paid: "已发放",
+};
+
+export type ReimbursementStatusChange = {
+  date: string; // YYYY-MM-DD
+  status: ReimbursementStatus;
+};
+
+export type ScheduleReimbursement = {
+  amount?: number;
+  status: ReimbursementStatus;
+  history: ReimbursementStatusChange[];
+  paidDate?: string; // YYYY-MM-DD when marked paid
+};
+
 export type ScheduleItem = {
   id: string;
   date: string; // YYYY-MM-DD (start date)
@@ -76,6 +112,8 @@ export type ScheduleItem = {
   reminder?: ScheduleReminderRules; // Per-item advance reminder policy
   sortOrder?: number; // Manual intra-day ordering index
   meetingCardId?: string; // Linked meeting minutes file card ID
+  presetKind?: SchedulePresetKind; // Quick-add preset category
+  reimbursement?: ScheduleReimbursement; // Reimbursement workflow state & history
   updatedAt?: number;
 };
 
@@ -377,11 +415,255 @@ export function diffDaysIso(startIso: string, endIso: string): number {
   return Math.round((e - s) / 86_400_000);
 }
 
+export function normalizeReimbursementAmount(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const n = typeof raw === "number" ? raw : Number(String(raw).trim());
+  if (!Number.isFinite(n) || n < 0 || n > 1e12) return undefined;
+  return Math.round(n * 100) / 100;
+}
+
+export function formatReimbursementAmount(
+  amount?: number,
+  _lang: "zh-CN" | "en-US" = "zh-CN",
+): string {
+  if (amount === undefined || !Number.isFinite(amount)) return "";
+  return Number.isInteger(amount)
+    ? `¥${amount.toLocaleString("en-US")}`
+    : `¥${amount.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
+}
+
+function compactReimbursementHistory(
+  entries: ReimbursementStatusChange[],
+  startDate: string,
+): ReimbursementStatusChange[] {
+  const byDate = new Map<string, ReimbursementStatus>();
+  for (const entry of entries) {
+    if (
+      isValidIsoDate(entry.date) &&
+      entry.date >= startDate &&
+      REIMBURSEMENT_STATUSES.includes(entry.status)
+    ) {
+      byDate.set(entry.date, entry.status);
+    }
+  }
+  const sortedDates = [...byDate.keys()].sort();
+  if (!byDate.has(startDate)) {
+    const firstStatus =
+      sortedDates.length > 0 ? byDate.get(sortedDates[0])! : "unsubmitted";
+    byDate.set(startDate, firstStatus);
+    sortedDates.unshift(startDate);
+  }
+  const result: ReimbursementStatusChange[] = [];
+  for (const date of sortedDates) {
+    const status = byDate.get(date)!;
+    if (
+      result.length === 0 ||
+      result[result.length - 1].status !== status
+    ) {
+      result.push({ date, status });
+    }
+  }
+  return result;
+}
+
+export function normalizeReimbursement(
+  raw: unknown,
+  startDate: string,
+): ScheduleReimbursement | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const amount = normalizeReimbursementAmount(obj.amount);
+  const rawStatus = REIMBURSEMENT_STATUSES.includes(
+    obj.status as ReimbursementStatus,
+  )
+    ? (obj.status as ReimbursementStatus)
+    : undefined;
+  const rawHistory: ReimbursementStatusChange[] = [];
+  if (Array.isArray(obj.history)) {
+    for (const entry of obj.history) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const e = entry as Record<string, unknown>;
+      if (
+        isValidIsoDate(e.date) &&
+        e.date >= startDate &&
+        REIMBURSEMENT_STATUSES.includes(e.status as ReimbursementStatus)
+      ) {
+        rawHistory.push({
+          date: e.date,
+          status: e.status as ReimbursementStatus,
+        });
+      }
+    }
+  }
+  if (rawHistory.length === 0) {
+    rawHistory.push({
+      date: startDate,
+      status: rawStatus || "unsubmitted",
+    });
+  } else if (!rawHistory.some((e) => e.date === startDate)) {
+    const earliest = [...rawHistory].sort((a, b) =>
+      a.date.localeCompare(b.date),
+    )[0];
+    rawHistory.unshift({
+      date: startDate,
+      status: earliest?.status || rawStatus || "unsubmitted",
+    });
+  }
+
+  let history = compactReimbursementHistory(rawHistory, startDate);
+  const firstPaidInHistory = history.find((e) => e.status === "paid");
+  const isPaid = rawStatus === "paid" || !!firstPaidInHistory;
+
+  if (isPaid) {
+    const paidDate = firstPaidInHistory
+      ? firstPaidInHistory.date
+      : isValidIsoDate(obj.paidDate) && obj.paidDate >= startDate
+        ? obj.paidDate
+        : startDate;
+    const truncated = history.filter((e) => e.date < paidDate);
+    truncated.push({ date: paidDate, status: "paid" });
+    history = compactReimbursementHistory(truncated, startDate);
+    return {
+      ...(amount !== undefined ? { amount } : {}),
+      status: "paid",
+      history,
+      paidDate,
+    };
+  }
+
+  const latestStatus = history[history.length - 1]?.status || "unsubmitted";
+  return {
+    ...(amount !== undefined ? { amount } : {}),
+    status: latestStatus,
+    history,
+  };
+}
+
+export function isReimbursementItem(
+  item: Pick<ScheduleItem, "reimbursement">,
+): boolean {
+  return !!item.reimbursement;
+}
+
+export function isReimbursementPaid(
+  item: Pick<ScheduleItem, "reimbursement">,
+): boolean {
+  return item.reimbursement?.status === "paid";
+}
+
+export function getReimbursementStatusOnDate(
+  item: Pick<ScheduleItem, "date" | "reimbursement">,
+  dateIso: string,
+): ReimbursementStatus {
+  const reimb = item.reimbursement;
+  if (!reimb) return "unsubmitted";
+  let status: ReimbursementStatus =
+    reimb.history[0]?.status ?? reimb.status ?? "unsubmitted";
+  for (const entry of reimb.history) {
+    if (entry.date <= dateIso) {
+      status = entry.status;
+    } else {
+      break;
+    }
+  }
+  return status;
+}
+
+export function setReimbursementStatusOnDate(
+  item: ScheduleItem,
+  targetDate: string,
+  nextStatus: ReimbursementStatus,
+  todayIso?: string,
+): ScheduleItem {
+  const reimb = item.reimbursement;
+  if (!reimb) return item;
+  const effectiveDate = targetDate < item.date ? item.date : targetDate;
+  const map = new Map<string, ReimbursementStatus>();
+  for (const entry of reimb.history) {
+    if (isValidIsoDate(entry.date) && entry.date >= item.date) {
+      map.set(entry.date, entry.status);
+    }
+  }
+  if (!map.has(item.date)) {
+    map.set(item.date, reimb.status === "paid" ? "unsubmitted" : reimb.status);
+  }
+  map.set(effectiveDate, nextStatus);
+
+  let nextReimb: ScheduleReimbursement;
+  if (nextStatus === "paid") {
+    for (const d of [...map.keys()]) {
+      if (d > effectiveDate) map.delete(d);
+    }
+    const entries = [...map.entries()].map(([date, status]) => ({
+      date,
+      status,
+    }));
+    const history = compactReimbursementHistory(entries, item.date);
+    nextReimb = {
+      ...(reimb.amount !== undefined ? { amount: reimb.amount } : {}),
+      status: "paid",
+      history,
+      paidDate: effectiveDate,
+    };
+  } else {
+    for (const [d, st] of [...map.entries()]) {
+      if (st === "paid" && d !== effectiveDate) map.delete(d);
+    }
+    const entries = [...map.entries()].map(([date, status]) => ({
+      date,
+      status,
+    }));
+    const history = compactReimbursementHistory(entries, item.date);
+    const refToday = todayIso || formatIsoDate(new Date());
+    let latestStatus: ReimbursementStatus =
+      history[history.length - 1]?.status || "unsubmitted";
+    for (const entry of history) {
+      if (entry.date <= refToday) latestStatus = entry.status;
+    }
+    nextReimb = {
+      ...(reimb.amount !== undefined ? { amount: reimb.amount } : {}),
+      status: latestStatus,
+      history,
+    };
+  }
+
+  const next: ScheduleItem = {
+    ...item,
+    presetKind: "reimbursement",
+    reimbursement: nextReimb,
+  };
+  delete next.endDate;
+  return next;
+}
+
+export function effectiveItemEndDate(
+  item: Pick<ScheduleItem, "date" | "endDate" | "reimbursement">,
+  todayIso?: string,
+): string | undefined {
+  if (item.reimbursement) {
+    if (item.reimbursement.status === "paid") {
+      const end =
+        item.reimbursement.paidDate && item.reimbursement.paidDate >= item.date
+          ? item.reimbursement.paidDate
+          : item.date;
+      return end > item.date ? end : undefined;
+    }
+    const today = todayIso ?? formatIsoDate(new Date());
+    return today > item.date ? today : undefined;
+  }
+  return item.endDate && item.endDate > item.date ? item.endDate : undefined;
+}
+
 export function itemSpanDays(
-  item: Pick<ScheduleItem, "date" | "endDate">,
+  item: Pick<ScheduleItem, "date" | "endDate" | "reimbursement">,
+  todayIso?: string,
 ): number {
-  if (!item.endDate || item.endDate <= item.date) return 0;
-  return Math.max(0, diffDaysIso(item.date, item.endDate));
+  const effectiveEnd = effectiveItemEndDate(item, todayIso);
+  if (!effectiveEnd || effectiveEnd <= item.date) return 0;
+  return Math.max(0, diffDaysIso(item.date, effectiveEnd));
 }
 
 export function formatDateRange(
@@ -428,10 +710,13 @@ export function parseEndMinutes(time: string): number | undefined {
   return h * 60 + m;
 }
 
-export function sortScheduleItems(items: ScheduleItem[]): ScheduleItem[] {
+export function sortScheduleItems(
+  items: ScheduleItem[],
+  todayIso?: string,
+): ScheduleItem[] {
   return [...items].sort((a, b) => {
-    const aSpan = itemSpanDays(a);
-    const bSpan = itemSpanDays(b);
+    const aSpan = itemSpanDays(a, todayIso);
+    const bSpan = itemSpanDays(b, todayIso);
     if (aSpan > 0 && bSpan === 0) return -1;
     if (bSpan > 0 && aSpan === 0) return 1;
     const aOrder =
@@ -535,18 +820,20 @@ function startsOnDate(
 export function occurrenceStartOnDate(
   item: Pick<
     ScheduleItem,
-    "date" | "endDate" | "repeat" | "repeatWeekdays" | "repeatUntil"
+    "date" | "endDate" | "repeat" | "repeatWeekdays" | "repeatUntil" | "reimbursement"
   >,
   dateIso: string,
+  todayIso?: string,
 ): string | undefined {
   if (dateIso < item.date) return undefined;
-  const span = itemSpanDays(item);
+  const span = itemSpanDays(item, todayIso);
   if (span === 0) {
     return startsOnDate(item, dateIso) ? dateIso : undefined;
   }
   const repeat = item.repeat || "none";
   if (repeat === "none") {
-    return dateIso <= item.endDate! ? item.date : undefined;
+    const effectiveEnd = effectiveItemEndDate(item, todayIso);
+    return effectiveEnd && dateIso <= effectiveEnd ? item.date : undefined;
   }
   const maxCheck = Math.min(span, 366);
   for (let offset = 0; offset <= maxCheck; offset++) {
@@ -560,11 +847,12 @@ export function occurrenceStartOnDate(
 export function occursOnDate(
   item: Pick<
     ScheduleItem,
-    "date" | "endDate" | "repeat" | "repeatWeekdays" | "repeatUntil"
+    "date" | "endDate" | "repeat" | "repeatWeekdays" | "repeatUntil" | "reimbursement"
   >,
   dateIso: string,
+  todayIso?: string,
 ): boolean {
-  return occurrenceStartOnDate(item, dateIso) !== undefined;
+  return occurrenceStartOnDate(item, dateIso, todayIso) !== undefined;
 }
 
 export type ScheduleSpanRole = "single" | "start" | "middle" | "end";
@@ -572,13 +860,14 @@ export type ScheduleSpanRole = "single" | "start" | "middle" | "end";
 export function itemSpanRole(
   item: Pick<
     ScheduleItem,
-    "date" | "endDate" | "repeat" | "repeatWeekdays" | "repeatUntil"
+    "date" | "endDate" | "repeat" | "repeatWeekdays" | "repeatUntil" | "reimbursement"
   >,
   dateIso: string,
+  todayIso?: string,
 ): ScheduleSpanRole {
-  const span = itemSpanDays(item);
+  const span = itemSpanDays(item, todayIso);
   if (span === 0) return "single";
-  const start = occurrenceStartOnDate(item, dateIso);
+  const start = occurrenceStartOnDate(item, dateIso, todayIso);
   if (!start) return "single";
   if (dateIso === start) return "start";
   const end = addDaysIso(start, span);
@@ -589,8 +878,12 @@ export function itemSpanRole(
 export function getScheduleItemsForDate(
   items: ScheduleItem[],
   dateIso: string,
+  todayIso?: string,
 ): ScheduleItem[] {
-  return sortScheduleItems(items.filter((item) => occursOnDate(item, dateIso)));
+  return sortScheduleItems(
+    items.filter((item) => occursOnDate(item, dateIso, todayIso)),
+    todayIso,
+  );
 }
 
 export type WeekSpanBar = {
@@ -624,9 +917,11 @@ export type WeekRowLayout = {
 export function buildMonthWeekLayouts(
   cells: MonthGridCell[],
   items: ScheduleItem[],
+  todayIso?: string,
 ): WeekRowLayout[] {
   const multiDayItems = sortScheduleItems(
-    items.filter((item) => itemSpanDays(item) > 0),
+    items.filter((item) => itemSpanDays(item, todayIso) > 0),
+    todayIso,
   );
   const orderIndex = new Map<string, number>();
   multiDayItems.forEach((item, idx) => orderIndex.set(item.id, idx));
@@ -640,11 +935,11 @@ export function buildMonthWeekLayouts(
     const rawBars: WeekSpanBar[] = [];
 
     for (const item of multiDayItems) {
-      const spanDays = itemSpanDays(item);
+      const spanDays = itemSpanDays(item, todayIso);
       if (spanDays <= 0) continue;
       const seenStarts = new Set<string>();
       for (let col = 0; col < days.length; col++) {
-        const occStart = occurrenceStartOnDate(item, days[col].date);
+        const occStart = occurrenceStartOnDate(item, days[col].date, todayIso);
         if (!occStart || seenStarts.has(occStart)) continue;
         seenStarts.add(occStart);
         const occEnd = addDaysIso(occStart, spanDays);
@@ -742,9 +1037,13 @@ export function isScheduleItemCompleted(
     | "repeatUntil"
     | "checkable"
     | "completedDates"
+    | "reimbursement"
   >,
   dateIso: string,
 ): boolean {
+  if (item.reimbursement) {
+    return item.reimbursement.status === "paid";
+  }
   if (!item.checkable || !item.completedDates?.length) return false;
   const key = occurrenceStartOnDate(item, dateIso) || dateIso;
   return item.completedDates.includes(key) || item.completedDates.includes(dateIso);
@@ -986,6 +1285,17 @@ export function normalizeScheduleState(
             : legacyGlobal
               ? { ...legacyGlobal }
               : undefined;
+        const reimbursement = normalizeReimbursement(
+          item.reimbursement,
+          item.date,
+        );
+        const presetKind = reimbursement
+          ? "reimbursement"
+          : SCHEDULE_PRESET_KINDS.includes(
+                item.presetKind as SchedulePresetKind,
+              )
+            ? (item.presetKind as SchedulePresetKind)
+            : undefined;
         const parsed: ScheduleItem = {
           id: item.id,
           date: item.date,
@@ -996,13 +1306,19 @@ export function normalizeScheduleState(
         if (typeof item.details === "string" && item.details.trim()) {
           parsed.details = item.details.trim().slice(0, 4000);
         }
-        if (endDate) parsed.endDate = endDate;
-        if (repeat) parsed.repeat = repeat;
-        if (repeatWeekdays) parsed.repeatWeekdays = repeatWeekdays;
-        if (repeatUntil) parsed.repeatUntil = repeatUntil;
-        if (checkable) parsed.checkable = true;
-        if (completedDates && completedDates.length > 0) {
-          parsed.completedDates = completedDates;
+        if (reimbursement) {
+          parsed.presetKind = "reimbursement";
+          parsed.reimbursement = reimbursement;
+        } else {
+          if (presetKind) parsed.presetKind = presetKind;
+          if (endDate) parsed.endDate = endDate;
+          if (repeat) parsed.repeat = repeat;
+          if (repeatWeekdays) parsed.repeatWeekdays = repeatWeekdays;
+          if (repeatUntil) parsed.repeatUntil = repeatUntil;
+          if (checkable) parsed.checkable = true;
+          if (completedDates && completedDates.length > 0) {
+            parsed.completedDates = completedDates;
+          }
         }
         if (reminder) parsed.reminder = reminder;
         if (
@@ -1062,6 +1378,45 @@ export function parseScheduleState(
   }
 }
 
+function validReimbursementObject(
+  raw: unknown,
+  startDate: string,
+): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const r = raw as Record<string, unknown>;
+  const allowedKeys = new Set(["amount", "status", "history", "paidDate"]);
+  if (Object.keys(r).some((k) => !allowedKeys.has(k))) return false;
+  if (!REIMBURSEMENT_STATUSES.includes(r.status as ReimbursementStatus)) {
+    return false;
+  }
+  if (
+    r.amount !== undefined &&
+    (typeof r.amount !== "number" ||
+      !Number.isFinite(r.amount) ||
+      r.amount < 0 ||
+      r.amount > 1e12)
+  ) {
+    return false;
+  }
+  if (!Array.isArray(r.history) || r.history.length > 500) return false;
+  for (const entry of r.history) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return false;
+    }
+    const e = entry as Record<string, unknown>;
+    const eKeys = Object.keys(e);
+    if (eKeys.some((k) => k !== "date" && k !== "status")) return false;
+    if (!isValidIsoDate(e.date)) return false;
+    if (!REIMBURSEMENT_STATUSES.includes(e.status as ReimbursementStatus)) {
+      return false;
+    }
+  }
+  if (r.paidDate !== undefined) {
+    if (!isValidIsoDate(r.paidDate) || r.paidDate < startDate) return false;
+  }
+  return true;
+}
+
 export function validScheduleState(data: unknown): boolean {
   if (!data || typeof data !== "object" || Array.isArray(data)) return false;
   const obj = data as Record<string, unknown>;
@@ -1109,6 +1464,8 @@ export function validScheduleState(data: unknown): boolean {
         "reminder",
         "sortOrder",
         "meetingCardId",
+        "presetKind",
+        "reimbursement",
         "updatedAt",
       ]);
       if (Object.keys(item).some((k) => !itemKeys.has(k))) return false;
@@ -1202,6 +1559,16 @@ export function validScheduleState(data: unknown): boolean {
         item.meetingCardId !== undefined &&
         (typeof item.meetingCardId !== "string" ||
           item.meetingCardId.length > 128)
+      )
+        return false;
+      if (
+        item.presetKind !== undefined &&
+        !SCHEDULE_PRESET_KINDS.includes(item.presetKind as SchedulePresetKind)
+      )
+        return false;
+      if (
+        item.reimbursement !== undefined &&
+        !validReimbursementObject(item.reimbursement, item.date)
       )
         return false;
       if (
@@ -1599,7 +1966,7 @@ export function summarizeTodaySchedule(
 ): TodayScheduleSummary {
   const todayIso = formatIsoDate(now);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const todayItems = getScheduleItemsForDate(items, todayIso);
+  const todayItems = getScheduleItemsForDate(items, todayIso, todayIso);
   const prefix = lang === "en-US" ? "Schedule" : "日程";
 
   if (todayItems.length === 0) {
@@ -1625,7 +1992,7 @@ export function summarizeTodaySchedule(
 
   for (const item of todayItems) {
     const completed = isScheduleItemCompleted(item, todayIso);
-    const spanDays = itemSpanDays(item);
+    const spanDays = itemSpanDays(item, todayIso);
     const start = parseStartMinutes(item.time);
     const rawEnd = parseEndMinutes(item.time);
     const effectiveEnd =
@@ -1726,7 +2093,6 @@ export function summarizeTodaySchedule(
   };
 }
 
-export type SchedulePresetKind = "trip" | "comp-leave" | "leave" | "overtime";
 export type ScheduleHalfDay = "am" | "pm" | "allDay";
 
 export const SCHEDULE_HALF_DAY_TIMES: Record<ScheduleHalfDay, string> = {
@@ -1735,22 +2101,58 @@ export const SCHEDULE_HALF_DAY_TIMES: Record<ScheduleHalfDay, string> = {
   allDay: "全天",
 };
 
+export const SCHEDULE_PRESET_LABELS: Record<SchedulePresetKind, string> = {
+  trip: "出差",
+  "comp-leave": "调休",
+  leave: "请假",
+  overtime: "加班",
+  reimbursement: "报销",
+};
+
+export function classifySchedulePreset(
+  item: Pick<ScheduleItem, "title" | "presetKind" | "reimbursement">,
+): SchedulePresetKind | undefined {
+  if (item.reimbursement) return "reimbursement";
+  if (item.presetKind) return item.presetKind;
+  const title = item.title.trim();
+  if (/^(?:报销|reimbursement)(?:\s|[（(·:：\-]|$)/i.test(title)) {
+    return "reimbursement";
+  }
+  if (/^(?:出差|business\s+trip)(?:\s|[（(·:：\-]|$)/i.test(title)) {
+    return "trip";
+  }
+  if (/^(?:调休|comp\s+leave)(?:\s|[（(·:：\-]|$)/i.test(title)) {
+    return "comp-leave";
+  }
+  if (/^(?:请假|leave)(?:\s|[（(·:：\-]|$)/i.test(title)) {
+    return "leave";
+  }
+  if (/^(?:加班|overtime)(?:\s|[（(·:：\-]|$)/i.test(title)) {
+    return "overtime";
+  }
+  return undefined;
+}
+
 export function buildPresetScheduleItem(params: {
   id: string;
   date: string;
   kind: SchedulePresetKind;
   halfDay?: ScheduleHalfDay;
   location?: string;
+  amount?: number;
+  note?: string;
   lang?: "zh-CN" | "en-US";
 }): ScheduleItem {
   const lang = params.lang ?? "zh-CN";
   const location = (params.location ?? "").replace(/\s+/g, " ").trim();
+  const note = (params.note ?? "").replace(/\s+/g, " ").trim();
   const halfDay = params.halfDay ?? "allDay";
   const isEn = lang === "en-US";
 
   let title: string;
   let time: string;
   let tone: ScheduleTone;
+  let reimbursement: ScheduleReimbursement | undefined;
 
   switch (params.kind) {
     case "trip": {
@@ -1808,6 +2210,19 @@ export function buildPresetScheduleItem(params: {
       title = isEn ? "Overtime" : "加班";
       break;
     }
+    case "reimbursement": {
+      time = "";
+      tone = "normal";
+      const baseTitle = isEn ? "Reimbursement" : "报销";
+      title = note ? `${baseTitle} · ${note}` : baseTitle;
+      const amount = normalizeReimbursementAmount(params.amount);
+      reimbursement = {
+        ...(amount !== undefined ? { amount } : {}),
+        status: "unsubmitted",
+        history: [{ date: params.date, status: "unsubmitted" }],
+      };
+      break;
+    }
   }
 
   return {
@@ -1816,6 +2231,8 @@ export function buildPresetScheduleItem(params: {
     time,
     title,
     tone,
+    presetKind: params.kind,
+    ...(reimbursement ? { reimbursement } : {}),
     reminder: { ...DEFAULT_SCHEDULE_REMINDER_RULES, enabled: false },
   };
 }
@@ -1829,6 +2246,27 @@ export function moveScheduleItemByDays(
   if (!isValidIsoDate(nextDate)) return item;
   const next: ScheduleItem = { ...item, date: nextDate };
   delete next.sortOrder;
+
+  if (item.reimbursement) {
+    const shiftedHistory: ReimbursementStatusChange[] = [];
+    for (const entry of item.reimbursement.history) {
+      const shiftedDate = addDaysIso(entry.date, deltaDays);
+      if (!isValidIsoDate(shiftedDate)) return item;
+      shiftedHistory.push({ date: shiftedDate, status: entry.status });
+    }
+    let shiftedPaidDate: string | undefined;
+    if (item.reimbursement.paidDate) {
+      shiftedPaidDate = addDaysIso(item.reimbursement.paidDate, deltaDays);
+      if (!isValidIsoDate(shiftedPaidDate)) return item;
+    }
+    next.reimbursement = {
+      ...item.reimbursement,
+      history: compactReimbursementHistory(shiftedHistory, nextDate),
+      ...(shiftedPaidDate ? { paidDate: shiftedPaidDate } : {}),
+    };
+    delete next.endDate;
+    return next;
+  }
 
   if (item.endDate && item.endDate > item.date) {
     const nextEnd = addDaysIso(item.endDate, deltaDays);
@@ -1923,7 +2361,7 @@ function isOccurrenceEndedBeforeNow(
   todayIso: string,
   nowMinutes: number,
 ): boolean {
-  const span = itemSpanDays(item);
+  const span = itemSpanDays(item, todayIso);
   const occEndDate = span > 0 ? addDaysIso(occStart, span) : occStart;
   if (occEndDate < todayIso) return true;
   if (occEndDate > todayIso) return false;
@@ -2014,7 +2452,7 @@ export function collectScheduleHeaderSummary(
     }
 
     if (item.tone === "info" || item.tone === "danger") {
-      const occStart = occurrenceStartOnDate(item, todayIso);
+      const occStart = occurrenceStartOnDate(item, todayIso, todayIso);
       if (occStart) {
         todayImportant.push({
           key: `${item.id}@${occStart}`,

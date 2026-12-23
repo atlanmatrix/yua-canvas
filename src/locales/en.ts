@@ -1693,6 +1693,11 @@ export const english: Record<string, string> = {
   请输入城市名称: "Enter a city name",
   单位换算: "Convert",
   休闲游戏: "Games",
+  "[today | YYYY-MM | 出差 | 请假 | 调休 | 加班 | 报销 | 关键词]":
+    "[today | YYYY-MM | trip | leave | comp | overtime | reimb | keyword]",
+  "today | 2026-12 出差 | 报销": "today | 2026-12 trip | reimbursement",
+  "查看日程，或按月份统计出差、请假、调休、加班天数与报销状态金额。":
+    "Browse events, or query monthly totals for trips, leave, comp leave, overtime, and reimbursements.",
   "[today | tomorrow | this week | YYYY-MM-DD | 关键词]":
     "[today | tomorrow | this week | YYYY-MM-DD | keyword]",
   "today | 明天 | 关键词": "today | tomorrow | keyword",
@@ -1795,4 +1800,35 @@ export const english: Record<string, string> = {
     "[keyword] · Search mini-game components only",
   "仅检索扫雷、贪吃蛇、2048 等休闲游戏组件。":
     "Search only Minesweeper, Snake, and 2048 game cards.",
+
+  // Reimbursement & monthly preset summary
+  报销: "Reimbursement",
+  未提交: "Unsubmitted",
+  已提交: "Submitted",
+  待整改: "Needs revision",
+  已发放: "Paid",
+  自动跨日至当天: "Spans to today",
+  报销事项: "Reimbursement subject",
+  "报销事项（可选）": "Subject (optional)",
+  报销金额: "Reimbursement amount",
+  "金额（可选）": "Amount (optional)",
+  "可选，如 328.50": "Optional, e.g. 328.50",
+  添加报销: "Add reimbursement",
+  报销状态: "Reimbursement status",
+  请输入有效的报销金额: "Enter a valid reimbursement amount",
+  "未设置为“已发放”前，将自动从开始日期跨日延伸至当天":
+    "Automatically spans from the start date through today until marked Paid.",
+  "创建于 {0}": "Created {0}",
+  "发放日期：{0}": "Paid on {0}",
+  "已发放，不可再修改状态（如需调整请点击创建当天）":
+    "Paid; status can no longer be changed here (click the creation day to adjust).",
+  上月: "Last month",
+  "共 {0} 笔": "{0} items",
+  "共 {0} 笔 · {1}": "{0} items · {1}",
+  "共 {0} 天": "{0}d total",
+  "共 {0} 条日期记录": "{0} day entries",
+  "总时长：{0} 天": "Total: {0} days",
+  "总金额：{0}": "Total: {0}",
+  未填金额: "No amount",
+  "该月份暂无{0}记录": "No {0} records in this month",
 };

@@ -53,8 +53,10 @@ import {
   formatIsoMonth,
   formatMonthDay,
   formatMonthHeading,
+  formatReimbursementAmount,
   formatReminderLead,
   formatRepeatSummary,
+  getReimbursementStatusOnDate,
   getScheduleItemsForDate,
   hasActiveReminderRules,
   isRecurringItem,
@@ -68,12 +70,16 @@ import {
   occursOnDate,
   parseEndMinutes,
   parseStartMinutes,
+  REIMBURSEMENT_STATUS_LABELS,
+  REIMBURSEMENT_STATUSES,
   resolveSchedulePanAxis,
   SCHEDULE_TONE_LABELS,
   schedulePanDeltaMonths,
+  setReimbursementStatusOnDate,
   shiftIsoMonthChecked,
   sortScheduleItems,
   toggleScheduleItemCompleted,
+  type ReimbursementStatus,
   type ScheduleHalfDay,
   type ScheduleItem,
   type SchedulePresetKind,
@@ -130,8 +136,85 @@ type AnchorRect = {
 type DetailPopoverState = {
   itemId: string;
   dateIso: string;
+  clickedDate?: string;
   rect: AnchorRect;
 };
+
+function reimbursementBgVar(status: ReimbursementStatus): string {
+  return `var(--sch-reimb-${status}-bg)`;
+}
+
+function buildReimbursementBarBackground(
+  item: ScheduleItem,
+  segStartIso: string,
+  colSpan: number,
+  startsBeforeWeek: boolean,
+  endsAfterWeek: boolean,
+): {
+  background: string;
+  hasGradient: boolean;
+  dayStatuses: ReimbursementStatus[];
+} {
+  const dayStatuses = Array.from({ length: colSpan }, (_, k) =>
+    getReimbursementStatusOnDate(item, addDaysIso(segStartIso, k)),
+  );
+  const prevStatus = startsBeforeWeek
+    ? getReimbursementStatusOnDate(item, addDaysIso(segStartIso, -1))
+    : dayStatuses[0];
+  const nextStatus = endsAfterWeek
+    ? getReimbursementStatusOnDate(item, addDaysIso(segStartIso, colSpan))
+    : dayStatuses[colSpan - 1];
+
+  let hasTransition = prevStatus !== dayStatuses[0] || dayStatuses[colSpan - 1] !== nextStatus;
+  if (!hasTransition) {
+    for (let k = 1; k < colSpan; k++) {
+      if (dayStatuses[k] !== dayStatuses[k - 1]) {
+        hasTransition = true;
+        break;
+      }
+    }
+  }
+  if (!hasTransition) {
+    return {
+      background: reimbursementBgVar(dayStatuses[0]),
+      hasGradient: false,
+      dayStatuses,
+    };
+  }
+
+  const stops: string[] = [];
+  if (prevStatus !== dayStatuses[0]) {
+    stops.push(
+      `color-mix(in srgb, ${reimbursementBgVar(prevStatus)} 50%, ${reimbursementBgVar(dayStatuses[0])}) 0%`,
+    );
+    stops.push(`${reimbursementBgVar(dayStatuses[0])} 8px`);
+  } else {
+    stops.push(`${reimbursementBgVar(dayStatuses[0])} 0%`);
+  }
+
+  for (let k = 1; k < colSpan; k++) {
+    if (dayStatuses[k] !== dayStatuses[k - 1]) {
+      const pct = ((k / colSpan) * 100).toFixed(4);
+      stops.push(`${reimbursementBgVar(dayStatuses[k - 1])} calc(${pct}% - 8px)`);
+      stops.push(`${reimbursementBgVar(dayStatuses[k])} calc(${pct}% + 8px)`);
+    }
+  }
+
+  if (dayStatuses[colSpan - 1] !== nextStatus) {
+    stops.push(`${reimbursementBgVar(dayStatuses[colSpan - 1])} calc(100% - 8px)`);
+    stops.push(
+      `color-mix(in srgb, ${reimbursementBgVar(dayStatuses[colSpan - 1])} 50%, ${reimbursementBgVar(nextStatus)}) 100%`,
+    );
+  } else {
+    stops.push(`${reimbursementBgVar(dayStatuses[colSpan - 1])} 100%`);
+  }
+
+  return {
+    background: `linear-gradient(90deg, ${stops.join(", ")})`,
+    hasGradient: true,
+    dayStatuses,
+  };
+}
 
 type DetailsBubbleState = {
   itemId: string;
@@ -306,7 +389,7 @@ type CellContextMenuState = {
   y: number;
 };
 
-type CollapsedEntry = { itemId: string; dateIso: string };
+type CollapsedEntry = { itemId: string; dateIso: string; clickedDate?: string };
 
 type CollapsedPayload =
   | { kind: "items"; dateIso: string; entries: CollapsedEntry[] }
@@ -609,7 +692,17 @@ type DayItemsStackContext = {
   suppressNextClickRef?: RefObject<boolean>;
   detailPopover?: DetailPopoverState | null;
   detailsBubble?: DetailsBubbleState | null;
-  onTogglePopover?: (itemId: string, dateIso: string, rect: AnchorRect) => void;
+  onTogglePopover?: (
+    itemId: string,
+    dateIso: string,
+    rect: AnchorRect,
+    clickedDate?: string,
+  ) => void;
+  onSetReimbursementStatus?: (
+    itemId: string,
+    targetDate: string,
+    status: ReimbursementStatus,
+  ) => void;
   onToggleDetailsBubble?: (
     itemId: string,
     dateIso: string,
@@ -693,10 +786,23 @@ function renderDayItemsStackView(
             ? `${repeatLabel} · ${tr("至 {0}", item.repeatUntil)}`
             : repeatLabel
           : undefined;
-        const spanDays = itemSpanDays(item);
-        const occStart = occurrenceStartOnDate(item, dateIso) || item.date;
+        const spanDays = itemSpanDays(item, ctx.todayIso);
+        const occStart =
+          occurrenceStartOnDate(item, dateIso, ctx.todayIso) || item.date;
         const occEnd =
           spanDays > 0 ? addDaysIso(occStart, spanDays) : undefined;
+        const reimb = item.reimbursement;
+        const isReimb = !!reimb;
+        const isReimbPaid = reimb?.status === "paid";
+        const isReimbCreationDay = isReimb && dateIso === item.date;
+        const reimbDayStatus = isReimb
+          ? getReimbursementStatusOnDate(item, dateIso)
+          : undefined;
+        const reimbAmountText =
+          isReimb && reimb.amount !== undefined
+            ? formatReimbursementAmount(reimb.amount, ctx.lang)
+            : "";
+        const reimbCanFullEdit = !isReimb || isReimbCreationDay;
         const isPopoverOpen =
           ctx.interactive &&
           variant === "cell" &&
@@ -771,14 +877,19 @@ function renderDayItemsStackView(
         ) : null;
         const openPopoverFromEl = (el: HTMLElement) => {
           const r = el.getBoundingClientRect();
-          ctx.onTogglePopover?.(item.id, dateIso, {
-            left: r.left,
-            top: r.top,
-            right: r.right,
-            bottom: r.bottom,
-            width: r.width,
-            height: r.height,
-          });
+          ctx.onTogglePopover?.(
+            item.id,
+            dateIso,
+            {
+              left: r.left,
+              top: r.top,
+              right: r.right,
+              bottom: r.bottom,
+              width: r.width,
+              height: r.height,
+            },
+            isReimb ? dateIso : undefined,
+          );
         };
         return (
           <div key={item.id} className="schedule-item-entry">
@@ -795,7 +906,10 @@ function renderDayItemsStackView(
               data-tone={item.tone || "normal"}
               data-source={linkedMatter ? "matter" : undefined}
               data-matter-card-id={linkedMatter?.cardId}
-              data-editable={ctx.editable ? "true" : undefined}
+              data-reimbursement={isReimb ? "true" : undefined}
+              data-reimbursement-status={reimbDayStatus}
+              data-reimbursement-day={isReimb ? dateIso : undefined}
+              data-editable={ctx.editable && reimbCanFullEdit ? "true" : undefined}
               data-dragging-source={
                 ctx.draggingItemId === item.id ? "true" : undefined
               }
@@ -815,17 +929,22 @@ function renderDayItemsStackView(
                 ctx.interactive && variant === "cell" ? "dialog" : undefined
               }
               role={
-                ctx.interactive && (variant === "cell" || ctx.editable)
+                ctx.interactive &&
+                (variant === "cell" || (ctx.editable && reimbCanFullEdit))
                   ? "button"
                   : undefined
               }
               tabIndex={
-                ctx.interactive && (variant === "cell" || ctx.editable)
+                ctx.interactive &&
+                (variant === "cell" || (ctx.editable && reimbCanFullEdit))
                   ? 0
                   : undefined
               }
               onPointerDown={
-                ctx.interactive && ctx.editable && variant === "cell"
+                ctx.interactive &&
+                ctx.editable &&
+                variant === "cell" &&
+                reimbCanFullEdit
                   ? (e) => {
                       ctx.onStartItemDrag?.(e, {
                         item,
@@ -846,7 +965,7 @@ function renderDayItemsStackView(
                       }
                       if (variant === "cell") {
                         openPopoverFromEl(e.currentTarget);
-                      } else {
+                      } else if (reimbCanFullEdit) {
                         ctx.onOpenEditDraft?.(item);
                       }
                     }
@@ -856,7 +975,9 @@ function renderDayItemsStackView(
                 ctx.interactive
                   ? (e) => {
                       e.stopPropagation();
-                      if (ctx.editable) ctx.onOpenEditDraft?.(item);
+                      if (ctx.editable && reimbCanFullEdit) {
+                        ctx.onOpenEditDraft?.(item);
+                      }
                     }
                   : undefined
               }
@@ -868,7 +989,7 @@ function renderDayItemsStackView(
                         e.stopPropagation();
                         if (variant === "cell") {
                           openPopoverFromEl(e.currentTarget);
-                        } else if (ctx.editable) {
+                        } else if (ctx.editable && reimbCanFullEdit) {
                           ctx.onOpenEditDraft?.(item);
                         }
                       }
@@ -879,12 +1000,25 @@ function renderDayItemsStackView(
               {variant === "modal" ? (
                 <>
                   {checkEl}
-                  {timeLabel && (
+                  {timeLabel && !isReimb && (
                     <span className="schedule-item-time">{timeLabel}</span>
                   )}
                   <div className="schedule-modal-item-main">
                     <div className="schedule-modal-item-title-row">
                       <span className="schedule-item-title">{item.title}</span>
+                      {reimbAmountText && (
+                        <span className="schedule-reimb-amount">
+                          {reimbAmountText}
+                        </span>
+                      )}
+                      {isReimb && reimbDayStatus && (
+                        <span
+                          className="schedule-reimb-status-pill"
+                          data-reimbursement-status={reimbDayStatus}
+                        >
+                          {tr(REIMBURSEMENT_STATUS_LABELS[reimbDayStatus])}
+                        </span>
+                      )}
                       {detailsBtnEl}
                       {linkedMatter && (
                         <a
@@ -905,6 +1039,49 @@ function renderDayItemsStackView(
                         </a>
                       )}
                     </div>
+                    {isReimb && !isReimbCreationDay && (
+                      <div
+                        className="schedule-modal-reimb-controls"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {!isReimbPaid && ctx.editable ? (
+                          <div
+                            className="schedule-reimb-status-picker is-inline"
+                            role="group"
+                            aria-label={tr("报销状态")}
+                          >
+                            {REIMBURSEMENT_STATUSES.map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                className="schedule-reimb-status-btn"
+                                data-reimbursement-status={st}
+                                data-active={
+                                  reimbDayStatus === st ? "true" : undefined
+                                }
+                                aria-pressed={reimbDayStatus === st}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  ctx.onSetReimbursementStatus?.(
+                                    item.id,
+                                    dateIso,
+                                    st,
+                                  );
+                                }}
+                              >
+                                {tr(REIMBURSEMENT_STATUS_LABELS[st])}
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="schedule-reimb-readonly-hint">
+                            {isReimbPaid
+                              ? tr("已发放，不可再修改状态（如需调整请点击创建当天）")
+                              : tr("创建于 {0}", item.date)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {(occEnd || recurring || linkedMatter) && (
                       <div className="schedule-modal-item-badges">
                         {linkedMatter && (
@@ -939,6 +1116,19 @@ function renderDayItemsStackView(
                 <>
                   {checkEl}
                   <span className="schedule-item-title">{item.title}</span>
+                  {reimbAmountText && (
+                    <span className="schedule-reimb-amount">
+                      {reimbAmountText}
+                    </span>
+                  )}
+                  {isReimb && reimbDayStatus && (
+                    <span
+                      className="schedule-reimb-status-pill"
+                      data-reimbursement-status={reimbDayStatus}
+                    >
+                      {tr(REIMBURSEMENT_STATUS_LABELS[reimbDayStatus])}
+                    </span>
+                  )}
                   {detailsBtnEl}
                 </>
               )}
@@ -979,6 +1169,158 @@ function renderWeekSpanBarView(
     ctx.detailsBubble?.itemId === item.id &&
     ctx.detailsBubble?.dateIso === occStart;
   const hasDetails = Boolean(item.details?.trim());
+
+  if (item.reimbursement) {
+    const reimb = item.reimbursement;
+    const { background, hasGradient, dayStatuses } =
+      buildReimbursementBarBackground(
+        item,
+        bar.segStartIso,
+        bar.colSpan,
+        bar.startsBeforeWeek,
+        bar.endsAfterWeek,
+      );
+    const amountText =
+      reimb.amount !== undefined
+        ? formatReimbursementAmount(reimb.amount, ctx.lang)
+        : "";
+    const barStyle: CSSProperties = {
+      gridColumn: `${bar.startCol + 1} / span ${bar.colSpan}`,
+      gridRow: bar.lane + 1,
+      background,
+      ...(!bar.startsBeforeWeek
+        ? { borderLeftColor: `var(--sch-reimb-${dayStatuses[0]}-bar)` }
+        : {}),
+    };
+    return (
+      <div
+        key={`${item.id}-${occStart}-${bar.segStartIso}`}
+        className="schedule-item schedule-cell-item schedule-span-bar"
+        style={barStyle}
+        data-span-bar="true"
+        data-span-start={bar.segStartIso}
+        data-span-end={bar.segEndIso}
+        data-occurrence-start={occStart}
+        data-occurrence-end={occEnd}
+        data-col-start={bar.startCol}
+        data-col-span={bar.colSpan}
+        data-lane={bar.lane}
+        data-continues-before={bar.startsBeforeWeek ? "true" : undefined}
+        data-continues-after={bar.endsAfterWeek ? "true" : undefined}
+        data-outside-month={bar.allOutsideMonth ? "true" : undefined}
+        data-tone={item.tone || "normal"}
+        data-reimbursement="true"
+        data-reimbursement-status={reimb.status}
+        data-reimbursement-gradient={hasGradient ? "true" : undefined}
+        data-dragging-source={
+          ctx.draggingItemId === item.id ? "true" : undefined
+        }
+        data-completed={completed ? "true" : undefined}
+        data-popover-open={isPopoverOpen ? "true" : undefined}
+      >
+        <div
+          className="schedule-reimb-day-grid"
+          style={{
+            gridTemplateColumns: `repeat(${bar.colSpan}, minmax(0, 1fr))`,
+          }}
+        >
+          {dayStatuses.map((dayStatus, col) => {
+            const dayIso = addDaysIso(bar.segStartIso, col);
+            const isCreationDay = dayIso === item.date;
+            return ctx.interactive ? (
+              <button
+                key={dayIso}
+                type="button"
+                className="schedule-reimb-day-hit"
+                data-reimbursement-day={dayIso}
+                data-reimbursement-status={dayStatus}
+                data-creation-day={isCreationDay ? "true" : undefined}
+                aria-label={`${item.title} ${dayIso} ${tr(REIMBURSEMENT_STATUS_LABELS[dayStatus])}`}
+                aria-expanded={
+                  isPopoverOpen && ctx.detailPopover?.clickedDate === dayIso
+                }
+                aria-haspopup="dialog"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (isCreationDay && ctx.editable) {
+                    ctx.onStartItemDrag?.(e, {
+                      item,
+                      occStart,
+                      anchorDate: dayIso,
+                      timeLabel: formatDateRange(occStart, occEnd, ctx.lang),
+                    });
+                  }
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (ctx.suppressNextClickRef?.current) {
+                    ctx.suppressNextClickRef.current = false;
+                    return;
+                  }
+                  ctx.onTogglePopover?.(
+                    item.id,
+                    occStart,
+                    toAnchorRect(e.currentTarget),
+                    dayIso,
+                  );
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  if (isCreationDay && ctx.editable) {
+                    ctx.onOpenEditDraft?.(item);
+                  }
+                }}
+              />
+            ) : (
+              <span
+                key={dayIso}
+                className="schedule-reimb-day-hit"
+                data-reimbursement-day={dayIso}
+                data-reimbursement-status={dayStatus}
+              />
+            );
+          })}
+        </div>
+        <div className="schedule-reimb-bar-content">
+          <span className="schedule-item-title">{item.title}</span>
+          {amountText && (
+            <span className="schedule-reimb-amount">{amountText}</span>
+          )}
+          <span
+            className="schedule-reimb-status-pill"
+            data-reimbursement-status={reimb.status}
+          >
+            {tr(REIMBURSEMENT_STATUS_LABELS[reimb.status])}
+          </span>
+          {hasDetails && ctx.interactive && !bar.endsAfterWeek && (
+            <button
+              type="button"
+              className="schedule-item-info-btn"
+              data-details-trigger="true"
+              aria-label={tr("查看详情")}
+              title={tr("查看详情")}
+              aria-expanded={isDetailsOpen}
+              aria-haspopup="dialog"
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                ctx.onToggleDetailsBubble?.(
+                  item.id,
+                  occStart,
+                  toAnchorRect(e.currentTarget),
+                );
+              }}
+            >
+              <Info size={12} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   const openBarPopover = (el: HTMLElement, clickX?: number) => {
     const r = el.getBoundingClientRect();
     const anchorLeft =
@@ -1179,7 +1521,17 @@ type ScheduleMonthGridProps = {
   onSelectDay?: (dateIso: string) => void;
   onOpenDayModal?: (dateIso: string) => void;
   onOpenNewDraft?: (date?: string, endDate?: string) => void;
-  onTogglePopover?: (itemId: string, dateIso: string, rect: AnchorRect) => void;
+  onTogglePopover?: (
+    itemId: string,
+    dateIso: string,
+    rect: AnchorRect,
+    clickedDate?: string,
+  ) => void;
+  onSetReimbursementStatus?: (
+    itemId: string,
+    targetDate: string,
+    status: ReimbursementStatus,
+  ) => void;
   onToggleDetailsBubble?: (
     itemId: string,
     dateIso: string,
@@ -1212,6 +1564,7 @@ function useMonthGridFit(
   monthWeeks: WeekRowLayout[],
   itemsByDate: Map<string, ScheduleItem[]>,
   createdGroupsByDate: Map<string, CreatedContentGroup[]>,
+  todayIso: string,
   extraDeps: readonly unknown[],
 ): GridFitState {
   const [sizeTick, setSizeTick] = useState(0);
@@ -1297,7 +1650,7 @@ function useMonthGridFit(
         const cur = cells[date] || { comp: 0, hide: 0 };
         const groupCount = createdGroupsByDate.get(date)?.length || 0;
         const singleCount = (itemsByDate.get(date) || []).filter(
-          (item) => itemSpanDays(item) === 0,
+          (item) => itemSpanDays(item, todayIso) === 0,
         ).length;
         let next: CellFit | null = null;
         if (groupCount > 0 && cur.comp < COMPONENT_BAR_LEVEL) {
@@ -1360,6 +1713,7 @@ function ScheduleMonthGrid({
   onOpenDayModal,
   onOpenNewDraft,
   onTogglePopover,
+  onSetReimbursementStatus,
   onToggleDetailsBubble,
   onToggleCollapsed,
   onToggleItemCompleted,
@@ -1381,6 +1735,7 @@ function ScheduleMonthGrid({
     detailPopover,
     detailsBubble,
     onTogglePopover,
+    onSetReimbursementStatus,
     onToggleDetailsBubble,
     onToggleItemCompleted,
     onStartItemDrag,
@@ -1400,6 +1755,7 @@ function ScheduleMonthGrid({
     monthWeeks,
     itemsByDate,
     createdGroupsByDate,
+    todayIso,
     [editable, lang],
   );
 
@@ -1687,7 +2043,7 @@ function ScheduleMonthGrid({
                   );
                   const singleDayItems = (
                     itemsByDate.get(cell.date) || []
-                  ).filter((item) => itemSpanDays(item) === 0);
+                  ).filter((item) => itemSpanDays(item, todayIso) === 0);
                   const cellCreatedGroups =
                     createdGroupsByDate.get(cell.date) || [];
                   const cellFit = fit.cells[cell.date];
@@ -1713,10 +2069,15 @@ function ScheduleMonthGrid({
                           .map((bar) => ({
                             itemId: bar.item.id,
                             dateIso: bar.occStart,
+                            clickedDate: cell.date,
                           }))),
                     ...singleDayItems
                       .slice(singleDayItems.length - hide)
-                      .map((item) => ({ itemId: item.id, dateIso: cell.date })),
+                      .map((item) => ({
+                        itemId: item.id,
+                        dateIso: cell.date,
+                        clickedDate: cell.date,
+                      })),
                   ];
                   const reservedLanes = Math.min(
                     week.colLanes[colIdx] || 0,
@@ -1985,18 +2346,18 @@ const ScheduleNeighborPane = memo(function ScheduleNeighborPane({
   );
   const monthCells = useMemo(() => monthGridDays(monthIso), [monthIso]);
   const monthWeeks = useMemo(
-    () => buildMonthWeekLayouts(monthCells, combinedItems),
-    [monthCells, combinedItems],
+    () => buildMonthWeekLayouts(monthCells, combinedItems, todayIso),
+    [monthCells, combinedItems, todayIso],
   );
   const itemsByDate = useMemo(() => {
     const map = new Map<string, ScheduleItem[]>();
     if (!combinedItems.length) return map;
     for (const cell of monthCells) {
-      const matched = getScheduleItemsForDate(combinedItems, cell.date);
+      const matched = getScheduleItemsForDate(combinedItems, cell.date, todayIso);
       if (matched.length > 0) map.set(cell.date, matched);
     }
     return map;
-  }, [combinedItems, monthCells]);
+  }, [combinedItems, monthCells, todayIso]);
 
   return (
     <div
@@ -3557,7 +3918,8 @@ export function SchedulePage({
     const allDaySingles = getScheduleItemsForDate(
       [...nav.state.items, ...workspaceEntries.matters.map((m) => m.item)],
       dateIso,
-    ).filter((it) => itemSpanDays(it) === 0);
+      todayIso,
+    ).filter((it) => itemSpanDays(it, todayIso) === 0);
     const dragged = allDaySingles.find((it) => it.id === draggedId);
     if (!dragged) return;
     const remaining = allDaySingles.filter((it) => it.id !== draggedId);
@@ -3595,7 +3957,7 @@ export function SchedulePage({
     if (touchedState) {
       nav.commit({
         ...nav.state,
-        items: sortScheduleItems(nextStateItems),
+        items: sortScheduleItems(nextStateItems, todayIso),
       });
     }
     if (matterUpdates.length > 0) {
@@ -3642,8 +4004,13 @@ export function SchedulePage({
       panSession
     )
       return;
+    const targetEl = e.target as Element | null;
+    const isReimbCreationHit = Boolean(
+      targetEl?.closest('.schedule-reimb-day-hit[data-creation-day="true"]'),
+    );
     if (
-      (e.target as Element | null)?.closest(
+      !isReimbCreationHit &&
+      targetEl?.closest(
         ".schedule-item-check, button, a, input, textarea, select, [role='checkbox']",
       )
     ) {
@@ -3658,7 +4025,7 @@ export function SchedulePage({
     const rect = e.currentTarget.getBoundingClientRect();
     const linkedMatter = workspaceEntries.mattersByItemId.has(payload.item.id);
     if (linkedMatter && !onMoveMatter) return;
-    const spanDays = itemSpanDays(payload.item);
+    const spanDays = itemSpanDays(payload.item, todayIso);
     const next: ItemDragState = {
       pointerId: e.pointerId,
       itemId: payload.item.id,
@@ -3898,6 +4265,8 @@ export function SchedulePage({
         repeatUntil: item.repeatUntil,
         checkable: !!item.checkable,
         reminder: effectiveItemReminder(item, state.reminderRules),
+        presetKind: item.presetKind,
+        reimbursement: item.reimbursement,
       },
     });
   };
@@ -3907,6 +4276,7 @@ export function SchedulePage({
     kind: SchedulePresetKind,
     halfDay?: ScheduleHalfDay,
     location?: string,
+    extra?: { amount?: number; note?: string },
   ) => {
     if (!editable) return;
     const entry = buildPresetScheduleItem({
@@ -3915,6 +4285,8 @@ export function SchedulePage({
       kind,
       halfDay,
       location,
+      amount: extra?.amount,
+      note: extra?.note,
       lang,
     });
     commit({
@@ -3923,6 +4295,33 @@ export function SchedulePage({
       items: [...state.items, entry],
     });
     setCellMenu(null);
+  };
+
+  const updateReimbursementStatus = (
+    itemId: string,
+    targetDate: string,
+    nextStatus: ReimbursementStatus,
+  ) => {
+    if (!editable) return;
+    const existing = state.items.find((i) => i.id === itemId);
+    if (!existing?.reimbursement) return;
+    if (
+      existing.reimbursement.status === "paid" &&
+      targetDate !== existing.date
+    ) {
+      return;
+    }
+    const updated = setReimbursementStatusOnDate(
+      existing,
+      targetDate,
+      nextStatus,
+      todayIso,
+    );
+    commit({
+      ...state,
+      items: state.items.map((item) => (item.id === itemId ? updated : item)),
+    });
+    setDetailPopover((prev) => (prev?.itemId === itemId ? null : prev));
   };
 
   const toggleItemCompleted = (itemId: string, dateIso: string) => {
@@ -3994,42 +4393,56 @@ export function SchedulePage({
     if (payload.details && payload.details.trim()) {
       entry.details = payload.details.trim();
     }
-    if (payload.endDate && payload.endDate > payload.date) {
-      entry.endDate = payload.endDate;
-    }
-    if (payload.repeat && payload.repeat !== "none") {
-      entry.repeat = payload.repeat;
-      if (payload.repeat === "weekly" && payload.repeatWeekdays?.length) {
-        const defaultDow =
-          (new Date(`${payload.date}T00:00:00Z`).getUTCDay() + 7) % 7;
-        if (
-          payload.repeatWeekdays.length > 1 ||
-          payload.repeatWeekdays[0] !== defaultDow
-        ) {
-          entry.repeatWeekdays = [...payload.repeatWeekdays];
+    if (payload.reimbursement) {
+      entry.presetKind = "reimbursement";
+      entry.reimbursement = payload.reimbursement;
+    } else {
+      const preservedPreset =
+        payload.presetKind && payload.presetKind !== "reimbursement"
+          ? payload.presetKind
+          : existing?.presetKind && existing.presetKind !== "reimbursement"
+            ? existing.presetKind
+            : undefined;
+      if (preservedPreset) entry.presetKind = preservedPreset;
+      if (payload.endDate && payload.endDate > payload.date) {
+        entry.endDate = payload.endDate;
+      }
+      if (payload.repeat && payload.repeat !== "none") {
+        entry.repeat = payload.repeat;
+        if (payload.repeat === "weekly" && payload.repeatWeekdays?.length) {
+          const defaultDow =
+            (new Date(`${payload.date}T00:00:00Z`).getUTCDay() + 7) % 7;
+          if (
+            payload.repeatWeekdays.length > 1 ||
+            payload.repeatWeekdays[0] !== defaultDow
+          ) {
+            entry.repeatWeekdays = [...payload.repeatWeekdays];
+          }
+        }
+        if (payload.repeatUntil) {
+          entry.repeatUntil = payload.repeatUntil;
         }
       }
-      if (payload.repeatUntil) {
-        entry.repeatUntil = payload.repeatUntil;
-      }
-    }
-    if (payload.checkable) {
-      entry.checkable = true;
-      let completedDates = existing?.completedDates
-        ? [...existing.completedDates]
-        : [];
-      if (
-        existing &&
-        !isRecurringItem(existing) &&
-        !isRecurringItem(entry) &&
-        existing.date !== entry.date &&
-        completedDates.includes(existing.date)
-      ) {
-        completedDates = [entry.date];
-      }
-      completedDates = completedDates.filter((d) => occursOnDate(entry, d));
-      if (completedDates.length > 0) {
-        entry.completedDates = completedDates;
+      if (payload.checkable) {
+        entry.checkable = true;
+        let completedDates = existing?.completedDates
+          ? [...existing.completedDates]
+          : [];
+        if (
+          existing &&
+          !isRecurringItem(existing) &&
+          !isRecurringItem(entry) &&
+          existing.date !== entry.date &&
+          completedDates.includes(existing.date)
+        ) {
+          completedDates = [entry.date];
+        }
+        completedDates = completedDates.filter((d) =>
+          occursOnDate(entry, d, todayIso),
+        );
+        if (completedDates.length > 0) {
+          entry.completedDates = completedDates;
+        }
       }
     }
     if (
@@ -4054,7 +4467,7 @@ export function SchedulePage({
       items: nextItems,
     };
     commit(nextState);
-    if (dayModalDate && !occursOnDate(entry, dayModalDate)) {
+    if (dayModalDate && !occursOnDate(entry, dayModalDate, todayIso)) {
       setDayModalDate(entry.date);
     }
     setEditorDraft(null);
@@ -4090,8 +4503,8 @@ export function SchedulePage({
   );
   const monthCells = useMemo(() => monthGridDays(activeMonth), [activeMonth]);
   const monthWeeks = useMemo(
-    () => buildMonthWeekLayouts(monthCells, combinedItems),
-    [monthCells, combinedItems],
+    () => buildMonthWeekLayouts(monthCells, combinedItems, todayIso),
+    [monthCells, combinedItems, todayIso],
   );
 
   const itemsByDate = useMemo(() => {
@@ -4100,11 +4513,11 @@ export function SchedulePage({
     const dates = new Set<string>(monthCells.map((cell) => cell.date));
     if (selectedDate) dates.add(selectedDate);
     for (const dateIso of dates) {
-      const matched = getScheduleItemsForDate(combinedItems, dateIso);
+      const matched = getScheduleItemsForDate(combinedItems, dateIso, todayIso);
       if (matched.length > 0) map.set(dateIso, matched);
     }
     return map;
-  }, [combinedItems, monthCells, selectedDate]);
+  }, [combinedItems, monthCells, selectedDate, todayIso]);
 
   const neighborPanes = useMemo(() => {
     if (!panSession) return [];
@@ -4148,13 +4561,17 @@ export function SchedulePage({
     itemId: string,
     dateIso: string,
     rect: AnchorRect,
+    clickedDate?: string,
   ) => {
     setCellMenu(null);
     setDetailsBubble(null);
     setDetailPopover((prev) =>
-      prev && prev.itemId === itemId && prev.dateIso === dateIso
+      prev &&
+      prev.itemId === itemId &&
+      prev.dateIso === dateIso &&
+      prev.clickedDate === clickedDate
         ? null
-        : { itemId, dateIso, rect },
+        : { itemId, dateIso, clickedDate, rect },
     );
   };
 
@@ -4193,6 +4610,7 @@ export function SchedulePage({
     detailPopover,
     detailsBubble,
     onTogglePopover: toggleDetailPopover,
+    onSetReimbursementStatus: updateReimbursementStatus,
     onToggleDetailsBubble: toggleDetailsBubble,
     onToggleItemCompleted: toggleItemCompleted,
     onOpenEditDraft: openEditDraft,
@@ -4204,8 +4622,10 @@ export function SchedulePage({
 
   const dayModalItems = useMemo(
     () =>
-      dayModalDate ? getScheduleItemsForDate(combinedItems, dayModalDate) : [],
-    [dayModalDate, combinedItems],
+      dayModalDate
+        ? getScheduleItemsForDate(combinedItems, dayModalDate, todayIso)
+        : [],
+    [dayModalDate, combinedItems, todayIso],
   );
   const dayModalCreatedGroups = useMemo(
     () =>
@@ -4246,9 +4666,13 @@ export function SchedulePage({
         <div className="schedule-collapsed-list">
           {rows.map(({ entry, item }) => {
             const completed = isScheduleItemCompleted(item, entry.dateIso);
-            const span = itemSpanDays(item);
+            const span = itemSpanDays(item, todayIso);
             const occStart =
-              occurrenceStartOnDate(item, entry.dateIso) || entry.dateIso;
+              occurrenceStartOnDate(item, entry.dateIso, todayIso) ||
+              entry.dateIso;
+            const clickedDate = entry.clickedDate || entry.dateIso;
+            const isReimb = !!item.reimbursement;
+            const reimbCanFullEdit = !isReimb || clickedDate === item.date;
             const timeLabel =
               span > 0
                 ? formatDateRange(occStart, addDaysIso(occStart, span), lang)
@@ -4260,7 +4684,13 @@ export function SchedulePage({
                 role="button"
                 tabIndex={0}
                 data-tone={item.tone || "normal"}
-                data-editable={editable ? "true" : undefined}
+                data-reimbursement={isReimb ? "true" : undefined}
+                data-reimbursement-status={
+                  isReimb
+                    ? getReimbursementStatusOnDate(item, clickedDate)
+                    : undefined
+                }
+                data-editable={editable && reimbCanFullEdit ? "true" : undefined}
                 data-dragging-source={
                   itemDrag?.active && itemDrag.itemId === item.id
                     ? "true"
@@ -4268,12 +4698,12 @@ export function SchedulePage({
                 }
                 data-completed={completed ? "true" : undefined}
                 onPointerDown={
-                  editable
+                  editable && reimbCanFullEdit
                     ? (e) =>
                         startItemDrag(e, {
                           item,
                           occStart,
-                          anchorDate: entry.dateIso,
+                          anchorDate: clickedDate,
                           timeLabel: timeLabel || "",
                         })
                     : undefined
@@ -4285,7 +4715,12 @@ export function SchedulePage({
                   }
                   const rect = toAnchorRect(e.currentTarget);
                   setCollapsedPopover(null);
-                  setDetailPopover({ itemId: item.id, dateIso: entry.dateIso, rect });
+                  setDetailPopover({
+                    itemId: item.id,
+                    dateIso: entry.dateIso,
+                    clickedDate: isReimb ? clickedDate : undefined,
+                    rect,
+                  });
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -4295,15 +4730,41 @@ export function SchedulePage({
                     setDetailPopover({
                       itemId: item.id,
                       dateIso: entry.dateIso,
+                      clickedDate: isReimb ? clickedDate : undefined,
                       rect,
                     });
                   }
                 }}
               >
-                {timeLabel && (
+                {timeLabel && !isReimb && (
                   <span className="schedule-item-time">{timeLabel}</span>
                 )}
                 <span className="schedule-item-title">{item.title}</span>
+                {isReimb && item.reimbursement && (
+                  <>
+                    {item.reimbursement.amount !== undefined && (
+                      <span className="schedule-reimb-amount">
+                        {formatReimbursementAmount(
+                          item.reimbursement.amount,
+                          lang,
+                        )}
+                      </span>
+                    )}
+                    <span
+                      className="schedule-reimb-status-pill"
+                      data-reimbursement-status={getReimbursementStatusOnDate(
+                        item,
+                        clickedDate,
+                      )}
+                    >
+                      {tr(
+                        REIMBURSEMENT_STATUS_LABELS[
+                          getReimbursementStatusOnDate(item, clickedDate)
+                        ],
+                      )}
+                    </span>
+                  </>
+                )}
               </div>
             );
           })}
@@ -4420,10 +4881,156 @@ export function SchedulePage({
             const checkboxDisabled =
               !editable || (!!linkedMatter && !onToggleMatterCompleted);
             const dateIso = detailPopover.dateIso;
-            const spanDays = itemSpanDays(item);
-            const occStart = occurrenceStartOnDate(item, dateIso) || item.date;
+            const spanDays = itemSpanDays(item, todayIso);
+            const occStart =
+              occurrenceStartOnDate(item, dateIso, todayIso) || item.date;
             const occEnd =
               spanDays > 0 ? addDaysIso(occStart, spanDays) : undefined;
+            if (item.reimbursement) {
+              const reimb = item.reimbursement;
+              const targetDate = detailPopover.clickedDate || dateIso;
+              const isCreationDay = targetDate === item.date;
+              const isPaid = reimb.status === "paid";
+              const statusOnDate = getReimbursementStatusOnDate(item, targetDate);
+              const amountText =
+                reimb.amount !== undefined
+                  ? formatReimbursementAmount(reimb.amount, lang)
+                  : "";
+              const mode = isCreationDay
+                ? "creation"
+                : isPaid
+                  ? "readonly"
+                  : "status-only";
+              return createPortal(
+                <div
+                  ref={popoverRef}
+                  className="schedule-item-popover"
+                  role="dialog"
+                  aria-label={tr("报销状态")}
+                  data-tone={item.tone || "normal"}
+                  data-reimbursement="true"
+                  data-reimbursement-status={statusOnDate}
+                  data-reimbursement-mode={mode}
+                  data-clicked-date={targetDate}
+                  style={computePopoverStyle(detailPopover.rect)}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onWheel={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setDetailPopover(null);
+                    }
+                  }}
+                >
+                  <div className="schedule-popover-head">
+                    <div className="schedule-popover-title-row">
+                      <span
+                        className="schedule-reimb-status-pill"
+                        data-reimbursement-status={statusOnDate}
+                      >
+                        {tr(REIMBURSEMENT_STATUS_LABELS[statusOnDate])}
+                      </span>
+                      {amountText && (
+                        <span className="schedule-reimb-amount is-popover">
+                          {amountText}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="schedule-popover-close"
+                      aria-label={tr("关闭")}
+                      onClick={() => setDetailPopover(null)}
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+
+                  <div className="schedule-popover-content">{item.title}</div>
+
+                  {isCreationDay && item.details && (
+                    <div className="schedule-popover-details">
+                      {renderScheduleDetailsBody(item.details, {
+                        onNotify,
+                        onBeforeOpenLink,
+                      })}
+                    </div>
+                  )}
+
+                  <div className="schedule-popover-meta">
+                    <div className="schedule-popover-meta-row">
+                      <CalendarDays size={13} aria-hidden="true" />
+                      <span>
+                        {isCreationDay
+                          ? formatDateRange(occStart, occEnd, lang)
+                          : `${formatFullDate(targetDate, lang)} · ${tr("创建于 {0}", item.date)}`}
+                      </span>
+                    </div>
+                    {isPaid && reimb.paidDate && (
+                      <div className="schedule-popover-meta-row">
+                        <Check size={13} aria-hidden="true" />
+                        <span>{tr("发放日期：{0}", reimb.paidDate)}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {!isCreationDay && isPaid ? (
+                    <p className="schedule-reimb-readonly-hint">
+                      {tr("已发放，不可再修改状态（如需调整请点击创建当天）")}
+                    </p>
+                  ) : (
+                    editable && (
+                      <div
+                        className="schedule-reimb-status-picker"
+                        role="group"
+                        aria-label={tr("报销状态")}
+                      >
+                        {REIMBURSEMENT_STATUSES.map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            className="schedule-reimb-status-btn"
+                            data-reimbursement-status={st}
+                            data-active={statusOnDate === st ? "true" : undefined}
+                            aria-pressed={statusOnDate === st}
+                            onClick={() =>
+                              updateReimbursementStatus(item.id, targetDate, st)
+                            }
+                          >
+                            {tr(REIMBURSEMENT_STATUS_LABELS[st])}
+                          </button>
+                        ))}
+                      </div>
+                    )
+                  )}
+
+                  {isCreationDay && editable && (
+                    <div className="schedule-popover-actions">
+                      <button
+                        type="button"
+                        className="schedule-danger-btn"
+                        onClick={() => deleteItemById(item.id)}
+                      >
+                        <Trash2 size={13} />
+                        {tr("删除日程")}
+                      </button>
+                      <button
+                        type="button"
+                        className="schedule-primary"
+                        onClick={() => openEditDraft(item)}
+                      >
+                        <Pencil size={13} />
+                        {tr("编辑日程")}
+                      </button>
+                    </div>
+                  )}
+                </div>,
+                document.body,
+              );
+            }
             const itemReminder = effectiveItemReminder(
               item,
               state.reminderRules,
@@ -4798,8 +5405,8 @@ export function SchedulePage({
                 x={cellMenu.x}
                 y={cellMenu.y}
                 lang={lang}
-                onAddPreset={(kind, halfDay, location) =>
-                  addPresetItem(cellMenu.dateIso, kind, halfDay, location)
+                onAddPreset={(kind, halfDay, location, extra) =>
+                  addPresetItem(cellMenu.dateIso, kind, halfDay, location, extra)
                 }
                 onNewMeeting={() => {
                   const dateIso = cellMenu.dateIso;
@@ -5310,6 +5917,7 @@ export function SchedulePage({
                 }}
                 onOpenNewDraft={openNewDraft}
                 onTogglePopover={toggleDetailPopover}
+                onSetReimbursementStatus={updateReimbursementStatus}
                 onToggleDetailsBubble={toggleDetailsBubble}
                 onToggleCollapsed={toggleCollapsed}
                 onToggleItemCompleted={toggleItemCompleted}

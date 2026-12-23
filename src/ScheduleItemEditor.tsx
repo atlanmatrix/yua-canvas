@@ -12,18 +12,27 @@ import {
   defaultTimeRange,
   formatIsoDate,
   isValidIsoDate,
-  SUNDAY_FIRST_WEEKDAY_INDICES,
   normalizeAdvanceValue,
+  normalizeReimbursement,
+  normalizeReimbursementAmount,
   normalizeRepeatWeekdays,
+  REIMBURSEMENT_STATUS_LABELS,
+  REIMBURSEMENT_STATUSES,
   SCHEDULE_IMPORTANCE_OPTIONS,
   SCHEDULE_REMINDER_UNIT_LABELS,
   SCHEDULE_REMINDER_UNITS,
   SCHEDULE_REPEAT_LABELS,
   SCHEDULE_REPEAT_MODES,
   SCHEDULE_TONE_LABELS,
+  setReimbursementStatusOnDate,
+  SUNDAY_FIRST_WEEKDAY_INDICES,
   WEEKDAY_NAMES_EN,
   WEEKDAY_NAMES_ZH,
   weekdayIndexIso,
+  type ReimbursementStatus,
+  type ScheduleItem,
+  type SchedulePresetKind,
+  type ScheduleReimbursement,
   type ScheduleReminderRules,
   type ScheduleReminderUnit,
   type ScheduleRepeat,
@@ -49,6 +58,8 @@ export type ScheduleItemDraftInput = {
   repeatUntil?: string;
   checkable?: boolean;
   reminder?: ScheduleReminderRules;
+  presetKind?: SchedulePresetKind;
+  reimbursement?: ScheduleReimbursement;
 };
 
 export type ScheduleItemSavePayload = {
@@ -64,6 +75,8 @@ export type ScheduleItemSavePayload = {
   repeatUntil?: string;
   checkable: boolean;
   reminder: ScheduleReminderRules;
+  presetKind?: SchedulePresetKind;
+  reimbursement?: ScheduleReimbursement;
 };
 
 type ItemDraftState = {
@@ -80,6 +93,11 @@ type ItemDraftState = {
   repeatUntil: string;
   checkable: boolean;
   reminder: ScheduleReminderRules;
+  isReimbursement: boolean;
+  reimbursementAmount: string;
+  reimbursementStatus: ReimbursementStatus;
+  existingReimbursement?: ScheduleReimbursement;
+  presetKind?: SchedulePresetKind;
   appliedCandidateKey?: string;
   autoAppliedLabel?: string;
 };
@@ -99,7 +117,9 @@ function createInitialDraft(
   if (initial) {
     const parseSource = [initial.title, initial.details].filter(Boolean).join("\n");
     const existingCandidates = parseDateTimeCandidates(parseSource, now);
-    const hasCrossDay = !!(initial.endDate && initial.endDate > initial.date);
+    const hasReimbursement = Boolean(initial.reimbursement);
+    const hasCrossDay =
+      !hasReimbursement && !!(initial.endDate && initial.endDate > initial.date);
     return {
       id: initial.id,
       date: initial.date,
@@ -109,16 +129,27 @@ function createInitialDraft(
       title: initial.title,
       details: initial.details || "",
       tone: normalizeDraftTone(initial.tone),
-      repeat: initial.repeat || "none",
+      repeat: hasReimbursement ? "none" : initial.repeat || "none",
       repeatWeekdays: initial.repeatWeekdays?.length
         ? [...initial.repeatWeekdays]
         : [weekdayIndexIso(initial.date)],
-      repeatUntil: initial.repeatUntil || "",
-      checkable:
-        initial.checkable !== undefined ? initial.checkable : true,
+      repeatUntil: hasReimbursement ? "" : initial.repeatUntil || "",
+      checkable: hasReimbursement
+        ? false
+        : initial.checkable !== undefined
+          ? initial.checkable
+          : true,
       reminder: initial.reminder
         ? { ...initial.reminder }
         : { ...DEFAULT_SCHEDULE_REMINDER_RULES },
+      isReimbursement: hasReimbursement,
+      reimbursementAmount:
+        initial.reimbursement?.amount !== undefined
+          ? String(initial.reimbursement.amount)
+          : "",
+      reimbursementStatus: initial.reimbursement?.status ?? "unsubmitted",
+      existingReimbursement: initial.reimbursement,
+      presetKind: initial.presetKind,
       appliedCandidateKey:
         existingCandidates.length === 1 ? existingCandidates[0].key : undefined,
     };
@@ -141,6 +172,9 @@ function createInitialDraft(
     repeatUntil: "",
     checkable: true,
     reminder: { ...DEFAULT_SCHEDULE_REMINDER_RULES },
+    isReimbursement: false,
+    reimbursementAmount: "",
+    reimbursementStatus: "unsubmitted",
   };
 }
 
@@ -308,14 +342,88 @@ export function ScheduleItemEditor({
       setDraftError(emptyTitleError);
       return;
     }
-    const endDateTrimmed = draft.crossDay ? draft.endDate.trim() : "";
-    if (draft.crossDay) {
+    const isReimb = !isMatter && draft.isReimbursement;
+    let reimbursementPayload: ScheduleReimbursement | undefined;
+    if (isReimb) {
+      const trimmedAmt = draft.reimbursementAmount.trim();
+      let parsedAmount: number | undefined;
+      if (trimmedAmt !== "") {
+        const n = Number(trimmedAmt);
+        if (!Number.isFinite(n) || n < 0 || n > 1e12) {
+          setDraftError(tr("请输入有效的报销金额"));
+          return;
+        }
+        parsedAmount = normalizeReimbursementAmount(n);
+      }
+      const todayIso = formatIsoDate(now);
+      const baseHistory = draft.existingReimbursement?.history?.length
+        ? draft.existingReimbursement.history.map((e) => ({
+            date: e.date < draft.date ? draft.date : e.date,
+            status: e.status,
+          }))
+        : [{ date: draft.date, status: draft.reimbursementStatus }];
+      const baseReimb =
+        normalizeReimbursement(
+          {
+            ...(parsedAmount !== undefined ? { amount: parsedAmount } : {}),
+            status: draft.existingReimbursement?.status ?? draft.reimbursementStatus,
+            history: baseHistory,
+            ...(draft.existingReimbursement?.paidDate
+              ? {
+                  paidDate:
+                    draft.existingReimbursement.paidDate < draft.date
+                      ? draft.date
+                      : draft.existingReimbursement.paidDate,
+                }
+              : {}),
+          },
+          draft.date,
+        ) || {
+          ...(parsedAmount !== undefined ? { amount: parsedAmount } : {}),
+          status: draft.reimbursementStatus,
+          history: [{ date: draft.date, status: draft.reimbursementStatus }],
+        };
+      const existingStatus = draft.existingReimbursement?.status;
+      if (
+        !draft.existingReimbursement ||
+        existingStatus !== draft.reimbursementStatus
+      ) {
+        const targetDate =
+          draft.reimbursementStatus === "paid"
+            ? draft.existingReimbursement
+              ? todayIso >= draft.date
+                ? todayIso
+                : draft.date
+              : draft.date
+            : draft.date;
+        const tempItem: ScheduleItem = {
+          id: draft.id || "tmp",
+          date: draft.date,
+          time: draft.time.trim(),
+          title,
+          tone: draft.tone,
+          presetKind: "reimbursement",
+          reimbursement: baseReimb,
+        };
+        reimbursementPayload = setReimbursementStatusOnDate(
+          tempItem,
+          targetDate,
+          draft.reimbursementStatus,
+          todayIso,
+        ).reimbursement;
+      } else {
+        reimbursementPayload = baseReimb;
+      }
+    }
+
+    const endDateTrimmed = !isReimb && draft.crossDay ? draft.endDate.trim() : "";
+    if (!isReimb && draft.crossDay) {
       if (!isValidIsoDate(endDateTrimmed) || endDateTrimmed < draft.date) {
         setDraftError(tr("结束日期不能早于开始日期"));
         return;
       }
     }
-    const repeat = draft.repeat !== "none" ? draft.repeat : undefined;
+    const repeat = !isReimb && draft.repeat !== "none" ? draft.repeat : undefined;
     const untilTrimmed = draft.repeatUntil.trim();
     if (repeat && untilTrimmed) {
       if (!isValidIsoDate(untilTrimmed) || untilTrimmed < draft.date) {
@@ -333,13 +441,13 @@ export function ScheduleItemEditor({
     const payload: ScheduleItemSavePayload = {
       ...(draft.id ? { id: draft.id } : {}),
       date: draft.date,
-      ...(draft.crossDay && endDateTrimmed > draft.date
+      ...(!isReimb && draft.crossDay && endDateTrimmed > draft.date
         ? { endDate: endDateTrimmed }
         : {}),
       time: draft.time.trim(),
       title,
       ...(detailsTrimmed ? { details: detailsTrimmed } : {}),
-      tone: draft.tone,
+      tone: isReimb ? "normal" : draft.tone,
       ...(repeat
         ? {
             repeat,
@@ -353,8 +461,13 @@ export function ScheduleItemEditor({
             ...(untilTrimmed ? { repeatUntil: untilTrimmed } : {}),
           }
         : {}),
-      checkable: draft.checkable,
+      checkable: isReimb ? false : draft.checkable,
       reminder: itemReminder,
+      ...(isReimb && reimbursementPayload
+        ? { presetKind: "reimbursement", reimbursement: reimbursementPayload }
+        : draft.presetKind && draft.presetKind !== "reimbursement"
+          ? { presetKind: draft.presetKind }
+          : {}),
     };
     await onSave(payload);
   };
@@ -505,7 +618,7 @@ export function ScheduleItemEditor({
             onChange={(time) => setDraft({ ...draft, time })}
           />
         </div>
-        {draft.crossDay && (
+        {!draft.isReimbursement && draft.crossDay && (
           <div className="schedule-editor-crossday-box">
             <DatePickerField
               label={tr("结束日期")}
@@ -521,107 +634,192 @@ export function ScheduleItemEditor({
             />
           </div>
         )}
-        <div className="schedule-editor-row">
-          <SelectField
-            label={tr("重要性")}
-            ariaLabel={toneAriaLabel}
-            compact
-            placement="popover"
-            value={draft.tone}
-            options={SCHEDULE_IMPORTANCE_OPTIONS.map((tone) => ({
-              value: tone,
-              label: tr(SCHEDULE_TONE_LABELS[tone]),
-            }))}
-            onChange={(tone) =>
-              setDraft({
-                ...draft,
-                tone: tone as ScheduleTone,
-              })
-            }
-          />
-          <SelectField
-            label={tr("重复")}
-            ariaLabel={tr("重复频率")}
-            compact
-            placement="popover"
-            value={draft.repeat}
-            options={SCHEDULE_REPEAT_MODES.map((modeOption) => ({
-              value: modeOption,
-              label: tr(SCHEDULE_REPEAT_LABELS[modeOption]),
-            }))}
-            onChange={(value) => {
-              setDraftError(null);
-              const nextRepeat = value as ScheduleRepeat;
-              setDraft({
-                ...draft,
-                repeat: nextRepeat,
-                repeatWeekdays:
-                  nextRepeat === "weekly" && draft.repeatWeekdays.length === 0
-                    ? [weekdayIndexIso(draft.date)]
-                    : draft.repeatWeekdays,
-              });
-            }}
-          />
-        </div>
-        {draft.repeat !== "none" && (
-          <div className="schedule-editor-repeat-box">
-            {draft.repeat === "weekly" && (
-              <div
-                className="schedule-weekday-picker"
-                role="group"
-                aria-label={tr("重复星期")}
-              >
-                <span className="schedule-weekday-picker-label">
-                  {tr("重复日")}
-                </span>
-                <div className="schedule-weekday-pills">
-                  {SUNDAY_FIRST_WEEKDAY_INDICES.map((dow) => {
-                    const active = draft.repeatWeekdays.includes(dow);
-                    return (
-                      <button
-                        key={dow}
-                        type="button"
-                        className="schedule-weekday-pill"
-                        aria-pressed={active}
-                        data-active={active ? "true" : undefined}
-                        onClick={() => {
-                          setDraftError(null);
-                          const has = draft.repeatWeekdays.includes(dow);
-                          if (has && draft.repeatWeekdays.length === 1) return;
-                          const next = has
-                            ? draft.repeatWeekdays.filter((d) => d !== dow)
-                            : [...draft.repeatWeekdays, dow];
-                          setDraft({
-                            ...draft,
-                            repeatWeekdays: normalizeRepeatWeekdays(next) || [
-                              dow,
-                            ],
-                          });
-                        }}
-                      >
-                        {weekdayLabels[dow]}
-                      </button>
-                    );
-                  })}
-                </div>
+        {!isMatter && draft.isReimbursement ? (
+          <div className="schedule-editor-reimbursement-box">
+            <div className="schedule-editor-row">
+              <label className="schedule-editor-field">
+                {tr("报销金额")}
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  aria-label={tr("报销金额")}
+                  placeholder={tr("可选，如 328.50")}
+                  value={draft.reimbursementAmount}
+                  onChange={(e) => {
+                    setDraftError(null);
+                    setDraft({
+                      ...draft,
+                      reimbursementAmount: e.target.value,
+                    });
+                  }}
+                />
+              </label>
+              <SelectField
+                label={tr("报销状态")}
+                ariaLabel={tr("报销状态")}
+                compact
+                placement="popover"
+                value={draft.reimbursementStatus}
+                options={REIMBURSEMENT_STATUSES.map((st) => ({
+                  value: st,
+                  label: tr(REIMBURSEMENT_STATUS_LABELS[st]),
+                }))}
+                onChange={(st) =>
+                  setDraft({
+                    ...draft,
+                    reimbursementStatus: st as ReimbursementStatus,
+                  })
+                }
+              />
+            </div>
+            <p className="schedule-editor-reimbursement-hint">
+              {tr("未设置为“已发放”前，将自动从开始日期跨日延伸至当天")}
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="schedule-editor-row">
+              <SelectField
+                label={tr("重要性")}
+                ariaLabel={toneAriaLabel}
+                compact
+                placement="popover"
+                value={draft.tone}
+                options={SCHEDULE_IMPORTANCE_OPTIONS.map((tone) => ({
+                  value: tone,
+                  label: tr(SCHEDULE_TONE_LABELS[tone]),
+                }))}
+                onChange={(tone) =>
+                  setDraft({
+                    ...draft,
+                    tone: tone as ScheduleTone,
+                  })
+                }
+              />
+              <SelectField
+                label={tr("重复")}
+                ariaLabel={tr("重复频率")}
+                compact
+                placement="popover"
+                value={draft.repeat}
+                options={SCHEDULE_REPEAT_MODES.map((modeOption) => ({
+                  value: modeOption,
+                  label: tr(SCHEDULE_REPEAT_LABELS[modeOption]),
+                }))}
+                onChange={(value) => {
+                  setDraftError(null);
+                  const nextRepeat = value as ScheduleRepeat;
+                  setDraft({
+                    ...draft,
+                    repeat: nextRepeat,
+                    repeatWeekdays:
+                      nextRepeat === "weekly" && draft.repeatWeekdays.length === 0
+                        ? [weekdayIndexIso(draft.date)]
+                        : draft.repeatWeekdays,
+                  });
+                }}
+              />
+            </div>
+            {draft.repeat !== "none" && (
+              <div className="schedule-editor-repeat-box">
+                {draft.repeat === "weekly" && (
+                  <div
+                    className="schedule-weekday-picker"
+                    role="group"
+                    aria-label={tr("重复星期")}
+                  >
+                    <span className="schedule-weekday-picker-label">
+                      {tr("重复日")}
+                    </span>
+                    <div className="schedule-weekday-pills">
+                      {SUNDAY_FIRST_WEEKDAY_INDICES.map((dow) => {
+                        const active = draft.repeatWeekdays.includes(dow);
+                        return (
+                          <button
+                            key={dow}
+                            type="button"
+                            className="schedule-weekday-pill"
+                            aria-pressed={active}
+                            data-active={active ? "true" : undefined}
+                            onClick={() => {
+                              setDraftError(null);
+                              const has = draft.repeatWeekdays.includes(dow);
+                              if (has && draft.repeatWeekdays.length === 1) return;
+                              const next = has
+                                ? draft.repeatWeekdays.filter((d) => d !== dow)
+                                : [...draft.repeatWeekdays, dow];
+                              setDraft({
+                                ...draft,
+                                repeatWeekdays: normalizeRepeatWeekdays(next) || [
+                                  dow,
+                                ],
+                              });
+                            }}
+                          >
+                            {weekdayLabels[dow]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                <DatePickerField
+                  label={tr("重复截止")}
+                  ariaLabel={tr("重复结束日期")}
+                  compact
+                  allowEmpty
+                  placeholder={tr("不限（持续重复）")}
+                  placement="popover"
+                  value={draft.repeatUntil}
+                  onChange={(repeatUntil) => {
+                    setDraftError(null);
+                    setDraft({ ...draft, repeatUntil });
+                  }}
+                />
               </div>
             )}
-            <DatePickerField
-              label={tr("重复截止")}
-              ariaLabel={tr("重复结束日期")}
-              compact
-              allowEmpty
-              placeholder={tr("不限（持续重复）")}
-              placement="popover"
-              value={draft.repeatUntil}
-              onChange={(repeatUntil) => {
-                setDraftError(null);
-                setDraft({ ...draft, repeatUntil });
-              }}
-            />
-          </div>
+          </>
         )}
         <div className="schedule-editor-option">
+          {!isMatter && (
+            <label>
+              <input
+                type="checkbox"
+                checked={draft.isReimbursement}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setDraftError(null);
+                  setDraft((prev) => ({
+                    ...prev,
+                    isReimbursement: checked,
+                    ...(checked
+                      ? {
+                          title: prev.title.trim() ? prev.title : tr("报销"),
+                          crossDay: false,
+                          endDate: "",
+                          repeat: "none",
+                          repeatUntil: "",
+                          checkable: false,
+                          time: prev.id ? prev.time : "",
+                          reminder: prev.id
+                            ? prev.reminder
+                            : { ...prev.reminder, enabled: false },
+                          presetKind: "reimbursement",
+                        }
+                      : {
+                          checkable: true,
+                          presetKind:
+                            prev.presetKind === "reimbursement"
+                              ? undefined
+                              : prev.presetKind,
+                        }),
+                  }));
+                }}
+              />
+              {tr("报销")}
+            </label>
+          )}
           {isMatter && (
             <label>
               <input
@@ -644,16 +842,18 @@ export function ScheduleItemEditor({
               {tr("跨日期")}
             </label>
           )}
-          <label>
-            <input
-              type="checkbox"
-              checked={draft.checkable}
-              onChange={(e) =>
-                setDraft({ ...draft, checkable: e.target.checked })
-              }
-            />
-            {tr("需确认完成")}
-          </label>
+          {!draft.isReimbursement && (
+            <label>
+              <input
+                type="checkbox"
+                checked={draft.checkable}
+                onChange={(e) =>
+                  setDraft({ ...draft, checkable: e.target.checked })
+                }
+              />
+              {tr("需确认完成")}
+            </label>
+          )}
         </div>
         <div className="schedule-editor-rules">
           <span>{tr("提醒")}</span>

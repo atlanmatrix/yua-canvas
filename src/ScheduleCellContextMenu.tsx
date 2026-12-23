@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from "react";
-import { Briefcase, CalendarOff, Clock, MapPin, Users } from "lucide-react";
+import { Briefcase, CalendarOff, Clock, MapPin, Receipt, Users } from "lucide-react";
 import { CanvasContextMenu, MenuSection } from "./CanvasContextMenu";
 import { t as tr } from "./i18n";
 import { CalendarDays, Plus, RotateCcw } from "./icons";
@@ -44,15 +44,31 @@ export function ScheduleCellContextMenu({
     kind: SchedulePresetKind,
     halfDay?: ScheduleHalfDay,
     location?: string,
+    extra?: { amount?: number; note?: string },
   ) => void;
   onNewMeeting: () => void;
   onNewSchedule: () => void;
   onOpenDayModal: () => void;
 }) {
   const [tripLocation, setTripLocation] = useState("");
+  const [reimbNote, setReimbNote] = useState("");
+  const [reimbAmount, setReimbAmount] = useState("");
+
+  const submitReimbursement = () => {
+    const trimmedAmt = reimbAmount.trim();
+    const parsedAmt = trimmedAmt ? Number(trimmedAmt) : undefined;
+    const validAmt =
+      parsedAmt !== undefined && Number.isFinite(parsedAmt) && parsedAmt >= 0
+        ? parsedAmt
+        : undefined;
+    onAddPreset("reimbursement", undefined, undefined, {
+      amount: validAmt,
+      note: reimbNote,
+    });
+  };
 
   const renderHalfDaySegments = (
-    kind: Exclude<SchedulePresetKind, "overtime">,
+    kind: Exclude<SchedulePresetKind, "overtime" | "reimbursement">,
     labels: Record<ScheduleHalfDay, string>,
     withLocation = false,
   ) => (
@@ -186,6 +202,72 @@ export function ScheduleCellContextMenu({
               pm: "请假（下半天）",
               allDay: "请假（全天）",
             })}
+          </div>
+
+          <div
+            className="schedule-preset-card"
+            data-preset="reimbursement"
+            role="group"
+            aria-label={tr("报销")}
+          >
+            <div className="schedule-preset-card-head">
+              <span className="schedule-preset-title">
+                <Receipt size={13} aria-hidden="true" />
+                <span>{tr("报销")}</span>
+              </span>
+              <span className="schedule-preset-hint" aria-hidden="true">
+                {tr("自动跨日至当天")}
+              </span>
+            </div>
+            <input
+              type="text"
+              className="schedule-preset-reimb-input"
+              aria-label={tr("报销事项")}
+              placeholder={tr("报销事项（可选）")}
+              maxLength={60}
+              value={reimbNote}
+              onChange={(e) => setReimbNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !isImeEvent(e)) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  submitReimbursement();
+                }
+              }}
+            />
+            <div className="schedule-preset-reimb-row">
+              <div className="schedule-preset-amount-wrap">
+                <span className="schedule-preset-amount-prefix" aria-hidden="true">
+                  ¥
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="schedule-preset-location-input schedule-preset-amount-input"
+                  aria-label={tr("报销金额")}
+                  placeholder={tr("金额（可选）")}
+                  value={reimbAmount}
+                  onChange={(e) => setReimbAmount(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !isImeEvent(e)) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      submitReimbursement();
+                    }
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                className="schedule-preset-reimb-add-btn"
+                role="menuitem"
+                aria-label={tr("添加报销")}
+                onClick={submitReimbursement}
+              >
+                {tr("添加")}
+              </button>
+            </div>
           </div>
 
           <button

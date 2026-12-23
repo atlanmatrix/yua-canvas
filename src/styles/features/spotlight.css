@@ -1053,4 +1053,141 @@
       transition: none !important;
     }
   }
+
+  /* Monthly schedule preset summary & reimbursement status pills */
+  .spotlight-preset-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .spotlight-preset-table {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .spotlight-preset-row {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: color-mix(in srgb, var(--surface-muted) 55%, transparent);
+    color: var(--ink);
+    font-size: var(--text-xs);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      background-color var(--motion-micro) ease,
+      border-color var(--motion-micro) ease;
+  }
+
+  .spotlight-preset-row:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+  }
+
+  .spotlight-preset-date {
+    color: var(--muted);
+    font-size: var(--text-2xs);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .spotlight-preset-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+
+  .spotlight-preset-slot {
+    font-size: var(--text-2xs);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .spotlight-preset-duration,
+  .spotlight-preset-amount {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .spotlight-preset-total {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: var(--text-xs);
+    color: var(--ink);
+  }
+
+  .spotlight-preset-status-breakdown {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .spotlight-reimb-status {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border-radius: var(--radius-pill);
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+
+  .spotlight-reimb-status[data-reimbursement-status="unsubmitted"] {
+    background: #e5e7eb;
+    color: #334155;
+  }
+
+  .spotlight-reimb-status[data-reimbursement-status="submitted"] {
+    background: #dbeafe;
+    color: #1d4ed8;
+  }
+
+  .spotlight-reimb-status[data-reimbursement-status="revision"] {
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+
+  .spotlight-reimb-status[data-reimbursement-status="paid"] {
+    background: #dcfce7;
+    color: #15803d;
+  }
+
+  :root[data-theme="dark"] .spotlight-reimb-status[data-reimbursement-status="unsubmitted"] {
+    background: color-mix(in srgb, #94a3b8 28%, var(--surface));
+    color: #cbd5e1;
+  }
+
+  :root[data-theme="dark"] .spotlight-reimb-status[data-reimbursement-status="submitted"] {
+    background: color-mix(in srgb, #3b82f6 30%, var(--surface));
+    color: #bfdbfe;
+  }
+
+  :root[data-theme="dark"] .spotlight-reimb-status[data-reimbursement-status="revision"] {
+    background: color-mix(in srgb, #ef4444 30%, var(--surface));
+    color: #fecaca;
+  }
+
+  :root[data-theme="dark"] .spotlight-reimb-status[data-reimbursement-status="paid"] {
+    background: color-mix(in srgb, #22c55e 30%, var(--surface));
+    color: #bbf7d0;
+  }
 }

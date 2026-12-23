@@ -1366,3 +1366,210 @@ test("scopes / tool commands and component abbreviations strictly without cross-
   await expect(options.first()).toContainText("Schedule");
   await expect(dialog.locator(".spotlight-hints")).toContainText("Autocomplete");
 });
+
+test("supports Spotlight /cal monthly preset queries for duration types and reimbursements", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-12-15T10:00:00") });
+  const board = {
+    version: 1,
+    groups: [],
+    cards: [],
+    schedule: {
+      version: 1,
+      month: "2026-12",
+      selectedDate: "2026-12-15",
+      items: [
+        {
+          id: "trip-cross",
+          date: "2026-11-29",
+          endDate: "2026-12-01",
+          time: "全天",
+          title: "出差 · 深圳",
+          tone: "info",
+          presetKind: "trip",
+        },
+        {
+          id: "trip-dec-full",
+          date: "2026-12-02",
+          time: "全天",
+          title: "出差 · 杭州",
+          tone: "info",
+          presetKind: "trip",
+        },
+        {
+          id: "trip-dec-am",
+          date: "2026-12-04",
+          time: "09:00-12:00",
+          title: "出差（上半天） · 上海",
+          tone: "info",
+          presetKind: "trip",
+        },
+        {
+          id: "leave-dec-pm",
+          date: "2026-12-05",
+          time: "13:30-18:00",
+          title: "请假（下半天）",
+          tone: "muted",
+          presetKind: "leave",
+        },
+        {
+          id: "ot-dec",
+          date: "2026-12-06",
+          time: "",
+          title: "加班",
+          tone: "danger",
+          presetKind: "overtime",
+        },
+        {
+          id: "comp-dec",
+          date: "2026-12-07",
+          time: "全天",
+          title: "调休",
+          tone: "muted",
+          presetKind: "comp-leave",
+        },
+        {
+          id: "reimb-dec-1",
+          date: "2026-12-03",
+          time: "",
+          title: "报销 · 餐饮",
+          tone: "normal",
+          presetKind: "reimbursement",
+          reimbursement: {
+            amount: 120,
+            status: "unsubmitted",
+            history: [{ date: "2026-12-03", status: "unsubmitted" }],
+          },
+        },
+        {
+          id: "reimb-dec-2",
+          date: "2026-12-08",
+          time: "",
+          title: "报销 · 交通",
+          tone: "normal",
+          presetKind: "reimbursement",
+          reimbursement: {
+            amount: 380.5,
+            status: "submitted",
+            history: [
+              { date: "2026-12-08", status: "unsubmitted" },
+              { date: "2026-12-09", status: "submitted" },
+            ],
+          },
+        },
+        {
+          id: "reimb-dec-3",
+          date: "2026-12-10",
+          time: "",
+          title: "报销 · 酒店",
+          tone: "normal",
+          presetKind: "reimbursement",
+          reimbursement: {
+            amount: 500,
+            status: "paid",
+            paidDate: "2026-12-12",
+            history: [
+              { date: "2026-12-10", status: "unsubmitted" },
+              { date: "2026-12-12", status: "paid" },
+            ],
+          },
+        },
+        {
+          id: "reimb-nov-1",
+          date: "2026-11-20",
+          time: "",
+          title: "报销 · 办公用品",
+          tone: "normal",
+          presetKind: "reimbursement",
+          reimbursement: {
+            amount: 200,
+            status: "revision",
+            history: [
+              { date: "2026-11-20", status: "unsubmitted" },
+              { date: "2026-11-22", status: "revision" },
+            ],
+          },
+        },
+      ],
+    },
+  };
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+  await importWorkspace(page, board);
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByTestId("spotlight-dialog");
+  const input = dialog.getByRole("combobox", { name: "Spotlight 搜索" });
+  const options = dialog.locator('[role="option"]');
+  const summary = page.getByTestId("spotlight-preset-summary");
+
+  // Default current month (2026-12): 出差 -> 2026-12-01 (1d clipped), 2026-12-02 (1d), 2026-12-04 (0.5d) = 2.5d
+  await input.fill("/cal 出差");
+  await expect(options.first()).toHaveAttribute(
+    "data-spotlight-kind",
+    "schedule-preset-summary",
+  );
+  await expect(summary).toHaveAttribute("data-preset-kind", "trip");
+  await expect(summary).toHaveAttribute("data-preset-month", "2026-12");
+  await expect(summary).toContainText("2026-12-01");
+  await expect(summary).toContainText("2026-12-02");
+  await expect(summary).toContainText("2026-12-04");
+  await expect(summary).not.toContainText("2026-11-29");
+  await expect(summary).toContainText("总时长：2.5 天");
+
+  // Explicit month: 2026-11 出差 -> 2026-11-29, 2026-11-30 = 2d
+  await input.fill("/cal 2026-11 出差");
+  await expect(summary).toHaveAttribute("data-preset-month", "2026-11");
+  await expect(summary).toContainText("2026-11-29");
+  await expect(summary).toContainText("2026-11-30");
+  await expect(summary).not.toContainText("2026-12-01");
+  await expect(summary).toContainText("总时长：2 天");
+
+  // 请假 / 加班 / 调休
+  await input.fill("/cal 请假");
+  await expect(summary).toContainText("2026-12-05");
+  await expect(summary).toContainText("总时长：0.5 天");
+
+  await input.fill("/cal 加班");
+  await expect(summary).toContainText("2026-12-06");
+  await expect(summary).toContainText("总时长：1 天");
+
+  await input.fill("/cal 调休");
+  await expect(summary).toContainText("2026-12-07");
+  await expect(summary).toContainText("总时长：1 天");
+
+  // Reimbursement default current month (2026-12) -> excludes Nov item
+  await input.fill("/cal 报销");
+  await expect(summary).toHaveAttribute("data-preset-kind", "reimbursement");
+  await expect(summary).toHaveAttribute("data-preset-month", "2026-12");
+  await expect(summary).toContainText("2026-12-03");
+  await expect(summary).toContainText("未提交");
+  await expect(summary).toContainText("¥120");
+  await expect(summary).toContainText("2026-12-08");
+  await expect(summary).toContainText("已提交");
+  await expect(summary).toContainText("¥380.50");
+  await expect(summary).toContainText("2026-12-10");
+  await expect(summary).toContainText("已发放");
+  await expect(summary).toContainText("¥500");
+  await expect(summary).toContainText("¥1,000.50");
+  await expect(summary).not.toContainText("2026-11-20");
+
+  // Reimbursement previous month via Chinese alias `上月` and explicit `2026-11`
+  await input.fill("/cal 上月 报销");
+  await expect(summary).toHaveAttribute("data-preset-month", "2026-11");
+  await expect(summary).toContainText("2026-11-20");
+  await expect(summary).toContainText("待整改");
+  await expect(summary).toContainText("¥200");
+
+  await input.fill("/cal 2026-11 报销");
+  await expect(summary).toContainText("2026-11-20");
+  await expect(summary).toContainText("报销 · 办公用品");
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/schedule$/);
+});
+

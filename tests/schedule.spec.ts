@@ -3809,4 +3809,128 @@ test("quick-add 会议 defaults to 15-min once-only reminder and fires immediate
   ).toBe(2);
 });
 
+test("supports reimbursement preset with dynamic cross-day span, status gradients, creation-day-only editing, and paid lock", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-12-10T10:00:00") });
+  await page.goto("/");
+  const schedule = await openSchedule(page);
+  const cell = (dateIso: string) =>
+    schedule.locator(`.schedule-month-cell[data-date="${dateIso}"]`);
+  const cellMenu = page.locator(".schedule-cell-menu");
+  const popover = page.locator(".schedule-item-popover");
 
+  // Create reimbursement on 2026-12-06 (4 days before today 2026-12-10)
+  await cell("2026-12-06").click({ button: "right" });
+  await expect(cellMenu).toBeVisible();
+  await cellMenu.getByLabel("报销事项").fill("差旅打车");
+  await cellMenu.getByLabel("报销金额").fill("328.5");
+  await cellMenu.getByRole("menuitem", { name: "添加报销" }).click();
+  await expect(cellMenu).toHaveCount(0);
+
+  // Dynamically spans from 2026-12-06 through today (2026-12-10) with default status unsubmitted
+  const bar = schedule.locator(
+    '.schedule-span-bar[data-reimbursement="true"]',
+  );
+  await expect(bar).toBeVisible();
+  await expect(bar).toHaveAttribute("data-span-start", "2026-12-06");
+  await expect(bar).toHaveAttribute("data-span-end", "2026-12-10");
+  await expect(bar).toHaveAttribute("data-reimbursement-status", "unsubmitted");
+  await expect(bar).toContainText("报销 · 差旅打车");
+  await expect(bar).toContainText("¥328.50");
+  await expect(bar).toContainText("未提交");
+  await expect(bar).not.toHaveAttribute("data-reimbursement-gradient", "true");
+
+  // Double-clicking a non-creation day must NOT open the editor
+  await bar
+    .locator('.schedule-reimb-day-hit[data-reimbursement-day="2026-12-07"]')
+    .dblclick();
+  await expect(page.locator(".schedule-editor-form")).toHaveCount(0);
+
+  // Clicking a non-creation day opens status-only popover (no edit/delete buttons)
+  await bar
+    .locator('.schedule-reimb-day-hit[data-reimbursement-day="2026-12-07"]')
+    .click();
+  await expect(popover).toBeVisible();
+  await expect(popover).toHaveAttribute("data-reimbursement-mode", "status-only");
+  await expect(popover).toHaveAttribute("data-clicked-date", "2026-12-07");
+  await expect(popover.getByRole("button", { name: "编辑日程" })).toHaveCount(0);
+  await expect(popover.getByRole("button", { name: "删除日程" })).toHaveCount(0);
+
+  // Switch status on 2026-12-07 to 已提交 -> triggers narrow boundary gradient
+  await popover.getByRole("button", { name: "已提交" }).click();
+  await expect(popover).toHaveCount(0);
+  await expect(bar).toHaveAttribute("data-reimbursement-status", "submitted");
+  await expect(bar).toHaveAttribute("data-reimbursement-gradient", "true");
+  const bgAfterSubmitted = await bar.evaluate((el) => el.style.background);
+  expect(bgAfterSubmitted).toContain("linear-gradient(90deg,");
+  expect(bgAfterSubmitted).toContain("--sch-reimb-unsubmitted-bg");
+  expect(bgAfterSubmitted).toContain("--sch-reimb-submitted-bg");
+
+  // Switch status on 2026-12-08 to 待整改
+  await bar
+    .locator('.schedule-reimb-day-hit[data-reimbursement-day="2026-12-08"]')
+    .click();
+  await popover.getByRole("button", { name: "待整改" }).click();
+  await expect(bar).toHaveAttribute("data-reimbursement-status", "revision");
+  const bgAfterRevision = await bar.evaluate((el) => el.style.background);
+  expect(bgAfterRevision).toContain("--sch-reimb-revision-bg");
+
+  // Switch status on 2026-12-09 to 已发放 -> bar ends at 2026-12-09 (not 2026-12-10)
+  await bar
+    .locator('.schedule-reimb-day-hit[data-reimbursement-day="2026-12-09"]')
+    .click();
+  await popover.getByRole("button", { name: "已发放" }).click();
+  await expect(bar).toHaveAttribute("data-reimbursement-status", "paid");
+  await expect(bar).toHaveAttribute("data-span-end", "2026-12-09");
+  const bgAfterPaid = await bar.evaluate((el) => el.style.background);
+  expect(bgAfterPaid).toContain("--sch-reimb-paid-bg");
+
+  // After being marked 已发放, clicking any non-creation day is read-only
+  await bar
+    .locator('.schedule-reimb-day-hit[data-reimbursement-day="2026-12-07"]')
+    .click();
+  await expect(popover).toHaveAttribute("data-reimbursement-mode", "readonly");
+  await expect(popover.locator(".schedule-reimb-status-btn")).toHaveCount(0);
+  await expect(popover.getByRole("button", { name: "编辑日程" })).toHaveCount(0);
+  await popover.getByRole("button", { name: "关闭" }).click();
+
+  // Day modal on non-creation day also stays read-only when paid
+  await cell("2026-12-07").dblclick();
+  const dayModal = page.locator(".schedule-day-modal");
+  await expect(dayModal).toBeVisible();
+  const modalReimb = dayModal.locator('[data-reimbursement="true"]');
+  await expect(modalReimb).toContainText("报销 · 差旅打车");
+  await modalReimb.click();
+  await expect(page.locator(".schedule-editor-form")).toHaveCount(0);
+  await dayModal.getByRole("button", { name: "关闭" }).first().click();
+
+  // Creation day still allows full editing & deletion
+  await bar
+    .locator('.schedule-reimb-day-hit[data-reimbursement-day="2026-12-06"]')
+    .click();
+  await expect(popover).toHaveAttribute("data-reimbursement-mode", "creation");
+  await expect(popover.getByRole("button", { name: "编辑日程" })).toBeVisible();
+  await expect(popover.getByRole("button", { name: "删除日程" })).toBeVisible();
+  await popover.getByRole("button", { name: "编辑日程" }).click();
+  const editor = page.locator(".schedule-editor-form");
+  await expect(editor).toBeVisible();
+  await editor.getByLabel("报销金额").fill("400");
+  await editor.getByRole("button", { name: "保存日程" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(bar).toContainText("¥400");
+
+  // Reload preserves reimbursement state, gradient, amount, and paid end date
+  await waitScheduleSaved(page);
+  await page.reload();
+  const reloadedSchedule = page.locator(".schedule-page");
+  await expect(reloadedSchedule).toBeVisible();
+  const reloadedBar = reloadedSchedule.locator(
+    '.schedule-span-bar[data-reimbursement="true"]',
+  );
+  await expect(reloadedBar).toHaveAttribute("data-span-start", "2026-12-06");
+  await expect(reloadedBar).toHaveAttribute("data-span-end", "2026-12-09");
+  await expect(reloadedBar).toHaveAttribute("data-reimbursement-status", "paid");
+  await expect(reloadedBar).toHaveAttribute("data-reimbursement-gradient", "true");
+  await expect(reloadedBar).toContainText("¥400");
+});

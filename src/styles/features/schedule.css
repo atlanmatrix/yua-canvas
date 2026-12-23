@@ -32,6 +32,18 @@
     --sch-muted-bg: #f1f5f9;
     --sch-note-bg: #f8fafc;
     --sch-note-border: #cbd5e1;
+    --sch-reimb-unsubmitted-bg: #e5e7eb;
+    --sch-reimb-unsubmitted-bar: #94a3b8;
+    --sch-reimb-unsubmitted-ink: #334155;
+    --sch-reimb-submitted-bg: #dbeafe;
+    --sch-reimb-submitted-bar: #3b82f6;
+    --sch-reimb-submitted-ink: #1d4ed8;
+    --sch-reimb-revision-bg: #fee2e2;
+    --sch-reimb-revision-bar: #ef4444;
+    --sch-reimb-revision-ink: #b91c1c;
+    --sch-reimb-paid-bg: #dcfce7;
+    --sch-reimb-paid-bar: #22c55e;
+    --sch-reimb-paid-ink: #15803d;
     --sch-pan-gutter: color-mix(in srgb, var(--ink) 11%, var(--canvas-bg));
     --sch-pan-frame: color-mix(in srgb, var(--ink) 24%, var(--border));
   }
@@ -67,6 +79,18 @@
     --sch-muted-bg: color-mix(in srgb, var(--surface-muted) 88%, var(--surface));
     --sch-note-bg: color-mix(in srgb, var(--surface-muted) 56%, var(--surface));
     --sch-note-border: color-mix(in srgb, var(--border) 95%, transparent);
+    --sch-reimb-unsubmitted-bg: color-mix(in srgb, #94a3b8 24%, var(--surface));
+    --sch-reimb-unsubmitted-bar: #94a3b8;
+    --sch-reimb-unsubmitted-ink: #cbd5e1;
+    --sch-reimb-submitted-bg: color-mix(in srgb, #3b82f6 26%, var(--surface));
+    --sch-reimb-submitted-bar: #60a5fa;
+    --sch-reimb-submitted-ink: #bfdbfe;
+    --sch-reimb-revision-bg: color-mix(in srgb, #ef4444 26%, var(--surface));
+    --sch-reimb-revision-bar: #f87171;
+    --sch-reimb-revision-ink: #fecaca;
+    --sch-reimb-paid-bg: color-mix(in srgb, #22c55e 26%, var(--surface));
+    --sch-reimb-paid-bar: #4ade80;
+    --sch-reimb-paid-ink: #bbf7d0;
     --sch-pan-gutter: #050912;
     --sch-pan-frame: color-mix(in srgb, var(--ink) 26%, var(--border));
   }
@@ -3085,5 +3109,363 @@
     background: var(--surface-muted);
     border-color: var(--sch-border);
     color: var(--status-ok);
+  }
+
+  /* Reimbursement (报销) single-day items, spanning bars & status workflow */
+  .schedule-item[data-reimbursement="true"] {
+    border-left-width: 3px;
+    border-left-style: solid;
+  }
+
+  .schedule-item[data-reimbursement="true"][data-completed="true"] .schedule-item-title {
+    text-decoration: none;
+    color: var(--ink);
+  }
+
+  .schedule-item[data-reimbursement="true"][data-reimbursement-status="unsubmitted"] {
+    background: var(--sch-reimb-unsubmitted-bg);
+    border-left-color: var(--sch-reimb-unsubmitted-bar);
+  }
+
+  .schedule-item[data-reimbursement="true"][data-reimbursement-status="submitted"] {
+    background: var(--sch-reimb-submitted-bg);
+    border-left-color: var(--sch-reimb-submitted-bar);
+  }
+
+  .schedule-item[data-reimbursement="true"][data-reimbursement-status="revision"] {
+    background: var(--sch-reimb-revision-bg);
+    border-left-color: var(--sch-reimb-revision-bar);
+  }
+
+  .schedule-item[data-reimbursement="true"][data-reimbursement-status="paid"] {
+    background: var(--sch-reimb-paid-bg);
+    border-left-color: var(--sch-reimb-paid-bar);
+  }
+
+  .schedule-item.schedule-span-bar[data-reimbursement="true"] {
+    position: relative;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .schedule-item.schedule-span-bar[data-reimbursement="true"][data-continues-before="true"] {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .schedule-item.schedule-span-bar[data-reimbursement="true"][data-continues-after="true"] {
+    padding-right: 0;
+  }
+
+  .schedule-reimb-day-grid {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    width: 100%;
+    height: 100%;
+  }
+
+  .schedule-page button.schedule-reimb-day-hit,
+  .schedule-reimb-day-hit {
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    cursor: pointer;
+    transition: background-color var(--motion-micro) ease;
+  }
+
+  .schedule-page button.schedule-reimb-day-hit + button.schedule-reimb-day-hit {
+    border-left: 1px dashed color-mix(in srgb, var(--ink) 12%, transparent);
+  }
+
+  .schedule-page button.schedule-reimb-day-hit:hover:enabled {
+    background: color-mix(in srgb, var(--ink) 7%, transparent);
+    border-color: color-mix(in srgb, var(--ink) 16%, transparent);
+    color: inherit;
+  }
+
+  :root[data-theme="dark"] .schedule-page button.schedule-reimb-day-hit:hover:enabled {
+    background: rgb(255 255 255 / 9%);
+  }
+
+  .schedule-page button.schedule-reimb-day-hit:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .schedule-reimb-bar-content {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    padding: 0 8px;
+    pointer-events: none;
+  }
+
+  .schedule-item.schedule-span-bar[data-continues-before="true"] .schedule-reimb-bar-content {
+    padding-left: 10px;
+  }
+
+  .schedule-item.schedule-span-bar[data-continues-after="true"] .schedule-reimb-bar-content {
+    padding-right: 10px;
+  }
+
+  .schedule-reimb-bar-content .schedule-item-info-btn {
+    pointer-events: auto;
+  }
+
+  .schedule-reimb-bar-content .schedule-item-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .schedule-reimb-amount {
+    flex-shrink: 0;
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+    opacity: 0.85;
+    white-space: nowrap;
+  }
+
+  .schedule-reimb-amount.is-popover {
+    font-size: var(--text-xs);
+    opacity: 1;
+  }
+
+  .schedule-reimb-status-pill {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border-radius: var(--radius-pill);
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+    border: 1px solid transparent;
+  }
+
+  .schedule-reimb-status-pill[data-reimbursement-status="unsubmitted"] {
+    background: color-mix(in srgb, var(--sch-reimb-unsubmitted-bar) 18%, var(--surface));
+    border-color: color-mix(in srgb, var(--sch-reimb-unsubmitted-bar) 40%, transparent);
+    color: var(--sch-reimb-unsubmitted-ink);
+  }
+
+  .schedule-reimb-status-pill[data-reimbursement-status="submitted"] {
+    background: color-mix(in srgb, var(--sch-reimb-submitted-bar) 16%, var(--surface));
+    border-color: color-mix(in srgb, var(--sch-reimb-submitted-bar) 38%, transparent);
+    color: var(--sch-reimb-submitted-ink);
+  }
+
+  .schedule-reimb-status-pill[data-reimbursement-status="revision"] {
+    background: color-mix(in srgb, var(--sch-reimb-revision-bar) 16%, var(--surface));
+    border-color: color-mix(in srgb, var(--sch-reimb-revision-bar) 38%, transparent);
+    color: var(--sch-reimb-revision-ink);
+  }
+
+  .schedule-reimb-status-pill[data-reimbursement-status="paid"] {
+    background: color-mix(in srgb, var(--sch-reimb-paid-bar) 18%, var(--surface));
+    border-color: color-mix(in srgb, var(--sch-reimb-paid-bar) 40%, transparent);
+    color: var(--sch-reimb-paid-ink);
+  }
+
+  .schedule-item-popover[data-reimbursement="true"][data-reimbursement-status="unsubmitted"] {
+    border-top: 3px solid var(--sch-reimb-unsubmitted-bar);
+  }
+
+  .schedule-item-popover[data-reimbursement="true"][data-reimbursement-status="submitted"] {
+    border-top: 3px solid var(--sch-reimb-submitted-bar);
+  }
+
+  .schedule-item-popover[data-reimbursement="true"][data-reimbursement-status="revision"] {
+    border-top: 3px solid var(--sch-reimb-revision-bar);
+  }
+
+  .schedule-item-popover[data-reimbursement="true"][data-reimbursement-status="paid"] {
+    border-top: 3px solid var(--sch-reimb-paid-bar);
+  }
+
+  .schedule-reimb-status-picker {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .schedule-reimb-status-picker.is-inline {
+    margin-top: 6px;
+    max-width: 300px;
+  }
+
+  .schedule-reimb-status-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    padding: 0 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--sch-border);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--motion-micro) ease,
+      border-color var(--motion-micro) ease,
+      color var(--motion-micro) ease;
+  }
+
+  .schedule-reimb-status-btn[data-reimbursement-status="unsubmitted"]:is(:hover, [data-active="true"]) {
+    background: var(--sch-reimb-unsubmitted-bg);
+    border-color: var(--sch-reimb-unsubmitted-bar);
+    color: var(--sch-reimb-unsubmitted-ink);
+  }
+
+  .schedule-reimb-status-btn[data-reimbursement-status="submitted"]:is(:hover, [data-active="true"]) {
+    background: var(--sch-reimb-submitted-bg);
+    border-color: var(--sch-reimb-submitted-bar);
+    color: var(--sch-reimb-submitted-ink);
+  }
+
+  .schedule-reimb-status-btn[data-reimbursement-status="revision"]:is(:hover, [data-active="true"]) {
+    background: var(--sch-reimb-revision-bg);
+    border-color: var(--sch-reimb-revision-bar);
+    color: var(--sch-reimb-revision-ink);
+  }
+
+  .schedule-reimb-status-btn[data-reimbursement-status="paid"]:is(:hover, [data-active="true"]) {
+    background: var(--sch-reimb-paid-bg);
+    border-color: var(--sch-reimb-paid-bar);
+    color: var(--sch-reimb-paid-ink);
+  }
+
+  .schedule-reimb-status-btn[data-active="true"] {
+    font-weight: 700;
+  }
+
+  .schedule-modal-reimb-controls {
+    margin-top: 4px;
+  }
+
+  .schedule-reimb-readonly-hint {
+    margin: 0;
+    font-size: var(--text-xs);
+    color: var(--muted);
+    line-height: 1.45;
+  }
+
+  .schedule-editor-reimbursement-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--sch-border);
+    background: color-mix(in srgb, var(--surface-muted) 50%, var(--surface));
+  }
+
+  .schedule-editor-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: var(--text-xs);
+    color: var(--muted);
+    min-width: 0;
+  }
+
+  .schedule-editor-reimbursement-hint {
+    margin: 0;
+    font-size: var(--text-2xs);
+    color: var(--muted);
+    line-height: 1.4;
+  }
+
+  .schedule-preset-card[data-preset="reimbursement"] .schedule-preset-title svg {
+    color: var(--sch-reimb-submitted-bar);
+  }
+
+  .schedule-preset-reimb-input {
+    width: 100%;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--field-border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: var(--text-xs);
+    line-height: 1.35;
+    outline: none;
+  }
+
+  .schedule-preset-reimb-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-tint);
+  }
+
+  .schedule-preset-reimb-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .schedule-preset-amount-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+
+  .schedule-preset-amount-prefix {
+    position: absolute;
+    left: 8px;
+    font-size: var(--text-xs);
+    color: var(--muted);
+    pointer-events: none;
+  }
+
+  .schedule-preset-location-input.schedule-preset-amount-input {
+    padding-left: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .context-menu .schedule-cell-menu .schedule-preset-reimb-add-btn {
+    flex-shrink: 0;
+    width: auto;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--accent-border);
+    background: var(--accent);
+    color: var(--primary-ink);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    justify-content: center;
+  }
+
+  .context-menu .schedule-cell-menu .schedule-preset-reimb-add-btn:hover:enabled {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--primary-ink);
   }
 }
