@@ -4,7 +4,6 @@ import { isXlsxFile, officeKind } from "./files";
 import { parseFlowchart } from "./flowchartData";
 import { t as tr } from "./i18n";
 import { parseMindMap } from "./mindMapData";
-import { isGameKind } from "./relaxGames";
 import { parseMatterState } from "./scheduleData";
 import { cardLinkLabel } from "./scheduleWorkspace";
 import type { Board, Card } from "./storage";
@@ -27,7 +26,6 @@ export type FileTreeCategory =
   | "matter"
   | "application"
   | "tool"
-  | "relax"
   | "locked";
 
 export type FileTreeSort = "folders-first" | "name" | "type" | "created";
@@ -118,7 +116,6 @@ export function cardCategory(card: Card): FileTreeCategory {
     return "file";
   }
   if (isApplicationKind(card.kind)) return "application";
-  if (isGameKind(card.kind)) return "relax";
   if (isToolKind(card.kind)) return "tool";
   switch (card.kind) {
     case "canvas":
@@ -170,8 +167,6 @@ export function cardTypeLabel(card: Card, category = cardCategory(card)): string
       return card.kind === "vscode" ? "VS Code" : tr("命令执行");
     case "tool":
       return isToolKind(card.kind) ? tr(TOOL_NAMES[card.kind]) : tr("工具");
-    case "relax":
-      return isGameKind(card.kind) ? tr(TOOL_NAMES[card.kind]) : "Relax";
     case "locked":
       return tr("已锁定");
   }

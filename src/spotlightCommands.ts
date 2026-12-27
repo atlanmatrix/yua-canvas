@@ -335,18 +335,6 @@ export const SPOTLIGHT_COMMANDS: readonly SpotlightCommandDef[] = [
     examples: ["/tool", "/tl 北京"],
     matchesItem: (item) => item.category === "tool",
   },
-  {
-    name: "relax",
-    aliases: ["game", "rx"],
-    mode: "filter",
-    icon: "relax",
-    label: "休闲游戏",
-    paramsHint: "[关键词] · 仅检索休闲游戏组件",
-    argPlaceholder: "关键词（可选）",
-    description: "仅检索扫雷、贪吃蛇、2048 等休闲游戏组件。",
-    examples: ["/relax", "/game"],
-    matchesItem: (item) => item.category === "relax",
-  },
 ];
 
 function resolveSlashCommand(rawToken: string): SpotlightCommandDef | null {

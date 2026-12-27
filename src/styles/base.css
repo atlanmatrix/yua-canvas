@@ -263,8 +263,7 @@
   :is(
     .connection-port,
     .connection-reconnect,
-    .floating-button,
-    .relax-body
+    .floating-button
   ):focus-visible {
     outline: var(--focus-width) solid var(--accent);
     outline-offset: var(--focus-inset);

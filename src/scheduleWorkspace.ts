@@ -11,14 +11,12 @@ import {
   Monitor,
   Network,
   PanelsTopLeft,
-  Play,
   Workflow,
 } from "./icons";
 import { isPdfFile } from "./clipboard";
 import { isXlsxFile, officeKind } from "./files";
 import { isApplicationKind } from "./appAssociations";
 import { isToolKind, TOOL_NAMES } from "./tools";
-import { isGameKind } from "./relaxGames";
 import { parseMindMap } from "./mindMapData";
 import { buildCardUrl } from "./canvasUrl";
 import { t as tr } from "./i18n";
@@ -46,7 +44,6 @@ export const CONTENT_GROUP_ORDER = [
   "mermaid",
   "application",
   "tool",
-  "relax",
 ] as const;
 
 export type ContentGroupKey = (typeof CONTENT_GROUP_ORDER)[number];
@@ -65,7 +62,6 @@ export const CONTENT_GROUP_LABELS: Record<ContentGroupKey, string> = {
   mermaid: "Mermaid",
   application: "本地应用",
   tool: "工具",
-  relax: "Relax",
 };
 
 export const CONTENT_GROUP_ICONS: Record<
@@ -85,7 +81,6 @@ export const CONTENT_GROUP_ICONS: Record<
   mermaid: Network,
   application: Code2,
   tool: Calculator,
-  relax: Play,
 };
 
 export type CreatedContentEntry = {
@@ -131,7 +126,6 @@ export function classifyCardGroup(card: Card): ContentGroupKey {
     return "file";
   }
   if (isApplicationKind(card.kind)) return "application";
-  if (isGameKind(card.kind)) return "relax";
   if (isToolKind(card.kind)) return "tool";
   switch (card.kind) {
     case "todo":

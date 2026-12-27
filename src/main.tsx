@@ -75,7 +75,6 @@ import {
   isToolKind,
   type ToolKind,
 } from "./tools";
-import { GAME_KINDS, isGameKind, newGame } from "./relaxGames";
 import { TOOL_ICONS } from "./ToolCard";
 import { ExportMenu, type ExportFormat } from "./ExportMenu";
 import { MenuButton } from "./MenuShortcut";
@@ -756,7 +755,7 @@ function App({
         notify("无法读取浏览器存储，请检查浏览器设置后刷新。");
       });
   }, []);
-  const saveNextChangeImmediately = useAutosave(
+  useAutosave(
     root,
     view,
     ready && !importBusy && !lockBusy && !localConflict,
@@ -2153,16 +2152,14 @@ function App({
     } else if (kind === "file") {
       addFile(point, { keepEmpty: true });
     } else if (isToolKind(kind)) {
-      const game = isGameKind(kind) ? newGame(kind) : undefined;
-      if (game) saveNextChangeImmediately();
       const card: Card = {
         id: uid(),
         kind,
         createdAt: Date.now(),
         title: tr(TOOL_NAMES[kind]),
-        text: JSON.stringify(game ?? {}),
+        text: "{}",
         color: colors[0],
-        displayMode: game ? "large" : "medium",
+        displayMode: "medium",
         width: kind === "calculator" ? 268 : 360,
         height:
           kind === "calculator"
@@ -2170,7 +2167,6 @@ function App({
             : kind === "weather"
               ? 370
               : 290,
-        ...(game && { width: 312, height: 424 }),
         ...point,
       };
       setBoard((b) => ({
@@ -2182,9 +2178,6 @@ function App({
       }));
       setSelection([card.id]);
       setSelectedGroup(undefined);
-      if (game) requestAnimationFrame(() => {
-        surface.current?.querySelector<HTMLElement>(`[data-card-id="${card.id}"] .relax-body`)?.focus({ preventScroll: true });
-      });
     } else if (isApplicationKind(kind))
       setApplicationDraft({ kind, ...point, text: "" });
     else if (isDiagramKind(kind)) {
@@ -4166,7 +4159,7 @@ function App({
       }
       if (
         target?.closest(
-          ".tool-body, .relax-body, .pdf-page-controls, .xlsx-preview, .office-scroll",
+          ".tool-body, .pdf-page-controls, .xlsx-preview, .office-scroll",
         )
       )
         return;
@@ -4759,12 +4752,10 @@ function App({
       openCard,
       updateCards,
       updateToolText: (card: Card, text: string) => {
-        const game = isGameKind(card.kind);
-        if (game) saveNextChangeImmediately();
         setBoard((b) => ({
           ...b,
-          cards: b.cards.map(c => c.id === card.id ? { ...c, text } : c),
-        }), game ? { preserveLayout: true, recordHistory: false } : undefined);
+          cards: b.cards.map((c) => (c.id === card.id ? { ...c, text } : c)),
+        }));
       },
       navigateCanvas,
       changeFile,
@@ -5183,7 +5174,6 @@ function App({
               touch.down(e);
               return;
             }
-            if ((e.target as Element).closest(".relax-body")) return;
             if (touch.down(e)) return;
             if ((e.target as Element).closest(".canvas-editor"))
               return;
@@ -5213,7 +5203,7 @@ function App({
             }
             if (
               e.button === 2 &&
-              !(e.target as Element).closest(".canvas-editor,.relax-body")
+              !(e.target as Element).closest(".canvas-editor")
             ) {
               e.preventDefault();
               e.stopPropagation();
@@ -6208,9 +6198,6 @@ function App({
                     <Terminal size={14} />
                     {tr("命令执行")}
                   </button>
-                </ContextSubmenu>
-                <ContextSubmenu label="Relax" menuLabel="Relax">
-                  {GAME_KINDS.map(renderToolMenuItem)}
                 </ContextSubmenu>
               </MenuSection>
               <MenuSection label={tr("内容操作")}>

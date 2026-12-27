@@ -360,9 +360,6 @@
   .ft-icon-locked {
     color: var(--status-warn);
   }
-  .ft-icon-relax {
-    color: #d97706;
-  }
 
   :root[data-theme="dark"] .ft-icon-todo {
     color: #2dd4bf;

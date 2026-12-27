@@ -80,7 +80,7 @@ test("rounded submenus align the first choice with the trigger and remain inside
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await page.mouse.click(500, 220, { button: "right" });
-  for (const [label, menu] of [["新建", "新建组件"], ["Relax", "Relax"]]) {
+  for (const [label, menu] of [["新建", "新建组件"], ["本地应用", "本地应用组件"]]) {
     const trigger = page.getByRole("menuitem", { name: label, exact: true });
     await trigger.hover();
     const submenu = page.getByRole("menu", { name: menu, exact: true });

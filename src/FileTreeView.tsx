@@ -32,7 +32,6 @@ import {
   PanelsTopLeft,
   Pencil,
   Pin,
-  Play,
   Search,
   Terminal,
   Trash2,
@@ -111,8 +110,6 @@ function CategoryIcon({
       ) : (
         <Calculator size={size} className="ft-icon ft-icon-tool" />
       );
-    case "relax":
-      return <Play size={size} className="ft-icon ft-icon-relax" />;
     default:
       return <FileText size={size} className="ft-icon ft-icon-file" />;
   }

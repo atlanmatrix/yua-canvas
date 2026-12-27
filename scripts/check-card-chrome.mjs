@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 /**
  * Dynamically extracts all Card["kind"] values from TypeScript source of truth:
- * src/storage.ts, src/tools.ts, and src/relaxGames.ts.
+ * src/storage.ts and src/tools.ts.
  */
 export function extractCardKinds(rootDir) {
   const kinds = new Set();
@@ -37,18 +37,6 @@ export function extractCardKinds(rootDir) {
     for (const item of m[1].matchAll(/"([a-z0-9-]+)"/g)) {
       kinds.add(item[1]);
     }
-  }
-
-  const gamesSrc = fs.readFileSync(
-    path.join(rootDir, "src/relaxGames.ts"),
-    "utf8",
-  );
-  const gameBlock = gamesSrc.match(/GAME_KINDS\s*=\s*\[([\s\S]*?)\]/);
-  if (!gameBlock) {
-    throw new Error("Could not locate GAME_KINDS in src/relaxGames.ts");
-  }
-  for (const item of gameBlock[1].matchAll(/"([a-z0-9-]+)"/g)) {
-    kinds.add(item[1]);
   }
 
   const list = [...kinds].sort();

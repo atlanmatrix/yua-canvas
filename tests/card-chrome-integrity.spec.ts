@@ -2,7 +2,6 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { extractCardKinds } from "../scripts/check-card-chrome.mjs";
 import { newFlowchart } from "../src/flowchartData";
 import { newMindMap } from "../src/mindMapData";
-import { newGame } from "../src/relaxGames";
 
 test.use({ viewport: { width: 1440, height: 960 } });
 
@@ -263,39 +262,6 @@ const CARD_FIXTURES: Record<string, FixtureFactory> = {
     height: 180,
     color: "#ffffff",
   }),
-  minesweeper: (id, x, y) => ({
-    id,
-    kind: "minesweeper",
-    title: "扫雷",
-    text: JSON.stringify(newGame("minesweeper")),
-    x,
-    y,
-    width: 240,
-    height: 180,
-    color: "#ffffff",
-  }),
-  snake: (id, x, y) => ({
-    id,
-    kind: "snake",
-    title: "贪吃蛇",
-    text: JSON.stringify(newGame("snake")),
-    x,
-    y,
-    width: 240,
-    height: 180,
-    color: "#ffffff",
-  }),
-  "2048": (id, x, y) => ({
-    id,
-    kind: "2048",
-    title: "2048",
-    text: JSON.stringify(newGame("2048")),
-    x,
-    y,
-    width: 240,
-    height: 180,
-    color: "#ffffff",
-  }),
 };
 
 async function importCards(page: Page, cards: FixtureCard[]) {
@@ -527,7 +493,7 @@ test.beforeEach(async ({ page }) => {
   ).toBeEnabled();
 });
 
-test("CARD_FIXTURES covers 100% of Card['kind'] definitions in storage/tools/relaxGames", () => {
+test("CARD_FIXTURES covers 100% of Card['kind'] definitions in storage/tools", () => {
   const allKinds = extractCardKinds(process.cwd());
   const covered = new Set(Object.keys(CARD_FIXTURES));
   const missing = allKinds.filter((k) => !covered.has(k));
@@ -542,8 +508,7 @@ test("every card kind preserves visible overflow, isolated viewport, selection o
     ["image", "file", "todo", "canvas"],
     ["mindmap", "mermaid", "flowchart", "vscode"],
     ["iterm2", "matter", "calculator", "weather"],
-    ["distance", "temperature", "currency", "minesweeper"],
-    ["snake", "2048", "gallery"],
+    ["distance", "temperature", "currency", "gallery"],
   ];
 
   const slots = [

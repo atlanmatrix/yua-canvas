@@ -21,8 +21,6 @@ import {
   CircleAlert,
   X,
 } from "./icons";
-import { GameCard, GAME_ICONS } from "./GameCard";
-import { isGameKind, type GameKind } from "./relaxGames";
 import { SelectField } from "./SelectField";
 import { WeatherTool } from "./WeatherTool";
 import type { Card } from "./storage";
@@ -49,7 +47,6 @@ import {
 import { readToolCache, saveToolCache, toolJson } from "./toolData";
 import { t as tr, usePreferences } from "./i18n";
 export const TOOL_ICONS = {
-  ...GAME_ICONS,
   calculator: Calculator,
   currency: ArrowLeftRight,
   temperature: Thermometer,
@@ -671,7 +668,7 @@ const Content = memo(function ToolContent({
     setValue(updated);
     onChange?.(JSON.stringify(updated));
   };
-  const kind = card.kind as Exclude<ToolKind, GameKind>;
+  const kind = card.kind as ToolKind;
   const isCalculator = isCalculatorToolKind(kind);
   const activeCount = isCalculator
     ? activeConversionModes(kind, value).length
@@ -734,9 +731,7 @@ export function ToolCard(props: {
 }) {
   return (
     <PreviewBoundary allowTiny>
-      {isGameKind(props.card.kind) ? (
-        <GameCard kind={props.card.kind} text={props.card.text} onChange={props.onChange} />
-      ) : <Content {...props} />}
+      <Content {...props} />
     </PreviewBoundary>
   );
 }

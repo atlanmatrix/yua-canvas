@@ -249,7 +249,7 @@ test("inset focus rings stay intact, SVG connection hit stays outline-free, marq
   await page.mouse.up();
 });
 
-test("dark mode, custom light cards, games, Mermaid, PinBar non-overlap, English i18n and ShareViewer visual QA", async ({
+test("dark mode, custom light cards, Mermaid, PinBar non-overlap, English i18n and ShareViewer visual QA", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -315,41 +315,6 @@ test("dark mode, custom light cards, games, Mermaid, PinBar non-overlap, English
         color: "#ffffff",
       },
       {
-        id: "p3",
-        kind: "minesweeper",
-        title: "扫雷",
-        text: JSON.stringify({
-          kind: "minesweeper",
-          mines: [0, 5, 12, 20, 31, 40, 52, 60, 71, 80],
-          flags: [0],
-          open: [40],
-        }),
-        pin: "快捷定位 4",
-        pinColor: pinColors[3],
-        x: 60,
-        y: 260,
-        width: 260,
-        height: 310,
-        color: "#ffffff",
-      },
-      {
-        id: "p4",
-        kind: "2048",
-        title: "2048",
-        text: JSON.stringify({
-          kind: "2048",
-          tiles: [2, 4, 8, 16, 32, 64, 128, 256, 0, 0, 2, 4, 0, 0, 0, 0],
-          score: 512,
-        }),
-        pin: "快捷定位 5",
-        pinColor: pinColors[0],
-        x: 340,
-        y: 260,
-        width: 260,
-        height: 310,
-        color: "#ffffff",
-      },
-      {
         id: "p5",
         kind: "file",
         title: "archive.bin",
@@ -378,7 +343,7 @@ test("dark mode, custom light cards, games, Mermaid, PinBar non-overlap, English
         height: 110,
         color: "#ffffff",
       },
-      ...Array.from({ length: 6 }, (_, i) => ({
+      ...Array.from({ length: 8 }, (_, i) => ({
         id: `p${i + 7}`,
         kind: "text",
         title: "",
@@ -394,7 +359,7 @@ test("dark mode, custom light cards, games, Mermaid, PinBar non-overlap, English
     ],
   });
 
-  // Verify dark mode non-light file preview, dark masked card, and dark relax games
+  // Verify dark mode non-light file preview and dark masked card
   await expect(page.locator('[data-card-id="p5"] .file-preview')).toHaveCSS(
     "background-color",
     "rgb(34, 48, 74)",
@@ -402,10 +367,6 @@ test("dark mode, custom light cards, games, Mermaid, PinBar non-overlap, English
   await expect(page.locator('[data-card-id="p6"]')).toHaveCSS(
     "background-color",
     "rgb(43, 48, 59)",
-  );
-  await expect(page.locator('[data-card-id="p4"] .tile-board')).toHaveCSS(
-    "background-color",
-    "rgb(39, 50, 68)",
   );
   // Custom light card in dark mode restores dark comment/syntax color
   await expect(

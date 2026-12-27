@@ -5,7 +5,7 @@ import {
 } from "./localSyncCoordinator";
 import type { Board, View, Navigation } from "./storage";
 
-// Game moves checkpoint immediately. Other canvas edits wait for input to settle.
+// Canvas edits wait for input to settle unless immediate save is requested.
 export function useAutosave(
   board: Board,
   view: View,

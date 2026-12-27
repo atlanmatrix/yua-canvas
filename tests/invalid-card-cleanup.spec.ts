@@ -53,6 +53,54 @@ test("automatically cleans agent, miniature, and unknown invalid card kinds from
           color: "#ffffff",
         },
         {
+          id: "old-minesweeper",
+          kind: "minesweeper",
+          title: "旧扫雷",
+          text: JSON.stringify({
+            kind: "minesweeper",
+            mines: [],
+            flags: [],
+            open: [],
+          }),
+          x: 680,
+          y: 340,
+          width: 312,
+          height: 424,
+          color: "#ffffff",
+        },
+        {
+          id: "old-snake",
+          kind: "snake",
+          title: "旧贪吃蛇",
+          text: JSON.stringify({
+            kind: "snake",
+            body: [103, 102, 101],
+            direction: "right",
+            food: 20,
+            status: "ready",
+          }),
+          x: 1020,
+          y: 80,
+          width: 312,
+          height: 424,
+          color: "#ffffff",
+        },
+        {
+          id: "old-2048",
+          kind: "2048",
+          title: "旧 2048",
+          text: JSON.stringify({
+            kind: "2048",
+            tiles: [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            score: 0,
+          }),
+          x: 1020,
+          y: 520,
+          width: 312,
+          height: 424,
+          color: "#ffffff",
+        },
+        {
           id: "unknown-widget",
           kind: "obsolete_future_widget",
           title: "失效组件",
@@ -101,6 +149,17 @@ test("automatically cleans agent, miniature, and unknown invalid card kinds from
                 color: "#ffffff",
               },
               {
+                id: "nested-snake",
+                kind: "snake",
+                title: "子画布旧贪吃蛇",
+                text: "{}",
+                x: 280,
+                y: 220,
+                width: 200,
+                height: 140,
+                color: "#ffffff",
+              },
+              {
                 id: "nested-unknown",
                 kind: "removed_kind",
                 title: "子画布失效组件",
@@ -134,6 +193,11 @@ test("automatically cleans agent, miniature, and unknown invalid card kinds from
           id: "conn-to-miniature",
           from: { card: "valid-todo", side: "s" },
           to: { card: "old-miniature", side: "n" },
+        },
+        {
+          id: "conn-to-2048",
+          from: { card: "valid-todo", side: "e" },
+          to: { card: "old-2048", side: "w" },
         },
         {
           id: "conn-valid",
@@ -183,6 +247,15 @@ test("automatically cleans agent, miniature, and unknown invalid card kinds from
   expect(nested.cards.map((c: any) => c.id)).toEqual(["nested-valid"]);
   expect(nested.connections || []).toHaveLength(0);
 
+  // Also verify Relax submenu is gone from canvas context menu
+  await page
+    .locator(".canvas")
+    .click({ button: "right", position: { x: 900, y: 120 } });
+  await expect(
+    page.getByRole("menuitem", { name: "Relax", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
   // Also verify pruneInvalidCardKinds directly clears group activeCard referencing removed cards
   const clearedActiveCard = await page.evaluate(async () => {
     const { pruneInvalidCardKinds } = await import("/src/storage.ts");
@@ -209,7 +282,7 @@ test("automatically cleans agent, miniature, and unknown invalid card kinds from
   expect(clearedActiveCard).toEqual({ cardCount: 0, activeCard: undefined });
 });
 
-test("importing a JSON backup with removed agent and miniature cards succeeds and drops them cleanly", async ({
+test("importing a JSON backup with removed agent, miniature, and game cards succeeds and drops them cleanly", async ({
   page,
 }) => {
   await page.goto("/");
@@ -250,6 +323,33 @@ test("importing a JSON backup with removed agent and miniature cards succeeds an
             title: "旧 3D",
             text: "https://example.com/scene",
             x: 600,
+            y: 80,
+            color: "#ffffff",
+          },
+          {
+            id: "old-minesweeper",
+            kind: "minesweeper",
+            title: "旧扫雷",
+            text: "{}",
+            x: 860,
+            y: 80,
+            color: "#ffffff",
+          },
+          {
+            id: "old-snake",
+            kind: "snake",
+            title: "旧贪吃蛇",
+            text: "{}",
+            x: 1120,
+            y: 80,
+            color: "#ffffff",
+          },
+          {
+            id: "old-2048",
+            kind: "2048",
+            title: "旧 2048",
+            text: "{}",
+            x: 1380,
             y: 80,
             color: "#ffffff",
           },
