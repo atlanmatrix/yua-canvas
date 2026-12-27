@@ -42,14 +42,13 @@
 
 [分享修改前](share-before.png) · [分享修改后](share-after.png) · [手机 3D](3d.png)
 
-## 5. 浏览器与宿主
+## 5. 浏览器与离线
 
 - 在 Linux Chromium、Firefox ESR 和 WebKitGTK 中打开应用并复拍 iTerm2。三种浏览器共检查 54 个弹窗状态，逐项核对按钮中心点可命中，面板无横向溢出。手机和平板在 Chromium 中使用设备视口与触摸模拟。Firefox 和 WebKitGTK 使用不同尺寸的桌面窗口。iOS Safari 和 Android 系统键盘的实体设备验收仍待进行。[Chromium](desktop-after.png) · [Firefox](firefox.png) · [WebKitGTK](webkit.png) · [浏览器测量表](measurements.csv) · [下载 54 张完整截图](browser-captures.zip)
 - 在生产构建的 `/yua-canvas/` 子路径完成 Service Worker 缓存，断网重载，再长按画布创建并保存关联。600 × 820 触屏视口中的三个按钮均为 44px。[离线 PWA](pwa.png)
-- 在官方 DSH 0.2.2-rc.1 宿主安装本次构建的插件，从侧栏进入画布并保存关联。1160 × 1000 插件视口中的三个按钮均为 32px。[DSH 宿主](dsh.png)
 
 截图用于核对界面尺寸和布局。保存、取消、长文滚动、触屏缩放和离线重载另有浏览器交互检查。云端、分享和 Agent 的截图使用测试数据。
 
 ## 自动化回归
 
-最终用例集共 343 项。全量执行时已收集的 341 项中，339 项首轮通过，2 项超时后在默认时限内单独复测通过。随后补入的两项窄屏工具栏与色板用例也均通过。Pages 子路径生产构建通过，离线 PWA 回归 11/11 通过，DSH 插件测试 3/3 通过。
+最终用例集共 343 项。全量执行时已收集的 341 项中，339 项首轮通过，2 项超时后在默认时限内单独复测通过。随后补入的两项窄屏工具栏与色板用例也均通过。Pages 子路径生产构建通过，离线 PWA 回归 11/11 通过。
