@@ -9,6 +9,8 @@ import {
   OFFICIAL_SERVER_ID,
   pendingCallbackServerId,
   serverTokenKey,
+  serverUserCacheKey,
+  type OfficialUser,
 } from "./officialAuth";
 import { t as tr } from "./i18n";
 import { clearSyncState, type Board } from "./storage";
@@ -24,6 +26,14 @@ export type CloudServer = {
   name: string;
   origin: string;
   selected: boolean;
+};
+
+export type CloudAccountSummary = {
+  serverId: string;
+  serverName: string;
+  origin: string;
+  selected: boolean;
+  user: OfficialUser;
 };
 
 const KEY = "yua-cloud-servers";
@@ -114,6 +124,18 @@ function summarizeCloudProgress(
   };
 }
 
+function sameUser(a?: OfficialUser | null, b?: OfficialUser | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.owner_id === b.owner_id &&
+    a.name === b.name &&
+    (a.email || "") === (b.email || "") &&
+    (a.avatar_url || "") === (b.avatar_url || "") &&
+    (a.role || "") === (b.role || "")
+  );
+}
+
 export function CloudServers(props: {
   board: Board;
   ready: boolean;
@@ -121,10 +143,12 @@ export function CloudServers(props: {
   onOpen: () => void;
   onAttentionChange?: (alert: boolean) => void;
   onSummaryChange?: (summary: CloudLiveSummary | null) => void;
+  onAccountChange?: (account: CloudAccountSummary | null) => void;
   openServerRequest?: { serverId: string; seq: number } | null;
 }) {
   const [servers, setServers] = useState(read);
   const [alerts, setAlerts] = useState<Record<string, boolean>>({});
+  const [users, setUsers] = useState<Record<string, OfficialUser | null>>({});
   const [progressMap, setProgressMap] = useState<Record<string, SyncProgress>>(
     {},
   );
@@ -153,6 +177,24 @@ export function CloudServers(props: {
     props.onSummaryChange?.(summarizeCloudProgress(servers, progressMap));
   }, [servers, progressMap, props.onSummaryChange]);
 
+  useEffect(() => {
+    const picked =
+      servers.find((s) => s.selected && users[s.id]) ||
+      servers.find((s) => users[s.id]);
+    const pickedUser = picked ? users[picked.id] : null;
+    props.onAccountChange?.(
+      picked && pickedUser
+        ? {
+            serverId: picked.id,
+            serverName: picked.name,
+            origin: picked.origin,
+            selected: picked.selected,
+            user: pickedUser,
+          }
+        : null,
+    );
+  }, [servers, users, props.onAccountChange]);
+
   function save(next: CloudServer[]) {
     localStorage.setItem(KEY, JSON.stringify(next));
     setServers(next);
@@ -164,6 +206,13 @@ export function CloudServers(props: {
       const next = { ...current, [id]: alert };
       props.onAttentionChange?.(Object.values(next).some(Boolean));
       return next;
+    });
+  };
+
+  const reportUser = (id: string, nextUser: OfficialUser | null) => {
+    setUsers((current) => {
+      if (sameUser(current[id] ?? null, nextUser)) return current;
+      return { ...current, [id]: nextUser };
     });
   };
 
@@ -205,6 +254,7 @@ export function CloudServers(props: {
     if (!next.some((v) => v.origin === target.origin)) {
       try {
         localStorage.removeItem(serverTokenKey(target.origin));
+        localStorage.removeItem(serverUserCacheKey(target.origin));
       } catch {}
     }
     await clearSyncState(target.id).catch(() => {});
@@ -213,6 +263,12 @@ export function CloudServers(props: {
       const updated = { ...current };
       delete updated[target.id];
       props.onAttentionChange?.(Object.values(updated).some(Boolean));
+      return updated;
+    });
+    setUsers((current) => {
+      if (!(target.id in current)) return current;
+      const updated = { ...current };
+      delete updated[target.id];
       return updated;
     });
     setProgressMap((current) => {
@@ -230,7 +286,7 @@ export function CloudServers(props: {
       <ContextSubmenu
         label={tr("云同步与分享")}
         menuLabel={tr("同步服务器")}
-        icon={<Cloud size={18} />}
+        icon={<Cloud size={16} />}
         buttonClassName="settings-action"
         buttonRole="button"
       >
@@ -325,6 +381,7 @@ export function CloudServers(props: {
           onClose={() => setEditing(null)}
           onAttention={(alert) => reportAttention(s.id, alert)}
           onProgress={(p) => reportServerProgress(s.id, p)}
+          onUserChange={(u) => reportUser(s.id, u)}
           onEdit={
             s.id !== OFFICIAL_SERVER_ID ? () => openEditDialog(s) : undefined
           }
@@ -391,6 +448,9 @@ export function CloudServers(props: {
                       if (!next.some((v) => v.origin === target.origin)) {
                         try {
                           localStorage.removeItem(serverTokenKey(target.origin));
+                          localStorage.removeItem(
+                            serverUserCacheKey(target.origin),
+                          );
                         } catch {}
                       }
                       void clearSyncState(target.id).catch(() => {});

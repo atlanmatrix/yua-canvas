@@ -20,9 +20,13 @@ import {
   completeServerLogin,
   OFFICIAL_SERVER_ID,
   pendingCallbackServerId,
+  readCachedServerUser,
   serverApiBase,
+  serverUserCacheKey,
+  writeCachedServerUser,
   type OfficialUser,
 } from "./officialAuth";
+import { resolveOriginUrl, UserAvatar } from "./UserAvatar";
 import {
   clearSyncState,
   exportBoard,
@@ -93,12 +97,6 @@ function baseline(META: string): SyncBaseline | null {
     return null;
   }
 }
-function resolveOriginUrl(origin: string, path?: string | null): string | null {
-  if (!path) return null;
-  if (/^https?:\/\//i.test(path)) return path;
-  const base = origin.replace(/\/+$/, "");
-  return base ? `${base}${path.startsWith("/") ? "" : "/"}${path}` : path;
-}
 function formatSyncTime(iso?: string | null): string {
   if (!iso) return tr("尚未同步");
   const ms = Date.parse(iso);
@@ -121,6 +119,7 @@ export function CloudPanel({
   onClose,
   onAttention,
   onProgress,
+  onUserChange,
   onEdit,
   onDelete,
 }: {
@@ -134,6 +133,7 @@ export function CloudPanel({
   onClose: () => void;
   onAttention?: (alert: boolean) => void;
   onProgress?: (progress: SyncProgress) => void;
+  onUserChange?: (user: OfficialUser | null) => void;
   onEdit?: () => void;
   onDelete?: () => void;
 }) {
@@ -158,7 +158,9 @@ export function CloudPanel({
   }, [selected]);
   const META = "yua-cloud-baseline:" + server.id;
   const open = visible;
-  const [user, setUser] = useState<OfficialUser | null>(null),
+  const [user, setUser] = useState<OfficialUser | null>(() =>
+    readCachedServerUser(server.origin),
+  ),
     [available, setAvailable] = useState(false),
     [checking, setChecking] = useState(true),
     [connection, setConnection] = useState<"checking" | "connected" | "failed">(
@@ -178,7 +180,6 @@ export function CloudPanel({
     [remoteRevision, setRemoteRevision] = useState<number | null>(null),
     [remoteUpdatedAt, setRemoteUpdatedAt] = useState<string | null>(null),
     [dataUrl, setDataUrl] = useState<string | null>(null),
-    [avatarBroken, setAvatarBroken] = useState(false),
     [recoveries, setRecoveries] = useState<RecoverySummary[]>([]),
     [showRecoveries, setShowRecoveries] = useState(false),
     [conflictInfo, setConflictInfo] = useState<Record<string, any> | null>(null),
@@ -193,6 +194,9 @@ export function CloudPanel({
     }));
   const onProgressRef = useRef(onProgress);
   onProgressRef.current = onProgress;
+  const onUserChangeRef = useRef(onUserChange);
+  onUserChangeRef.current = onUserChange;
+  const probedTokenRef = useRef<string | null>(null);
   const progressRef = useRef(progress);
   progressRef.current = progress;
   const precomputedSession = useRef<ResolverSessionData | null>(null);
@@ -206,6 +210,47 @@ export function CloudPanel({
   userRef.current = user;
   const pendingHeadRef = useRef<HeadResponse | null>(null);
   const reschedulePollRef = useRef<(() => void) | null>(null);
+  const applyUser = (next: OfficialUser | null) => {
+    setUser(next);
+    writeCachedServerUser(server.origin, next);
+  };
+  useEffect(() => {
+    onUserChangeRef.current?.(user);
+  }, [user]);
+  const prevServerRef = useRef({ id: server.id, origin: server.origin });
+  useEffect(() => {
+    if (
+      prevServerRef.current.id !== server.id ||
+      prevServerRef.current.origin !== server.origin
+    ) {
+      prevServerRef.current = { id: server.id, origin: server.origin };
+      probedTokenRef.current = null;
+      setUser(readCachedServerUser(server.origin));
+    }
+  }, [server.id, server.origin]);
+  useEffect(() => {
+    const userKey = serverUserCacheKey(server.origin);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== authKey && e.key !== userKey && e.key !== null) return;
+      let token: string | null = null;
+      try {
+        token = localStorage.getItem(authKey);
+      } catch {}
+      if (!token) {
+        probedTokenRef.current = null;
+        setUser(null);
+        return;
+      }
+      setUser(readCachedServerUser(server.origin));
+      const tokenSig = `${server.id}:${token}`;
+      if (probedTokenRef.current !== tokenSig) {
+        probedTokenRef.current = null;
+        setRefreshVersion((v) => v + 1);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [authKey, server.id, server.origin]);
 
   function reportProgress(next: SyncProgress, broadcast = true) {
     progressRef.current = next;
@@ -236,9 +281,6 @@ export function CloudPanel({
   useEffect(() => {
     if (open) refreshRecoveries();
   }, [open]);
-  useEffect(() => {
-    setAvatarBroken(false);
-  }, [user?.avatar_url]);
   useEffect(() => {
     setLastSyncedAt(baseline(META)?.syncedAt || null);
   }, [META]);
@@ -317,7 +359,7 @@ export function CloudPanel({
     completeServerLogin(server.id)
       .then((res) => {
         if (!active || !res?.user) return;
-        setUser(res.user);
+        applyUser(res.user);
         setAvailable(true);
         setConnection("connected");
         setSyncError(false);
@@ -712,7 +754,15 @@ export function CloudPanel({
     };
   }, []);
   useEffect(() => {
-    if (!selected && !open) return;
+    let storedToken: string | null = null;
+    try {
+      storedToken = localStorage.getItem(authKey);
+    } catch {}
+    const tokenSig = storedToken ? `${server.id}:${storedToken}` : null;
+    const needsBackgroundProbe = Boolean(
+      tokenSig && online && probedTokenRef.current !== tokenSig,
+    );
+    if (!selected && !open && !needsBackgroundProbe) return;
     let active = true;
     setChecking(true);
     setAvailable(false);
@@ -736,16 +786,18 @@ export function CloudPanel({
             cleanup();
           }
           if (!active) return;
+          if (tokenSig) probedTokenRef.current = tokenSig;
           setAvailable(true);
           setConnection("connected");
           setSyncError(false);
-          setUser(d.user);
+          applyUser(d.user);
           applySessionMeta(d);
           return;
         } catch (e) {
           if (!active || (e instanceof DOMException && e.name === "AbortError"))
             return;
           if (attempt === 2) {
+            if (tokenSig && online) probedTokenRef.current = tokenSig;
             setConnection("failed");
             return;
           }
@@ -763,7 +815,7 @@ export function CloudPanel({
     return () => {
       active = false;
     };
-  }, [selected, open, refreshVersion, online, server.id]);
+  }, [selected, open, refreshVersion, online, server.id, authKey]);
   useEffect(() => {
     if (!selected || !user || !ready) return;
     let active = true;
@@ -955,9 +1007,10 @@ export function CloudPanel({
         body: "{}",
       });
       onSelected(false);
-      setUser(null);
       localStorage.removeItem(authKey);
       localStorage.removeItem(META);
+      probedTokenRef.current = null;
+      applyUser(null);
       await clearSyncState(server.id).catch(() => {});
       setLastSyncedAt(null);
       setRemoteRevision(null);
@@ -979,9 +1032,6 @@ export function CloudPanel({
       );
     });
   }
-  const avatarSrc = !avatarBroken
-    ? resolveOriginUrl(server.origin, user?.avatar_url)
-    : null;
   const dataPageHref = resolveOriginUrl(
     server.origin,
     dataUrl || "/connected-services/canvas",
@@ -1128,34 +1178,12 @@ export function CloudPanel({
                 <>
                   <div className="cloud-account">
                     <div className="cloud-account-main">
-                      {avatarSrc ? (
-                        <img
-                          className="cloud-avatar"
-                          src={avatarSrc}
-                          alt=""
-                          onError={() => setAvatarBroken(true)}
-                        />
-                      ) : (
-                        <span
-                          className="cloud-avatar cloud-avatar-fallback"
-                          aria-hidden="true"
-                        >
-                          <svg
-                            viewBox="0 0 24 24"
-                            width="18"
-                            height="18"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.8"
-                          >
-                            <circle cx="12" cy="8.5" r="3.5" />
-                            <path
-                              d="M5.5 19.5c1.4-3.2 4-4.5 6.5-4.5s5.1 1.3 6.5 4.5"
-                              strokeLinecap="round"
-                            />
-                          </svg>
-                        </span>
-                      )}
+                      <UserAvatar
+                        origin={server.origin}
+                        user={user}
+                        className="cloud-avatar"
+                        iconSize={18}
+                      />
                       <div className="cloud-account-info">
                         <span className="cloud-account-name">{user.name}</span>
                         {user.email && (

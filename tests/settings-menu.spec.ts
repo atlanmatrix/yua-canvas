@@ -178,3 +178,159 @@ test.describe("mobile cloud menu", () => {
     ).toBeVisible();
   });
 });
+
+test("logged-out settings menu shows grouped sections and guest login entry opening Official panel", async ({
+  page,
+}) => {
+  await page.route("https://yua.im/api/canvas-sync/session", (r) =>
+    r.fulfill({ json: { data: { user: null } } }),
+  );
+  await page.goto("/");
+  const trigger = page.locator(".settings-trigger");
+  await expect(trigger.locator('svg[data-ui-icon="Settings"]')).toBeVisible();
+  await expect(trigger.locator(".settings-trigger-avatar")).toHaveCount(0);
+  await expect(trigger).not.toHaveAttribute("data-signed-in", "true");
+
+  await openSettings(page);
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  await expect(dialog.locator(".settings-section-label")).toHaveText([
+    "工作区",
+    "数据与同步",
+    "偏好设置",
+  ]);
+  const guestCard = dialog.locator(".settings-account-card.is-guest");
+  await expect(guestCard).toContainText("登录 Yua 账号");
+  await guestCard.click();
+  await expect(
+    page.getByRole("dialog", { name: "云同步与分享", exact: true }),
+  ).toBeVisible();
+  await expect(dialog).not.toBeVisible();
+});
+
+test("signed-in user shows photo avatar on trigger and account card, opens Official panel, and reverts on logout", async ({
+  page,
+}) => {
+  let signedIn = true;
+  await page.route("https://yua.im/api/profile/avatars/u1.png", (r) =>
+    r.fulfill({
+      status: 200,
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#2563eb"/></svg>',
+    }),
+  );
+  await page.route("https://yua.im/api/canvas-sync/**", (r) => {
+    const path = new URL(r.request().url()).pathname;
+    if (path.endsWith("/logout")) {
+      signedIn = false;
+      return r.fulfill({ json: { data: { ok: true } } });
+    }
+    return r.fulfill({
+      json: {
+        data: {
+          user: signedIn
+            ? {
+                owner_id: "u1",
+                name: "Alice Lin",
+                email: "alice@yua.im",
+                avatar_url: "/api/profile/avatars/u1.png",
+              }
+            : null,
+        },
+      },
+    });
+  });
+  await page.addInitScript(() => {
+    if (localStorage.getItem("yua-avatar-test-init")) return;
+    localStorage.setItem("yua-avatar-test-init", "1");
+    localStorage.setItem("yua-cloud-token:https://yua.im", "tok-avatar");
+    localStorage.setItem(
+      "yua-cloud-servers",
+      JSON.stringify([
+        {
+          id: "official",
+          name: "Official",
+          origin: "https://yua.im",
+          selected: false,
+        },
+      ]),
+    );
+  });
+
+  await page.goto("/");
+  const trigger = page.locator(".settings-trigger");
+  await expect(trigger).toHaveAttribute("data-signed-in", "true");
+  await expect(trigger).toHaveAttribute("aria-label", "设置");
+  await expect(trigger).toHaveAttribute("data-tooltip", /Alice Lin/);
+  await expect(trigger).toHaveAttribute("data-tooltip", /设置/);
+  await expect(trigger.locator('svg[data-ui-icon="Settings"]')).toHaveCount(0);
+  const triggerImg = trigger.locator("img.settings-trigger-avatar");
+  await expect(triggerImg).toHaveAttribute(
+    "src",
+    "https://yua.im/api/profile/avatars/u1.png",
+  );
+  await expect
+    .poll(() =>
+      triggerImg.evaluate((img: HTMLImageElement) => img.naturalWidth > 0),
+    )
+    .toBe(true);
+
+  await openSettings(page);
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  const accountCard = dialog.locator(".settings-account-card");
+  await expect(accountCard).toContainText("Alice Lin");
+  await expect(accountCard).toContainText("alice@yua.im");
+  await expect(accountCard.locator("img.settings-account-avatar")).toHaveAttribute(
+    "src",
+    "https://yua.im/api/profile/avatars/u1.png",
+  );
+  await accountCard.click();
+
+  const cloud = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  await expect(cloud).toBeVisible();
+  await expect(dialog).not.toBeVisible();
+  await cloud.getByRole("button", { name: "退出登录" }).click();
+  await page
+    .getByRole("alertdialog", { name: "确认退出登录？" })
+    .getByRole("button", { name: "退出登录", exact: true })
+    .click();
+
+  await expect(trigger).not.toHaveAttribute("data-signed-in", "true");
+  await expect(trigger.locator(".settings-trigger-avatar")).toHaveCount(0);
+  await expect(trigger.locator('svg[data-ui-icon="Settings"]')).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("yua-cloud-user:https://yua.im"),
+    ),
+  ).toBeNull();
+});
+
+test("broken or missing user avatar falls back cleanly to initials for English and CJK names", async ({
+  page,
+}) => {
+  await page.route("https://yua.im/api/profile/avatars/missing.png", (r) =>
+    r.fulfill({ status: 404, body: "not found" }),
+  );
+  let profile = {
+    owner_id: "u2",
+    name: "Alice Lin",
+    avatar_url: "/api/profile/avatars/missing.png",
+  } as { owner_id: string; name: string; avatar_url?: string };
+  await page.route("https://yua.im/api/canvas-sync/session", (r) =>
+    r.fulfill({ json: { data: { user: profile } } }),
+  );
+  await page.addInitScript(() => {
+    localStorage.setItem("yua-cloud-token:https://yua.im", "tok-fallback");
+  });
+
+  await page.goto("/");
+  const trigger = page.locator(".settings-trigger");
+  await expect(trigger.locator(".user-avatar-initials")).toHaveText("AL");
+
+  profile = { owner_id: "u3", name: "张三" };
+  await page.evaluate(() => {
+    localStorage.removeItem("yua-cloud-user:https://yua.im");
+  });
+  await page.reload();
+  await expect(trigger.locator(".user-avatar-initials")).toHaveText("张");
+});
+

@@ -4,9 +4,64 @@ import { OFFICIAL_ORIGIN } from "./cloud";
 const PENDING_KEY = "yua-official-login";
 export const OFFICIAL_SERVER_ID = "official";
 export const serverTokenKey = (origin: string) => "yua-cloud-token:" + origin;
+export const serverUserCacheKey = (origin: string) =>
+  "yua-cloud-user:" + origin;
 export const officialTokenKey = serverTokenKey(OFFICIAL_ORIGIN);
 export const serverApiBase = (origin: string) =>
   (origin || OFFICIAL_ORIGIN).replace(/\/+$/, "") + "/api/canvas-sync";
+
+export function readCachedServerUser(origin: string): OfficialUser | null {
+  try {
+    if (!origin || !localStorage.getItem(serverTokenKey(origin))) return null;
+    const raw = JSON.parse(
+      localStorage.getItem(serverUserCacheKey(origin)) || "null",
+    );
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      typeof raw.owner_id !== "string" ||
+      !raw.owner_id ||
+      typeof raw.name !== "string" ||
+      !raw.name
+    ) {
+      return null;
+    }
+    return {
+      owner_id: raw.owner_id,
+      name: raw.name,
+      ...(typeof raw.email === "string" && raw.email ? { email: raw.email } : {}),
+      ...(typeof raw.avatar_url === "string" && raw.avatar_url
+        ? { avatar_url: raw.avatar_url }
+        : {}),
+      ...(typeof raw.role === "string" && raw.role ? { role: raw.role } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedServerUser(
+  origin: string,
+  user: OfficialUser | null,
+) {
+  try {
+    if (!origin) return;
+    if (!user || !localStorage.getItem(serverTokenKey(origin))) {
+      localStorage.removeItem(serverUserCacheKey(origin));
+      return;
+    }
+    localStorage.setItem(
+      serverUserCacheKey(origin),
+      JSON.stringify({
+        owner_id: user.owner_id,
+        name: user.name,
+        ...(user.email ? { email: user.email } : {}),
+        ...(user.avatar_url ? { avatar_url: user.avatar_url } : {}),
+        ...(user.role ? { role: user.role } : {}),
+      }),
+    );
+  } catch {}
+}
 
 type Pending = {
   verifier: string;

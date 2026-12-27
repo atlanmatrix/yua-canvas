@@ -35,7 +35,7 @@ export function ExportMenu({
     <ContextSubmenu
       label={tr("导出")}
       menuLabel={tr("导出格式")}
-      icon={<Download size={settings ? 18 : 14} />}
+      icon={<Download size={settings ? 16 : 14} />}
       buttonClassName={settings ? "settings-action" : undefined}
       buttonRole={settings ? "button" : "menuitem"}
       disabled={disabled}

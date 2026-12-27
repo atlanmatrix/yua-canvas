@@ -222,6 +222,11 @@
     border: 1px solid var(--border);
   }
 
+  .cloud-avatar.user-avatar-initials {
+    border-color: transparent;
+    font-size: var(--text-sm);
+  }
+
   .cloud-avatar-fallback {
     display: inline-flex;
     align-items: center;

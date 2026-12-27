@@ -96,7 +96,7 @@ test("returning from yua.im exchanges the code, stores the token, and syncs", as
   });
   await page.goto("/?yua_code=yua_canvas_code_x&yua_state=s1#keep");
   const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
-  await expect(panel.locator(".cloud-account")).toHaveText("Yua user");
+  await expect(panel.locator(".cloud-account-name")).toHaveText("Yua user");
   expect(exchanged).toEqual({
     code: "yua_canvas_code_x",
     code_verifier: "v".repeat(64),

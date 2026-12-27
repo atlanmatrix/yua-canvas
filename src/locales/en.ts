@@ -1824,4 +1824,11 @@ export const english: Record<string, string> = {
   "金额 {0}": "Item {0}",
   "报销事项（可选，默认使用报销类型）": "Subject (optional, defaults to type)",
   "例如 09:00 或 14:30": "e.g. 09:00 or 14:30",
+  工作区: "Workspace",
+  数据与同步: "Data & sync",
+  偏好设置: "Preferences",
+  "登录 Yua 账号": "Sign in to Yua",
+  "本地模式 · 开启云端多端同步": "Local mode · Enable cloud sync",
+  "账号与同步：{0}": "Account & sync: {0}",
+  已登录: "Signed in",
 };
