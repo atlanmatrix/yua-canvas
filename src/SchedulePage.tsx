@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -732,7 +733,30 @@ type DayItemsStackContext = {
   ) => void;
   onOpenEditDraft?: (item: ScheduleItem) => void;
   onBeforeOpenLink?: () => void;
+  onNavigateToCard?: (path: string[], cardId: string) => void;
 };
+
+function handleCardLinkClick(
+  e: ReactMouseEvent<HTMLAnchorElement>,
+  path: string[],
+  cardId: string,
+  onNavigateToCard?: (path: string[], cardId: string) => void,
+  onBeforeOpenLink?: () => void,
+) {
+  e.stopPropagation();
+  onBeforeOpenLink?.();
+  if (
+    onNavigateToCard &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.shiftKey &&
+    !e.altKey &&
+    e.button === 0
+  ) {
+    e.preventDefault();
+    onNavigateToCard(path, cardId);
+  }
+}
 
 function renderDayItemsStackView(
   dateIso: string,
@@ -1039,15 +1063,18 @@ function renderDayItemsStackView(
                         <a
                           className="schedule-item-jump-link"
                           href={linkedMatter.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={tr("在新窗口打开事项 {0}", item.title)}
-                          title={tr("在新窗口打开")}
+                          aria-label={tr("在画布中定位事项 {0}", item.title)}
+                          title={tr("在画布中定位")}
                           onPointerDown={() => ctx.onBeforeOpenLink?.()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            ctx.onBeforeOpenLink?.();
-                          }}
+                          onClick={(e) =>
+                            handleCardLinkClick(
+                              e,
+                              linkedMatter.path,
+                              linkedMatter.cardId,
+                              ctx.onNavigateToCard,
+                              ctx.onBeforeOpenLink,
+                            )
+                          }
                           onDoubleClick={(e) => e.stopPropagation()}
                         >
                           <ArrowUpRight size={13} aria-hidden="true" />
@@ -1562,6 +1589,7 @@ type ScheduleMonthGridProps = {
   onToggleItemCompleted?: (itemId: string, dateIso: string) => void;
   onOpenEditDraft?: (item: ScheduleItem) => void;
   onBeforeOpenLink?: () => void;
+  onNavigateToCard?: (path: string[], cardId: string) => void;
 };
 
 function isSameCollapsed(
@@ -1740,6 +1768,7 @@ function ScheduleMonthGrid({
   onToggleItemCompleted,
   onOpenEditDraft,
   onBeforeOpenLink,
+  onNavigateToCard,
 }: ScheduleMonthGridProps) {
   const stackCtx: DayItemsStackContext = {
     interactive,
@@ -1762,6 +1791,7 @@ function ScheduleMonthGrid({
     onStartItemDrag,
     onOpenEditDraft,
     onBeforeOpenLink,
+    onNavigateToCard,
   };
 
   const innerGridRef = useRef<HTMLDivElement | null>(null);
@@ -1810,8 +1840,6 @@ function ScheduleMonthGrid({
               key={entry.cardId}
               className="schedule-created-link"
               href={entry.href}
-              target="_blank"
-              rel="noopener noreferrer"
               data-card-link-id={entry.cardId}
               data-content-group={group.key}
               title={
@@ -1820,10 +1848,15 @@ function ScheduleMonthGrid({
                   : entry.label
               }
               onPointerDown={() => onBeforeOpenLink?.()}
-              onClick={(e) => {
-                e.stopPropagation();
-                onBeforeOpenLink?.();
-              }}
+              onClick={(e) =>
+                handleCardLinkClick(
+                  e,
+                  entry.path,
+                  entry.cardId,
+                  onNavigateToCard,
+                  onBeforeOpenLink,
+                )
+              }
               onDoubleClick={(e) => e.stopPropagation()}
             >
               <span className="schedule-created-link-label">{entry.label}</span>
@@ -2461,6 +2494,7 @@ export function SchedulePage({
   onReorderMatters,
   onNotify,
   onBeforeOpenLink,
+  onNavigateToCard,
   revealFrom,
 }: {
   state: ScheduleState;
@@ -2491,6 +2525,7 @@ export function SchedulePage({
   ) => void;
   onNotify?: (message: string, tone?: CanvasToastTone) => void;
   onBeforeOpenLink?: () => void;
+  onNavigateToCard?: (path: string[], cardId: string) => void;
   /** When set, the page expands out of this element with a mask reveal. */
   revealFrom?: ScheduleRevealOrigin | null;
 }) {
@@ -4615,6 +4650,7 @@ export function SchedulePage({
     onToggleItemCompleted: toggleItemCompleted,
     onOpenEditDraft: openEditDraft,
     onBeforeOpenLink,
+    onNavigateToCard,
   };
 
   const weekdayHeaders =
@@ -4817,12 +4853,18 @@ export function SchedulePage({
                       key={entry.cardId}
                       className="schedule-day-created-link"
                       href={entry.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
                       data-card-link-id={entry.cardId}
                       data-content-group={group.key}
                       onPointerDown={() => onBeforeOpenLink?.()}
-                      onClick={() => onBeforeOpenLink?.()}
+                      onClick={(e) =>
+                        handleCardLinkClick(
+                          e,
+                          entry.path,
+                          entry.cardId,
+                          onNavigateToCard,
+                          onBeforeOpenLink,
+                        )
+                      }
                     >
                       <span className="schedule-day-created-time">
                         {entry.timeLabel}
@@ -5265,13 +5307,19 @@ export function SchedulePage({
                       <a
                         className="schedule-popover-link"
                         href={linkedMatter.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
                         onPointerDown={() => onBeforeOpenLink?.()}
-                        onClick={() => onBeforeOpenLink?.()}
+                        onClick={(e) =>
+                          handleCardLinkClick(
+                            e,
+                            linkedMatter.path,
+                            linkedMatter.cardId,
+                            onNavigateToCard,
+                            onBeforeOpenLink,
+                          )
+                        }
                       >
                         <ArrowUpRight size={13} aria-hidden="true" />
-                        {tr("在新窗口查看")}
+                        {tr("在画布中定位")}
                       </a>
                     )}
                     {editable && (
@@ -5408,15 +5456,18 @@ export function SchedulePage({
                                       key={entry.cardId}
                                       className="schedule-day-created-link"
                                       href={entry.href}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
                                       data-card-link-id={entry.cardId}
                                       data-content-group={group.key}
                                       onPointerDown={() => onBeforeOpenLink?.()}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        onBeforeOpenLink?.();
-                                      }}
+                                      onClick={(e) =>
+                                        handleCardLinkClick(
+                                          e,
+                                          entry.path,
+                                          entry.cardId,
+                                          onNavigateToCard,
+                                          onBeforeOpenLink,
+                                        )
+                                      }
                                       onDoubleClick={(e) => e.stopPropagation()}
                                     >
                                       <span className="schedule-day-created-time">
@@ -6026,6 +6077,7 @@ export function SchedulePage({
                 onToggleItemCompleted={toggleItemCompleted}
                 onOpenEditDraft={openEditDraft}
                 onBeforeOpenLink={onBeforeOpenLink}
+                onNavigateToCard={onNavigateToCard}
               />
             </div>
             {panSession && (

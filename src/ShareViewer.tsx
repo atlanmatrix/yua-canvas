@@ -15,6 +15,7 @@ import {
   saveBoard,
   readBoard,
 } from "./storage";
+import { cardRect } from "./geometry";
 import { fitBoardRect, ReadOnlyBoardSurface } from "./ReadOnlyBoardSurface";
 
 export function ShareViewer({ token }: { token: string }) {
@@ -25,8 +26,25 @@ export function ShareViewer({ token }: { token: string }) {
     [busy, setBusy] = useState(false),
     [view, setView] = useState({ x: 60, y: 90, z: 1 });
   const surface = useRef<HTMLDivElement>(null);
+  const pendingCardIdRef = useRef<string | undefined>(undefined);
   const board = stack.at(-1) || root;
   const [showSchedule, setShowSchedule] = useState(false);
+  const jumpToCard = (targetPath: string[], cardId: string) => {
+    if (!root) return;
+    const nextStack: Board[] = [];
+    let cursor: Board = root;
+    for (const id of targetPath) {
+      const sub = cursor.cards.find(
+        (c) => c.id === id && c.kind === "canvas" && c.canvas,
+      );
+      if (!sub?.canvas) break;
+      nextStack.push(sub.canvas);
+      cursor = sub.canvas;
+    }
+    pendingCardIdRef.current = cardId;
+    setStack(nextStack);
+    setShowSchedule(false);
+  };
   const hasSchedule =
     !!root &&
     (Boolean(root.schedule?.items.length) ||
@@ -77,9 +95,35 @@ export function ShareViewer({ token }: { token: string }) {
 
   useEffect(() => {
     if (!board || !surface.current) return;
+    if (pendingCardIdRef.current && !showSchedule) {
+      const cardId = pendingCardIdRef.current;
+      pendingCardIdRef.current = undefined;
+      const card = board.cards.find((c) => c.id === cardId);
+      if (card) {
+        const r = cardRect(card);
+        const viewport = surface.current.getBoundingClientRect();
+        if (viewport.width > 0 && viewport.height > 0) {
+          const z = Math.max(
+            0.2,
+            Math.min(
+              1,
+              (viewport.width - 120) / r.width,
+              (viewport.height - 170) / r.height,
+            ),
+          );
+          setView({
+            z,
+            x: viewport.width / 2 - (r.x + r.width / 2) * z,
+            y: viewport.height / 2 - (r.y + r.height / 2) * z,
+          });
+          return;
+        }
+      }
+    }
+    if (showSchedule) return;
     const next = fitBoardRect(board, surface.current);
     if (next) setView(next);
-  }, [board]);
+  }, [board, showSchedule]);
 
   return (
     <main className="share-viewer">
@@ -190,6 +234,7 @@ export function ShareViewer({ token }: { token: string }) {
         <SchedulePage
           state={normalizeScheduleState(root.schedule)}
           workspaceRoot={root}
+          onNavigateToCard={jumpToCard}
           onClose={() => setShowSchedule(false)}
         />
       )}

@@ -1196,9 +1196,7 @@ export const english: Record<string, string> = {
   请输入事项内容: "Please enter matter details",
   "完成事项 {0}": "Complete matter {0}",
   关联事项: "Linked matter",
-  在新窗口打开: "Open in new window",
-  在新窗口查看: "View in new window",
-  "在新窗口打开事项 {0}": "Open matter {0} in new window",
+  "在画布中定位事项 {0}": "Locate matter {0} in canvas",
   当日创建内容: "Created today",
   "{0} 项内容": "{0} items",
   未命名文本: "Untitled text",
@@ -1522,7 +1520,6 @@ export const english: Record<string, string> = {
   // File tree view
   文件树视图: "File tree view",
   画布视图: "Canvas view",
-  视图切换: "Switch view",
   文件树: "File tree",
   组件文件树: "Component file tree",
   组件详情: "Component details",

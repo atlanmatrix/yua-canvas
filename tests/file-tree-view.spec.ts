@@ -144,6 +144,34 @@ test("opens file tree view from settings starting at root canvas even when insid
 
   const view = page.getByTestId("file-tree-view");
   await expect(view).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "视图切换" }),
+  ).toHaveCount(0);
+
+  const viewport = page.viewportSize()!;
+  const viewBox = await view.boundingBox();
+  const shellBox = await view.locator(".file-tree-shell").boundingBox();
+  expect(viewBox).toEqual({
+    x: 0,
+    y: 0,
+    width: viewport.width,
+    height: viewport.height,
+  });
+  expect(shellBox).toEqual({
+    x: 0,
+    y: 0,
+    width: viewport.width,
+    height: viewport.height,
+  });
+  const floatingActionsBox = await page.locator(".floating-actions").boundingBox();
+  const detailHeaderBox = await view
+    .locator(".file-tree-detail-header")
+    .boundingBox();
+  expect(floatingActionsBox).not.toBeNull();
+  expect(detailHeaderBox).not.toBeNull();
+  expect(floatingActionsBox!.y + floatingActionsBox!.height).toBeLessThanOrEqual(
+    detailHeaderBox!.y,
+  );
 
   const tree = view.getByRole("tree", { name: "组件文件树", exact: true });
   await expect(
@@ -257,10 +285,11 @@ test("supports keyboard navigation, preview, todo toggle, rename, delete, and lo
   );
   await expect(page.locator(".card.selected")).toContainText("深层记录.txt");
 
-  // Switch back to tree via settings and return via top-left button
+  // Switch back to tree via settings and return via settings menu
   await openSettings(page);
   await page.getByRole("button", { name: "文件树视图", exact: true }).click();
   await expect(view).toBeVisible();
+  await openSettings(page);
   await page.getByRole("button", { name: "画布视图", exact: true }).click();
   await expect(view).toHaveCount(0);
 });
@@ -290,10 +319,8 @@ test("supports English locale and dark theme in file tree view", async ({
     page.getByRole("tree", { name: "Component file tree", exact: true }),
   ).toBeVisible();
   await expect(
-    page
-      .getByRole("navigation", { name: "Switch view", exact: true })
-      .getByRole("button", { name: "Canvas view", exact: true }),
-  ).toBeVisible();
+    page.getByRole("navigation", { name: "Switch view", exact: true }),
+  ).toHaveCount(0);
   await openSettings(page);
   await expect(
     page

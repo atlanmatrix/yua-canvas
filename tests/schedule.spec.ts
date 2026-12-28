@@ -1457,27 +1457,26 @@ test("standalone schedule auto-generates daily created content grouped by type a
     canvasGroup.locator(".schedule-created-group-head"),
   ).toContainText("子画布");
 
-  await expect(nestedLink).toHaveAttribute("target", "_blank");
+  await expect(nestedLink).not.toHaveAttribute("target", "_blank");
   const nestedHref = await nestedLink.getAttribute("href");
   expect(nestedHref).toContain("canvas=");
   expect(nestedHref).toContain("card=");
 
   await waitScheduleSaved(page);
 
-  // 5. Click nested content link -> opens in new window, navigates into sub-canvas, centers and selects card
-  const [newTab] = await Promise.all([
-    page.context().waitForEvent("page"),
-    nestedLink.click(),
-  ]);
-  await newTab.waitForLoadState("domcontentloaded");
+  // 5. Click nested content link -> navigates in-page into sub-canvas, centers and selects card
+  await nestedLink.click();
+  expect(page.context().pages()).toHaveLength(1);
+  await expect(schedule).toHaveCount(0);
   await expect(
-    newTab.locator(".card.card-file.selected", { hasText: "子画布笔记" }),
+    page.locator(".card.card-file.selected", { hasText: "子画布笔记" }),
   ).toBeVisible();
-  await expect(newTab).toHaveURL(/\?canvas=/);
-  await expect.poll(() => newTab.url()).not.toContain("card=");
-  await newTab.close();
+  await expect(page).toHaveURL(/\?canvas=/);
+  await expect.poll(() => page.url()).not.toContain("card=");
+  await expect.poll(() => page.url()).not.toContain("#/schedule");
 
-  // 6. Inspect Day Detail Modal created-content breadcrumbs & timestamps
+  // 6. Reopen schedule and inspect Day Detail Modal created-content breadcrumbs & timestamps
+  await openSchedule(page);
   await dec3Cell.locator(".schedule-month-cell-head").dblclick();
   const dayDialog = page.getByRole("dialog", { name: "2026-12-03 日程" });
   await expect(dayDialog).toBeVisible();
@@ -1490,6 +1489,7 @@ test("standalone schedule auto-generates daily created content grouped by type a
     hasText: "子画布笔记",
   });
   await expect(modalNestedLink).toBeVisible();
+  await expect(modalNestedLink).not.toHaveAttribute("target", "_blank");
   await expect(
     modalNestedLink.locator(".schedule-day-created-crumb"),
   ).toContainText("子画布");
@@ -1535,8 +1535,9 @@ test("standalone schedule auto-generates daily created content grouped by type a
   await expect(componentsBubble).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 1200 });
 
-  // 7. Deleting root text card on canvas live-updates the schedule group and persists across reload
+  // 7. Return to root canvas and delete root text card -> live-updates the schedule group and persists across reload
   await closeSchedule(page);
+  await page.getByRole("button", { name: "返回父画布" }).click();
   const rootTextCard = page.locator(".card-file", { hasText: "根画布日报" });
   await rootTextCard.click();
   await expect(rootTextCard).toHaveClass(/selected/);
@@ -1663,7 +1664,7 @@ test("standalone matter component supports smart parsing, updates HUD summary, a
   ).toHaveText("关联事项");
   await expect(
     modalMatterItem.locator(".schedule-item-jump-link"),
-  ).toHaveAttribute("target", "_blank");
+  ).not.toHaveAttribute("target", "_blank");
   await dayDialog.getByRole("button", { name: "关闭" }).first().click();
 
   // Matter itself is not duplicated as a created-content link
@@ -1694,7 +1695,7 @@ test("standalone matter component supports smart parsing, updates HUD summary, a
   await expect(reminderPins).toHaveCount(1);
   await expect(entryButton).toContainText("1个即将到来的日程");
 
-  // 5. Click linked item in standalone schedule -> "在新窗口查看" deep link opens MatterCard in new tab
+  // 5. Click linked item in standalone schedule -> "在画布中定位" deep link locates MatterCard in-page
   await openSchedule(page);
   await waitScheduleSaved(page);
   await linkedItem.locator(".schedule-item-title").click();
@@ -1705,20 +1706,22 @@ test("standalone matter component supports smart parsing, updates HUD summary, a
   );
   const viewLink = popover.locator(".schedule-popover-link");
   await expect(viewLink).toBeVisible();
-  await expect(viewLink).toHaveAttribute("target", "_blank");
+  await expect(viewLink).toHaveText(/在画布中定位/);
+  await expect(viewLink).not.toHaveAttribute("target", "_blank");
 
-  const [matterTab] = await Promise.all([
-    page.context().waitForEvent("page"),
-    viewLink.click(),
-  ]);
-  await matterTab.waitForLoadState("domcontentloaded");
+  await viewLink.click();
+  expect(page.context().pages()).toHaveLength(1);
+  await expect(schedule).toHaveCount(0);
   await expect(
-    matterTab.locator(".card-matter.selected", { hasText: "评审需求文档" }),
+    page.locator(".card-matter.selected", { hasText: "评审需求文档" }),
   ).toBeVisible();
-  await expect.poll(() => matterTab.url()).not.toContain("card=");
-  await matterTab.close();
+  await expect.poll(() => page.url()).not.toContain("card=");
+  await expect.poll(() => page.url()).not.toContain("#/schedule");
 
-  // 6. Edit matter from #/schedule popover into a cross-day matter (tests interactive modal above inert canvas)
+  // 6. Reopen schedule and edit matter from #/schedule popover into a cross-day matter (tests interactive modal above inert canvas)
+  await openSchedule(page);
+  await linkedItem.locator(".schedule-item-title").click();
+  await expect(popover).toBeVisible();
   await popover.getByRole("button", { name: "编辑事项" }).click();
   const editForm = page.getByRole("form", { name: "编辑事项" });
   await expect(editForm).toBeVisible();

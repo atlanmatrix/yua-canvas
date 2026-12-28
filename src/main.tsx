@@ -2684,6 +2684,12 @@ function App({
     navigateCanvas(parentPath);
     setPendingCardJump({ path: parentPath, cardId });
   };
+  const jumpToCardFromSchedule = (targetPath: string[], cardId: string) => {
+    setViewMode("canvas");
+    closeSchedulePage();
+    navigateCanvas(targetPath);
+    setPendingCardJump({ path: targetPath, cardId });
+  };
   const unlockCardFromTree = (parentPath: string[], cardId: string) => {
     setLockRequest({ id: cardId, path: parentPath, mode: "unlock" });
   };
@@ -5023,18 +5029,6 @@ function App({
               )}
             </nav>
           )}
-          {!focusModeActive && viewMode === "tree" && (
-            <nav className="file-tree-top-nav" aria-label={tr("视图切换")}>
-              <button
-                type="button"
-                className="file-tree-back-canvas"
-                onClick={() => switchViewMode("canvas")}
-              >
-                <ArrowLeft size={16} />
-                <span>{tr("画布视图")}</span>
-              </button>
-            </nav>
-          )}
           <div className="floating-actions">
             <div
               className="canvas-top-actions"
@@ -7235,6 +7229,7 @@ function App({
           onReorderMatters={reorderMatters}
           onNotify={notify}
           onBeforeOpenLink={flushSave}
+          onNavigateToCard={jumpToCardFromSchedule}
           revealFrom={scheduleRevealRef.current}
         />
       ) : (
