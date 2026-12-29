@@ -257,6 +257,7 @@ import {
   isTextFile,
   isMarkdownFile,
   isPdfFile,
+  shouldIgnoreCanvasPaste,
 } from "./clipboard";
 import {
   useCanvasWorkspace,
@@ -1184,22 +1185,24 @@ function App({
   };
   useEffect(() => {
     const paste = (event: ClipboardEvent) => {
-      const target = event.target;
       if (
         !ready ||
         scheduleOpen ||
         viewMode === "tree" ||
         spotlightOpen ||
+        personalCenterOpen ||
+        Boolean(detail) ||
+        Boolean(galleryPreview) ||
+        Boolean(editingCard) ||
+        Boolean(editSession.current) ||
+        Boolean(renamingCard) ||
+        renamingCurrentCanvas ||
         Boolean(latestFlowMode.current?.isActive) ||
         Boolean(latestGalleryMode.current?.isActive) ||
         document.querySelector(
           '[role="dialog"]:not(.settings-popover), .settings-popover:popover-open',
         ) ||
-        (target instanceof HTMLElement &&
-          (target.isContentEditable ||
-            target.closest(
-              'input, textarea, [contenteditable]:not([contenteditable="false"])',
-            )))
+        shouldIgnoreCanvasPaste(event)
       )
         return;
       if (event.clipboardData && pasteClipboard(event.clipboardData))
@@ -1207,7 +1210,20 @@ function App({
     };
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
-  }, [ready, addFiles, board, scheduleOpen, viewMode, spotlightOpen]);
+  }, [
+    ready,
+    addFiles,
+    board,
+    scheduleOpen,
+    viewMode,
+    spotlightOpen,
+    personalCenterOpen,
+    detail,
+    galleryPreview,
+    editingCard,
+    renamingCard,
+    renamingCurrentCanvas,
+  ]);
   const finishEditing = (id: string, cancelled = false) => {
     const session = editSession.current;
     if (!session || session.id !== id) return;

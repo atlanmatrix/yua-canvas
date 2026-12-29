@@ -2671,6 +2671,7 @@ export function createMarkdownClipboardProps(): {
       if (!text) return false;
       if (view.state.selection.$from.parent.type.name === "code_block") {
         event.preventDefault();
+        event.stopPropagation();
         view.dispatch(view.state.tr.insertText(text).scrollIntoView());
         return true;
       }
@@ -2678,6 +2679,7 @@ export function createMarkdownClipboardProps(): {
       if (!html || shouldParsePastedTextAsMarkdown(text)) {
         if (!shouldParsePastedTextAsMarkdown(text)) return false;
         event.preventDefault();
+        event.stopPropagation();
         const doc = parseMarkdownToDoc(text);
         const slice =
           doc.childCount === 1 && doc.firstChild?.type.name === "paragraph"

@@ -12,6 +12,7 @@ import {
   type SetStateAction,
 } from "react";
 import type { CanvasToastTone } from "./CanvasToast";
+import { shouldIgnoreCanvasPaste } from "./clipboard";
 import {
   connectionGeometry,
   connectionIntersectsRect,
@@ -2679,11 +2680,7 @@ export function useFlowchartMode({
 
   pasteHandlerRef.current = (e: ClipboardEvent) => {
     if (!isInteractive) return;
-    const target = e.target as HTMLElement | null;
-    if (
-      target?.isContentEditable ||
-      target?.closest("input, textarea, select, [contenteditable='true']")
-    ) {
+    if (shouldIgnoreCanvasPaste(e)) {
       return;
     }
     const clipboard = e.clipboardData;

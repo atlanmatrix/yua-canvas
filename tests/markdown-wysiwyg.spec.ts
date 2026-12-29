@@ -497,4 +497,125 @@ test.describe("Markdown - [ ] task lists and WYSIWYG mode", () => {
     await expect(joinWysiwyg.locator("p")).toHaveCount(1);
     await expect(joinWysiwyg.locator("p").first()).toHaveText("AlphaBeta");
   });
+
+  test("pasting Markdown inside a file component does not create an extra canvas file", async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await ready(page);
+
+    // Create a new file card via canvas context menu and switch it to .md
+    await page.locator(".canvas").click({ button: "right", position: { x: 240, y: 200 } });
+    await page.getByRole("menuitem", { name: "新建", exact: true }).hover();
+    await page.getByRole("menuitem", { name: "文件", exact: true }).click();
+
+    const cards = page.getByTestId("card");
+    await expect(cards).toHaveCount(1);
+    const card = cards.first();
+    const toolbar = card.locator(".card-toolbar.file-edit-toolbar");
+    await expect(toolbar).toBeVisible();
+
+    await toolbar.getByRole("combobox", { name: "文件类型", exact: true }).click();
+    await page
+      .getByRole("option", { name: "markdown (.md)", exact: true })
+      .click();
+
+    const wysiwyg = card.getByRole("textbox", {
+      name: "所见即所得编辑器",
+      exact: true,
+    });
+    await expect(wysiwyg).toBeVisible();
+    await expect(wysiwyg).toBeFocused();
+
+    // 1. Real clipboard paste of multi-block Markdown into WYSIWYG editor
+    const pastedMarkdown = "# 粘贴标题\n\n- 待办一\n- 待办二\n\n**加粗内容**";
+    await page.evaluate((text) => navigator.clipboard.writeText(text), pastedMarkdown);
+    await wysiwyg.focus();
+    await page.keyboard.press("ControlOrMeta+v");
+
+    await expect(wysiwyg.locator("h1")).toHaveText("粘贴标题");
+    await expect(wysiwyg.locator("li")).toHaveCount(2);
+    await expect(wysiwyg.locator("strong")).toHaveText("加粗内容");
+    await expect(cards).toHaveCount(1);
+
+    // 2. Dispatch bubbling ClipboardEvent directly onto an inner <p> and text node
+    await wysiwyg.evaluate((el) => {
+      const targetP = el.querySelector("p");
+      if (targetP) {
+        const dt = new DataTransfer();
+        dt.setData("text/plain", "# 内部节点粘贴\n\n**正文**");
+        targetP.dispatchEvent(
+          new ClipboardEvent("paste", {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          }),
+        );
+      }
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const textNode = walker.nextNode();
+      if (!textNode) throw new Error("Expected a text node in WYSIWYG editor");
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "- 文本节点粘贴");
+      textNode.dispatchEvent(
+        new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt,
+        }),
+      );
+    });
+    await expect(cards).toHaveCount(1);
+
+    // 3. Switch to Source mode and paste Markdown into textarea
+    await page.keyboard.press("ControlOrMeta+/");
+    const sourceBox = card.getByRole("textbox", {
+      name: "文件内容",
+      exact: true,
+    });
+    await expect(sourceBox).toBeVisible();
+    await expect(sourceBox).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(sourceBox).toContainText("# 粘贴标题");
+    await expect(cards).toHaveCount(1);
+
+    // 4. Paste while focused/targeting non-input area inside the active file editor
+    await card.locator(".inline-file-editor").evaluate((el) => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "# 编辑器壳层粘贴");
+      el.dispatchEvent(
+        new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt,
+        }),
+      );
+    });
+    await expect(cards).toHaveCount(1);
+
+    // 5. Switch back to WYSIWYG shell paste test as well
+    await page.keyboard.press("ControlOrMeta+/");
+    await expect(wysiwyg).toBeVisible();
+    await card.locator(".md-wysiwyg-shell").evaluate((el) => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "# 滚动壳层粘贴");
+      el.dispatchEvent(
+        new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt,
+        }),
+      );
+    });
+    await expect(cards).toHaveCount(1);
+
+    // 6. Click blank canvas to finish editing; pasting Markdown on canvas still creates pasted.md
+    await page.locator(".canvas").click({ position: { x: 20, y: 20 } });
+    await expect(card).not.toHaveClass(/\bcanvas-editing\b/);
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(cards).toHaveCount(2);
+    await expect(page.locator('.card-file[aria-label="pasted.md"]')).toHaveCount(1);
+  });
 });

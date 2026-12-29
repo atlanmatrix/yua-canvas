@@ -146,3 +146,32 @@ export function canvasClipboard(
   );
   return [new ClipboardItem(data)];
 }
+
+const NON_CANVAS_PASTE_SELECTOR =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .canvas-editor, .canvas-editing, [role="dialog"]:not(.settings-popover)';
+
+function isEditableOrEditorNode(node: EventTarget | null): boolean {
+  if (!node) return false;
+  const element =
+    node instanceof Element
+      ? node
+      : node instanceof Node
+        ? node.parentElement
+        : null;
+  if (!element) return false;
+  if (element instanceof HTMLElement && element.isContentEditable) return true;
+  return Boolean(element.closest(NON_CANVAS_PASTE_SELECTOR));
+}
+
+export function shouldIgnoreCanvasPaste(event: ClipboardEvent): boolean {
+  if (event.defaultPrevented) return true;
+  if (isEditableOrEditorNode(event.target)) return true;
+  if (
+    typeof event.composedPath === "function" &&
+    event.composedPath().some((node) => isEditableOrEditorNode(node))
+  ) {
+    return true;
+  }
+  return isEditableOrEditorNode(document.activeElement);
+}
+
