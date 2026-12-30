@@ -125,6 +125,31 @@ function validateSnapshot(data: any): string[] {
       fail(400, "日程数据无效");
     if (b.contacts !== undefined && (depth > 0 || !validContacts(b.contacts)))
       fail(400, "通讯录数据无效");
+    if (b.view !== undefined) {
+      const v = b.view;
+      if (
+        !v ||
+        typeof v !== "object" ||
+        ![v.x, v.y, v.z].every(Number.isFinite) ||
+        Math.abs(v.x) > 1e9 ||
+        Math.abs(v.y) > 1e9 ||
+        v.z < 0.1 ||
+        v.z > 4
+      )
+        fail(400, "画布视图数据无效");
+    }
+    if (b.activePath !== undefined) {
+      if (
+        depth > 0 ||
+        !Array.isArray(b.activePath) ||
+        b.activePath.length > 128 ||
+        !b.activePath.every(
+          (id: unknown) =>
+            typeof id === "string" && id.length > 0 && id.length <= 200,
+        )
+      )
+        fail(400, "画布路径数据无效");
+    }
     for (const c of b.cards) {
       if (
         !c ||

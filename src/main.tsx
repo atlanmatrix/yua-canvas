@@ -161,6 +161,7 @@ import {
   readView,
   readNavigation,
   exportBoard,
+  type Navigation,
 } from "./storage";
 import { PersonalCenterDialog } from "./PersonalCenterDialog";
 import {
@@ -266,6 +267,7 @@ import {
   replaceBoard,
   locateBoard,
 } from "./workspace";
+import { extractBoardNavigation } from "./workspaceViewport";
 import {
   selectedFragment,
   duplicateFragment,
@@ -734,17 +736,26 @@ function App({
           ? findCardPath(initialRoot, urlCardId, urlPath)
           : undefined;
         if (urlCardId && !resolvedCardPath) clearCardTarget();
+        const embedded = extractBoardNavigation(initialRoot);
+        const mergedViews = {
+          ...(embedded.navigation?.views || {}),
+          ...(savedNavigation?.views || {}),
+        };
+        const effectiveNavigation: Navigation | undefined = savedNavigation
+          ? { path: savedNavigation.path, views: mergedViews }
+          : embedded.navigation;
+        const effectiveView = savedView ?? embedded.view;
         const targetPath = resolvedCardPath ?? urlPath;
         restore(
           initialRoot,
           targetPath === undefined ||
             JSON.stringify(targetPath) ===
-              JSON.stringify(savedNavigation?.path || [])
-            ? savedView
+              JSON.stringify(effectiveNavigation?.path || [])
+            ? effectiveView
             : undefined,
           targetPath === undefined
-            ? savedNavigation
-            : { path: targetPath, views: savedNavigation?.views || {} },
+            ? effectiveNavigation
+            : { path: targetPath, views: effectiveNavigation?.views || {} },
         );
         if (urlCardId && resolvedCardPath)
           setPendingCardJump({ path: resolvedCardPath, cardId: urlCardId });
@@ -5079,6 +5090,10 @@ function App({
                 onPassword={() => setPasswordAction("manage")}
                 onPersonalCenter={() => setPersonalCenterOpen(true)}
                 restore={restore}
+                getWorkspaceNav={() => ({
+                  view: latestWorkspace.current.view,
+                  navigation: latestWorkspace.current.navigation,
+                })}
                 saveStatus={saveStatus}
                 onImport={() => importInput.current?.click()}
                 onExport={(format) => void exportChoice(format)}
@@ -7432,6 +7447,21 @@ function isScheduleHash(hash: string): boolean {
 function Router() {
   useEffect(installIconMotion, []);
   useEffect(installTooltips, []);
+  useEffect(() => {
+    const blockBrowserSave = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === "s"
+      ) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", blockBrowserSave, true);
+    return () => window.removeEventListener("keydown", blockBrowserSave, true);
+  }, []);
   const [hash, setHash] = useState(location.hash);
   useEffect(() => {
     const update = () => setHash(location.hash);

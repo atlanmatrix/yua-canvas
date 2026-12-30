@@ -547,6 +547,26 @@ export async function sealBoard<
           : card,
     ),
   );
+  const rawActivePath = (board as { activePath?: unknown }).activePath;
+  if (Array.isArray(rawActivePath) && rawActivePath.length > 0) {
+    let cursorCards = cards;
+    const valid: string[] = [];
+    for (const id of rawActivePath) {
+      if (typeof id !== "string") break;
+      const child = cursorCards.find(
+        (c) => c.id === id && c.kind === "canvas" && c.canvas,
+      );
+      if (!child?.canvas) break;
+      valid.push(id);
+      cursorCards = child.canvas.cards;
+    }
+    if (valid.length !== rawActivePath.length) {
+      const out = { ...board, cards } as T & { activePath?: string[] };
+      if (valid.length > 0) out.activePath = valid;
+      else delete out.activePath;
+      return out;
+    }
+  }
   return { ...board, cards };
 }
 export async function duplicateProtected(

@@ -343,3 +343,112 @@ test("conflict elimination merges disjoint lines, split scalars, sub-item fields
   expect(outcome.partialText).toBe("local overwrite");
   expect(outcome.partialColor).toBe("#ccffcc");
 });
+
+test("3-way merge handles view and activePath metadata without conflicts", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const result = await page.evaluate(async () => {
+    const { diffAndMergeBoards } = await import("/src/canvasMerge.ts");
+    const base = {
+      version: 1 as const,
+      id: "root",
+      view: { x: 65, y: 55, z: 1 },
+      sync: { schema: 2 as const, updatedAt: 1000 },
+      groups: [],
+      cards: [
+        {
+          id: "sub",
+          kind: "canvas" as const,
+          title: "Sub",
+          text: "",
+          x: 100,
+          y: 100,
+          color: "#ffffff",
+          canvas: {
+            version: 1 as const,
+            id: "sub-id",
+            view: { x: 10, y: 20, z: 1 },
+            groups: [],
+            cards: [],
+          },
+        },
+      ],
+    };
+
+    // Only local changed view & activePath
+    const localOnly = structuredClone(base);
+    localOnly.view = { x: 200, y: -50, z: 1.4 };
+    (localOnly as any).activePath = ["sub"];
+    localOnly.sync = { schema: 2, updatedAt: 2000 };
+    const rLocal = await diffAndMergeBoards(base, base, localOnly);
+
+    // Only remote changed view & activePath
+    const remoteOnly = structuredClone(base);
+    remoteOnly.view = { x: -300, y: 80, z: 0.7 };
+    (remoteOnly as any).activePath = ["sub"];
+    remoteOnly.sync = { schema: 2, updatedAt: 2000 };
+    const rRemote = await diffAndMergeBoards(base, remoteOnly, base);
+
+    // Both changed view & activePath -> newer sync.updatedAt wins with zero conflicts
+    const localNewer = structuredClone(base);
+    localNewer.view = { x: 500, y: 500, z: 2 };
+    (localNewer as any).activePath = ["sub"];
+    localNewer.sync = { schema: 2, updatedAt: 5000 };
+
+    const remoteOlder = structuredClone(base);
+    remoteOlder.view = { x: -100, y: -100, z: 0.5 };
+    (remoteOlder as any).activePath = ["missing-id"];
+    remoteOlder.sync = { schema: 2, updatedAt: 3000 };
+    const rLocalWins = await diffAndMergeBoards(base, remoteOlder, localNewer);
+
+    const remoteNewer = structuredClone(remoteOlder);
+    remoteNewer.sync = { schema: 2, updatedAt: 8000 };
+    const rRemoteWins = await diffAndMergeBoards(base, remoteNewer, localNewer);
+
+    return {
+      localOnly: {
+        conflicts: rLocal.conflicts.length,
+        view: rLocal.merged.view,
+        activePath: rLocal.merged.activePath,
+      },
+      remoteOnly: {
+        conflicts: rRemote.conflicts.length,
+        view: rRemote.merged.view,
+        activePath: rRemote.merged.activePath,
+      },
+      localWins: {
+        conflicts: rLocalWins.conflicts.length,
+        view: rLocalWins.merged.view,
+        activePath: rLocalWins.merged.activePath,
+      },
+      remoteWins: {
+        conflicts: rRemoteWins.conflicts.length,
+        view: rRemoteWins.merged.view,
+        activePath: rRemoteWins.merged.activePath,
+      },
+    };
+  });
+
+  expect(result.localOnly).toEqual({
+    conflicts: 0,
+    view: { x: 200, y: -50, z: 1.4 },
+    activePath: ["sub"],
+  });
+  expect(result.remoteOnly).toEqual({
+    conflicts: 0,
+    view: { x: -300, y: 80, z: 0.7 },
+    activePath: ["sub"],
+  });
+  expect(result.localWins).toEqual({
+    conflicts: 0,
+    view: { x: 500, y: 500, z: 2 },
+    activePath: ["sub"],
+  });
+  expect(result.remoteWins).toEqual({
+    conflicts: 0,
+    view: { x: -100, y: -100, z: 0.5 },
+    activePath: undefined,
+  });
+});
+

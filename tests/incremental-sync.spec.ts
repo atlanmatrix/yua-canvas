@@ -1228,3 +1228,189 @@ test("offline bundle exported from platform assembles inline image, gallery data
   expect(result.childText).toBe("inside sub-canvas");
   expect(result.schedTitle).toBe("Offline review");
 });
+
+test("viewport and activePath sync on content edits without syncing pure pan/zoom", async ({
+  browser,
+}) => {
+  const server = createV2MockServer({
+    origin: "https://yua.im",
+    token: "tok-viewport",
+    ownerId: "u-vp",
+    userName: "Viewport User",
+  });
+
+  const ctxA = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const ctxB = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const pageA = await ctxA.newPage();
+    await server.mount(pageA);
+    await pageA.addInitScript(() => {
+      if (localStorage.getItem("yua-test-vp-a")) return;
+      localStorage.setItem("yua-test-vp-a", "1");
+      localStorage.setItem("yua-cloud-token:https://yua.im", "tok-viewport");
+      localStorage.setItem(
+        "yua-cloud-servers",
+        JSON.stringify([
+          { id: "official", name: "Official", origin: "https://yua.im", selected: true },
+        ]),
+      );
+    });
+
+    await pageA.goto("/");
+    await pageA.evaluate(async () => {
+      // @ts-expect-error Vite serves source modules in test browser
+      const storage = await import("/src/storage.ts");
+      const rootDoc = new File(["root original"], "root.txt", { type: "text/plain" });
+      const childDoc = new File(["child original"], "child.txt", { type: "text/plain" });
+      await storage.saveBoard({
+        version: 1,
+        id: "root",
+        view: { x: 65, y: 55, z: 1 },
+        cards: [
+          {
+            id: "c-root-doc",
+            kind: "file",
+            title: "root.txt",
+            x: 240,
+            y: 200,
+            width: 220,
+            height: 120,
+            text: "",
+            blob: rootDoc,
+            mime: "text/plain",
+            editableFile: true,
+            color: "#ffffff",
+            updatedAt: 1000,
+          },
+          {
+            id: "c-sub",
+            kind: "canvas",
+            title: "子画布 A",
+            x: 520,
+            y: 200,
+            width: 240,
+            height: 180,
+            text: "",
+            color: "#ffffff",
+            updatedAt: 1000,
+            canvas: {
+              version: 1,
+              id: "sub-board-a",
+              view: { x: 65, y: 55, z: 1 },
+              groups: [],
+              cards: [
+                {
+                  id: "c-child-doc",
+                  kind: "file",
+                  title: "child.txt",
+                  x: 260,
+                  y: 200,
+                  width: 220,
+                  height: 120,
+                  text: "",
+                  blob: childDoc,
+                  mime: "text/plain",
+                  editableFile: true,
+                  color: "#ffffff",
+                  updatedAt: 1000,
+                },
+              ],
+            },
+          },
+        ],
+        groups: [],
+      });
+    });
+
+    await pageA.reload();
+    await expect(pageA.getByText("root original")).toBeVisible();
+    await expect.poll(() => server.getRevision(), { timeout: 8000 }).toBe(1);
+
+    const readView = (p: Page) =>
+      p.locator(".world").evaluate((el) => {
+        const m = new DOMMatrix(getComputedStyle(el).transform);
+        return { x: m.e, y: m.f, z: m.a };
+      });
+
+    // Pure pan & zoom must NOT trigger a cloud upload.
+    server.resetCalls();
+    await pageA.mouse.move(700, 420);
+    await pageA.mouse.wheel(-120, -90);
+    await pageA.getByRole("button", { name: "放大", exact: true }).click();
+    await expect.poll(async () => (await readView(pageA)).z).toBeGreaterThan(1);
+    await expect(
+      pageA.locator('.save-indicator[data-state="已保存至本地"]'),
+    ).toBeVisible();
+    await pageA.waitForTimeout(2200);
+    expect(server.calls.manifestPut).toBe(0);
+    expect(server.getRevision()).toBe(1);
+    const rootView = await readView(pageA);
+
+    // Editing a root card carries the updated root viewport to the cloud.
+    await pageA.locator('[data-card-id="c-root-doc"]').dblclick();
+    await pageA
+      .locator('[data-card-id="c-root-doc"] textarea.inline-file-textarea')
+      .fill("root updated");
+    await pageA.getByRole("button", { name: "完成编辑", exact: true }).click();
+    await expect.poll(() => server.getRevision(), { timeout: 8000 }).toBe(2);
+    expect(server.currentSnapshot()?.view).toEqual(rootView);
+    expect(server.currentSnapshot()?.activePath).toBeUndefined();
+
+    // Enter sub-canvas, pan/zoom, and edit a child card.
+    await pageA
+      .getByRole("button", { name: "进入子画布 子画布 A", exact: true })
+      .click();
+    await expect(pageA.getByText("child original")).toBeVisible();
+    await pageA.mouse.move(700, 420);
+    await pageA.mouse.wheel(-80, -60);
+    await pageA.getByRole("button", { name: "缩小", exact: true }).click();
+    await expect.poll(async () => (await readView(pageA)).z).toBeLessThan(1);
+    const subView = await readView(pageA);
+
+    await pageA.locator('[data-card-id="c-child-doc"]').dblclick();
+    await pageA
+      .locator('[data-card-id="c-child-doc"] textarea.inline-file-textarea')
+      .fill("child updated");
+    await pageA.getByRole("button", { name: "完成编辑", exact: true }).click();
+
+    await expect.poll(() => server.getRevision(), { timeout: 8000 }).toBe(3);
+    const snap = server.currentSnapshot()!;
+    expect(snap.activePath).toEqual(["c-sub"]);
+    expect(snap.view).toEqual(rootView);
+    const subSnap = snap.cards.find((c: any) => c.id === "c-sub").canvas;
+    expect(subSnap.view).toEqual(subView);
+
+    // Device B (fresh browser context) syncs and restores the exact sub-canvas & viewports.
+    const pageB = await ctxB.newPage();
+    await server.mount(pageB);
+    await pageB.addInitScript(() => {
+      if (localStorage.getItem("yua-test-vp-b")) return;
+      localStorage.setItem("yua-test-vp-b", "1");
+      localStorage.setItem("yua-cloud-token:https://yua.im", "tok-viewport");
+      localStorage.setItem(
+        "yua-cloud-servers",
+        JSON.stringify([
+          { id: "official", name: "Official", origin: "https://yua.im", selected: true },
+        ]),
+      );
+    });
+    await pageB.goto("/");
+    await expect(pageB.getByText("child updated")).toBeVisible({ timeout: 8000 });
+    await expect(pageB.locator(".canvas-navigation")).toContainText("子画布 A");
+    await expect.poll(() => readView(pageB)).toEqual(subView);
+
+    // Reload Device B: sub-canvas path and viewport persist locally.
+    await pageB.reload();
+    await expect(pageB.getByText("child updated")).toBeVisible({ timeout: 8000 });
+    await expect.poll(() => readView(pageB)).toEqual(subView);
+
+    // Return to parent canvas on Device B: root viewport matches Device A's saved root view.
+    await pageB.getByRole("button", { name: "返回父画布", exact: true }).click();
+    await expect(pageB.getByText("root updated")).toBeVisible();
+    await expect.poll(() => readView(pageB)).toEqual(rootView);
+  } finally {
+    await ctxA.close();
+    await ctxB.close();
+  }
+});
+

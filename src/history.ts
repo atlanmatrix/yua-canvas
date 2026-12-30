@@ -17,8 +17,10 @@ function normalize(board: Board, previous?: Board, layout = false): Board {
   next = pruneConnections(next);
   return layout ? updateGroupMembership(next, previous) : next;
 }
-export function useBoardHistory() {
+export function useBoardHistory(attachMeta?: (board: Board) => Board) {
   const [board, setState] = useState<Board>(emptyBoard);
+  const attachMetaRef = useRef(attachMeta);
+  attachMetaRef.current = attachMeta;
   const current = useRef(board),
     past = useRef<Board[]>([]),
     future = useRef<Board[]>([]),
@@ -29,7 +31,11 @@ export function useBoardHistory() {
   };
   const setBoard = (
     action: Board | ((b: Board) => Board),
-    options?: { preserveLayout?: boolean; recordHistory?: boolean },
+    options?: {
+      preserveLayout?: boolean;
+      recordHistory?: boolean;
+      attachMeta?: boolean;
+    },
   ) => {
     const previous = current.current,
       raw = typeof action === "function" ? action(previous) : action,
@@ -39,9 +45,15 @@ export function useBoardHistory() {
         !transaction.current && !options?.preserveLayout,
       );
     if (normalized === previous) return;
+    const withMeta =
+      !transaction.current &&
+      options?.attachMeta !== false &&
+      attachMetaRef.current
+        ? attachMetaRef.current(normalized)
+        : normalized;
     const next = transaction.current
-      ? normalized
-      : stampBoardChanges(previous, normalized);
+      ? withMeta
+      : stampBoardChanges(previous, withMeta);
     if (!transaction.current && options?.recordHistory !== false)
       push(previous);
     current.current = next;
@@ -52,13 +64,21 @@ export function useBoardHistory() {
   };
   const end = () => {
     if (transaction.current) {
-      const normalized = normalize(current.current, transaction.current, true);
-      current.current = stampBoardChanges(transaction.current, normalized);
-      setState(current.current);
+      const start = transaction.current;
+      const normalized = normalize(current.current, start, true);
+      if (normalized !== start) {
+        const withMeta = attachMetaRef.current
+          ? attachMetaRef.current(normalized)
+          : normalized;
+        current.current = stampBoardChanges(start, withMeta);
+        setState(current.current);
+      } else {
+        current.current = start;
+        setState(start);
+      }
+      transaction.current = null;
+      if (start !== current.current) push(start);
     }
-    const start = transaction.current;
-    transaction.current = null;
-    if (start && start !== current.current) push(start);
   };
   const cancel = () => {
     if (!transaction.current) return;

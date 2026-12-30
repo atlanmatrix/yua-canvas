@@ -258,6 +258,8 @@ export type Board = {
   strokes?: Stroke[];
   strokesHidden?: boolean;
   connections?: Connection[];
+  view?: View;
+  activePath?: string[];
   sync?: BoardSyncMeta;
 };
 export const emptyBoard: Board = { version: 1, cards: [], groups: [] };
@@ -929,6 +931,20 @@ export async function importBoard(
       : undefined;
   const legacySchedules: ScheduleState[] = [];
   const droppedLegacyIds = new Set<string>();
+  const rawView = validView(data.view)
+    ? { x: data.view.x, y: data.view.y, z: data.view.z }
+    : undefined;
+  const rawActivePath =
+    depth === 0 &&
+    Array.isArray(data.activePath) &&
+    data.activePath.length > 0 &&
+    data.activePath.length <= 128 &&
+    data.activePath.every(
+      (id: unknown) =>
+        typeof id === "string" && id.length > 0 && id.length <= 200,
+    )
+      ? (data.activePath as string[])
+      : undefined;
   const boardId: string | undefined =
     data.id || (depth ? crypto.randomUUID() : undefined);
   if (boardId) boardIds.add(boardId);
@@ -1531,8 +1547,13 @@ export async function importBoard(
     cards,
     groups: sanitizedGroups,
     ...(data.connections !== undefined ? { connections } : {}),
+    ...(rawView ? { view: rawView } : {}),
     ...(sync ? { sync } : {}),
   });
+  if (rawActivePath) {
+    const resolvedPath = locateBoard(result, rawActivePath).path;
+    if (resolvedPath.length > 0) result.activePath = resolvedPath;
+  }
   return depth === 0 ? migrateLegacySchedule(result) : result;
 }
 

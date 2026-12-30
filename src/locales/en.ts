@@ -1828,4 +1828,6 @@ export const english: Record<string, string> = {
   "本地模式 · 开启云端多端同步": "Local mode · Enable cloud sync",
   "账号与同步：{0}": "Account & sync: {0}",
   已登录: "Signed in",
+  "撤销 (⌘/Ctrl + Z)": "Undo (⌘/Ctrl + Z)",
+  "重做 (⌘/Ctrl + Shift + Z)": "Redo (⌘/Ctrl + Shift + Z)",
 };

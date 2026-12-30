@@ -115,6 +115,8 @@ export function stampBoardChanges(
     "strokesHidden",
     "lockProfile",
     "protection",
+    "view",
+    "activePath",
   ] as const) {
     if (!semanticValueEqual(previous[prop], next[prop])) {
       boardChanged = true;

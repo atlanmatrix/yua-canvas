@@ -34,8 +34,14 @@ import {
   readRecoverySnapshot,
   saveRecoverySnapshot,
   type Board,
+  type Navigation,
   type RecoverySummary,
+  type View,
 } from "./storage";
+import {
+  embedBoardViews,
+  resolveAdoptedNavigation,
+} from "./workspaceViewport";
 import {
   isActiveSyncPhase,
   syncPhaseLabel,
@@ -112,6 +118,7 @@ export function CloudPanel({
   board,
   ready,
   restore,
+  getWorkspaceNav,
   server,
   selected,
   onSelected,
@@ -125,7 +132,8 @@ export function CloudPanel({
 }: {
   board: Board;
   ready: boolean;
-  restore: (b: Board) => void;
+  restore: (b: Board, view?: View, navigation?: Navigation) => void;
+  getWorkspaceNav?: () => { view: View; navigation: Navigation };
   server: { id: string; name: string; origin: string };
   selected: boolean;
   onSelected: (value: boolean) => void;
@@ -385,12 +393,14 @@ export function CloudPanel({
   }, [open, confirmLogout, resolverSession, onClose]);
   const current = useRef(board),
     apply = useRef(restore),
+    getWorkspaceNavRef = useRef(getWorkspaceNav),
     state = useRef<{ busy: boolean; conflict: boolean }>({
       busy: false,
       conflict: false,
     });
   current.current = board;
   apply.current = restore;
+  getWorkspaceNavRef.current = getWorkspaceNav;
 
   function clearConflict() {
     state.current.conflict = false;
@@ -408,8 +418,18 @@ export function CloudPanel({
         isAllowed: (manual) =>
           !controller.current.signal.aborted && (manual || selection.current),
         adoptBoard: async (next) => {
-          const adopted = await localSyncCoordinator.writeAdoptedBoard(next);
-          apply.current(adopted.board);
+          const currentNav = getWorkspaceNavRef.current?.();
+          const resolved = resolveAdoptedNavigation(
+            next,
+            currentNav?.view,
+            currentNav?.navigation,
+          );
+          const adopted = await localSyncCoordinator.writeAdoptedBoard(
+            next,
+            resolved.view,
+            resolved.navigation,
+          );
+          apply.current(adopted.board, resolved.view, resolved.navigation);
           return adopted.board;
         },
         getLegacyBaseline: () => baseline(META),
@@ -729,7 +749,17 @@ export function CloudPanel({
       )
         return;
       await lock(async () => {
-        if (await engine.manualUpload(user.owner_id, info.revision)) {
+        const currentNav = getWorkspaceNavRef.current?.();
+        const prepared = currentNav
+          ? embedBoardViews(current.current, currentNav.navigation)
+          : current.current;
+        if (
+          await engine.manualUpload(
+            user.owner_id,
+            info.revision,
+            prepared !== current.current ? prepared : undefined,
+          )
+        ) {
           clearConflict();
           setSyncError(false);
         }
@@ -979,8 +1009,18 @@ export function CloudPanel({
       const entry = await readRecoverySnapshot(id);
       if (!entry) return;
       await saveRecoverySnapshot(current.current, "before-restore", server.id);
-      const adopted = await localSyncCoordinator.writeAdoptedBoard(entry.board);
-      apply.current(adopted.board);
+      const currentNav = getWorkspaceNavRef.current?.();
+      const resolved = resolveAdoptedNavigation(
+        entry.board,
+        currentNav?.view,
+        currentNav?.navigation,
+      );
+      const adopted = await localSyncCoordinator.writeAdoptedBoard(
+        entry.board,
+        resolved.view,
+        resolved.navigation,
+      );
+      apply.current(adopted.board, resolved.view, resolved.navigation);
       refreshRecoveries();
       setStatus("已恢复本地副本");
     });
@@ -988,8 +1028,13 @@ export function CloudPanel({
   function login() {
     if (loggingIn) return;
     setLoggingIn(true);
+    const currentNav = getWorkspaceNavRef.current?.();
     void beginServerLogin(server, () =>
-      localSyncCoordinator.saveLocalBoardSafe(current.current),
+      localSyncCoordinator.saveLocalBoardSafe(
+        current.current,
+        currentNav?.view,
+        currentNav?.navigation,
+      ),
     ).catch((e) => {
       setLoggingIn(false);
       error(e);
@@ -1321,7 +1366,21 @@ export function CloudPanel({
                             )
                               return;
                             void lock(async () => {
-                              if (await engine.forcePublishLocal(user.owner_id)) {
+                              const currentNav = getWorkspaceNavRef.current?.();
+                              const prepared = currentNav
+                                ? embedBoardViews(
+                                    current.current,
+                                    currentNav.navigation,
+                                  )
+                                : current.current;
+                              if (
+                                await engine.forcePublishLocal(
+                                  user.owner_id,
+                                  prepared !== current.current
+                                    ? prepared
+                                    : undefined,
+                                )
+                              ) {
                                 clearConflict();
                                 setSyncError(false);
                               }

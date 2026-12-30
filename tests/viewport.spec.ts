@@ -1,4 +1,5 @@
 import { openTextEditor } from "./helpers";
+import { openSettings } from "./settings-helper.mjs";
 import { test, expect, type Page } from "@playwright/test";
 async function view(page: Page) {
   return page.locator(".world").evaluate((el) => {
@@ -116,3 +117,130 @@ test.describe("narrow touch canvas", () => {
     }
   });
 });
+
+test("intercepts browser default Cmd/Ctrl+S across canvas, dialogs, schedule, and editors", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await saved(page);
+
+  const checkSavePrevented = (mod: "meta" | "ctrl") =>
+    page.evaluate((which) => {
+      const target = document.activeElement || window;
+      const ev = new KeyboardEvent("keydown", {
+        key: "s",
+        code: "KeyS",
+        bubbles: true,
+        cancelable: true,
+        metaKey: which === "meta",
+        ctrlKey: which === "ctrl",
+      });
+      target.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    }, mod);
+
+  // Main canvas
+  expect(await checkSavePrevented("meta")).toBe(true);
+  expect(await checkSavePrevented("ctrl")).toBe(true);
+
+  // Help dialog modal
+  await page.keyboard.press("?");
+  await expect(page.getByRole("dialog", { name: "使用说明" })).toBeVisible();
+  expect(await checkSavePrevented("meta")).toBe(true);
+  expect(await checkSavePrevented("ctrl")).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "使用说明" })).toHaveCount(0);
+
+  // Schedule page
+  await page.getByTestId("schedule-entry").click();
+  await expect(page.locator(".schedule-page")).toBeVisible();
+  expect(await checkSavePrevented("meta")).toBe(true);
+  expect(await checkSavePrevented("ctrl")).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".schedule-page")).toHaveCount(0);
+
+  // Markdown WYSIWYG & source editors (also verifies flushEmit persists edits before exit)
+  await page.getByTestId("files").setInputFiles({
+    name: "save-check.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("initial md\n", "utf8"),
+  });
+  const mdCard = page.getByTestId("card").first();
+  await expect(mdCard).toContainText("initial md");
+  await mdCard.dblclick();
+
+  const wysiwyg = mdCard.locator(".md-wysiwyg-editor");
+  await expect(wysiwyg).toBeVisible();
+  await wysiwyg.click();
+  await page.keyboard.type(" + wysiwyg");
+  expect(await checkSavePrevented("meta")).toBe(true);
+  expect(await checkSavePrevented("ctrl")).toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        // @ts-expect-error Vite serves source modules in test browser
+        const { readBoard } = await import("/src/storage.ts");
+        const b = await readBoard();
+        const c = b?.cards?.[0];
+        return c?.blob ? await c.blob.text() : c?.text;
+      }),
+    )
+    .toContain("wysiwyg");
+
+  // Toggle to source mode and verify both Cmd+S and Ctrl+S are prevented and flush
+  await page.keyboard.press("ControlOrMeta+/");
+  const sourceArea = mdCard.locator("textarea.inline-file-textarea");
+  await expect(sourceArea).toBeVisible();
+  await sourceArea.fill("source flushed");
+  expect(await checkSavePrevented("meta")).toBe(true);
+  expect(await checkSavePrevented("ctrl")).toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        // @ts-expect-error Vite serves source modules in test browser
+        const { readBoard } = await import("/src/storage.ts");
+        const b = await readBoard();
+        const c = b?.cards?.[0];
+        return c?.blob ? await c.blob.text() : c?.text;
+      }),
+    )
+    .toContain("source flushed");
+});
+
+test("flowchart undo/redo tooltips follow cross-platform Cmd/Ctrl convention", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator(".canvas").click({
+    button: "right",
+    position: { x: 140, y: 150 },
+  });
+  await page.getByRole("menuitem", { name: "新建图表", exact: true }).hover();
+  await page.getByRole("menuitem", { name: "流程图", exact: true }).click();
+  await page.locator(".card-flowchart").dblclick();
+  const editor = page.locator("main[data-flowchart-mode]");
+  await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
+
+  await expect(
+    editor.getByRole("button", { name: "撤销", exact: true }),
+  ).toHaveAttribute("data-tooltip", "撤销 (⌘/Ctrl + Z)");
+  await expect(
+    editor.getByRole("button", { name: "重做", exact: true }),
+  ).toHaveAttribute("data-tooltip", "重做 (⌘/Ctrl + Shift + Z)");
+
+  // Exit flowchart mode, switch to English, re-enter and check English tooltips
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await openSettings(page);
+  await page.getByRole("slider", { name: "语言", exact: true }).press("End");
+  await page.keyboard.press("Escape");
+  await page.locator(".card-flowchart").dblclick();
+  await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
+  await expect(
+    editor.getByRole("button", { name: "Undo", exact: true }),
+  ).toHaveAttribute("data-tooltip", "Undo (⌘/Ctrl + Z)");
+  await expect(
+    editor.getByRole("button", { name: "Redo", exact: true }),
+  ).toHaveAttribute("data-tooltip", "Redo (⌘/Ctrl + Shift + Z)");
+});
+

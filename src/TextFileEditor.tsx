@@ -1834,6 +1834,17 @@ export function InlineFileEditor({
           e.preventDefault();
           e.stopPropagation();
           switchMarkdownMode(mode === "wysiwyg" ? "source" : "wysiwyg");
+        } else if (
+          (e.ctrlKey || e.metaKey) &&
+          !e.altKey &&
+          !e.shiftKey &&
+          !e.nativeEvent.isComposing &&
+          e.keyCode !== 229 &&
+          e.key.toLowerCase() === "s"
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          flushEmit();
         } else if (e.key !== "Escape") {
           e.stopPropagation();
         }
@@ -2071,7 +2082,7 @@ export function InlineFileEditor({
               onFinishRef.current(false);
               return;
             }
-            if (mod && keyLower === "s" && !e.altKey) {
+            if (mod && keyLower === "s" && !e.altKey && !e.shiftKey) {
               e.preventDefault();
               e.stopPropagation();
               flushEmit();

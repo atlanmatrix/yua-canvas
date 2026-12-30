@@ -17,7 +17,7 @@ import { PreferencesControls } from "./PreferencesControls";
 import { PwaControls } from "./PwaControls";
 import { UserAvatar } from "./UserAvatar";
 import { t as tr } from "./i18n";
-import type { Board } from "./storage";
+import type { Board, Navigation, View } from "./storage";
 import { ExportMenu, type ExportFormat } from "./ExportMenu";
 import { MenuButton } from "./MenuShortcut";
 import type { CloudLiveSummary } from "./syncEngine";
@@ -26,6 +26,7 @@ export function SettingsMenu({
   board,
   ready,
   restore,
+  getWorkspaceNav,
   saveStatus,
   beforeUpdate,
   onImport,
@@ -38,7 +39,8 @@ export function SettingsMenu({
 }: {
   board: Board;
   ready: boolean;
-  restore: (board: Board) => void;
+  restore: (board: Board, view?: View, navigation?: Navigation) => void;
+  getWorkspaceNav?: () => { view: View; navigation: Navigation };
   saveStatus: string;
   beforeUpdate: () => Promise<void>;
   onImport: () => void;
@@ -345,6 +347,7 @@ export function SettingsMenu({
             board={board}
             ready={ready}
             restore={restore}
+            getWorkspaceNav={getWorkspaceNav}
             onOpen={() => close()}
             onAttentionChange={setCloudAlert}
             onSummaryChange={setCloudSummary}

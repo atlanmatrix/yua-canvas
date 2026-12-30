@@ -312,7 +312,7 @@ export function FlowchartTopActions({ flow }: { flow: FlowModeController }) {
         type="button"
         className="button flow-header-icon-btn"
         aria-label={tr("撤销")}
-        data-tooltip={tr("撤销 (Ctrl+Z)")}
+        data-tooltip={tr("撤销 (⌘/Ctrl + Z)")}
         disabled={!flow.canUndo}
         onClick={flow.undo}
       >
@@ -322,7 +322,7 @@ export function FlowchartTopActions({ flow }: { flow: FlowModeController }) {
         type="button"
         className="button flow-header-icon-btn"
         aria-label={tr("重做")}
-        data-tooltip={tr("重做 (Ctrl+Shift+Z)")}
+        data-tooltip={tr("重做 (⌘/Ctrl + Shift + Z)")}
         disabled={!flow.canRedo}
         onClick={flow.redo}
       >

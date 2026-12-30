@@ -161,7 +161,7 @@ test("migrated groups keep their editable content and positions after navigation
       : v && typeof v === "object"
         ? Object.fromEntries(
             Object.entries(v)
-              .filter(([k]) => k !== "sync" && k !== "updatedAt")
+              .filter(([k]) => k !== "sync" && k !== "updatedAt" && k !== "view")
               .map(([k, val]) => [k, stripSync(val)]),
           )
         : v;

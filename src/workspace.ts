@@ -1,8 +1,17 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { useBoardHistory } from "./history";
 import { inheritProtection } from "./encryption";
 import { mergeScheduleStates, type ScheduleState } from "./scheduleData";
 import type { WorkspaceSnapshot } from "./workspaceBackup";
+import { embedBoardViews } from "./workspaceViewport";
 import {
   type Board,
   type View,
@@ -78,10 +87,14 @@ function importedContent(board: Board, id?: string): Board {
 const savedView = (views: Record<string, View>, key: string) =>
   validView(views[key]) ? views[key] : DEFAULT_VIEW;
 export function useCanvasWorkspace() {
-  const history = useBoardHistory();
+  const viewRef = useRef<View>(DEFAULT_VIEW);
+  const latestNavRef = useRef<Navigation>({ path: [], views: {} });
+  const history = useBoardHistory((board) =>
+    embedBoardViews(board, latestNavRef.current),
+  );
   const [path, setPath] = useState<string[]>([]),
     [views, setViews] = useState<Record<string, View>>({}),
-    [view, setView] = useState<View>(DEFAULT_VIEW);
+    [view, setViewState] = useState<View>(DEFAULT_VIEW);
   const active = useMemo(
       () => locateBoard(history.board, path),
       [history.board, path],
@@ -93,21 +106,49 @@ export function useCanvasWorkspace() {
     () => ({ path: active.path, views: { ...views, [key]: view } }),
     [pathKey, views, key, view],
   );
+  viewRef.current = view;
+  latestNavRef.current = navigation;
+  const setView = useCallback<Dispatch<SetStateAction<View>>>((action) => {
+    const next =
+      typeof action === "function"
+        ? (action as (prev: View) => View)(viewRef.current)
+        : action;
+    viewRef.current = next;
+    latestNavRef.current = {
+      path: latestNavRef.current.path,
+      views: { ...latestNavRef.current.views, [previous.current]: next },
+    };
+    setViewState(next);
+  }, []);
   useLayoutEffect(() => {
     if (previous.current !== key) {
       const prior = previous.current;
       previous.current = key;
-      setViews((v) => ({ ...v, [prior]: view }));
-      setView(savedView(views, key));
+      const nextViews = { ...views, [prior]: view };
+      const nextView = savedView(views, key);
+      viewRef.current = nextView;
+      latestNavRef.current = {
+        path: active.path,
+        views: { ...nextViews, [key]: nextView },
+      };
+      setViews(nextViews);
+      setViewState(nextView);
     }
     if (JSON.stringify(path) !== pathKey) setPath(active.path);
   }, [key, pathKey]);
   const activate = (root: Board, nextPath: string[]) => {
     const next = locateBoard(root, nextPath),
       nextKey = next.board.id || "";
-    setViews((v) => ({ ...v, [key]: view }));
+    const nextViews = { ...views, [key]: view };
+    const nextView = nextKey !== key ? savedView(views, nextKey) : view;
+    viewRef.current = nextView;
+    latestNavRef.current = {
+      path: next.path,
+      views: { ...nextViews, [nextKey]: nextView },
+    };
+    setViews(nextViews);
     setPath(next.path);
-    if (nextKey !== key) setView(savedView(views, nextKey));
+    if (nextKey !== key) setViewState(nextView);
     previous.current = nextKey;
   };
   const setBoard = (
@@ -140,6 +181,7 @@ export function useCanvasWorkspace() {
             const {
               schedule: _ignored,
               contacts: _ignoredContacts,
+              activePath: _ignoredActivePath,
               ...rest
             } = imported;
             next = {
@@ -174,6 +216,7 @@ export function useCanvasWorkspace() {
       const {
         schedule: _childSchedule,
         contacts: _childContacts,
+        activePath: _childActivePath,
         ...childBoard
       } = current.board;
       parent.cards = [
@@ -198,16 +241,22 @@ export function useCanvasWorkspace() {
   ) => {
     const current = locateBoard(root, savedNavigation?.path || []),
       currentKey = current.board.id || "";
-    setPath(current.path);
-    setViews(savedNavigation?.views || {});
-    setView(
+    const nextViews = savedNavigation?.views || {};
+    const nextView =
       (JSON.stringify(current.path) ===
       JSON.stringify(savedNavigation?.path || [])
         ? savedView
         : undefined) ||
-        savedNavigation?.views[currentKey] ||
-        DEFAULT_VIEW,
-    );
+      savedNavigation?.views[currentKey] ||
+      DEFAULT_VIEW;
+    viewRef.current = nextView;
+    latestNavRef.current = {
+      path: current.path,
+      views: { ...nextViews, [currentKey]: nextView },
+    };
+    setPath(current.path);
+    setViews(nextViews);
+    setViewState(nextView);
     previous.current = currentKey;
   };
   return {
@@ -226,7 +275,7 @@ export function useCanvasWorkspace() {
     },
     importSnapshot: ({ board, view, navigation }: WorkspaceSnapshot) => {
       history.end();
-      history.setBoard(board, { preserveLayout: true });
+      history.setBoard(board, { preserveLayout: true, attachMeta: false });
       restoreNavigation(board, view, navigation);
     },
     navigate: (next: string[]) => activate(history.board, next),

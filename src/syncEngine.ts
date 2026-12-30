@@ -1340,12 +1340,16 @@ export class SyncEngine {
     };
   }
 
-  async manualUpload(owner: string, revision: number): Promise<boolean> {
+  async manualUpload(
+    owner: string,
+    revision: number,
+    sourceOverride?: Board,
+  ): Promise<boolean> {
     const head = await this.probeHead();
     if (head) {
-      return this.pushV2(owner, revision, true, undefined, "auto");
+      return this.pushV2(owner, revision, true, sourceOverride, "auto");
     }
-    return this.pushV1(owner, revision, true);
+    return this.pushV1(owner, revision, true, sourceOverride);
   }
 
   async manualPull(owner: string): Promise<boolean> {
@@ -1377,14 +1381,17 @@ export class SyncEngine {
     return this.acceptV1(remote, owner, true);
   }
 
-  async forcePublishLocal(owner: string): Promise<boolean> {
+  async forcePublishLocal(
+    owner: string,
+    sourceOverride?: Board,
+  ): Promise<boolean> {
     const head = await this.probeHead();
     if (head) {
-      return this.pushV2(owner, head.revision, true, undefined, "strict");
+      return this.pushV2(owner, head.revision, true, sourceOverride, "strict");
     }
     const { api } = this.client();
     const remote = await api("/canvas");
-    return this.pushV1(owner, Number(remote.revision || 0), true);
+    return this.pushV1(owner, Number(remote.revision || 0), true, sourceOverride);
   }
 
   async resolveConflictDetails(

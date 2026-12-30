@@ -13,7 +13,7 @@ import {
   type OfficialUser,
 } from "./officialAuth";
 import { t as tr } from "./i18n";
-import { clearSyncState, type Board } from "./storage";
+import { clearSyncState, type Board, type Navigation, type View } from "./storage";
 import {
   isActiveSyncPhase,
   syncPhaseLabel,
@@ -139,7 +139,8 @@ function sameUser(a?: OfficialUser | null, b?: OfficialUser | null): boolean {
 export function CloudServers(props: {
   board: Board;
   ready: boolean;
-  restore: (b: Board) => void;
+  restore: (b: Board, view?: View, navigation?: Navigation) => void;
+  getWorkspaceNav?: () => { view: View; navigation: Navigation };
   onOpen: () => void;
   onAttentionChange?: (alert: boolean) => void;
   onSummaryChange?: (summary: CloudLiveSummary | null) => void;

@@ -482,6 +482,34 @@ function mergeContacts(
   return merged.length > 0 ? merged : undefined;
 }
 
+function mergeViewportMeta<T>(
+  bVal: T | undefined,
+  rVal: T | undefined,
+  lVal: T | undefined,
+  rUpdatedAt: number,
+  lUpdatedAt: number,
+  blobs: WeakMap<Blob, string>,
+): T | undefined {
+  if (semanticMergeEqual(rVal, bVal, blobs)) return lVal;
+  if (semanticMergeEqual(lVal, bVal, blobs) || semanticMergeEqual(lVal, rVal, blobs)) {
+    return rVal;
+  }
+  return lUpdatedAt >= rUpdatedAt ? lVal : rVal;
+}
+
+function mergeViewportNoBase<T>(
+  rVal: T | undefined,
+  lVal: T | undefined,
+  rUpdatedAt: number,
+  lUpdatedAt: number,
+  blobs: WeakMap<Blob, string>,
+): T | undefined {
+  if (rVal === undefined) return lVal;
+  if (lVal === undefined) return rVal;
+  if (semanticMergeEqual(rVal, lVal, blobs)) return lVal;
+  return lUpdatedAt >= rUpdatedAt ? lVal : rVal;
+}
+
 function mergeBoardThreeWay(
   b: Board,
   r: Board,
@@ -498,6 +526,13 @@ function mergeBoardThreeWay(
     cards: [],
     groups: [],
   };
+  const rSyncTs = r.sync?.updatedAt || 0;
+  const lSyncTs = l.sync?.updatedAt || 0;
+  const mergedView = mergeViewportMeta(b.view, r.view, l.view, rSyncTs, lSyncTs, blobs);
+  if (mergedView !== undefined) out.view = mergedView;
+  const mergedActivePath = !path.length
+    ? mergeViewportMeta(b.activePath, r.activePath, l.activePath, rSyncTs, lSyncTs, blobs)
+    : undefined;
   for (const prop of ["parentCreated", "strokesHidden", "lockProfile", "protection"] as const) {
     const res = threeWay(b[prop], r[prop], l[prop], blobs);
     if (res.conflicted) {
@@ -586,6 +621,10 @@ function mergeBoardThreeWay(
     if (c) out.contacts = c;
   }
   const pruned = pruneConnections(out);
+  if (!path.length && Array.isArray(mergedActivePath) && mergedActivePath.length > 0) {
+    const safePath = locateBoard(pruned, mergedActivePath).path;
+    if (safePath.length > 0) pruned.activePath = safePath;
+  }
   const tombs: Record<string, number> = { ...(r.sync?.tombstones || {}), ...(l.sync?.tombstones || {}) };
   for (const [k, ts] of Object.entries(r.sync?.tombstones || {})) {
     if (ts > (tombs[k] || 0)) tombs[k] = ts;
@@ -630,6 +669,13 @@ function mergeNoBaseBoards(
     cards: [],
     groups: [],
   };
+  const rSyncTs = r.sync?.updatedAt || 0;
+  const lSyncTs = l.sync?.updatedAt || 0;
+  const mergedView = mergeViewportNoBase(r.view, l.view, rSyncTs, lSyncTs, blobs);
+  if (mergedView !== undefined) out.view = mergedView;
+  const mergedActivePath = !path.length
+    ? mergeViewportNoBase(r.activePath, l.activePath, rSyncTs, lSyncTs, blobs)
+    : undefined;
   const rTombs = r.sync?.tombstones || {};
   const lTombs = l.sync?.tombstones || {};
 
@@ -906,6 +952,10 @@ function mergeNoBaseBoards(
     if (c) out.contacts = c;
   }
   const pruned = pruneConnections(out);
+  if (!path.length && Array.isArray(mergedActivePath) && mergedActivePath.length > 0) {
+    const safePath = locateBoard(pruned, mergedActivePath).path;
+    if (safePath.length > 0) pruned.activePath = safePath;
+  }
   const tombs: Record<string, number> = { ...lTombs };
   for (const [k, ts] of Object.entries(rTombs)) {
     if (ts > (tombs[k] || 0)) tombs[k] = ts;

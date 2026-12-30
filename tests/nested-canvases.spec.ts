@@ -362,7 +362,12 @@ test("creating a parent wraps once, disallows another parent and undoes without 
   await background(page, "创建父画布");
   await expect(page.locator(".card-canvas")).toHaveCount(1);
   const parent = (await snapshot(page)).board;
-  expect(parent.cards[0].canvas).toEqual(original);
+  const { view: wrappedView, ...wrappedRest } = parent.cards[0].canvas;
+  const { view: _origView, ...originalRest } = original;
+  expect(wrappedRest).toEqual(originalRest);
+  expect(wrappedView.x).toBeCloseTo(originalView.x, 5);
+  expect(wrappedView.y).toBeCloseTo(originalView.y, 5);
+  expect(wrappedView.z).toBeCloseTo(originalView.z, 5);
   await expect(page.getByRole("button", { name: "返回父画布" })).toHaveCount(0);
   await page
     .getByRole("button", { name: "进入子画布 画布", exact: true })
@@ -381,7 +386,10 @@ test("creating a parent wraps once, disallows another parent and undoes without 
   expect((await snapshot(page)).board).toEqual(original);
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect(page.locator(".card-canvas")).toHaveCount(1);
-  expect((await snapshot(page)).board.cards[0].canvas).toEqual(original);
+  const { view: redoneView, ...redoneRest } = (await snapshot(page)).board
+    .cards[0].canvas;
+  expect(redoneRest).toEqual(originalRest);
+  expect(redoneView).toEqual(wrappedView);
 });
 
 test("canvas duplication and ZIP restore independent complete subtrees, original file bytes, task IDs and local connections", async ({
