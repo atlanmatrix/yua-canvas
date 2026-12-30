@@ -524,7 +524,7 @@ test("format detection preserves prose while recognizing code, data, configurati
     ["const answer = 42;\nconsole.log(answer);", "js"],
     ["#!/bin/bash\necho \"hello\"", "sh"],
     ["# A document\n\n**Bold text**", "md"],
-    ["```elixir\ndefmodule Hello do\nend\n```", "ex"],
+    ["```cpp\nint main() { return 0; }\n```", "cpp"],
   ];
   const results = await page.evaluate(async (samples) => {
     const mod = await (window as any).__yuaTest("textFormats");

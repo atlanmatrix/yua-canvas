@@ -51,7 +51,7 @@ vi.mock("../../src/i18n", () => ({
   }),
 }));
 
-import { exportBoard, importBoard } from "../../src/storage";
+import { exportBoard, importBoard } from "../../src/data";
 
 test("explicit legacy parents survive partial overlap and blank groups survive migration", async () => {
   const migrated = await importBoard(

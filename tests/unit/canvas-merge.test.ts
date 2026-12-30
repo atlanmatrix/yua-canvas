@@ -33,9 +33,9 @@ vi.mock("../../src/i18n", () => ({
 import {
   applyConflictResolutions,
   diffAndMergeBoards,
-} from "../../src/canvasMerge";
-import { diff3Lines } from "../../src/canvasMergeHelpers";
-import { stampBoardChanges } from "../../src/canvasSyncMeta";
+} from "../../src/features/cloud/canvasMerge";
+import { diff3Lines } from "../../src/features/cloud/canvasMergeHelpers";
+import { stampBoardChanges } from "../../src/features/cloud/canvasSyncMeta";
 
 test("3-way canvas diff/merge handles disjoint edits, tombstones, locked cards, nested boards, and resolutions", async () => {
   const base = {

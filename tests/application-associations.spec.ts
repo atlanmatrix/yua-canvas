@@ -2,7 +2,7 @@ import { openSettings, openSettingsDialog, exportCanvas } from "./settings-helpe
 import { test, expect, type Page, type Download } from "./fixtures";
 import { unzipSync, strFromU8 } from "fflate";
 import { execFileSync } from "node:child_process";
-import { vscodeUrl } from "../src/appAssociations";
+import { vscodeUrl } from "../src/features/tools/appAssociations";
 
 const commands =
   "cd \"/Users/alice/我的项目\"\nprintf '%s\\n' \"你好 & $HOME\"\ncat <<'EOF'\nline 1\nline 2\nEOF\n";

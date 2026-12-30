@@ -8,7 +8,7 @@ import {
   handleSmartKey,
   handleSmartTab,
   validateJson,
-} from "../../src/fileSmartComplete";
+} from "../../src/features/editors/fileSmartComplete";
 
 describe("fileSmartComplete", () => {
   test("validates and formats JSON with accurate line/column diagnostics", () => {

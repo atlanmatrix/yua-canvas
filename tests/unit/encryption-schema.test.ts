@@ -1,12 +1,12 @@
 import { expect, test } from "vitest";
-import { validEnvelope, validLockProfile } from "../../src/encryptionSchema";
+import { validEnvelope, validLockProfile } from "../../src/data/encryptionSchema";
 import {
   getAutosaveDebounceMs,
   getCloudRetryDelayMs,
   getCloudSyncDebounceMs,
   getPbkdf2RuntimeIterations,
   PROD_PBKDF2_ITERATIONS,
-} from "../../src/runtimeConfig";
+} from "../../src/shared/runtimeConfig";
 
 const b64 = (byteCount: number) =>
   Buffer.alloc(byteCount, 0x42).toString("base64");

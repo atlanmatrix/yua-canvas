@@ -6,8 +6,8 @@ import {
   occursOnDate,
   toggleMatterCompleted,
   type MatterState,
-} from "../../src/scheduleData";
-import { parseDateTimeCandidates } from "../../src/scheduleTextParser";
+} from "../../src/features/schedule/scheduleData";
+import { parseDateTimeCandidates } from "../../src/features/schedule/scheduleTextParser";
 
 test("parseDateTimeCandidates parses numeric ranges, dates, and times", () => {
   const ref = new Date(2026, 11, 3, 9, 0, 0);

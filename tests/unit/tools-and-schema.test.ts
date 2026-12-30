@@ -8,14 +8,14 @@ import {
   isLegacyConversionKind,
   isToolKind,
   validToolText,
-} from "../../src/toolSchema";
+} from "../../src/features/tools/toolSchema";
 import {
   calculate,
   convertValue,
   numberText,
   tryCalculate,
   validCurrencyRates,
-} from "../../src/tools";
+} from "../../src/features/tools/tools";
 
 describe("toolSchema", () => {
   test("classifies tool and legacy conversion kinds", () => {

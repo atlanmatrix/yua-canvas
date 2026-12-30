@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { extractCardKinds } from "../scripts/check-card-chrome.mjs";
-import { newFlowchart } from "../src/flowchartData";
-import { newMindMap } from "../src/mindMapData";
+import { newFlowchart } from "../src/features/flowchart/flowchartData";
+import { newMindMap } from "../src/features/editors/mindMapData";
 
 test.use({ viewport: { width: 1440, height: 960 } });
 

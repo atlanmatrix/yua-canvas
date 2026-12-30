@@ -3,7 +3,7 @@ import {
   detectTextFormat,
   splitFileName,
   withFileExtension,
-} from "../../src/textFormats";
+} from "../../src/features/canvas/textFormats";
 
 test("detectTextFormat recognizes all 16 code, data, config, and fenced language samples", () => {
   const samples: [string, string][] = [
@@ -18,24 +18,26 @@ test("detectTextFormat recognizes all 16 code, data, config, and fenced language
     ['package main\nfunc main() { println("hello") }', "go"],
     ['fn main() { println!("hello"); }', "rs"],
     ["FROM node:22\nWORKDIR /app\nRUN npm ci", "dockerfile"],
-    ["```elixir\ndefmodule Hello do\nend\n```", "ex"],
+    ["```rust\nfn main() {}\n```", "rs"],
     ["# A document\n\n**Bold text**", "md"],
     ['[project]\nname = "Yua"', "toml"],
     ["<div>Hello</div>", "html"],
-    ['```haskell\nmain = putStrLn "Hello"\n```', "hs"],
+    ["```cpp\nint main() { return 0; }\n```", "cpp"],
   ];
   expect(samples.map(([source]) => detectTextFormat(source)?.extension)).toEqual(
     samples.map(([, extension]) => extension),
   );
 });
 
-test("detectTextFormat preserves ordinary prose without false positives", () => {
+test("detectTextFormat preserves ordinary prose and unsupported fenced languages", () => {
   for (const prose of [
     "hello world",
     "普通文字保持原样",
     "123",
     "https://example.com",
     "flowchart is an ordinary word",
+    "```elixir\ndefmodule Hello do\nend\n```",
+    "```haskell\nmain = putStrLn \"Hello\"\n```",
   ]) {
     expect(detectTextFormat(prose)).toBeUndefined();
   }

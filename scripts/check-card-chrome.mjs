@@ -4,19 +4,19 @@ import { fileURLToPath } from "node:url";
 
 /**
  * Dynamically extracts all Card["kind"] values from TypeScript source of truth:
- * src/storage.ts and src/toolSchema.ts.
+ * src/storage.ts and src/features/tools/toolSchema.ts.
  */
 export function extractCardKinds(rootDir) {
   const kinds = new Set();
 
   const storageSrc = fs.readFileSync(
-    path.join(rootDir, "src/storage.ts"),
+    path.join(rootDir, "src/data/boardModel.ts"),
     "utf8",
   );
   const cardKindBlock = storageSrc.match(/kind:\s*([\s\S]*?)\|\s*ToolKind;/);
   if (!cardKindBlock) {
     throw new Error(
-      "Could not locate Card['kind'] union block in src/storage.ts",
+      "Could not locate Card['kind'] union block in src/data/boardModel.ts",
     );
   }
   for (const m of cardKindBlock[1].matchAll(/"([a-z0-9-]+)"/g)) {
@@ -24,7 +24,7 @@ export function extractCardKinds(rootDir) {
   }
 
   const toolsSrc = fs.readFileSync(
-    path.join(rootDir, "src/toolSchema.ts"),
+    path.join(rootDir, "src/features/tools/toolSchema.ts"),
     "utf8",
   );
   for (const arrayName of [
@@ -35,7 +35,7 @@ export function extractCardKinds(rootDir) {
       new RegExp(`${arrayName}\\s*=\\s*\\[([\\s\\S]*?)\\]`),
     );
     if (!m) {
-      throw new Error(`Could not locate ${arrayName} in src/toolSchema.ts`);
+      throw new Error(`Could not locate ${arrayName} in src/features/tools/toolSchema.ts`);
     }
     for (const item of m[1].matchAll(/"([a-z0-9-]+)"/g)) {
       kinds.add(item[1]);

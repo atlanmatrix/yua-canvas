@@ -34,7 +34,7 @@ import {
   computeInlineCompletion,
   matchSlashCommands,
   parseSlashInput,
-} from "../../src/spotlightCommands";
+} from "../../src/features/spotlight/spotlightCommands";
 import {
   canvasDistance,
   collectSpotlightItems,
@@ -43,14 +43,14 @@ import {
   highlightRangesForText,
   mergeRanges,
   searchSpotlight,
-} from "../../src/spotlightSearch";
+} from "../../src/features/spotlight/spotlightSearch";
 import {
   conversionUnitDisplay,
   evaluateSpotlightCalc,
   formatConversionOutput,
   parseConversionQuery,
-} from "../../src/spotlightTools";
-import type { Board } from "../../src/storage";
+} from "../../src/features/spotlight/spotlightTools";
+import type { Board } from "../../src/data";
 
 describe("spotlightCommands", () => {
   test("parses slash picker, active, unknown, and filesystem paths", () => {

@@ -46,8 +46,8 @@ describe("test suite & cross-runtime meta-contracts", () => {
   });
 
   test("all Chinese HelpDialog labels and shortcut entries exist in en.ts", () => {
-    const help = readFileSync(join(rootDir, "src/HelpDialog.tsx"), "utf8");
-    const en = readFileSync(join(rootDir, "src/locales/en.ts"), "utf8");
+    const help = readFileSync(join(rootDir, "src/shared/HelpDialog.tsx"), "utf8");
+    const en = readFileSync(join(rootDir, "src/shared/locales/en.ts"), "utf8");
     const missing: string[] = [];
 
     for (const m of help.matchAll(/tr\(\s*\n?\s*"([^"]+)"/g)) {
@@ -76,7 +76,7 @@ describe("test suite & cross-runtime meta-contracts", () => {
   test("worker-shared schema modules contain no browser DOM globals", () => {
     const domGlobalRe = /\b(localStorage|sessionStorage|window|document|navigator)\b/;
     const violations: string[] = [];
-    for (const rel of ["src/toolSchema.ts", "src/encryptionSchema.ts"]) {
+    for (const rel of ["src/features/tools/toolSchema.ts", "src/data/encryptionSchema.ts"]) {
       const content = readFileSync(join(rootDir, rel), "utf8");
       const match = content.match(domGlobalRe);
       if (match) {

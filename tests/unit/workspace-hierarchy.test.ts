@@ -35,15 +35,15 @@ import {
   locateBoard,
   migrateGroups,
   moveIntoCanvas,
-} from "../../src/canvasHierarchy";
-import { duplicateFragment, selectedFragment } from "../../src/fragments";
-import type { Board } from "../../src/storage";
+} from "../../src/data/canvasHierarchy";
+import { duplicateFragment, selectedFragment } from "../../src/data/fragments";
+import type { Board } from "../../src/data";
 import {
   embedBoardViews,
   extractBoardNavigation,
   resolveAdoptedNavigation,
   safeUnlockedPath,
-} from "../../src/workspaceViewport";
+} from "../../src/data/workspaceViewport";
 
 function makeBoard(): Board {
   return {

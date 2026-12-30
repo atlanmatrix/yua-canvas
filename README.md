@@ -1,8 +1,8 @@
 # Canvas of Yua
 
-默认将工作区保存在浏览器本地的无限画布，支持文本、工具、图片、代码文件、Markdown、PDF、Mermaid、Agent 对话、嵌套画布与本地应用关联。界面支持中文、English 和浅色、深色、跟随系统外观，语言与外观通过胶囊滑块切换；按钮和浮动工具栏使用无描边的胶囊外观，菜单和缩略图使用圆角矩形。普通控件使用半透明磨砂背景，设置和对话弹窗使用不透明背景，保留原有圆角形状；阴影由外层浮动容器承担，菜单项、工具栏图标、表单及节点内部控件保持平面，通过背景色、选中状态和键盘焦点提示反馈；分享页和 3D 预览遵循相同规则。无需账号即可使用；可选云同步、登录和只读分享的部署说明见 [worker/README.md](worker/README.md)。
+默认将工作区保存在浏览器本地的无限画布，支持文本/代码文件、Markdown、PDF、图片与图库、Mermaid/流程图/思维导图、任务/日程、工具、嵌套画布与本地应用关联。界面支持中文、English 和浅色、深色、跟随系统外观，语言与外观通过胶囊滑块切换；按钮和浮动工具栏使用无描边的胶囊外观，菜单和缩略图使用圆角矩形。普通控件使用半透明磨砂背景，设置和对话弹窗使用不透明背景，保留原有圆角形状；阴影由外层浮动容器承担，菜单项、工具栏图标、表单及节点内部控件保持平面，通过背景色、选中状态和键盘焦点提示反馈；分享页和 3D 预览遵循相同规则。无需账号即可使用；云同步支持内置 Official（`https://yua.im`）与实现了 `/api/canvas-sync` 协议的自定义后端。
 
-界面图标采用 SVG 部件动画：悬浮约 440ms、按压约 160ms、点击约 640ms，动作幅度加大，悬浮转点击和移出时从当前姿态平滑衔接，图标外部控件保持原有尺寸、形状和阴影。鼠标、键盘和触屏共用反馈；加载动画跟随实际请求状态。画布移动时暂停装饰动画，系统开启「减少动态效果」时停止运动，PNG 导出始终使用静态图标。图标统一从 `src/icons.tsx` 引用，自定义 SVG 通过 `animatedIcon` 接入，部件动画集中在 `src/iconMotionRecipes.ts` 维护。
+界面图标采用 SVG 部件动画：悬浮约 440ms、按压约 160ms、点击约 640ms，动作幅度加大，悬浮转点击和移出时从当前姿态平滑衔接，图标外部控件保持原有尺寸、形状和阴影。鼠标、键盘和触屏共用反馈；加载动画跟随实际请求状态。画布移动时暂停装饰动画，系统开启「减少动态效果」时停止运动，PNG 导出始终使用静态图标。图标统一从 `src/shared/icons.tsx` 引用，自定义 SVG 通过 `animatedIcon` 接入，部件动画集中在 `src/shared/iconMotionRecipes.ts` 维护。
 
 画布内的触摸板四向滑动会拦截浏览器的前进、后退、下拉刷新和页面回弹。组件内可滚动的内容优先使用原生滚动，到达边界后不会带动画布或触发浏览器手势；浏览器按钮和快捷键仍可正常导航。
 
@@ -19,14 +19,23 @@ npm run dev
 ```
 
 ```sh
-npm run build          # TypeScript 检查和生产构建，输出 dist/
+npm run check:fast     # 卡片壳层契约、类型检查、单元测试与样式回归
+npm run test:unit      # Vitest 单元测试
+npm run build          # 卡片壳层检查、TypeScript 检查和生产构建，输出 dist/
 npm test               # 浏览器交互及性能回归
-npm run check:worker   # 可选云服务类型检查
-npm run test:cloud     # 本地 workerd、D1、R2 集成测试
 npm run test:pwa       # Pages 子路径、生产资源和离线验证
 ```
 
 开发服务器监听所有网卡，仅用于开发。`npm run preview` 用于预览生产构建；开发环境不注册 Service Worker。
+
+## 目录结构
+
+- `src/data/`：统一数据层（`localStore.ts` 键名与安全读写、`idbClient.ts` 惰性 IndexedDB 客户端、`boardModel.ts` 模型与校验、`boardMigrations.ts` 旧数据迁移、`boardSerialization.ts` 导入导出序列化、`boardRepository.ts` 仓储门面，以及加密与本地同步协调）。
+- `src/features/canvas/`：画布渲染、几何/连接、交互壳层（`CanvasChrome.tsx`、`CanvasContextMenus.tsx`、`CanvasDialogs.tsx`、`canvasExportActions.ts`）、文件处理与目录树视图。
+- `src/features/editors/`：Markdown/所见即所得编辑器、代码高亮 Worker、PDF 预览与缓存、思维导图与 Mermaid 编辑器。
+- `src/features/schedule/`、`src/features/spotlight/`、`src/features/flowchart/`、`src/features/gallery/`、`src/features/tools/`、`src/features/export/`、`src/features/cloud/`：各业务功能模块。
+- `src/shared/`：国际化、图标与动效、PWA 注册、通用弹窗与设置控件。
+- `src/styles/`：分层 CSS（由 `scripts/check-card-chrome.mjs` 检查卡片壳层样式契约）。
 
 ## 画布操作
 
@@ -49,9 +58,9 @@ npm run test:pwa       # Pages 子路径、生产资源和离线验证
 ## 文档、图表与应用关联
 
 - 粘贴文本会检测 JSON、Markdown、Python、JS/TS、CSS、Shell、SQL、YAML/TOML、HTML/XML、Go、Rust 等结构，生成带扩展名的可编辑文件。单个带语言标记的代码围栏按标记创建文件并去除围栏；不明确的普通文字保持文本组件。Mermaid 延续直接生成图表的行为，可下载 `.mmd` 源码。
-- 上传、粘贴的源码文件及 Markdown 围栏代码块支持 highlight.js 的 193 种语言，并增加 CSV 高亮。代码只作为文字显示，HTML、脚本及 Shell 均不会执行。染色在独立 Worker 中串行处理，并有容量上限的缓存；预览最多 64 KB，编辑和下载保留完整文件。显式围栏支持的语言比无标记自动检测更广，无法可靠判断时可在文件详情选择文件类型或编辑文件名指定格式。切换类型会同步修改后缀，未保存的预览与保存后的组件使用同一格式渲染器；保存前可预览，关闭详情可放弃修改，保存后支持撤销和重做。仅修改类型或名称会保留原始字节，编辑内容继续保留编码、BOM 和原有换行格式。
+- 上传、粘贴的源码文件及 Markdown 围栏代码块支持常见语言与配置格式（纯文本、Markdown、JSON、YAML、XML/HTML/SVG/Vue/Svelte、CSS/SCSS/Less、JavaScript、TypeScript、Python、Bash/Shell、SQL、Go、Rust、Java、C、C++、INI/TOML/env、Dockerfile、Diff、CSV 及 Mermaid），共计约 20 种。代码只作为文字显示，HTML、脚本及 Shell 均不会执行。染色在独立 Worker 中串行处理，并有容量上限的缓存；预览最多 64 KB，编辑和下载保留完整文件。无法可靠判断时可在文件详情选择文件类型或编辑文件名指定格式。切换类型会同步修改后缀，未保存的预览与保存后的组件使用同一格式渲染器；保存前可预览，关闭详情可放弃修改，保存后支持撤销和重做。仅修改类型或名称会保留原始字节，编辑内容继续保留编码、BOM 和原有换行格式。
 - Markdown 文件直接渲染标题、列表、表格、代码块及任务列表。双击打开详情，可编辑完整内容、文件名，预览未保存的修改；保存保留编码、BOM 和换行惯例。原始 HTML 不执行。
-- 在画布右键「新建 → Word 文档 / PPT 演示文稿」选择 `.docx` 或 `.pptx`，也可以直接拖入文件。Word 卡片可滚动阅读正文和插图，PPT 卡片可翻页。双击后选择「编辑文字」，保存后可下载同格式文件。预览采用简化排版，PPT 动画、转场和图表保存在原文件中。
+- 其他未内置预览的文件类型（如 `.docx`、`.pptx`、`.xlsx`、压缩包等）仍可上传或导入，统一作为通用二进制附件（`application/octet-stream`）卡片保存并支持下载原文件，兼容既有工作区与备份。
 
 - PDF 直接预览，默认首页；悬浮、选中或触屏时显示分页栏，支持上下页、输入页码跳转和缩略图侧栏，长文档仅渲染可见缩略图。画布缩放或组件尺寸变化后按屏幕像素密度重新渲染，Retina 屏幕下保持清晰。当前页码随本地保存、同步和备份保留，只读分享中的翻页仅临时生效。字体、CMap、解码器与 Worker 随应用构建，支持离线和部署子路径。
 - 在画布空白处右键选择「新建图表」，可添加 Mermaid、流程图或思维导图。双击图表打开全屏编辑器，保存后画布仅显示图表本身。编辑流程图时可点击或拖入图形，从节点连接点拖出箭头，也可以用连线工具依次选择起点和终点。双击节点或连线可编辑文字，选中节点后可调整尺寸、形状和颜色。点击「保存图表」将更改写入画布。
@@ -104,7 +113,7 @@ npm run test:pwa       # Pages 子路径、生产资源和离线验证
 
 在画布空白处右键「导出」可导出当前层画布，包括画笔笔迹。右键选中的组件则导出选区及其内部连线。单组件可导出原文件。三种范围均可导出画布 JSON、PNG 图像和 HTML 网页。HTML 是可以离线打开的独立文件，保留原布局，可直接修改文字和勾选 TODO。打开 HTML 后，按住右键并滚动滚轮可缩放，按住右键拖动可平移画布。Cmd/Ctrl + 1 显示原始大小，Cmd/Ctrl + 0 适应窗口。修改保存在打开文件的浏览器中，其他组件以静态预览展示。设置中的导出按钮备份整个工作区 JSON；画布右键可导出当前画布的 PNG，PNG 按内容范围裁边，保留屏蔽状态，不包含选择框或画布操作控件；默认以 2 倍像素导出，超大画布会自动降低比例，最长边不超过 8192 像素、总像素不超过 16 MP。复制或剪切的组件粘贴到画布指针处，指针在画布外时粘贴到当前视口中央。剪切缓存可跨刷新恢复，但系统剪贴板必须保留对应标识。
 
-可选云服务按账号同步完整工作区，支持固定快照分享、有效期和撤销，配置见 [worker/README.md](worker/README.md)。同步服务器列表内置「Official」：点击后在面板中选择「使用 Yua 账号登录」，页面跳转到 [yua.im](https://yua.im) 确认授权（PKCE 一次性授权码），返回后即可开启自动同步或手动上传/拉取；Official 仅同步工作区，不提供分享链接，退出登录会撤销该设备的同步令牌。分享令牌允许持有者读取和下载；撤销不能收回已下载的数据。浏览器存储回收、清理网站数据或卸载应用可能丢失本地工作区，派生预览缓存不能代替备份。
+可选云服务按账号同步完整工作区，支持内置「Official」（[yua.im](https://yua.im)）和用户自定义 `/api/canvas-sync` 后端。点击 Official 后在面板中选择「使用 Yua 账号登录」，页面跳转到 `yua.im` 确认授权（PKCE 一次性授权码），返回后即可开启自动同步或手动上传/拉取；Official 仅同步工作区，不提供分享链接，退出登录会撤销该设备的同步令牌。支持分享协议的自定义后端可提供固定快照分享、有效期和撤销。分享令牌允许持有者读取和下载；撤销不能收回已下载的数据。浏览器存储回收、清理网站数据或卸载应用可能丢失本地工作区，派生预览缓存不能代替备份。
 
 ## 部署、安装与离线
 
@@ -115,12 +124,12 @@ npm run build -- --base /yua-canvas/
 npm run preview -- --base /yua-canvas/ --port 4173 --strictPort
 ```
 
-`dist/` 也可部署到其他静态托管服务。云服务使用同域 Worker 站点；GitHub Pages 入口使用本地模式。
+`dist/` 可部署到任意静态托管服务；GitHub Pages 入口默认使用本地 IndexedDB 模式。
 
 推送任意 tag 后，[Release 工作流](.github/workflows/release.yml) 自动从该 tag 构建并发布 GitHub Release，附带以下文件：
 
 - `yua-canvas-deploy.zip`：已构建的静态站点，包含 PWA、PDF 字体、解码器和 Worker 等资源。解压后的 `index.html` 位于包根目录，将全部内容放入静态托管目录即可；资源使用相对路径，支持根目录或子目录部署，通过 HTTP(S) 访问。
-- `yua-canvas-source.zip`：该 tag 对应的完整已跟踪源码，包含锁文件、构建脚本和可选 Cloudflare 后端配置；云端数据库、存储和登录的配置见 [worker/README.md](worker/README.md)。
+- `yua-canvas-source.zip`：该 tag 对应的完整已跟踪源码，包含锁文件与构建脚本。
 - `SHA256SUMS`：以上安装包的 SHA-256 校验值。
 
 例如 `git tag v1.0.1` 后执行 `git push origin v1.0.1`。工作流使用内置 `GITHUB_TOKEN`；同一 tag 的工作流重新运行时更新附件并保留已有 Release 描述。打包成功后才会创建 Release，已有的 Pages 部署流程保持原有触发方式。
@@ -132,9 +141,9 @@ PWA_BUILD_BASE=./ npm run test:pwa                  # 部署在 /yua-canvas/ 下
 PWA_BUILD_BASE=./ PWA_TEST_BASE=/ npm run test:pwa  # 部署在站点根目录
 ```
 
-生产版支持 PWA 安装。首次联网加载后，应用外壳和构建资源可离线使用；API、会话和云端附件不进入 Service Worker 缓存。登录、同步和打开尚未加载的分享仍需网络。
+生产版支持 PWA 安装并采用分层增量缓存：应用外壳（`index.html`、`manifest.webmanifest` 与图标）存入按版本隔离的 `shell:<VERSION>` 缓存；入口 JS/CSS、代码高亮 Worker 与核心界面模块存入共享 `assets` 缓存，升级时仅拉取缺失的哈希资源（未变更文件零流量下载）；PDF 资源、大型图表引擎与导出模块在激活后低并发后台预热并支持首次访问即缓存。API、会话和云端附件永不进入 Service Worker 缓存。仅在单标签页或无旧标签页占用时回收过期版本与孤立资源，避免影响其他已打开标签页的懒加载导入。登录、同步和打开尚未加载的分享仍需网络。
 
-发现更新时显示「更新应用」，点击后先保存工作区再重新加载，其他标签页不强制刷新。Manifest、Service Worker 和 PDF 资源跟随部署子路径。图标源文件为 `public/icon.svg`，修改后可执行 `npm run icons` 重新生成安装图标。
+前端在页面回到可见且在线时按 30 分钟节流检查更新。发现更新时显示「更新应用」，点击后先保存工作区再重新加载，其他标签页不强制刷新。Manifest、Service Worker 和 PDF 资源跟随部署子路径。图标源文件为 `public/icon.svg`，修改后可执行 `npm run icons` 重新生成安装图标。
 
 ## 常用快捷键
 
@@ -155,9 +164,9 @@ PWA_BUILD_BASE=./ PWA_TEST_BASE=/ npm run test:pwa  # 部署在站点根目录
 
 ## 多服务器同步
 
-设置中的「云同步与分享」默认包含 Yua Cloud（`https://yua-worker.atlanmatrix.workers.dev`），并保留当前站点和已保存的服务器。点击服务器名称打开管理弹窗；右侧开关独立控制自动同步，可多选或全部关闭。底部浅灰分隔线下为「新增服务器」：填写地址、名称并确认后，收起表单并测试连接，黄色圆点表示正在连接，绿色表示成功，连续三次失败后显示红色；Github 右侧的刷新图标可重新检测。登录与手动拉取、上传均不会自动开启同步。拉取前保留本地恢复副本，上传使用云端当前版本检查并在替换已有内容前确认；退出账号需再次确认。名称、地址和开关状态保存在当前浏览器，各服务器的登录和版本基线相互独立。关闭开关会停止后续自动同步并取消尚在进行的网络请求；已经被服务器接受的写入不会撤回。
+设置中的「云同步与分享」默认内置「Official」（`https://yua.im`），并保留已添加的自定义后端服务器。点击服务器名称打开管理弹窗；右侧开关独立控制自动同步，可多选或全部关闭。底部浅灰分隔线下为「新增服务器」：填写地址、名称并确认后，收起表单并测试连接，黄色圆点表示正在连接，绿色表示成功，连续三次失败后显示红色；刷新图标可重新检测。登录与手动拉取、上传均不会自动开启同步。拉取前保留本地恢复副本，上传使用云端当前版本检查并在替换已有内容前确认；退出账号需再次确认。名称、地址和开关状态保存在当前浏览器，各服务器的登录和版本基线相互独立。关闭开关会停止后续自动同步并取消尚在进行的网络请求；已经被服务器接受的写入不会撤回。
 
-云同步使用 `src/cloud.css` 中的独立配色变量，避免画布内容或玻璃透明效果降低控件可读性：
+云同步使用 `src/styles/features/cloud.css` 中的独立配色变量，避免画布内容或玻璃透明效果降低控件可读性：
 
 | 场景 | 浅色主题 | 深色主题 | 搭配规则 |
 | --- | --- | --- | --- |
@@ -172,6 +181,6 @@ PWA_BUILD_BASE=./ PWA_TEST_BASE=/ npm run test:pwa  # 部署在站点根目录
 
 分享有效期使用应用自绘下拉框，支持键盘、触屏和屏幕阅读器，不依赖浏览器原生 `select` 外观。
 
-服务器地址应为 HTTPS 来源，不包含 `/api`、子路径、查询或用户信息；本地开发可用 localhost HTTP。现有同源云服务显示为「当前站点」。新独立后端见 [yua-worker](https://github.com/atlanmatrix/yua-worker)，运行于 Cloudflare Workers，使用 Supabase PostgreSQL 与私有 Storage。需先在后端配置此 Canvas 的来源以及 GitHub OAuth，再在 Canvas 添加 Worker 地址。Supabase service_role key 不得放入前端。
+自定义后端地址应为 HTTPS 来源，不包含 `/api`、子路径、查询或用户信息（本地开发可用 localhost HTTP），并实现统一的 `/api/canvas-sync` 协议。仓库不再内置 Cloudflare Workers/D1/R2 后端代码。
 
 多个服务器同步同一个本地工作区，不自动合并不同远端内容。各服务独立比较版本；有冲突时暂停该服务器，用户可备份后采用远端或以本地发布新版本。分享链接包含服务器来源，接收者无需预先添加该服务器；附件始终从分享所属服务器读取。未选择服务器时保留 IndexedDB 本地模式。

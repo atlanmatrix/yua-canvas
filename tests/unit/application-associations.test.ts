@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "vitest";
-import { validApplicationText, vscodeUrl } from "../../src/appAssociations";
-import { launcherInstaller } from "../../src/localAppLauncher";
+import { validApplicationText, vscodeUrl } from "../../src/features/tools/appAssociations";
+import { launcherInstaller } from "../../src/features/tools/localAppLauncher";
 
 const commands =
   "cd \"/Users/alice/我的项目\"\nprintf '%s\\n' \"你好 & $HOME\"\ncat <<'EOF'\nline 1\nline 2\nEOF\n";

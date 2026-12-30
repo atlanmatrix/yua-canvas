@@ -73,9 +73,6 @@ test("hover and click open all component types; text is created at zoomed right-
     "会议纪要",
     /^图片I$/,
     "图库",
-    "Excel 表格",
-    "Word 文档",
-    "PPT 演示文稿",
   ]);
   await trigger.click();
   await expect(submenu).toBeVisible();

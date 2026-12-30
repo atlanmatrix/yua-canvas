@@ -1,9 +1,11 @@
 import "./styles/index.css";
-import { CanvasToast, inferToastTone, type CanvasToastTone } from "./CanvasToast";
-import { ModalBackdrop } from "./ModalBackdrop";
-import { findCardPath, moveIntoCanvas } from "./canvasHierarchy";
-import { useCanvasTouch } from "./useCanvasTouch";
-import { useCanvasWheelGuard } from "./useCanvasWheelGuard";
+import { CanvasToast, inferToastTone, type CanvasToastTone } from "./shared/CanvasToast";
+import {
+  findCardPath,
+  moveIntoCanvas,
+} from "./data/canvasHierarchy";
+import { useCanvasTouch } from "./features/canvas/useCanvasTouch";
+import { useCanvasWheelGuard } from "./features/canvas/useCanvasWheelGuard";
 import {
   effectiveItemReminder,
   formatClockTime,
@@ -20,12 +22,11 @@ import {
   toggleMatterCompleted as toggleMatterItemCompleted,
   type MatterState,
   type ScheduleItem,
-  type ScheduleState,
-} from "./scheduleData";
+} from "./features/schedule/scheduleData";
 import type {
   ScheduleItemDraftInput,
   ScheduleItemSavePayload,
-} from "./ScheduleItemEditor";
+} from "./features/schedule/ScheduleItemEditor";
 import {
   collectScheduleReminderPins,
   dispatchScheduleNotification,
@@ -34,19 +35,18 @@ import {
   requestNotificationPermission,
   type ReminderPermission,
   type ScheduleReminderPin,
-} from "./scheduleReminders";
-import { collectWorkspaceScheduleEntries } from "./scheduleWorkspace";
+} from "./features/schedule/scheduleReminders";
+import { collectWorkspaceScheduleEntries } from "./features/schedule/scheduleWorkspace";
 import {
   captureScheduleRevealOrigin,
   type ScheduleRevealOrigin,
-} from "./scheduleReveal";
-import { newMindMap } from "./mindMapData";
-import { MindMapEditor } from "./MindMapEditor";
-import { CanvasCard } from "./CanvasCard";
-import type { PasswordAction } from "./MasterPasswordDialog";
-import { CloudSyncProvider } from "./CloudServers";
-import type { SettingsTab } from "./SettingsDialog";
-import { ComponentLockDialog } from "./ComponentLock";
+} from "./features/schedule/scheduleReveal";
+import { newMindMap } from "./features/editors/mindMapData";
+import { CanvasCard } from "./features/canvas/CanvasCard";
+import type { PasswordAction } from "./features/canvas/MasterPasswordDialog";
+import { CloudSyncProvider } from "./features/cloud/CloudServers";
+import type { SettingsTab } from "./shared/SettingsDialog";
+
 import {
   createLockProfile,
   hasMasterAuthorization,
@@ -54,37 +54,38 @@ import {
   clearEncryptionSession,
   changeMasterPassword,
   findLockProfile,
-  lockCard,
-  unlockIsolated,
-  removeEncryption,
-  releaseUnusedKeys,
-  inheritProtection,
-  forgetCard,
   hasProtected,
   sealBoard,
-  duplicateProtected,
-} from "./encryption";
+} from "./data/encryption";
 import {
-  GENERAL_TOOL_KINDS,
   TOOL_NAMES,
   isToolKind,
   type ToolKind,
-} from "./tools";
-import { TOOL_ICONS } from "./ToolCard";
-import { ExportMenu, type ExportFormat } from "./ExportMenu";
-import { MenuButton } from "./MenuShortcut";
-import { SettingsMenu } from "./SettingsMenu";
-import type { SpotlightResult } from "./spotlightSearch";
-import { getPreferences, locale, setPreferences, t as tr, usePreferences } from "./i18n";
-import { detectTextFormat, splitFileName, withFileExtension } from "./textFormats";
-import { GroupNameEditor } from "./GroupNameEditor";
+} from "./features/tools/tools";
+import { TOOL_ICONS } from "./features/tools/ToolCard";
+import { type ExportFormat } from "./features/export/ExportMenu";
+
+import type { SpotlightResult } from "./features/spotlight/spotlightSearch";
+import {
+  getPreferences,
+  locale,
+  setPreferences,
+  t as tr,
+  usePreferences,
+} from "./shared/i18n";
+import {
+  detectTextFormat,
+  splitFileName,
+  withFileExtension,
+} from "./features/canvas/textFormats";
+
 import {
   clearCardTarget,
   readCanvasPath,
   readCardTarget,
   writeCanvasPath,
-} from "./canvasUrl";
-import { useLatestActions } from "./useLatestActions";
+} from "./features/canvas/canvasUrl";
+import { useLatestActions } from "./features/canvas/useLatestActions";
 import React, {
   Suspense,
   lazy,
@@ -97,57 +98,16 @@ import React, {
 import { createRoot } from "react-dom/client";
 import {
   ListTodo,
-  LockKeyhole,
-  Bot,
-  Box,
   PanelsTopLeft,
-  ArrowLeft,
-  Pencil,
-  Plus,
-  ArrowUpRight,
-  Download,
   ImagePlus,
-  FileUp,
-  Minus,
-  Maximize,
-  FolderUp,
-  Check,
-  CircleAlert,
-  Copy,
-  Scissors,
-  Pin,
-  ClipboardPaste,
-  X,
-  Trash2,
   FileText,
-  Network,
-  Workflow,
-  Terminal,
-  Code2,
-  EyeOff,
-  Eye,
-  MessageSquare,
-  Square,
-  List,
-  LayoutGrid,
-  Monitor,
-  Paintbrush,
-  Link2,
-  Unlink,
-  CalendarCheck,
-  CalendarDays,
-  ListChecks,
-  NotebookPen,
-  Sparkles,
-  Users,
-} from "./icons";
+} from "./shared/icons";
 import {
   type Board,
   type Card,
   type Task,
   type Rect,
   groupTreeIds,
-  containingGroup,
   emptyBoard,
   readBoardWithMeta,
   readCanvasClipboard,
@@ -157,12 +117,12 @@ import {
   readNavigation,
   exportBoard,
   type Navigation,
-} from "./storage";
+} from "./data";
 import {
   matchContact,
   normalizeContacts,
   type ContactEntry,
-} from "./contactsData";
+} from "./features/schedule/contactsData";
 import {
   applyTasksToMarkdownGroup,
   buildDefaultMeetingMarkdown,
@@ -174,76 +134,68 @@ import {
   MEETING_DEFAULT_WIDTH,
   syncTasksPreserveIds,
   type MeetingMeta,
-} from "./meetingMinutes";
+} from "./features/schedule/meetingMinutes";
 import {
   exportWorkspace,
   readCanvasImport,
-  workspaceCounts,
   type CanvasImport,
-} from "./workspaceBackup";
+} from "./data/workspaceBackup";
 function openLink(href: string) {
   if (href.startsWith("mailto:")) window.location.href = href;
   else window.open(href, "_blank", "noopener,noreferrer");
 }
-import { TodoEditor } from "./TodoEditor";
+
 import {
   decodeTextFile,
-  InlineFileEditor,
   type FileEditorPatch,
-} from "./TextFileEditor";
-import type { MarkdownActivationPoint } from "./markdownCursor";
+} from "./features/editors/TextFileEditor";
+import type { MarkdownActivationPoint } from "./features/editors/markdownCursor";
 import {
-  FlowchartBottomDock,
-  FlowchartModeOverlays,
-  FlowchartTopActions,
-  FlowchartWorldStage,
-} from "./FlowchartEditor";
-import { useFlowchartMode, type FlowModeController } from "./useFlowchartMode";
-import { newFlowchart, parseFlowchart } from "./flowchartData";
+  useFlowchartMode,
+  type FlowModeController,
+} from "./features/flowchart/useFlowchartMode";
+import { newFlowchart } from "./features/flowchart/flowchartData";
 import {
-  drawioDownloadName,
-  exportFlowchartDrawio,
-  flowchartExportBaseName,
   isDrawioContent,
   isDrawioFileName,
   parseDrawioFlowchart,
-} from "./flowchartDrawio";
-import { MermaidEditor } from "./MermaidEditor";
-import { Attachment } from "./Attachment";
-import { ImagePreview, canvasImages } from "./ImagePreview";
-import { PaintLayer } from "./PaintLayer";
-import { PaintControls } from "./PaintControls";
-import { usePaintActions } from "./usePaintActions";
-import { todoFocusAt } from "./todoCaret";
+} from "./features/flowchart/flowchartDrawio";
+
+import { PaintLayer } from "./features/canvas/PaintLayer";
+
+import { usePaintActions } from "./features/canvas/usePaintActions";
+
 import {
-  Mask,
-  Remark,
-  StaticContent,
   isDiagramKind,
   presentationHidden,
   groupFrame,
-} from "./CardPresentation";
-import { strokeBounds, remarkBounds } from "./presentation";
-import { mermaidSource, DEFAULT_MERMAID } from "./mermaidSource";
-import { ApplicationDialog, type ApplicationDraft } from "./ApplicationDialog";
-import { LocalLauncherDialog } from "./LocalLauncherDialog";
-import { isApplicationKind, localPathName, vscodeUrl } from "./appAssociations";
+} from "./features/canvas/CardPresentation";
+import {
+  strokeBounds,
+  remarkBounds,
+} from "./features/canvas/presentation";
+import {
+  mermaidSource,
+  DEFAULT_MERMAID,
+} from "./features/editors/mermaidSource";
+import type { ApplicationDraft } from "./features/tools/ApplicationDialog";
+import {
+  isApplicationKind,
+  localPathName,
+  vscodeUrl,
+} from "./features/tools/appAssociations";
 import {
   itermUrl,
   launcherInstalled,
   openApplicationUrl,
-} from "./localAppLauncher";
+} from "./features/tools/localAppLauncher";
+
+import { ConnectionView } from "./features/canvas/ConnectionView";
+
 import {
-  CanvasContextMenu,
-  ContextSubmenu,
-  ColorPalette,
-  MenuSection,
-} from "./CanvasContextMenu";
-import { ConnectionView } from "./ConnectionView";
-import { ConnectionStyleMenu } from "./ConnectionStyleMenu";
-import { OfficePreview } from "./OfficePreview";
-import { XlsxPreview } from "./XlsxPreview";
-import { cardsFromFiles, fileMime, isXlsxFile, officeKind, type OfficeKind } from "./files";
+  cardsFromFiles,
+  fileMime,
+} from "./features/canvas/files";
 import {
   clipboardCopy,
   canvasClipboard,
@@ -252,35 +204,37 @@ import {
   isMarkdownFile,
   isPdfFile,
   shouldIgnoreCanvasPaste,
-} from "./clipboard";
+} from "./features/canvas/clipboard";
 import {
   useCanvasWorkspace,
   newBoard,
   canvasCard,
   replaceBoard,
   locateBoard,
-} from "./workspace";
-import { extractBoardNavigation } from "./workspaceViewport";
+} from "./data/workspace";
+import { extractBoardNavigation } from "./data/workspaceViewport";
 import {
-  archiveSelection,
   selectedFragment,
   duplicateFragment,
   type Fragment,
-} from "./fragments";
+} from "./data/fragments";
 import {
   cardRect,
-  savedCustomSize,
   resizeRect,
   pdfGeometry,
-} from "./geometry";
+  containingGroup,
+} from "./features/canvas/geometry";
 import {
   cardContentBox,
   cardStrokeWorldBounds,
   cardStrokesForPage,
   exportCardFile,
   supportsCardPaint,
-} from "./cardPaint";
-import { CardPaintCanvas, CardPaintToolbar } from "./CardPaintOverlay";
+} from "./features/canvas/cardPaint";
+import {
+  CardPaintCanvas,
+  CardPaintToolbar,
+} from "./features/canvas/CardPaintOverlay";
 import {
   type Endpoint,
   type Reconnect,
@@ -292,31 +246,34 @@ import {
   hasVisibleAnchor,
   sameEndpoint,
   summarizeConnectionStyles,
-} from "./connections";
-import { useAutosave } from "./autosave";
+} from "./features/canvas/connections";
+import { useAutosave } from "./data/autosave";
 import {
   localSyncCoordinator,
   type LocalConflictSession,
-} from "./localSyncCoordinator";
-import { useAnimatedView } from "./useAnimatedView";
-import { MagneticConnectionDraft } from "./MagneticConnectionDraft";
-import { ConnectionArrow } from "./ConnectionArrow";
+} from "./data/localSyncCoordinator";
+import { useAnimatedView } from "./features/canvas/useAnimatedView";
+import { MagneticConnectionDraft } from "./features/canvas/MagneticConnectionDraft";
+import { ConnectionArrow } from "./features/canvas/ConnectionArrow";
 import {
   captureTransfer,
   directoriesFragment,
   nodesFromFiles,
   type ImportNode,
-} from "./directories";
-import { CanvasOverview } from "./CanvasOverview";
-import { PinBar } from "./PinBar";
-import { HelpDialog } from "./HelpDialog";
-import { type PinnedItem } from "./pins";
-import { useMinimapGeometry } from "./minimapGeometry";
-import { ConnectionTargetDialog } from "./ConnectionTargetDialog";
-import { MIN_CANVAS_ZOOM, MAX_CANVAS_ZOOM } from "./storage";
-import { installTooltips } from "./tooltips";
-import { installIconMotion } from "./iconMotion";
-import { registerPwa } from "./pwa";
+} from "./features/canvas/directories";
+import { CanvasOverview } from "./features/canvas/CanvasOverview";
+import { PinBar } from "./features/canvas/PinBar";
+import { HelpDialog } from "./shared/HelpDialog";
+import { type PinnedItem } from "./features/canvas/pins";
+import { useMinimapGeometry } from "./features/canvas/minimapGeometry";
+import { runExportChoice } from "./features/canvas/canvasExportActions";
+import {
+  MIN_CANVAS_ZOOM,
+  MAX_CANVAS_ZOOM,
+} from "./data";
+import { installTooltips } from "./shared/tooltips";
+import { installIconMotion } from "./shared/iconMotion";
+import { registerPwa } from "./shared/pwa";
 void registerPwa();
 if (import.meta.env.MODE === "e2e") {
   const bridgePromise = import("./e2eBridge").then((m) => m.e2eModules);
@@ -327,39 +284,82 @@ if (import.meta.env.MODE === "e2e") {
     return loader();
   };
 }
-import { GalleryDialog } from "./GalleryDialog";
 import {
-  GalleryBottomDock,
-  GalleryModeOverlays,
-  GalleryTopActions,
-  GalleryWorldStage,
-} from "./GalleryModeView";
-import { useGalleryMode, type GalleryModeController } from "./useGalleryMode";
-import { createGalleryCard, galleryImagesFromFiles } from "./galleryData";
-import { galleryDownload } from "./downloads";
+  useGalleryMode,
+  type GalleryModeController,
+} from "./features/gallery/useGalleryMode";
+import {
+  createGalleryCard,
+  galleryImagesFromFiles,
+} from "./features/gallery/galleryData";
+import { galleryDownload } from "./features/canvas/downloads";
+
+let flowchartEditorPromise:
+  | Promise<typeof import("./features/flowchart/FlowchartEditor")>
+  | undefined;
+const loadFlowchartEditor = () =>
+  (flowchartEditorPromise ||= import("./features/flowchart/FlowchartEditor"));
+const FlowchartWorldStage = lazy(() =>
+  loadFlowchartEditor().then((m) => ({ default: m.FlowchartWorldStage })),
+);
+const FlowchartTopActions = lazy(() =>
+  loadFlowchartEditor().then((m) => ({ default: m.FlowchartTopActions })),
+);
+const FlowchartBottomDock = lazy(() =>
+  loadFlowchartEditor().then((m) => ({ default: m.FlowchartBottomDock })),
+);
+const FlowchartModeOverlays = lazy(() =>
+  loadFlowchartEditor().then((m) => ({ default: m.FlowchartModeOverlays })),
+);
+
+let galleryModeViewPromise:
+  | Promise<typeof import("./features/gallery/GalleryModeView")>
+  | undefined;
+const loadGalleryModeView = () =>
+  (galleryModeViewPromise ||= import("./features/gallery/GalleryModeView"));
+const GalleryWorldStage = lazy(() =>
+  loadGalleryModeView().then((m) => ({ default: m.GalleryWorldStage })),
+);
+const GalleryTopActions = lazy(() =>
+  loadGalleryModeView().then((m) => ({ default: m.GalleryTopActions })),
+);
+const GalleryBottomDock = lazy(() =>
+  loadGalleryModeView().then((m) => ({ default: m.GalleryBottomDock })),
+);
+const GalleryModeOverlays = lazy(() =>
+  loadGalleryModeView().then((m) => ({ default: m.GalleryModeOverlays })),
+);
+
+import {
+  CanvasBottomDock,
+  CanvasFloatingTop,
+  CanvasZoomControls,
+} from "./features/canvas/CanvasChrome";
+import { CanvasContextMenus } from "./features/canvas/CanvasContextMenus";
+import { CanvasDialogs } from "./features/canvas/CanvasDialogs";
 
 const SchedulePage = lazy(() =>
-  import("./SchedulePage").then((m) => ({ default: m.SchedulePage })),
+  import("./features/schedule/SchedulePage").then((m) => ({ default: m.SchedulePage })),
 );
 const SpotlightSearch = lazy(() =>
-  import("./SpotlightSearch").then((m) => ({ default: m.SpotlightSearch })),
+  import("./features/spotlight/SpotlightSearch").then((m) => ({ default: m.SpotlightSearch })),
 );
 const ScheduleItemEditor = lazy(() =>
-  import("./ScheduleItemEditor").then((m) => ({
+  import("./features/schedule/ScheduleItemEditor").then((m) => ({
     default: m.ScheduleItemEditor,
   })),
 );
 const FileTreeView = lazy(() =>
-  import("./FileTreeView").then((m) => ({ default: m.FileTreeView })),
+  import("./features/canvas/FileTreeView").then((m) => ({ default: m.FileTreeView })),
 );
 const SettingsDialog = lazy(() =>
-  import("./SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
+  import("./shared/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
 );
 const ConflictResolver = lazy(() =>
-  import("./ConflictResolver").then((m) => ({ default: m.ConflictResolver })),
+  import("./features/cloud/ConflictResolver").then((m) => ({ default: m.ConflictResolver })),
 );
 const ShareViewer = lazy(() =>
-  import("./ShareViewer").then((m) => ({ default: m.ShareViewer })),
+  import("./features/cloud/ShareViewer").then((m) => ({ default: m.ShareViewer })),
 );
 const uid = () => crypto.randomUUID();
 const colors = ["#ffffff"];
@@ -621,7 +621,6 @@ function App({
   const surface = useRef<HTMLDivElement>(null),
     connectionEditors = useRef<HTMLDivElement>(null),
     connectionLabels = useRef<SVGSVGElement>(null),
-    officeInput = useRef<HTMLInputElement>(null),
     fileInput = useRef<HTMLInputElement>(null),
     directoryInput = useRef<HTMLInputElement>(null),
     imageInput = useRef<HTMLInputElement>(null),
@@ -845,7 +844,7 @@ function App({
       (gesture.current?.kind === "pan" && gesture.current.button === 2),
   });
   useEffect(() => {
-    const inputs = [fileInput.current, imageInput.current, officeInput.current];
+    const inputs = [fileInput.current, imageInput.current];
     const cancel = () => {
       pendingUpload.current = undefined;
     };
@@ -2162,9 +2161,7 @@ function App({
       ),
     );
   };
-  const createFromMenu = (
-    kind: Card["kind"] | "xlsx" | OfficeKind | "meeting",
-  ) => {
+  const createFromMenu = (kind: Card["kind"] | "meeting") => {
     if (!menu || !ready || !surface.current) return;
     const rect = surface.current.getBoundingClientRect();
     const point = {
@@ -2172,14 +2169,6 @@ function App({
       y: (menu.y - rect.top - view.y) / view.z,
     };
     setMenu(null);
-    if (kind === "xlsx" || kind === "docx" || kind === "pptx") {
-      pendingUpload.current = point;
-      if (officeInput.current) {
-        officeInput.current.accept = "." + kind;
-        officeInput.current.click();
-      }
-      return;
-    }
     if (kind === "meeting") addMeetingMinutes(point);
     else if (kind === "todo") addTodo(point);
     else if (kind === "matter") {
@@ -2290,8 +2279,6 @@ function App({
   const isInlineEditableFile = (card: Card) =>
     card.kind === "file" &&
     isTextFile(card) &&
-    !isXlsxFile(card) &&
-    !officeKind(card) &&
     !isPdfFile(card);
   const openCard = (
     card: Card,
@@ -4030,64 +4017,16 @@ function App({
   ) => {
     if (archiveBusy) return;
     setMenu(null);
-    if (format === "canvas" && scope === "workspace") {
-      await exportAll();
-      return;
-    }
-    setArchiveBusy(true);
-    try {
-      if (format === "file") {
-        if (!Array.isArray(scope) || scope.length !== 1) return;
-        const card = board.cards.find((card) => card.id === scope[0]);
-        if (card) await downloadCard(card);
-        return;
-      }
-      if (format === "drawio") {
-        if (!Array.isArray(scope) || scope.length !== 1) return;
-        const card = board.cards.find((card) => card.id === scope[0]);
-        if (card?.kind !== "flowchart") return;
-        const xml = exportFlowchartDrawio(
-          parseFlowchart(card.text),
-          card.title || tr("流程图"),
-        );
-        download(
-          new Blob([xml], { type: "application/xml;charset=utf-8" }),
-          drawioDownloadName(card.title, tr("流程图")),
-        );
-        return;
-      }
-      const snapshot: Board = Array.isArray(scope)
-        ? { version: 1, ...archiveSelection(board, scope) }
-        : board;
-      const singleFlowchart =
-        Array.isArray(scope) && scope.length === 1
-          ? board.cards.find(
-              (card) => card.id === scope[0] && card.kind === "flowchart",
-            )
-          : undefined;
-      const name = singleFlowchart
-        ? flowchartExportBaseName(singleFlowchart.title, tr("流程图"))
-        : `yua-canvas-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-      if (format === "canvas") {
-        download(
-          new Blob([await exportBoard(snapshot)], { type: "application/json" }),
-          `${name}.json`,
-        );
-      } else if (format === "pdf") {
-        const { exportPdf } = await import("./exportPdf");
-        download(await exportPdf(snapshot), `${name}.pdf`);
-      } else if (format === "html") {
-        const { exportHtml } = await import("./exportHtml");
-        download(await exportHtml(snapshot), `${name}.html`);
-      } else {
-        const { exportPng } = await import("./exportPng");
-        download(await exportPng(snapshot), `${name}.png`);
-      }
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "导出失败，请重试");
-    } finally {
-      setArchiveBusy(false);
-    }
+    await runExportChoice({
+      board,
+      format,
+      scope,
+      download,
+      downloadCard,
+      exportAll,
+      notify,
+      onBusyChange: setArchiveBusy,
+    });
   };
   const importFile = async (file?: File) => {
     if (!file || importBusy) return;
@@ -4260,7 +4199,7 @@ function App({
       }
       if (
         target?.closest(
-          ".tool-body, .pdf-page-controls, .xlsx-preview, .office-scroll",
+          ".tool-body, .pdf-page-controls",
         )
       )
         return;
@@ -4364,26 +4303,6 @@ function App({
     ? galleryPreviewImages.find((img) => img.id === galleryPreview.imageId) ||
       galleryPreviewImages[0]
     : undefined;
-  const currentOfficeKind = current?.kind === "file" ? officeKind(current) : undefined;
-  const saveOfficeFile = (blob: Blob, source: Blob) => {
-    if (!current) return;
-    const latest = latestBoard.current.cards.find((card) => card.id === current.id);
-    if (latest?.blob !== source) throw Error("文件已更改，请重新打开");
-    updateCards((cards) =>
-      cards.map((card) =>
-        card.id === current.id && card.blob === source
-          ? { ...card, blob, mime: blob.type }
-          : card,
-      ),
-    );
-  };
-  const DiagramEditor =
-    current && (current.kind === "mermaid" || current.kind === "mindmap")
-      ? {
-          mermaid: MermaidEditor,
-          mindmap: MindMapEditor,
-        }[current.kind]
-      : undefined;
   const updatePinProperties = (
     pin: PinnedItem,
     properties: Pick<Partial<Card>, "pin" | "pinColor">,
@@ -5087,119 +5006,70 @@ function App({
               : undefined
         }
       >
-        <div className="floating-top">
-          {!focusModeActive && viewMode === "canvas" && path.length > 0 && (
-            <nav className="canvas-navigation" aria-label={tr("画布路径")}>
-              <button
-                className="canvas-back"
-                aria-label={tr("返回父画布")}
-                aria-describedby={
-                  renamingCurrentCanvas ? undefined : "current-canvas-name"
-                }
-                data-tooltip={tr("返回父画布")}
-                onClick={() => navigateCanvas(path.slice(0, -1))}
-              >
-                <ArrowLeft size={18} />
-                {!renamingCurrentCanvas && (
-                  <span
-                    id="current-canvas-name"
-                    className="canvas-name"
-                    title={names.join(" / ")}
-                  >
-                    {names.at(-1)}
-                  </span>
-                )}
-              </button>
-              {!renamingCurrentCanvas ? (
-                <button
-                  className="canvas-rename"
-                  aria-label={tr("重命名画布")}
-                  data-tooltip={tr("重命名画布")}
-                  onClick={() => setRenamingCurrentCanvas(true)}
-                >
-                  <Pencil size={16} />
-                </button>
-              ) : (
-                <GroupNameEditor
-                  name={names.at(-1) || ""}
-                  label={tr("画布名称")}
-                  onCancel={() => setRenamingCurrentCanvas(false)}
-                  onSave={(title) => {
-                    workspace.updateRoot((root) =>
-                      replaceBoard(root, path.slice(0, -1), (parent) => ({
-                        ...parent,
-                        cards: parent.cards.map((card) =>
-                          card.id === path.at(-1) ? { ...card, title } : card,
-                        ),
-                      })),
-                    );
-                    setRenamingCurrentCanvas(false);
-                  }}
-                />
+        <CanvasFloatingTop
+          focusModeActive={focusModeActive}
+          viewMode={viewMode}
+          path={path}
+          names={names}
+          renamingCurrentCanvas={renamingCurrentCanvas}
+          onStartRename={() => setRenamingCurrentCanvas(true)}
+          onCancelRename={() => setRenamingCurrentCanvas(false)}
+          onSaveRename={(title) => {
+            workspace.updateRoot((root) =>
+              replaceBoard(root, path.slice(0, -1), (parent) => ({
+                ...parent,
+                cards: parent.cards.map((card) =>
+                  card.id === path.at(-1) ? { ...card, title } : card,
+                ),
+              })),
+            );
+            setRenamingCurrentCanvas(false);
+          }}
+          onNavigateBack={() => navigateCanvas(path.slice(0, -1))}
+          todayScheduleSummary={todayScheduleSummary}
+          schedulePermissionMissing={schedulePermissionMissing}
+          onOpenSchedule={openSchedulePage}
+          ready={ready}
+          lockBusy={lockBusy}
+          saveStatus={saveStatus}
+          archiveBusy={archiveBusy}
+          onViewModeChange={changeViewMode}
+          onOpenSettings={(tab = "preferences") => setSettingsDialogTab(tab)}
+          onImport={() => importInput.current?.click()}
+          onExportWorkspace={() => void exportAll()}
+          onBeforeUpdate={async () => {
+            if (!ready) throw Error("画布尚未读取完成，请稍后更新");
+            const snapshot = latestWorkspace.current;
+            const res = await localSyncCoordinator.saveLocalBoardSafe(
+              snapshot.root,
+              snapshot.view,
+              snapshot.navigation,
+            );
+            if (res.status === "conflict") {
+              setLocalConflict(res);
+              throw Error("发现多页签冲突，请先解决冲突");
+            }
+            if (
+              latestWorkspace.current.root !== snapshot.root ||
+              latestWorkspace.current.view !== snapshot.view
+            )
+              throw Error("保存期间画布发生变化，请再次点击更新");
+          }}
+          topModeActions={
+            <>
+              {flowMode.isActive && (
+                <Suspense fallback={null}>
+                  <FlowchartTopActions flow={flowMode} />
+                </Suspense>
               )}
-            </nav>
-          )}
-          <div className="floating-actions">
-            <div
-              className="canvas-top-actions"
-              inert={focusModeActive}
-              aria-hidden={focusModeActive}
-            >
-              <button
-                type="button"
-                className="schedule-entry-button"
-                data-testid="schedule-entry"
-                data-summary-kind={todayScheduleSummary.kind}
-                data-permission-missing={
-                  schedulePermissionMissing ? "true" : undefined
-                }
-                aria-label={tr("日程：{0}", todayScheduleSummary.label)}
-                data-tooltip={todayScheduleSummary.tooltip}
-                onClick={(e) => openSchedulePage(e.currentTarget)}
-              >
-                <CalendarDays size={16} aria-hidden="true" />
-                <span className="schedule-entry-text">
-                  {todayScheduleSummary.label}
-                </span>
-                {schedulePermissionMissing && (
-                  <span className="schedule-entry-badge" aria-hidden="true" />
-                )}
-              </button>
-              <SettingsMenu
-                ready={ready && !lockBusy}
-                viewMode={viewMode}
-                onViewModeChange={changeViewMode}
-                onOpenSettings={(tab = "preferences") =>
-                  setSettingsDialogTab(tab)
-                }
-                saveStatus={saveStatus}
-                onImport={() => importInput.current?.click()}
-                onExportWorkspace={() => void exportAll()}
-                exporting={archiveBusy}
-                beforeUpdate={async () => {
-                  if (!ready) throw Error("画布尚未读取完成，请稍后更新");
-                  const snapshot = latestWorkspace.current;
-                  const res = await localSyncCoordinator.saveLocalBoardSafe(
-                    snapshot.root,
-                    snapshot.view,
-                    snapshot.navigation,
-                  );
-                  if (res.status === "conflict") {
-                    setLocalConflict(res);
-                    throw Error("发现多页签冲突，请先解决冲突");
-                  }
-                  if (
-                    latestWorkspace.current.root !== snapshot.root ||
-                    latestWorkspace.current.view !== snapshot.view
-                  )
-                    throw Error("保存期间画布发生变化，请再次点击更新");
-                }}
-              />
-            </div>
-            {flowMode.isActive && <FlowchartTopActions flow={flowMode} />}
-            {galleryMode.isActive && <GalleryTopActions gallery={galleryMode} />}
-          </div>
-        </div>
+              {galleryMode.isActive && (
+                <Suspense fallback={null}>
+                  <GalleryTopActions gallery={galleryMode} />
+                </Suspense>
+              )}
+            </>
+          }
+        />
         {viewMode === "tree" && (
           <Suspense fallback={null}>
             <FileTreeView
@@ -5667,7 +5537,11 @@ function App({
                 }}
               />
             )}
-            <FlowchartWorldStage flow={flowMode} />
+            {flowMode.isActive && (
+              <Suspense fallback={null}>
+                <FlowchartWorldStage flow={flowMode} />
+              </Suspense>
+            )}
           </div>
           <PaintLayer
             key={path.join("/")}
@@ -5687,7 +5561,11 @@ function App({
             }}
             onCommit={paint.append}
           />
-          <GalleryWorldStage gallery={galleryMode} />
+          {galleryMode.isActive && (
+            <Suspense fallback={null}>
+              <GalleryWorldStage gallery={galleryMode} />
+            </Suspense>
+          )}
           {paintingCard && (
             <CardPaintCanvas
               key={`${paintingCard.id}:${paintingPdfPage}`}
@@ -5785,216 +5663,90 @@ function App({
             }));
           }}
         />
-        <div
-          className="bottom-tools"
-          data-drawing={tool === "draw" && !focusModeActive}
-          data-flowchart={flowMode.isActive}
-          data-gallery={galleryMode.isActive}
-        >
-          <div
-            className="paint-dock"
-            inert={focusModeActive}
-            aria-hidden={focusModeActive}
-          >
-            <button
-              className="paint-tool-toggle"
-              aria-label={tr("画笔")}
-              data-tooltip={tr("画笔 (P)")}
-              aria-pressed={tool === "draw"}
-              aria-expanded={tool === "draw"}
-              aria-controls="bottom-paint-tools"
-              disabled={!ready}
-              onClick={() => {
-                if (editSession.current) finishEditing(editSession.current.id);
-                setPaintingCardId(undefined);
-                setTool(tool === "draw" ? "browse" : "draw");
-                setMenu(null);
-              }}
-            >
-              <Paintbrush size={18} />
-            </button>
-            <div className="paint-tools-reveal" id="bottom-paint-tools">
-              <PaintControls
-                active={tool === "draw"}
-                color={brushColor}
-                width={brushWidth}
-                hidden={!!board.strokesHidden}
-                canUndo={paint.canUndo}
-                hasStrokes={!!board.strokes?.length}
-                onColor={setBrushColor}
-                onWidth={setBrushWidth}
-                onUndo={paint.undo}
-                onClear={paint.clear}
-                onHidden={() =>
-                  setBoard((b) => ({ ...b, strokesHidden: !b.strokesHidden }), {
-                    preserveLayout: true,
-                    recordHistory: false,
-                  })
-                }
-              />
-            </div>
-          </div>
-          <div
-            className="toolbar-slot"
-            inert={focusModeActive}
-            aria-hidden={focusModeActive}
-          >
-            <div
-              className="toolbar"
-              role="toolbar"
-              aria-label={tr("新建")}
-              onFocus={(e) => {
-                const tools = [...e.currentTarget.querySelectorAll("button")];
-                tools.forEach(button => { button.tabIndex = button === document.activeElement ? 0 : -1; });
-              }}
-              onKeyDown={(e) => {
-                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-                const tools = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
-                const i = tools.indexOf(e.target as HTMLButtonElement);
-                if (i < 0) return;
-                e.preventDefault();
-                e.stopPropagation();
-                const next = e.key === "Home" ? 0 : e.key === "End" ? tools.length - 1 :
-                  (i + (e.key === "ArrowLeft" ? -1 : 1) + tools.length) % tools.length;
-                tools[next].focus();
-              }}
-              inert={tool === "draw"}
-              aria-hidden={tool === "draw"}
-            >
-              <button
-                data-tooltip={tr("添加任务 (T)")}
-                aria-label={tr("添加任务")}
-                disabled={!ready}
-                onPointerDown={(e) => startToolbarDrag(e, "todo")}
-                onClick={() => toolbarClick(() => addTodo())}
-              >
-                <ListTodo size={18} />
-              </button>
-              <button
-                tabIndex={-1}
-                data-tooltip={tr("上传图片 (I)")}
-                aria-label={tr("上传图片")}
-                disabled={!ready}
-                onPointerDown={(e) => startToolbarDrag(e, "image")}
-                onClick={() =>
-                  toolbarClick(() => {
-                    pendingUpload.current = undefined;
-                    imageInput.current?.click();
-                  })
-                }
-              >
-                <ImagePlus size={18} />
-              </button>
-              <button
-                tabIndex={-1}
-                data-tooltip={tr("上传文件 (U)")}
-                aria-label={tr("上传文件")}
-                disabled={!ready}
-                onPointerDown={(e) => startToolbarDrag(e, "file")}
-                onClick={() =>
-                  toolbarClick(() => {
-                    pendingUpload.current = undefined;
-                    fileInput.current?.click();
-                  })
-                }
-              >
-                <FileUp size={18} />
-              </button>
-              <button
-                tabIndex={-1}
-                data-tooltip={tr("导入目录")}
-                aria-label={tr("导入目录")}
-                disabled={!ready}
-                onClick={() => directoryInput.current?.click()}
-              >
-                <FolderUp size={18} />
-              </button>
-              <button
-                tabIndex={-1}
-                data-tooltip={tr("创建子画布")}
-                aria-label={tr("创建子画布")}
-                disabled={!ready}
-                onPointerDown={(e) => startToolbarDrag(e, "canvas")}
-                onClick={() => toolbarClick(() => addCanvas())}
-              >
-                <PanelsTopLeft size={18} />
-              </button>
-            </div>
-            <button
-              className="drawing-exit"
-              aria-label={tr("退出绘画")}
-              data-tooltip={tr("退出绘画 (Esc)")}
-              inert={tool !== "draw"}
-              aria-hidden={tool !== "draw"}
-              onClick={() => {
-                setTool("browse");
-                requestAnimationFrame(() =>
-                  document
-                    .querySelector<HTMLButtonElement>(".paint-tool-toggle")
-                    ?.focus(),
-                );
-              }}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="20"
-                height="20"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                aria-hidden="true"
-              >
-                <path d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            </button>
-          </div>
-          <FlowchartBottomDock flow={flowMode} />
-          <GalleryBottomDock gallery={galleryMode} />
-        </div>
-        <div className="zoom-controls">
-          <button
-            data-tooltip={tr("缩小 (-)")}
-            aria-label={tr("缩小")}
-            disabled={activeZoomView.z <= MIN_CANVAS_ZOOM}
-            onClick={() => activeZoom(-0.2)}
-          >
-            <Minus size={16} />
-          </button>
-          <button
-            className="zoom-percentage"
-            data-tooltip={tr("重置缩放 (1)")}
-            onClick={() => activeZoom("reset")}
-          >
-            {Math.round(activeZoomView.z * 100)}%
-          </button>
-          <button
-            data-tooltip={tr("放大 (+)")}
-            aria-label={tr("放大")}
-            disabled={activeZoomView.z >= MAX_CANVAS_ZOOM}
-            onClick={() => activeZoom(0.2)}
-          >
-            <Plus size={16} />
-          </button>
-          <i />
-          <button
-            data-tooltip={tr("适应内容 (0)")}
-            aria-label={tr("适应所有内容")}
-            onClick={() =>
-              flowMode.isActive
-                ? flowMode.fitFlowchart()
-                : galleryMode.isActive
-                  ? galleryMode.fitGallery()
-                  : fit()
-            }
-          >
-            <Maximize size={16} />
-          </button>
-        </div>
+        <CanvasBottomDock
+          tool={tool}
+          focusModeActive={focusModeActive}
+          flowchartActive={flowMode.isActive}
+          galleryActive={galleryMode.isActive}
+          ready={ready}
+          brushColor={brushColor}
+          brushWidth={brushWidth}
+          strokesHidden={!!board.strokesHidden}
+          hasStrokes={!!board.strokes?.length}
+          paint={paint}
+          onTogglePaint={() => {
+            if (editSession.current) finishEditing(editSession.current.id);
+            setPaintingCardId(undefined);
+            setTool(tool === "draw" ? "browse" : "draw");
+            setMenu(null);
+          }}
+          onExitPaint={() => {
+            setTool("browse");
+            requestAnimationFrame(() =>
+              document
+                .querySelector<HTMLButtonElement>(".paint-tool-toggle")
+                ?.focus(),
+            );
+          }}
+          onBrushColor={setBrushColor}
+          onBrushWidth={setBrushWidth}
+          onToggleStrokesHidden={() =>
+            setBoard((b) => ({ ...b, strokesHidden: !b.strokesHidden }), {
+              preserveLayout: true,
+              recordHistory: false,
+            })
+          }
+          onStartToolbarDrag={startToolbarDrag}
+          onToolbarClick={toolbarClick}
+          onAddTodo={() => addTodo()}
+          onUploadImage={() => {
+            pendingUpload.current = undefined;
+            imageInput.current?.click();
+          }}
+          onUploadFile={() => {
+            pendingUpload.current = undefined;
+            fileInput.current?.click();
+          }}
+          onImportDirectory={() => directoryInput.current?.click()}
+          onAddCanvas={() => addCanvas()}
+          bottomModeDock={
+            <>
+              {flowMode.isActive && (
+                <Suspense fallback={null}>
+                  <FlowchartBottomDock flow={flowMode} />
+                </Suspense>
+              )}
+              {galleryMode.isActive && (
+                <Suspense fallback={null}>
+                  <GalleryBottomDock gallery={galleryMode} />
+                </Suspense>
+              )}
+            </>
+          }
+        />
+        <CanvasZoomControls
+          zoom={activeZoomView.z}
+          onZoom={activeZoom}
+          onFit={() =>
+            flowMode.isActive
+              ? flowMode.fitFlowchart()
+              : galleryMode.isActive
+                ? galleryMode.fitGallery()
+                : fit()
+          }
+        />
           </>
         )}
-        <FlowchartModeOverlays flow={flowMode} />
-        <GalleryModeOverlays gallery={galleryMode} />
+        {flowMode.isActive && (
+          <Suspense fallback={null}>
+            <FlowchartModeOverlays flow={flowMode} />
+          </Suspense>
+        )}
+        {galleryMode.isActive && (
+          <Suspense fallback={null}>
+            <GalleryModeOverlays gallery={galleryMode} />
+          </Suspense>
+        )}
         {viewMode === "canvas" && <HelpDialog />}
       </main>
       <input
@@ -6002,17 +5754,6 @@ function App({
         data-testid="files"
         type="file"
         multiple
-        hidden
-        onChange={(e) => {
-          void addFiles(e.target.files, pendingUpload.current);
-          pendingUpload.current = undefined;
-          e.target.value = "";
-        }}
-      />
-      <input
-        ref={officeInput}
-        type="file"
-        accept=".xlsx,.docx,.pptx"
         hidden
         onChange={(e) => {
           void addFiles(e.target.files, pendingUpload.current);
@@ -6056,1242 +5797,110 @@ function App({
           e.target.value = "";
         }}
       />
-      {connectionPicker && (
-        <ConnectionTargetDialog
-          cards={visible}
-          from={connectionPicker.from}
-          connections={board.connections}
-          reconnect={connectionPicker.reconnect}
-          onClose={() => setConnectionPicker(undefined)}
-          onConnect={(target) => {
-            setBoard((b) =>
-              connectEndpoints(
-                b,
-                connectionPicker.from,
-                target,
-                connectionPicker.reconnect,
-              ),
-            );
-            setConnectionPicker(undefined);
-          }}
-        />
-      )}
       {menu && showContextMenu && (
-        <CanvasContextMenu x={menu.x} y={menu.y}>
-          {menu.anchorId &&
-            menuCard &&
-            menuCard.kind === "image" &&
-            menuCard.anchors?.some((a) => a.id === menu.anchorId) ? (
-            <button
-              role="menuitem"
-              className="danger"
-              autoFocus
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setMenu(null);
-                  surface.current
-                    ?.querySelector<HTMLButtonElement>(
-                      `[data-card-id="${CSS.escape(menuCard.id)}"] [data-port-anchor="${CSS.escape(menu.anchorId!)}"]`,
-                    )
-                    ?.focus({ preventScroll: true });
-                }
-              }}
-              onClick={() => {
-                removeImageAnchor(menuCard.id, menu.anchorId!);
-                setMenu(null);
-              }}
-            >
-              <Trash2 size={14} />
-              {tr("删除锚点")}
-            </button>
-          ) : menuConnection ? (
-            <ConnectionStyleMenu
-              count={menuConnections.length}
-              routing={menuConnectionSummary.routing}
-              arrowheads={menuConnectionSummary.arrowheads}
-              selectionEffect={menuConnectionSummary.selectionEffect}
-              alwaysFlow={menuConnectionSummary.alwaysFlow}
-              hasLabel={
-                menuConnections.length === 1 && !!menuConnections[0].label
-              }
-              canReverse={
-                menuConnections.length > 0 &&
-                menuConnections.every(
-                  (conn) =>
-                    !(board.connections || []).some(
-                      (other) =>
-                        !menuConnectionSet.has(other.id) &&
-                        sameEndpoint(other.from, conn.to) &&
-                        sameEndpoint(other.to, conn.from),
-                    ),
-                )
-              }
-              onChange={(style) => {
-                if (style)
-                  setBoard(
-                    (b) => ({
-                      ...b,
-                      connections: b.connections?.map((connection) =>
-                        menuConnectionSet.has(connection.id)
-                          ? { ...connection, ...style }
-                          : connection,
-                      ),
-                    }),
-                    { preserveLayout: true },
-                  );
-                setMenu(null);
-                connectionHit(menuConnection.id)?.focus({ preventScroll: true });
-              }}
-              onEditLabel={() => {
-                setMenu(null);
-                selectConnection(menuConnection.id);
-                setEditingConnection(menuConnection.id);
-              }}
-              onReverse={() => {
-                setBoard(
-                  (b) => ({
-                    ...b,
-                    connections: b.connections?.map((connection) =>
-                      menuConnectionSet.has(connection.id)
-                        ? {
-                            ...connection,
-                            from: connection.to,
-                            to: connection.from,
-                            ...(connection.labelPosition !== undefined
-                              ? {
-                                  labelPosition: Number(
-                                    (1 - connection.labelPosition).toFixed(4),
-                                  ),
-                                }
-                              : {}),
-                          }
-                        : connection,
-                    ),
-                  }),
-                  { preserveLayout: true },
-                );
-                setMenu(null);
-                connectionHit(menuConnection.id)?.focus({ preventScroll: true });
-              }}
-              onDelete={() => {
-                setBoard((b) => ({
-                  ...b,
-                  connections: b.connections?.filter(
-                    (connection) => !menuConnectionSet.has(connection.id),
-                  ),
-                }));
-                setSelectedConnections((current) =>
-                  current.filter((id) => !menuConnectionSet.has(id)),
-                );
-                setEditingConnection((current) =>
-                  current && menuConnectionSet.has(current)
-                    ? undefined
-                    : current,
-                );
-                setMenu(null);
-              }}
-            />
-          ) : menu.kind === "canvas" ? (
-            <>
-              <MenuSection label={tr("新建内容")}>
-                <ContextSubmenu key={`${menu.x}:${menu.y}`} label={tr("新建")}>
-                  <MenuButton
-                    shortcut="file"
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("file")}
-                  >
-                    <FileText size={14} />
-                    {tr("文件")}
-                  </MenuButton>
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("meeting")}
-                  >
-                    <NotebookPen size={14} />
-                    {tr("会议纪要")}
-                  </button>
-                  <MenuButton
-                    shortcut="image"
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("image")}
-                  >
-                    <ImagePlus size={14} />
-                    {tr("图片")}
-                  </MenuButton>
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("gallery")}
-                  >
-                    <LayoutGrid size={14} />
-                    {tr("图库")}
-                  </button>
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("xlsx")}
-                  >
-                    <LayoutGrid size={14} />
-                    {tr("Excel 表格")}
-                  </button>
-                  {(["docx", "pptx"] as const).map((kind) => (
-                    <button
-                      key={kind}
-                      role="menuitem"
-                      disabled={!ready}
-                      onClick={() => createFromMenu(kind)}
-                    >
-                      {kind === "docx" ? (
-                        <FileText size={14} />
-                      ) : (
-                        <Monitor size={14} />
-                      )}
-                      {tr(kind === "docx" ? "Word 文档" : "PPT 演示文稿")}
-                    </button>
-                  ))}
-                </ContextSubmenu>
-                <ContextSubmenu label={tr("新建图表")}>
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("mermaid")}
-                  >
-                    <Network size={14} />
-                    Mermaid
-                  </button>
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("flowchart")}
-                  >
-                    <Workflow size={14} />
-                    {tr("流程图")}
-                  </button>
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("mindmap")}
-                  >
-                    <Network size={14} />
-                    {tr("思维导图")}
-                  </button>
-                </ContextSubmenu>
-                <ContextSubmenu
-                  key={`tools-${menu.x}:${menu.y}`}
-                  label={tr("新建工具")}
-                >
-                  <MenuButton
-                    shortcut="todo"
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("todo")}
-                  >
-                    <ListTodo size={14} />
-                    {tr("任务")}
-                  </MenuButton>
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("matter")}
-                  >
-                    <CalendarCheck size={14} />
-                    {tr("事项")}
-                  </button>
-                  {GENERAL_TOOL_KINDS.map(renderToolMenuItem)}
-                </ContextSubmenu>
-                <ContextSubmenu
-                  key={`applications-${menu.x}:${menu.y}`}
-                  label={tr("本地应用")}
-                >
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("vscode")}
-                  >
-                    <Code2 size={14} />
-                    VS Code
-                  </button>
-                  <button
-                    role="menuitem"
-                    disabled={!ready}
-                    onClick={() => createFromMenu("iterm2")}
-                  >
-                    <Terminal size={14} />
-                    {tr("命令执行")}
-                  </button>
-                </ContextSubmenu>
-              </MenuSection>
-              <MenuSection label={tr("内容操作")}>
-                <ExportMenu
-                  disabled={archiveBusy}
-                  onExport={(format) => void exportChoice(format, "canvas")}
-                />
-                <MenuButton
-                  shortcut="paste"
-                  role="menuitem"
-                  onClick={() => {
-                    const r = surface.current!.getBoundingClientRect();
-                    void pasteFromMenu({
-                      x: (menu.x - r.left - view.x) / view.z,
-                      y: (menu.y - r.top - view.y) / view.z,
-                    });
-                  }}
-                >
-                  <ClipboardPaste size={14} />
-                  {tr("粘贴")}
-                </MenuButton>
-              </MenuSection>
-              <MenuSection label={tr("画布层级")}>
-                <MenuButton
-                  shortcut="parent"
-                  role="menuitem"
-                  disabled={!path.length}
-                  onClick={() => navigateCanvas(path.slice(0, -1))}
-                >
-                  <ArrowLeft size={14} />
-                  {tr("返回父画布")}
-                </MenuButton>
-                <button
-                  role="menuitem"
-                  disabled={!workspace.canCreateParent}
-                  onClick={createParentCanvas}
-                >
-                  <FolderUp size={14} />
-                  {tr("创建父画布")}
-                </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    const r = surface.current!.getBoundingClientRect();
-                    addCanvas({
-                      x: (menu.x - r.left - view.x) / view.z,
-                      y: (menu.y - r.top - view.y) / view.z,
-                    });
-                  }}
-                >
-                  <PanelsTopLeft size={14} />
-                  {tr("创建子画布")}
-                </button>
-              </MenuSection>
-            </>
-          ) : (
-            <>
-              {menuCard && (
-                <MenuSection label={tr("内容操作")}>
-                  {(menuCard.kind === "canvas" ||
-                    isDiagramKind(menuCard.kind) ||
-                    menuCard.kind === "file" ||
-                    isApplicationKind(menuCard.kind)) && (
-                    <MenuButton
-                      shortcut={
-                        !isApplicationKind(menuCard.kind) &&
-                        menuCardIds.length === 1
-                          ? "open"
-                          : undefined
-                      }
-                      role="menuitem"
-                      onClick={() => {
-                        setMenu(null);
-                        openCard(menuCard);
-                      }}
-                    >
-                      <ArrowUpRight size={14} />
-                      {isApplicationKind(menuCard.kind)
-                        ? tr("配置关联")
-                        : tr("打开")}
-                    </MenuButton>
-                  )}
-                  {menuCardIds.length === 1 &&
-                    !menuCard.locked &&
-                    !menuCard.masked &&
-                    isMarkdownFile(menuCard) &&
-                    !menuCard.meeting && (
-                      <button
-                        role="menuitem"
-                        onClick={() => {
-                          const targetId = menuCard.id;
-                          setMenu(null);
-                          void convertMarkdownToMeeting(targetId);
-                        }}
-                      >
-                        <NotebookPen size={14} />
-                        {tr("转为会议纪要")}
-                      </button>
-                    )}
-                  {menuCardIds.length === 1 &&
-                    !menuCard.locked &&
-                    !menuCard.masked &&
-                    menuCard.kind === "file" &&
-                    menuCard.meeting && (
-                      <button
-                        role="menuitem"
-                        onClick={() => {
-                          const targetId = menuCard.id;
-                          setMenu(null);
-                          convertMeetingToMarkdown(targetId);
-                        }}
-                      >
-                        <FileText size={14} />
-                        {tr("转为 Markdown 文档")}
-                      </button>
-                    )}
-                  {menuCard.kind === "gallery" &&
-                    !menuCard.masked &&
-                    !menuCard.locked &&
-                    menuCardIds.length === 1 && (
-                      <>
-                        {(menuCard.gallery?.length || 0) > 0 && (
-                          <MenuButton
-                            shortcut="open"
-                            role="menuitem"
-                            onClick={() => {
-                              const cover = menuCard.gallery?.[0];
-                              setMenu(null);
-                              if (cover) {
-                                setGalleryPreview({
-                                  cardId: menuCard.id,
-                                  imageId: cover.id,
-                                });
-                              }
-                            }}
-                          >
-                            <Maximize size={14} />
-                            {tr("放大查看")}
-                          </MenuButton>
-                        )}
-                        <button
-                          role="menuitem"
-                          onClick={() => {
-                            setMenu(null);
-                            enterGalleryMode(menuCard);
-                          }}
-                        >
-                          <Sparkles size={14} />
-                          {tr("展开模式")}
-                        </button>
-                        <button
-                          role="menuitem"
-                          onClick={() => {
-                            const nextViewMode =
-                              menuCard.galleryViewMode === "icon"
-                                ? undefined
-                                : ("icon" as const);
-                            setBoard(
-                              (b) => ({
-                                ...b,
-                                cards: b.cards.map((card) =>
-                                  card.id === menuCard.id
-                                    ? {
-                                        ...card,
-                                        galleryViewMode: nextViewMode,
-                                        ...(card.displayMode === "small"
-                                          ? { displayMode: "medium" as const }
-                                          : {}),
-                                        previewWidth: undefined,
-                                        previewHeight: undefined,
-                                      }
-                                    : card,
-                                ),
-                              }),
-                              { preserveLayout: true },
-                            );
-                            setMenu(null);
-                          }}
-                        >
-                          {menuCard.galleryViewMode === "icon" ? (
-                            <PanelsTopLeft size={14} />
-                          ) : (
-                            <LayoutGrid size={14} />
-                          )}
-                          {menuCard.galleryViewMode === "icon"
-                            ? tr("堆叠模式")
-                            : tr("图标模式")}
-                        </button>
-                        <button
-                          role="menuitem"
-                          onClick={() => {
-                            setMenu(null);
-                            setGalleryPreview(undefined);
-                            setDetail(menuCard.id);
-                          }}
-                        >
-                          <ArrowUpRight size={14} />
-                          {tr("管理图库")}
-                        </button>
-                      </>
-                    )}
-                  {menuCard.kind === "image" &&
-                    !menuCard.masked &&
-                    !menuCard.locked &&
-                    menuCard.displayMode !== "small" &&
-                    menuCardIds.length === 1 && (
-                      <button
-                        role="menuitem"
-                        onClick={() => {
-                          addImageAnchor(
-                            menuCard.id,
-                            menu.x,
-                            menu.y,
-                            !!menu.fromMoreButton,
-                          );
-                          setMenu(null);
-                        }}
-                      >
-                        <Plus size={14} />
-                        {tr("添加锚点")}
-                      </button>
-                    )}
-                  <MenuButton
-                    shortcut="copy"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenu(null);
-                      void copySelected(menuCardIds);
-                    }}
-                  >
-                    <Copy size={14} />
-                    {tr("复制")}
-                  </MenuButton>
-                  <MenuButton
-                    shortcut="cut"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenu(null);
-                      void copySelected(menuCardIds, { cut: true });
-                    }}
-                  >
-                    <Scissors size={14} />
-                    {tr("剪切")}
-                  </MenuButton>
-                  <button
-                    role="menuitem"
-                    onClick={() => {
-                      updatePin(
-                        {
-                          path,
-                          id: menuCard.id,
-                          kind: "card",
-                          name: menuCard.pin || "",
-                        },
-                        menuCard.pin
-                          ? undefined
-                          : (
-                              menuCard.title ||
-                              (menuCard.kind === "flowchart"
-                                ? tr("流程图")
-                                : menuCard.text) ||
-                              (menuCard.kind === "todo" ? "任务" : "组件")
-                            )
-                              .slice(0, 100)
-                              .trim() || "组件",
-                      );
-                      setMenu(null);
-                    }}
-                  >
-                    <Pin size={14} />
-                    {menuCard.pin ? tr("取消 Pin") : "Pin"}
-                  </button>
-                  {(menuCard.kind === "canvas" ||
-                    ((menuCard.kind === "flowchart" ||
-                      menuCard.kind === "image") &&
-                      !menuCard.locked &&
-                      !menuCard.masked)) && (
-                    <button
-                      role="menuitem"
-                      onClick={() => {
-                        setMenu(null);
-                        setRenamingCard(menuCard.id);
-                      }}
-                    >
-                      <Pencil size={14} />
-                      {tr("重命名")}
-                    </button>
-                  )}
-                  <ExportMenu
-                    singleComponent={menuCardIds.length === 1}
-                    flowchartDrawio={
-                      menuCardIds.length === 1 &&
-                      board.cards.find((card) => card.id === menuCardIds[0])
-                        ?.kind === "flowchart"
-                    }
-                    disabled={archiveBusy}
-                    onExport={(format) =>
-                      void exportChoice(format, menuCardIds)
-                    }
-                  />
-                </MenuSection>
-              )}
-              {menuCard && menuCard.kind !== "canvas" && (
-                <MenuSection label={tr("显示模式")}>
-                  <div className="display-mode-options">
-                    {(
-                      [
-                        ["small", tr("小"), Square],
-                        ["medium", tr("中"), PanelsTopLeft],
-                        ["large", tr("大"), Maximize],
-                        ["custom", tr("自定义"), null],
-                      ] as const
-                    ).map(([mode, label, Icon]) => (
-                      <button
-                        key={mode}
-                        role="menuitemradio"
-                        disabled={
-                          mode === "custom" &&
-                          !board.cards.some(
-                            (c) =>
-                              menuCardIds.includes(c.id) &&
-                              c.kind !== "canvas" &&
-                              savedCustomSize(c),
-                          )
-                        }
-                        aria-label={tr("显示模式：{0}", label)}
-                        title={label}
-                        aria-checked={
-                          (menuCard.displayMode || "medium") === mode
-                        }
-                        onClick={() => {
-                          setBoard(
-                            (b) => ({
-                              ...b,
-                              cards: b.cards.map((c) => {
-                                if (
-                                  !menuCardIds.includes(c.id) ||
-                                  c.kind === "canvas"
-                                )
-                                  return c;
-                                const customSize = savedCustomSize(c);
-                                if (mode === "custom" && !customSize) return c;
-                                return {
-                                  ...c,
-                                  displayMode: mode,
-                                  customSize,
-                                  previewWidth: undefined,
-                                  previewHeight: undefined,
-                                };
-                              }),
-                            }),
-                            { preserveLayout: true },
-                          );
-                          setMenu(null);
-                        }}
-                      >
-                        {Icon ? <Icon size={18} /> : label}
-                      </button>
-                    ))}
-                  </div>
-                </MenuSection>
-              )}
-              <MenuSection label={tr("内容显示")}>
-                {menuCard && (
-                  <button
-                    role="menuitem"
-                    onClick={() => {
-                      setLockRequest({
-                        id: menuCard.id,
-                        path: [...path],
-                        mode: menuCard.locked
-                          ? "unlock"
-                          : menuCard.lock
-                            ? "relock"
-                            : "lock",
-                      });
-                      setMenu(null);
-                    }}
-                  >
-                    <LockKeyhole size={14} />
-                    {tr(
-                      menuCard.locked
-                        ? "密码解锁"
-                        : menuCard.lock
-                          ? "重新锁定"
-                          : "密码锁定",
-                    )}
-                  </button>
-                )}
-                {menuCard?.lock && (
-                  <button
-                    role="menuitem"
-                    onClick={() => {
-                      setLockRequest({
-                        id: menuCard.id,
-                        path: [...path],
-                        mode: "remove",
-                      });
-                      setMenu(null);
-                    }}
-                  >
-                    <LockKeyhole size={14} />
-                    {tr("取消加密")}
-                  </button>
-                )}
-                <MenuButton
-                  shortcut="mask"
-                  role="menuitem"
-                  onClick={() =>
-                    toggleMasked(menuCard ? menuCardIds : [], menuGroup?.id)
-                  }
-                >
-                  {menuMasked ? <Eye size={14} /> : <EyeOff size={14} />}
-                  <span>{menuMasked ? tr("取消遮罩") : tr("遮罩")}</span>
-                </MenuButton>
-                <button
-                  role="menuitem"
-                  disabled={!!menuCard?.locked}
-                  onClick={() => {
-                    const item = menuCard || menuGroup;
-                    if (item)
-                      setRemarkDraft({
-                        id: item.id,
-                        kind: menuCard ? "card" : "group",
-                        text: item.remark || "",
-                      });
-                    setMenu(null);
-                  }}
-                >
-                  <MessageSquare size={14} />
-                  {tr("备注")}
-                </button>
-              </MenuSection>
-              <MenuSection label={tr("外观")}>
-                <ColorPalette
-                  value={menuCard?.color || menuGroup?.color}
-                  onChange={changeBackground}
-                />
-              </MenuSection>
-              <MenuSection label={tr("删除操作")}>
-                <MenuButton
-                  shortcut="delete"
-                  className="danger"
-                  role="menuitem"
-                  onClick={() =>
-                    deleteItems(
-                      menuCardIds,
-                      menu.kind === "group" ? menu.id : undefined,
-                    )
-                  }
-                >
-                  <Trash2 size={14} />
-                  {tr("删除")}
-                </MenuButton>
-              </MenuSection>
-            </>
-          )}
-        </CanvasContextMenu>
-      )}
-      {remarkDraft && (
-        <ModalBackdrop className="modal-backdrop">
-          <form
-            className="modal compact"
-            role="dialog"
-            aria-modal="true"
-            aria-label={tr("编辑备注")}
-            onSubmit={(e) => {
-              e.preventDefault();
-              const { id, kind, text } = remarkDraft;
-              setBoard(
-                (b) => ({
-                  ...b,
-                  cards:
-                    kind === "card"
-                      ? b.cards.map((c) =>
-                          c.id === id ? { ...c, remark: text || undefined } : c,
-                        )
-                      : b.cards,
-                  groups:
-                    kind === "group"
-                      ? b.groups.map((g) =>
-                          g.id === id ? { ...g, remark: text || undefined } : g,
-                        )
-                      : b.groups,
-                }),
-                { preserveLayout: true },
-              );
-              setRemarkDraft(undefined);
-            }}
-          >
-            <div className="modal-heading">
-              <span>{tr("备注")}</span>
-              <button
-                type="button"
-                aria-label={tr("关闭备注")}
-                onClick={() => setRemarkDraft(undefined)}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <textarea
-              autoFocus
-              aria-label={tr("备注内容")}
-              className="remark-editor"
-              maxLength={10000}
-              value={remarkDraft.text}
-              onChange={(e) =>
-                setRemarkDraft({ ...remarkDraft, text: e.target.value })
-              }
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setRemarkDraft(undefined);
-                }
-              }}
-            />
-            <div className="modal-bottom">
-              <button
-                type="button"
-                onClick={() => setRemarkDraft({ ...remarkDraft, text: "" })}
-              >
-                {tr("清空")}
-              </button>
-              <button className="primary">{tr("保存备注")}</button>
-            </div>
-          </form>
-        </ModalBackdrop>
-      )}
-
-      {lockRequest && (
-        <ComponentLockDialog
-          key={lockRequest.mode + ":" + (lockRequest.id || "copy")}
-          mode={lockRequest.mode}
-          automatic={
-            (lockRequest.mode === "lock" || lockRequest.mode === "relock") &&
-            hasMasterAuthorization(
-              locateBoard(root, lockRequest.path).board.cards.find(
-                (c) => c.id === lockRequest.id,
-              )?.lock?.profile || findLockProfile(root),
-            )
-          }
-          inherited={!!locateBoard(root, lockRequest.path).board.protection}
-          first={lockRequest.mode === "lock" && !findLockProfile(root)}
-          onClose={() => setLockRequest(null)}
-          onSubmit={async (password) => {
-            setLockBusy(true);
-            try {
-              const request = lockRequest;
-              const snapshot = latestWorkspace.current;
-              const located = locateBoard(snapshot.root, request.path);
-              if (JSON.stringify(located.path) !== JSON.stringify(request.path))
-                throw Error("组件已更改，请重试");
-              let updated: Board;
-              let old: Card | undefined;
-              if (request.mode === "copy" && request.fragment) {
-                const result = await duplicateProtected(
-                  located.board,
-                  request.fragment,
-                  request.offset || 30,
-                  password,
-                );
-                updated = replaceBoard(
-                  snapshot.root,
-                  request.path,
-                  () => result.board,
-                );
-              } else {
-                old = located.board.cards.find((c) => c.id === request.id);
-                if (!old) throw Error("组件已更改，请重试");
-                const profile =
-                  old.lock?.profile ||
-                  findLockProfile(snapshot.root) ||
-                  (await createLockProfile(password));
-                const next =
-                  request.mode === "remove"
-                    ? await removeEncryption(old, password, snapshot.root)
-                    : request.mode === "unlock"
-                      ? await unlockIsolated(old, password, snapshot.root)
-                      : await lockCard(old, profile, password || undefined);
-                updated = replaceBoard(snapshot.root, request.path, (b) => {
-                  const nextBoard = {
-                    ...b,
-                    cards: b.cards.map((c) => (c.id === old!.id ? next : c)),
-                  };
-                  return request.mode === "remove" && b.protection
-                    ? inheritProtection(nextBoard, b.protection)
-                    : nextBoard;
-                });
-                updated = {
-                  ...updated,
-                  lockProfile: snapshot.root.lockProfile || profile,
-                };
-              }
-              if (currentLockRequest.current !== request) return;
-              if (latestWorkspace.current.root !== snapshot.root)
-                throw Error("组件已更改，请重试");
-              const adopted = await localSyncCoordinator.writeAdoptedBoard(
-                updated,
-                snapshot.view,
-                snapshot.navigation,
-              );
-              if (
-                currentLockRequest.current !== request ||
-                latestWorkspace.current.root !== snapshot.root
-              )
-                return;
-              if (request.mode !== "unlock" && request.mode !== "copy") {
-                if (old && request.mode !== "remove") forgetCard(old);
-                internalCopy.current = null;
-                setCopyFiles([]);
-                await clearCanvasClipboard();
-              }
-              if (request.mode === "remove") releaseUnusedKeys(updated);
-              clearCanvasUI();
-              setLockRequest(null);
-              // A security boundary must not be undone into an unauthenticated plaintext snapshot.
-              if (request.mode === "unlock" || request.mode === "copy")
-                workspace.updateRoot(updated, { preserveLayout: true });
-              else restore(adopted.board, snapshot.view, snapshot.navigation);
-            } finally {
-              setLockBusy(false);
-            }
-          }}
+        <CanvasContextMenus
+          menu={menu}
+          surfaceRef={surface}
+          board={board}
+          path={path}
+          view={view}
+          ready={ready}
+          archiveBusy={archiveBusy}
+          canCreateParent={workspace.canCreateParent}
+          menuCard={menuCard}
+          menuCardIds={menuCardIds}
+          menuGroup={menuGroup}
+          menuConnection={menuConnection}
+          menuConnections={menuConnections}
+          menuConnectionSet={menuConnectionSet}
+          menuConnectionSummary={menuConnectionSummary}
+          menuMasked={menuMasked}
+          setMenu={setMenu}
+          setBoard={setBoard}
+          setSelectedConnections={setSelectedConnections}
+          setEditingConnection={setEditingConnection}
+          setLockRequest={setLockRequest}
+          setRemarkDraft={setRemarkDraft}
+          setGalleryPreview={setGalleryPreview}
+          setDetail={setDetail}
+          setRenamingCard={setRenamingCard}
+          connectionHit={connectionHit}
+          selectConnection={selectConnection}
+          removeImageAnchor={removeImageAnchor}
+          addImageAnchor={addImageAnchor}
+          createFromMenu={createFromMenu}
+          renderToolMenuItem={renderToolMenuItem}
+          exportChoice={exportChoice}
+          pasteFromMenu={pasteFromMenu}
+          navigateCanvas={navigateCanvas}
+          createParentCanvas={createParentCanvas}
+          addCanvas={addCanvas}
+          openCard={openCard}
+          convertMarkdownToMeeting={convertMarkdownToMeeting}
+          convertMeetingToMarkdown={convertMeetingToMarkdown}
+          enterGalleryMode={enterGalleryMode}
+          copySelected={copySelected}
+          updatePin={updatePin}
+          toggleMasked={toggleMasked}
+          changeBackground={changeBackground}
+          deleteItems={deleteItems}
         />
       )}
-      {current?.kind === "image" && (
-        <ImagePreview
-          images={canvasImages(board)}
-          current={current}
-          onChange={setDetail}
-          onClose={() => setDetail(undefined)}
-          onDownload={(card) => void downloadCard(card)}
-        />
-      )}
-      {current?.kind === "gallery" && (
-        <GalleryDialog
-          card={current}
-          previewOpen={Boolean(galleryPreviewCurrent)}
-          onUpdate={(patch) =>
-            updateCards((cards) =>
-              cards.map((card) =>
-                card.id === current.id ? { ...card, ...patch } : card,
-              ),
-            )
-          }
-          onAddFiles={(files) => addGalleryFiles(current.id, files)}
-          onOpenPreview={(imageId) =>
-            setGalleryPreview({ cardId: current.id, imageId })
-          }
-          onDownloadAll={() => void downloadCard(current)}
-          onDownloadImage={(image) =>
-            download(image.blob, image.title || "image.png")
-          }
-          onClose={() => setDetail(undefined)}
-        />
-      )}
-      {galleryPreviewCurrent && (
-        <ImagePreview
-          images={galleryPreviewImages}
-          current={galleryPreviewCurrent}
-          navigationLabel={tr("当前图库图片")}
-          onChange={(imageId) =>
-            setGalleryPreview((prev) =>
-              prev ? { cardId: prev.cardId, imageId } : undefined,
-            )
-          }
-          onClose={() => setGalleryPreview(undefined)}
-          onDownload={(image) =>
-            download(image.blob, image.title || "image.png")
-          }
-        />
-      )}
-      {current && DiagramEditor && (
-        <DiagramEditor
-          key={current.id}
-          text={current.text}
-          onClose={() => setDetail(undefined)}
-          onSave={(text) => {
-            if (text !== current.text)
-              updateCards((cards) =>
-                cards.map((card) =>
-                  card.id === current.id
-                    ? {
-                        ...card,
-                        text,
-                        ...(card.kind === "mermaid"
-                          ? { width: undefined, height: undefined }
-                          : {}),
-                      }
-                    : card,
-                ),
-              );
-            setDetail(undefined);
-          }}
-        />
-      )}
-      {current &&
-        current.kind !== "image" &&
-        current.kind !== "gallery" &&
-        !DiagramEditor && (
-        <ModalBackdrop>
-          <div
-            className={`modal detail-modal${current.kind === "file" ? " file-detail-modal" : ""}`}
-            role="dialog"
-            aria-modal="true"
-            aria-label={tr("内容详情")}
-          >
-            <div className="modal-heading">
-              <span>{current.title}</span>
-              <button
-                aria-label={tr("关闭详情")}
-                onClick={() => {
-                  if (
-                    editSession.current &&
-                    editSession.current.id === current.id
-                  )
-                    finishEditing(current.id);
-                  setDetail(undefined);
-                }}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            {current.kind === "todo" ? (
-              <div className="group-component-editor">
-                <TodoEditor
-                  tasks={current.tasks || []}
-                  initialTask={editingTask}
-                  initialOffset={editingTaskOffset}
-                  onChange={(tasks) => {
-                    if (editSession.current?.id === current.id) {
-                      changeTodo(current.id, tasks);
-                    } else {
-                      updateCards((cards) =>
-                        cards.map((c) =>
-                          c.id === current.id ? { ...c, tasks } : c,
-                        ),
-                      );
-                      void syncMeetingMarkdownFromTodo(current.id, tasks);
-                    }
-                  }}
-                  onFinish={(cancelled) => {
-                    finishEditing(current.id, cancelled);
-                    setDetail(undefined);
-                  }}
-                />
-              </div>
-            ) : currentOfficeKind ? (
-              <OfficePreview
-                key={current.id}
-                kind={currentOfficeKind}
-                blob={current.blob}
-                slidePage={current.slidePage}
-                onSlideChange={(slidePage) =>
-                  setBoard(
-                    (board) => ({
-                      ...board,
-                      cards: board.cards.map((card) =>
-                        card.id === current.id ? { ...card, slidePage } : card,
-                      ),
-                    }),
-                    { recordHistory: false },
-                  )
-                }
-                onSave={saveOfficeFile}
-                onDownload={() => void downloadCard(current)}
-              />
-            ) : current.kind === "file" && isXlsxFile(current) ? (
-              <XlsxPreview
-                key={current.id}
-                blob={current.blob}
-                large
-                onDownload={() => void downloadCard(current)}
-                onSave={saveOfficeFile}
-              />
-            ) : current.kind === "file" && isTextFile(current) ? (
-              <InlineFileEditor
-                key={current.id}
-                card={current}
-                toolbarHost={null}
-                inlineToolbar
-                contacts={current.meeting ? root.contacts || [] : undefined}
-                onRegisterFlush={(fn) => {
-                  flushActiveEditor.current = fn;
-                }}
-                onChange={(patch, meta) => {
-                  const { plainText, ...cardPatch } = patch;
-                  if (editSession.current?.id === current.id) {
-                    changeFile(current.id, patch, meta);
-                  } else {
-                    updateCards((cards) =>
-                      cards.map((card) =>
-                        card.id === current.id
-                          ? { ...card, ...cardPatch }
-                          : card,
-                      ),
-                    );
-                    if (plainText !== undefined && current.meeting) {
-                      syncAttachedTodosFromMarkdown(current.id, plainText);
-                    }
-                  }
-                }}
-                onUpdateMeetingMeta={
-                  current.meeting
-                    ? (patch) => updateMeetingMeta(current.id, patch)
-                    : undefined
-                }
-                onGenerateMeetingTodos={
-                  current.meeting
-                    ? (md) => generateMeetingTodos(current.id, md)
-                    : undefined
-                }
-                onConvertToMeeting={
-                  isMarkdownFile(current) &&
-                  !current.meeting &&
-                  !current.locked &&
-                  !current.masked
-                    ? (md) => {
-                        void convertMarkdownToMeeting(current.id, md);
-                      }
-                    : undefined
-                }
-                onConvertToMarkdown={
-                  current.meeting && !current.locked && !current.masked
-                    ? () => convertMeetingToMarkdown(current.id)
-                    : undefined
-                }
-                onFinish={(cancelled) => {
-                  finishEditing(current.id, cancelled);
-                  setDetail(undefined);
-                }}
-                onDownload={() => void downloadCard(current)}
-              />
-            ) : (
-              <>
-                <div className="detail-content">
-                  <Attachment card={current} large />
-                </div>
-                <div className="modal-bottom">
-                  <small>{current.mime || tr("文件")}</small>
-                  <button
-                    className="primary"
-                    onClick={() => void downloadCard(current)}
-                  >
-                    <Download size={15} />
-                    {tr("下载原文件")}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </ModalBackdrop>
-      )}
-      {applicationDraft && (
-        <ApplicationDialog
-          key={
-            applicationDraft.id ||
-            `${applicationDraft.kind}:${applicationDraft.x}:${applicationDraft.y}`
-          }
-          draft={applicationDraft}
-          onSave={saveApplication}
-          onClose={() => setApplicationDraft(undefined)}
-          onSetup={() => setLauncherSetup({})}
-        />
-      )}
-      {launcherSetup && (
-        <LocalLauncherDialog
-          pending={!!launcherSetup.commands}
-          onClose={() => setLauncherSetup(undefined)}
-          onReady={() => {
-            const commands = launcherSetup.commands;
-            setLauncherSetup(undefined);
-            if (commands) {
-              try {
-                openApplicationUrl(itermUrl(commands));
-              } catch (error) {
-                notify(
-                  error instanceof Error ? error.message : "无法打开 iTerm2",
-                );
-              }
-            }
-          }}
-        />
-      )}
-      {confirmImport && (
-        <ModalBackdrop className="modal-backdrop">
-          <div
-            className="modal compact"
-            role="dialog"
-            aria-modal="true"
-            aria-label={tr("确认导入")}
-          >
-            <div className="modal-heading">
-              <span>
-                {confirmImport.workspace
-                  ? tr("还原工作区备份")
-                  : tr("导入画布")}
-              </span>
-            </div>
-            <p>
-              {confirmImport.workspace
-                ? tr(
-                    "将替换整个工作区，包含 {0} 个画布、{1} 个组件，并恢复各层视图及所在层级。",
-                    workspaceCounts(confirmImport.board).canvases,
-                    workspaceCounts(confirmImport.board).components,
-                  )
-                : tr(
-                    "替换当前画布？（{0} 项）",
-                    confirmImport.board.cards.length,
-                  )}
-            </p>
-            <div className="modal-bottom">
-              <button
-                className="button"
-                disabled={importBusy}
-                onClick={() => setConfirmImport(null)}
-              >
-                {tr("取消")}
-              </button>
-              <button
-                className="primary"
-                disabled={importBusy}
-                onClick={async () => {
-                  const imported = confirmImport;
-                  setImportBusy(true);
-                  try {
-                    if (imported.workspace) {
-                      const adopted = await localSyncCoordinator.writeAdoptedBoard(
-                        imported.board,
-                        imported.workspace.view,
-                        imported.workspace.navigation,
-                      );
-                      const snapshot = {
-                        board: adopted.board,
-                        ...imported.workspace,
-                      };
-                      clearCanvasUI();
-                      workspace.importSnapshot(snapshot);
-                      notify("工作区已完整还原");
-                    } else {
-                      setBoard(imported.board, { preserveLayout: true });
-                      setConfirmImport(null);
-                      setSelection([]);
-                      setDetail(undefined);
-                      fit(imported.board.cards, imported.board.groups);
-                      notify("画布已导入");
-                    }
-                  } catch (error) {
-                    notify(
-                      error instanceof Error && error.message
-                        ? tr(
-                            "还原失败，原工作区已保留：{0}",
-                            tr(error.message),
-                          )
-                        : "还原失败，原工作区已保留",
-                    );
-                  } finally {
-                    setImportBusy(false);
-                  }
-                }}
-              >
-                {importBusy ? tr("正在还原…") : tr("确认替换")}
-              </button>
-            </div>
-          </div>
-        </ModalBackdrop>
-      )}
+      <CanvasDialogs
+        root={root}
+        board={board}
+        visible={visible}
+        current={current}
+        editingTask={editingTask}
+        editingTaskOffset={editingTaskOffset}
+        connectionPicker={connectionPicker}
+        remarkDraft={remarkDraft}
+        lockRequest={lockRequest}
+        currentLockRequest={currentLockRequest}
+        latestWorkspace={latestWorkspace}
+        internalCopy={internalCopy}
+        editSession={editSession}
+        flushActiveEditor={flushActiveEditor}
+        galleryPreviewImages={galleryPreviewImages}
+        galleryPreviewCurrent={galleryPreviewCurrent}
+        applicationDraft={applicationDraft}
+        launcherSetup={launcherSetup}
+        confirmImport={confirmImport}
+        importBusy={importBusy}
+        setConnectionPicker={setConnectionPicker}
+        setRemarkDraft={setRemarkDraft}
+        setLockRequest={setLockRequest}
+        setLockBusy={setLockBusy}
+        setCopyFiles={setCopyFiles}
+        setDetail={setDetail}
+        setGalleryPreview={setGalleryPreview}
+        setApplicationDraft={setApplicationDraft}
+        setLauncherSetup={setLauncherSetup}
+        setConfirmImport={setConfirmImport}
+        setImportBusy={setImportBusy}
+        setSelection={setSelection}
+        setBoard={setBoard}
+        updateCards={updateCards}
+        updateRoot={workspace.updateRoot}
+        importSnapshot={workspace.importSnapshot}
+        restore={restore}
+        clearCanvasUI={clearCanvasUI}
+        download={download}
+        downloadCard={downloadCard}
+        addGalleryFiles={addGalleryFiles}
+        finishEditing={finishEditing}
+        changeTodo={changeTodo}
+        syncMeetingMarkdownFromTodo={syncMeetingMarkdownFromTodo}
+        changeFile={changeFile}
+        syncAttachedTodosFromMarkdown={syncAttachedTodosFromMarkdown}
+        updateMeetingMeta={updateMeetingMeta}
+        generateMeetingTodos={generateMeetingTodos}
+        convertMarkdownToMeeting={convertMarkdownToMeeting}
+        convertMeetingToMarkdown={convertMeetingToMarkdown}
+        saveApplication={saveApplication}
+        fit={fit}
+        notify={notify}
+      />
       {createPreview && (
         <div
           className="creation-preview"

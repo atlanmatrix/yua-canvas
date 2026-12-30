@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { toggleMarkdownTaskLine } from "../../src/markdownTasks";
+import { toggleMarkdownTaskLine } from "../../src/features/editors/markdownTasks";
 import {
   applyMeetingHeaderToMarkdown,
   applyTasksToMarkdownGroup,
@@ -12,7 +12,7 @@ import {
   syncTasksPreserveIds,
   validMeetingMeta,
   validMeetingTodoLink,
-} from "../../src/meetingMinutes";
+} from "../../src/features/schedule/meetingMinutes";
 
 describe("meetingMinutes", () => {
   test("validates meeting metadata and todo links", () => {

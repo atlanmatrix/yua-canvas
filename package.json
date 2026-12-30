@@ -9,17 +9,12 @@
     "test:chrome": "node --test tests/card-chrome-check.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "test": "npm run test:unit && node scripts/run-e2e.mjs",
-    "check:fast": "npm run check:chrome && tsc --noEmit && npm run check:worker && npm run test:unit && npm run test:chrome && npm run test:cloud",
+    "check:fast": "npm run check:chrome && tsc --noEmit && npm run test:unit && npm run test:chrome",
     "test:unit": "vitest run",
     "test:smoke": "node scripts/run-e2e.mjs tests/canvas.spec.ts tests/card-chrome-integrity.spec.ts tests/clipboard.spec.ts tests/schedule-core.spec.ts tests/cloud.spec.ts tests/spotlight-search.spec.ts tests/connections.spec.ts tests/flowchart.spec.ts tests/component-lock.spec.ts tests/multi-tab-sync.spec.ts",
     "test:e2e": "node scripts/run-e2e.mjs",
     "test:e2e:dev": "PW_DEV_SERVER=1 playwright test",
     "test:all": "npm run check:fast && npm run test:e2e && npm run test:pwa",
-    "check:worker": "tsc -p worker/tsconfig.json",
-    "dev:cloud": "wrangler dev --port 8787",
-    "db:local": "wrangler d1 migrations apply yua-canvas --local",
-    "deploy:cloud": "npm run build && npm run check:worker && wrangler deploy",
-    "test:cloud": "node --test tests/cloud-api.mjs",
     "test:pwa": "node --test tests/pwa-production.mjs",
     "icons": "node scripts/render-icons.mjs"
   },
@@ -54,11 +49,9 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
-    "read-excel-file": "^9.3.17",
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261027.1",
     "@playwright/test": "^1.64.1",
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
@@ -67,7 +60,6 @@
     "prettier": "^3.9.10",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
-    "vitest": "^5.1.2",
-    "wrangler": "^4.153.0"
+    "vitest": "^5.1.2"
   }
 }

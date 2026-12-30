@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import type { E2eRuntimeOverrides } from "../src/runtimeConfig";
+import type { E2eRuntimeOverrides } from "../src/shared/runtimeConfig";
 
 export async function setE2eConfig(page: Page, config: E2eRuntimeOverrides) {
   await page.addInitScript((overrides) => {

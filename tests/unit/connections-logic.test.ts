@@ -42,8 +42,8 @@ import {
   simplifyOrthogonalPoints,
   summarizeConnectionStyles,
   validEndpoint,
-} from "../../src/connections";
-import type { Board, Card } from "../../src/storage";
+} from "../../src/features/canvas/connections";
+import type { Board, Card } from "../../src/data";
 
 const cards: Card[] = [
   {
