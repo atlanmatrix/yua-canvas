@@ -2,6 +2,7 @@ import {
   Fragment,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1046,6 +1047,7 @@ export function SpotlightSearch({
   const listRef = useRef<HTMLDivElement>(null);
   const previewCardRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
+  const pendingCaretRef = useRef<number | null>(null);
   const [query, setQuery] = useState(() => readLastSpotlightQuery());
   const [activeIndex, setActiveIndex] = useState(0);
   const [decodedTexts, setDecodedTexts] = useState<Map<string, string>>(
@@ -1645,30 +1647,42 @@ export function SpotlightSearch({
   }, [inlineCompletion, calcResult, conversionQuery, candidates]);
 
   const updateQuery = (next: string) => {
+    pendingCaretRef.current = null;
     setQuery(next);
     saveLastSpotlightQuery(next);
   };
 
-  const applyCommandCompletion = (commandName: string) => {
-    const next = `/${commandName} `;
-    updateQuery(next);
-    requestAnimationFrame(() => {
+  const applyQueryWithCaret = (next: string) => {
+    if (next === query) {
+      pendingCaretRef.current = null;
       const input = inputRef.current;
-      if (!input) return;
-      input.focus({ preventScroll: true });
-      input.setSelectionRange(next.length, next.length);
-    });
+      if (input) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(next.length, next.length);
+      }
+      return;
+    }
+    updateQuery(next);
+    pendingCaretRef.current = next.length;
+  };
+
+  const applyCommandCompletion = (commandName: string) => {
+    applyQueryWithCaret(`/${commandName} `);
   };
 
   const applyExampleQuery = (example: string) => {
-    updateQuery(example);
-    requestAnimationFrame(() => {
-      const input = inputRef.current;
-      if (!input) return;
-      input.focus({ preventScroll: true });
-      input.setSelectionRange(example.length, example.length);
-    });
+    applyQueryWithCaret(example);
   };
+
+  useLayoutEffect(() => {
+    const caret = pendingCaretRef.current;
+    if (caret === null) return;
+    pendingCaretRef.current = null;
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(caret, caret);
+  }, [query]);
 
   useEffect(() => {
     const input = inputRef.current;

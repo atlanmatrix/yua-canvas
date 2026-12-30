@@ -1,15 +1,14 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import {
+  importBoard as importCanvasBoard,
+  readCamera as camera,
+  waitForReady,
+} from "./helpers";
 import { pdfFixture } from "./pdf-fixture.mjs";
 
 const TINY_PNG_DATA_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-
-const camera = (page: Page) =>
-  page.locator(".world").evaluate((el) => {
-    const m = new DOMMatrix(getComputedStyle(el).transform);
-    return { x: m.e, y: m.f, z: m.a };
-  });
 
 const cardPos = (page: Page, id: string) =>
   page.locator(`.card[data-card-id="${id}"]`).evaluate((el) => ({
@@ -19,15 +18,8 @@ const cardPos = (page: Page, id: string) =>
 
 async function importBoard(page: Page, board: unknown) {
   await page.goto("/");
-  await expect(
-    page.getByRole("button", { name: "添加任务", exact: true }),
-  ).toBeEnabled();
-  await page.getByTestId("import").setInputFiles({
-    name: "non-active.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(board)),
-  });
-  await page.getByRole("button", { name: "确认替换", exact: true }).click();
+  await waitForReady(page);
+  await importCanvasBoard(page, board, "non-active.json");
   await page.getByRole("button", { name: "关闭提示", exact: true }).click();
   await page.mouse.click(5, 500);
 }

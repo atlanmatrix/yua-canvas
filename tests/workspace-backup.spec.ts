@@ -491,7 +491,9 @@ test("a slow restore suspends pending autosave until the imported workspace is a
   await seed(page);
   await saved(page);
   const bytes = await backup(page);
-  await page.clock.install();
+  const clockStart = Date.now();
+  await page.clock.install({ time: clockStart });
+  await page.clock.pauseAt(clockStart);
   await goToParent(page);
   await goToParent(page);
   await upload(page, bytes);

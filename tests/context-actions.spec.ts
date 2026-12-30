@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Locator } from "@playwright/test";
+import { test, expect, type Page, type Locator } from "./fixtures";
 const card = (page: Page, id: string) =>
   page.locator(`.card[data-card-id="${id}"]`);
 async function setup(page: Page, legacy = false) {
@@ -181,7 +181,6 @@ test("selection has no toolbar; context menus group capabilities for multiple se
     "border-top-style",
     "solid",
   );
-  await page.screenshot({ path: "/tmp/yua-menu-sections-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect
     .poll(async () => {
@@ -191,7 +190,6 @@ test("selection has no toolbar; context menus group capabilities for multiple se
       );
     })
     .toBe(true);
-  await page.screenshot({ path: "/tmp/yua-menu-sections-mobile.png" });
   await page.keyboard.press("Escape");
   expect(await snapshot(page)).toEqual(original);
 });

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./fixtures";
 import { openSettings, openSettingsDialog } from "./settings-helper.mjs";
 
 const textBlob = (text: string) =>

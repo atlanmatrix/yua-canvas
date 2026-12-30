@@ -220,16 +220,22 @@ test("double-tapping empty canvas creates exactly one text and touch ports make 
   await touch.send("touchMove", [
     { id: 1, x: dest.x + dest.width / 2, y: dest.y + dest.height / 2 },
   ]);
+  await expect(page.locator(".target-active")).toHaveCount(1);
   await touch.send("touchEnd", []);
+  const thirdId = await third.getAttribute("data-card-id");
+  await expect
+    .poll(async () =>
+      page.evaluate(async () => {
+        const links = (
+          await (await (window as any).__yuaTest("storage")).readBoard()
+        )?.connections;
+        return links?.length === 1 ? links[0].to.card : null;
+      }),
+    )
+    .toBe(thirdId);
   await expect(
     page.locator('.save-indicator[data-state="已保存至本地"]'),
   ).toBeVisible();
-  const links = await page.evaluate(
-    async () =>
-      (await (await (window as any).__yuaTest("storage")).readBoard())!.connections,
-  );
-  expect(links).toHaveLength(1);
-  expect(links![0].to.card).toBe(await third.getAttribute("data-card-id"));
   await touch.close();
 });
 

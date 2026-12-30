@@ -1,5 +1,5 @@
 import { openSettings, exportCanvas } from "./settings-helper.mjs";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./fixtures";
 async function load(page: Page, groups: unknown[] = [], cards: unknown[] = []) {
   await page.goto("/");
   await page.getByTestId("import").setInputFiles({

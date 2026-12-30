@@ -1,5 +1,5 @@
 import { openSettings, exportCanvas } from "./settings-helper.mjs";
-import { test, expect, type Page, type Locator } from "@playwright/test";
+import { test, expect, type Page, type Locator } from "./fixtures";
 const pixel =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 const note = (id: string, x = 100, y = 100) => ({
@@ -339,7 +339,6 @@ test("toolbar and background create nested canvases with separate views, content
   await expect(page.getByTestId("card")).toHaveCount(2);
   await expect(page.getByText("子画布里的文本", { exact: true })).toBeVisible();
   expect(await view(page)).toEqual(childView);
-  await page.screenshot({ path: "/tmp/yua-nested-canvas.png" });
   await page.getByRole("button", { name: "返回父画布" }).click();
   await expect(page.getByTestId("card")).toHaveCount(3);
   expect(await view(page)).toEqual(rootView);

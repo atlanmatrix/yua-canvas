@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { waitForSaved } from "./helpers";
 import { openSchedule, waitScheduleSaved } from "./schedule-helpers";
 
 test("right-click 2D drag shows distinct sheet boundaries, navigates smoothly across months and years past 50%, and supports Escape cancel", async ({
@@ -939,8 +940,7 @@ test("dragging schedule items moves single-day, multi-day, cross-month, and link
   await expect(matterCard.locator(".matter-meta")).toContainText("2026年12月9日");
   await expect(matterCard.locator(".matter-meta")).toContainText("14:30-16:00");
 
-  // Wait for debounced IndexedDB board persistence before reload
-  await page.waitForTimeout(600);
+  await waitForSaved(page);
   await page.reload();
   const persistedMatter = page.locator(".card-matter", {
     hasText: "拖拽联动事项",

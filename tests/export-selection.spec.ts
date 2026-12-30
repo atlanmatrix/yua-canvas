@@ -378,7 +378,6 @@ test.describe("touch export menu", () => {
     const bounds = (await exportBtn.boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(8);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(382);
-    await page.screenshot({ path: "/tmp/yua-export-settings-touch.png" });
     const backup = await bytes(page, () => exportBtn.tap());
     expect(JSON.parse(backup.data.toString()).cards).toHaveLength(0);
     await expect(page.locator(".settings-popover")).not.toBeVisible();

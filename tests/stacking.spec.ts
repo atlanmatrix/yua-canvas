@@ -1,4 +1,4 @@
-import { openTextEditor } from "./helpers";
+import { importBoard, openTextEditor, waitForSaved } from "./helpers";
 import { test, expect, type Page } from "@playwright/test";
 
 async function rectangles(page: Page) {
@@ -43,12 +43,7 @@ test("overlapping imports, creation, resizing and duplication preserve all other
       color: "#ffffff",
     },
   ];
-  await page.getByTestId("import").setInputFiles({
-    name: "overlapping.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({ version: 1, cards, groups: [] })),
-  });
-  await page.getByRole("button", { name: "确认替换" }).click();
+  await importBoard(page, { version: 1, cards, groups: [] }, "overlapping.json");
   await expect(page.getByTestId("card")).toHaveCount(2);
   const original = cards.map(({ x, y, width, height }) => ({
     x,
@@ -57,9 +52,7 @@ test("overlapping imports, creation, resizing and duplication preserve all other
     height,
   }));
   expect(await rectangles(page)).toEqual(original);
-  await expect(
-    page.locator('.save-indicator[data-state="已保存至本地"]'),
-  ).toBeVisible();
+  await waitForSaved(page);
   await page.reload();
   await expect(page.getByTestId("card")).toHaveCount(2);
   expect(await rectangles(page)).toEqual(original);
@@ -105,9 +98,7 @@ test("overlapping imports, creation, resizing and duplication preserve all other
     x: created[3].x + 30,
     y: created[3].y + 30,
   });
-  await expect(
-    page.locator('.save-indicator[data-state="已保存至本地"]'),
-  ).toBeVisible();
+  await waitForSaved(page);
   await page.reload();
   await expect(page.getByTestId("card")).toHaveCount(5);
   expect(await rectangles(page)).toEqual(duplicated);

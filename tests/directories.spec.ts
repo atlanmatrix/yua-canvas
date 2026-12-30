@@ -171,8 +171,6 @@ for (const variant of ["paste", "drop", "handle"] as const) {
     await page.reload();
     await expect(page.getByTestId("card")).toHaveCount(1);
     await expect(page.locator(".group-boundary")).toHaveCount(0);
-    if (variant === "paste")
-      await page.screenshot({ path: "/tmp/yua-directory-paste.png" });
   });
 }
 

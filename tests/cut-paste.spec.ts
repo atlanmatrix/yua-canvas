@@ -1,5 +1,5 @@
 import { openSettings, exportCanvas } from "./settings-helper.mjs";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./fixtures";
 const note = (id: string, x: number, y: number) => ({
   id,
   kind: "text",

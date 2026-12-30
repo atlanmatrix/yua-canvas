@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./fixtures";
 import { openTextEditor } from "./helpers";
 const content = (page: Page) =>
   page.getByRole("textbox", { name: "文件内容", exact: true });

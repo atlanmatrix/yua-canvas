@@ -1,12 +1,8 @@
-import { test, expect, type Page, type Locator } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import { importBoard, waitForSaved } from "./helpers";
 async function load(page: Page, cards: unknown[], groups: unknown[] = []) {
   await page.goto("/");
-  await page.getByTestId("import").setInputFiles({
-    name: "refine.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({ version: 1, cards, groups })),
-  });
-  await page.getByRole("button", { name: "确认替换" }).click();
+  await importBoard(page, { version: 1, cards, groups }, "refine.json");
   await expect(page.getByTestId("card")).toHaveCount(cards.length);
 }
 const note = (id: string, x: number, y: number) => ({
@@ -83,9 +79,7 @@ test("env previews, 13px filenames, 16px icons, invisible resize corners and ret
   page,
 }) => {
   await page.goto("/");
-  await expect(
-    page.locator('.save-indicator[data-state="已保存至本地"]'),
-  ).toBeVisible();
+  await waitForSaved(page);
   await page.getByTestId("files").setInputFiles([
     {
       name: "agentos.env",

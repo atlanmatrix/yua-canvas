@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { openTextEditor } from "./helpers";
 const note = (id: string, x: number, y: number) => ({
   id,

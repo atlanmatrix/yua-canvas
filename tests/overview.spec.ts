@@ -201,7 +201,6 @@ test("minimap fits all elements and migrated canvases at any spread and navigate
   const mobile = await map.boundingBox();
   expect(mobile!.x).toBeGreaterThanOrEqual(0);
   expect(mobile!.x + mobile!.width).toBeLessThan(390);
-  await page.screenshot({ path: "/tmp/yua-overview-mobile.png" });
 });
 
 test("3D layered view is fully removed", async ({ page }) => {

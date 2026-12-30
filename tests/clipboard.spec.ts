@@ -1,5 +1,5 @@
 import { openTextEditor } from "./helpers";
-import { test, expect, type Page, type BrowserContext } from "@playwright/test";
+import { test, expect, type Page, type BrowserContext } from "./fixtures";
 async function setup(page: Page, context: BrowserContext) {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");

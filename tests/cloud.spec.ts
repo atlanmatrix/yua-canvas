@@ -1,3 +1,4 @@
+import { setE2eConfig } from "./helpers";
 import { openSettingsDialog } from "./settings-helper.mjs";
 import { test, expect } from "@playwright/test";
 
@@ -131,6 +132,7 @@ test("server submenu supports adding, independent multi-selection and selecting 
     calls.push(r.request().url());
     return r.fulfill({ json: { data: { user: null } } });
   });
+  await setE2eConfig(page, { cloudSyncDebounceMs: 120 });
   await page.goto("/");
   async function menu() {
     const dialog = await openSettingsDialog(page, "同步设置");
@@ -172,7 +174,7 @@ test("server submenu supports adding, independent multi-selection and selecting 
   await expect(one).toHaveAttribute("aria-checked", "false");
   await expect(two).toHaveAttribute("aria-checked", "false");
   const count = calls.length;
-  await page.waitForTimeout(1700);
+  await page.waitForTimeout(300);
   expect(calls.length).toBe(count);
 });
 
@@ -356,6 +358,7 @@ test("offline sign-in stays visible, refresh recovers, and PKCE login waits for 
       json: { data: { revision: 1, snapshot: null } },
     });
   });
+  await setE2eConfig(page, { cloudSyncDebounceMs: 120 });
   await page.goto("/");
   const dialog = await openSettingsDialog(page, "同步设置");
   await dialog.locator(".settings-sync-panel").getByRole("button", { name: "Remote", exact: true }).click();
@@ -393,7 +396,7 @@ test("offline sign-in stays visible, refresh recovers, and PKCE login waits for 
     window.dispatchEvent(new Event("focus"));
     window.dispatchEvent(new Event("online"));
   });
-  await page.waitForTimeout(1700);
+  await page.waitForTimeout(300);
   expect(canvasRequests).toBe(0);
   expect(
     await page.evaluate(
@@ -442,6 +445,7 @@ test("legacy sync baseline does not implicitly opt in the default server", async
 });
 
 async function openManualCloud(page: import("@playwright/test").Page) {
+  await setE2eConfig(page, { cloudSyncDebounceMs: 120 });
   await page.goto("/");
   await expect(
     page.getByRole("button", { name: "添加任务", exact: true }),
@@ -505,7 +509,7 @@ test("manual pull works with automatic sync off, preserves a recovery copy, and 
   await page.locator(".settings-dialog").getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page.getByText("来自分享的内容")).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await page.waitForTimeout(1700);
+  await page.waitForTimeout(300);
   expect(canvasReads).toBe(1);
   await page.reload();
   await expect(page.getByText("来自分享的内容")).toBeVisible();
@@ -570,7 +574,7 @@ test("manual upload confirms replacement, handles concurrent cloud edits, and ne
   ).not.toBeChecked();
   const reads = canvasReads;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await page.waitForTimeout(1700);
+  await page.waitForTimeout(300);
   expect(canvasReads).toBe(reads);
   expect(writes).toHaveLength(2);
   await page.locator(".settings-dialog").getByRole("button", { name: "关闭设置", exact: true }).click();

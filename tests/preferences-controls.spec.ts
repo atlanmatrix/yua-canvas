@@ -1,5 +1,6 @@
 import { openSettingsDialog } from "./settings-helper.mjs";
 import { test, expect } from "@playwright/test";
+import { waitForReady } from "./helpers";
 test("preference sliders support pointer dragging, keyboard navigation, stored choices and system appearance without moving the canvas", async ({
   page,
 }) => {
@@ -68,7 +69,6 @@ test.describe("touch capsules", () => {
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
     await expect(page.locator(".preferences-controls select")).toHaveCount(0);
-    await page.screenshot({ path: "/tmp/yua-capsule-touch.png" });
   });
 });
 
@@ -79,6 +79,7 @@ test("rounded submenus align the first choice with the trigger and remain inside
   // Measure the resting layout rather than an intermediate animation frame.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
+  await waitForReady(page);
   await page.mouse.click(500, 220, { button: "right" });
   for (const [label, menu] of [["新建", "新建组件"], ["本地应用", "本地应用组件"]]) {
     const trigger = page.getByRole("menuitem", { name: label, exact: true });

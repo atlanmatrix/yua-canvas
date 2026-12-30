@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./fixtures";
 const password = "test-master-password-2026";
 const saved = (page: Page) =>
   expect(

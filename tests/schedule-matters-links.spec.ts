@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { openSettingsDialog } from "./settings-helper.mjs";
 import { openSchedule, closeSchedule, waitScheduleSaved, openNewScheduleForm } from "./schedule-helpers";
 

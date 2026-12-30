@@ -558,7 +558,6 @@ test.describe("PDF on Retina", () => {
       timeout: 20000,
     });
     await openSettings(page);
-    await page.screenshot({ path: "/tmp/yua-glass-pdf-retina.png" });
   });
 });
 
@@ -626,7 +625,6 @@ test.describe("touch arcs", () => {
     const downloading = page.waitForEvent("download");
     await card.locator(".card-download").tap();
     await downloading;
-    await page.screenshot({ path: "/tmp/yua-touch-corner-arcs.png" });
   });
 });
 

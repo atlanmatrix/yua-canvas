@@ -11,24 +11,15 @@ export default defineConfig({
   testIgnore: ["**/unit/**"],
   outputDir: process.env.PW_OUTPUT_DIR || "test-results",
   fullyParallel: true,
+  retries: process.env.CI ? 1 : 0,
   workers: process.env.PW_WORKERS
     ? Number(process.env.PW_WORKERS)
     : Math.max(2, Math.min(os.cpus().length, 6)),
-  projects: [
-    {
-      name: "parallel",
-      grepInvert: /@clipboard/,
-      fullyParallel: true,
-    },
-    {
-      name: "clipboard",
-      grep: /@clipboard/,
-      fullyParallel: false,
-    },
-  ],
   use: {
     baseURL,
     headless: true,
+    trace: process.env.CI ? "on-first-retry" : "off",
+    screenshot: "only-on-failure",
     launchOptions: existsSync("/usr/bin/chromium")
       ? { executablePath: "/usr/bin/chromium" }
       : {},

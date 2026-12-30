@@ -1,5 +1,5 @@
 import { openSettings, openSettingsDialog, exportCanvas } from "./settings-helper.mjs";
-import { test, expect, type Page, type Download } from "@playwright/test";
+import { test, expect, type Page, type Download } from "./fixtures";
 import { unzipSync, strFromU8 } from "fflate";
 import { execFileSync } from "node:child_process";
 import { vscodeUrl } from "../src/appAssociations";

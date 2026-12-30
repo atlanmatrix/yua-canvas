@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Locator } from "@playwright/test";
+import { test, expect, type Page, type Locator } from "./fixtures";
 async function download(page: Page, card: Locator, buttonName: string) {
   await card.click({ position: { x: 20, y: 20 } });
   await card.hover();
@@ -44,7 +44,6 @@ test("Markdown renders on the canvas; hovered downloads preserve originals", { t
   await page.locator(".canvas").click({ position: { x: 20, y: 150 } });
   await page.mouse.move(100, 100);
   await expect(card.locator(".card-toolbar")).toHaveCSS("opacity", "0");
-  await card.screenshot({ path: "/tmp/yua-file-card.png" });
   const original = await download(page, card, "下载 03-run.md");
   expect(original.name).toBe("03-run.md");
   expect(original.bytes).toEqual(file);

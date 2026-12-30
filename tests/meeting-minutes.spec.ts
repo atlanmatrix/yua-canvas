@@ -217,6 +217,7 @@ test.describe("Personal center contacts and meeting minutes workflow", () => {
       .locator('input[type="checkbox"][aria-label="确认灰度名单"]')
       .check();
     await meetingCard.dblclick();
+    await expect(wysiwyg).toBeVisible();
     await page.keyboard.press("ControlOrMeta+/");
     await expect(
       meetingCard.getByRole("textbox", { name: "文件内容", exact: true }),

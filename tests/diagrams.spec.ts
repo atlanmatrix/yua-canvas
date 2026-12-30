@@ -51,7 +51,6 @@ test("Markdown renders Mermaid and both flowchart syntaxes, with readable invali
     await page.evaluate(() => (window as any).__diagramUnsafe),
   ).toBeUndefined();
   await expect(page.locator(".diagram-staging")).toHaveCount(0);
-  await page.screenshot({ path: "/tmp/yua-diagrams.png" });
   await page.getByTestId("card").dblclick();
   await expect(
     page.getByRole("textbox", { name: "所见即所得编辑器" }),

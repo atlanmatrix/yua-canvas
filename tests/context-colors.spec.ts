@@ -1,5 +1,5 @@
 import { openSettings, exportCanvas } from "./settings-helper.mjs";
-import { test, expect, type Page, type Locator } from "@playwright/test";
+import { test, expect, type Page, type Locator } from "./fixtures";
 const palette = [
   ["白色", "#ffffff"],
   ["浅粉", "#ffe4e6"],
@@ -283,5 +283,4 @@ test("palette keyboard navigation does not move elements and expanded menus stay
       .getByRole("group", { name: "背景颜色", exact: true })
       .getByRole("menuitemradio"),
   ).toHaveCount(7);
-  await page.screenshot({ path: "/tmp/yua-context-menu-mobile.png" });
 });

@@ -194,7 +194,6 @@ test("the gray canvas frame matches the full overview area across zoom, filters 
   await page.getByTestId("minimap").focus();
   await page.keyboard.press("Enter");
   await match();
-  await page.screenshot({ path: "/tmp/yua-minimap-boundary-mobile.png" });
 });
 
 test("empty-board drags keep the initial mapping and release on cancellation, escape or blur", async ({

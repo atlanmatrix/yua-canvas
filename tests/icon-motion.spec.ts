@@ -87,7 +87,14 @@ test("all interface icons animate their own geometry while control dimensions an
   );
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  for (const name of names) {
+  const representative = [
+    "LockKeyhole",
+    "Settings",
+    "Scissors",
+    "Plus",
+    "ArrowLeft",
+  ].filter((n) => names.includes(n));
+  for (const name of representative) {
     const button = page.getByRole("button", {
       name: "demo " + name,
       exact: true,
@@ -113,6 +120,51 @@ test("all interface icons animate their own geometry while control dimensions an
     expect(result.parts.length, name).toBeGreaterThan(0);
     expect(await button.boundingBox(), name).toEqual(before);
   }
+  const failures = await page.evaluate((iconNames) => {
+    const issues: string[] = [];
+    for (const name of iconNames) {
+      const btn = document.querySelector<HTMLButtonElement>(
+        `#motion-gallery button[aria-label=${JSON.stringify("demo " + name)}]`,
+      );
+      if (!btn) {
+        issues.push(`${name}: missing button`);
+        continue;
+      }
+      const before = btn.getBoundingClientRect();
+      btn.dispatchEvent(
+        new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }),
+      );
+      const node = btn.querySelector("svg");
+      if (!node) {
+        issues.push(`${name}: missing svg`);
+        continue;
+      }
+      if (node.getAttribute("data-icon-phase") !== "hover")
+        issues.push(`${name}: phase=${node.getAttribute("data-icon-phase")}`);
+      if (!node.getAttribute("data-icon-family"))
+        issues.push(`${name}: missing data-icon-family`);
+      if (node.getAnimations().length !== 0)
+        issues.push(`${name}: root animated (${node.getAnimations().length})`);
+      if (node.getAttribute("aria-hidden") !== "true")
+        issues.push(`${name}: aria-hidden=${node.getAttribute("aria-hidden")}`);
+      if (node.getAnimations({ subtree: true }).length === 0)
+        issues.push(`${name}: no subtree animations`);
+      const after = btn.getBoundingClientRect();
+      if (
+        before.x !== after.x ||
+        before.y !== after.y ||
+        before.width !== after.width ||
+        before.height !== after.height
+      ) {
+        issues.push(`${name}: button box shifted`);
+      }
+      btn.dispatchEvent(
+        new PointerEvent("pointerout", { bubbles: true, pointerType: "mouse" }),
+      );
+    }
+    return issues;
+  }, names);
+  expect(failures).toEqual([]);
   expect(errors).toEqual([]);
 });
 

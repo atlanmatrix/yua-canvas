@@ -94,7 +94,6 @@ test("saved connection labels stay above later crossing curves through selection
   await page.reload();
   await expect(label).toHaveText("更新后的文字");
   await labelOnTop();
-  await page.screenshot({ path: "/tmp/yua-connection-label-top.png" });
 });
 
 test("Double-clicking the TODO title renames only the list", async ({ page }) => {
@@ -279,7 +278,6 @@ test("Todo creation is inline, cancels empty drafts, keeps focused rows visible 
       .getByRole("textbox", { name: "任务内容 12", exact: true })
       .boundingBox())!;
   expect(last.y + last.height).toBeLessThanOrEqual(list.y + list.height + 1);
-  await page.screenshot({ path: "/tmp/yua-todo-inline.png" });
   await page.keyboard.press("ControlOrMeta+Enter");
   expect((await snapshot(page)).cards[0].tasks).toHaveLength(12);
   await page.keyboard.press("t");

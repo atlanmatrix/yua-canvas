@@ -1,6 +1,6 @@
 import { openSettings, exportCanvas } from "./settings-helper.mjs";
 import { openTextEditor } from "./helpers";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 test("notes, multi-selection, persistence, attachments and portable backup", async ({
   page,
 }) => {
@@ -136,7 +136,6 @@ test("moving cards, zooming and rejecting invalid imports", async ({
   });
   await expect(page.getByRole("status")).toContainText("卡片数据无效");
   await expect(page.getByTestId("card")).toHaveCount(2);
-  await page.screenshot({ path: "/tmp/yua-canvas-board.png", fullPage: true });
 });
 test("mobile canvas remains usable", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -145,7 +144,6 @@ test("mobile canvas remains usable", async ({ page }) => {
   await page.getByRole("textbox", { name: "文件内容" }).fill("移动灵感");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.getByTestId("card")).toHaveCount(1);
-  await page.screenshot({ path: "/tmp/yua-canvas-mobile.png", fullPage: true });
 });
 
 test("native clipboard image paste creates one persistent image", { tag: "@clipboard" }, async ({

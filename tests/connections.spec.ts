@@ -1,5 +1,5 @@
 import { openSettings, exportCanvas } from "./settings-helper.mjs";
-import { test, expect, type Page, type Locator } from "@playwright/test";
+import { test, expect, type Page, type Locator } from "./fixtures";
 const card = (id: string, x: number, y: number) => ({
   id,
   kind: "file",
@@ -52,6 +52,7 @@ async function setup(page: Page, targetY = 100) {
     ),
   });
   await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(page.getByRole("dialog", { name: "确认导入" })).toHaveCount(0);
   await expect(page.getByTestId("card")).toHaveCount(3);
 }
 async function connect(page: Page, from: Locator, to: Locator) {
@@ -178,6 +179,7 @@ test("connection styles support elbows and all arrowhead modes, with arrows scal
     buffer: bytes,
   });
   await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(page.getByRole("dialog", { name: "确认导入" })).toHaveCount(0);
   await expect(path).toHaveAttribute("d", /^M .* L /);
   await expect(path).toHaveAttribute("marker-start", /canvas-connection-arrow/);
   await expect(path).toHaveAttribute("marker-end", /canvas-connection-arrow/);
@@ -236,6 +238,7 @@ test("border plus ports create persistent curves which follow moves and can be d
     buffer: bytes,
   });
   await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(page.getByRole("dialog", { name: "确认导入" })).toHaveCount(0);
   await expect(path).toHaveCount(1);
   const hit = page.locator(".connection-hit");
   const readMidpoint = () =>
@@ -467,7 +470,6 @@ test("connections and drafts use canvas-sized arrows, and the minimap has its ow
     "marker-end",
     "url(#canvas-connection-arrow)",
   );
-  await page.screenshot({ path: "/tmp/yua-arrow-connection.png" });
 });
 
 test("connection editors stay above overlapping cards while zooming", async ({
@@ -523,6 +525,7 @@ test("connection editors stay above overlapping cards while zooming", async ({
     ),
   });
   await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(page.getByRole("dialog", { name: "确认导入" })).toHaveCount(0);
   await page.getByRole("button", { name: "关闭提示" }).click();
   const zoom = await page
     .locator(".world")
@@ -581,7 +584,6 @@ test("connection editors stay above overlapping cards while zooming", async ({
   await expect(input).toBeFocused();
   for (const x of [210, 305, 350])
     expect((await hit(x, 180)).editor).toBe(true);
-  await page.screenshot({ path: "/tmp/yua-connection-editor-overlay.png" });
   await page.keyboard.press("Enter");
   await expect(input).toHaveCount(0);
   await expect(page.locator(".connection-label")).toHaveText("连线层级修复");
@@ -617,7 +619,6 @@ test("magnetic capture pulls the socket, retains it near the edge, and releases 
       return box!.x + box!.width / 2;
     })
     .toBeLessThan(x - 1);
-  await page.screenshot({ path: "/tmp/yua-magnetic-connection.png" });
   // The larger release radius prevents flicker at the capture boundary.
   await page.mouse.move(x - 64, y);
   await expect(target).toHaveClass(/target-active/);
@@ -1097,6 +1098,7 @@ test("connection labels can be dragged along curves and elbows, stay on the path
     buffer: bytes,
   });
   await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(page.getByRole("dialog", { name: "确认导入" })).toHaveCount(0);
   const importedBox = (await label.boundingBox())!;
   expect(Math.abs(importedBox.x - elbowDraggedBox.x)).toBeLessThan(5);
 });
@@ -1137,6 +1139,7 @@ test("main canvas supports multi-selecting connections, editing mixed properties
     ),
   });
   await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(page.getByRole("dialog", { name: "确认导入" })).toHaveCount(0);
   const hits = page.locator(".connection-hit");
   await expect(hits).toHaveCount(2);
 
