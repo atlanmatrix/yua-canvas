@@ -262,7 +262,7 @@ test("border plus ports create persistent curves which follow moves and can be d
   await page.keyboard.press("ControlOrMeta+z");
   await expect(path).toHaveCount(1);
 });
-test("each Todo task has a border endpoint, links survive copies and task removal prunes only its links", async ({
+test("each Todo task has a border endpoint, links survive copies and task removal prunes only its links", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {
@@ -705,7 +705,7 @@ test("drag either endpoint to another card or TODO socket, preserve identity and
   ).toBeVisible();
   const links = await page.evaluate(
     async () =>
-      (await (await import("/src/storage.ts")).readBoard())!.connections,
+      (await (await (window as any).__yuaTest("storage")).readBoard())!.connections,
   );
   expect(links).toHaveLength(1);
   expect(links).toMatchObject([
@@ -836,7 +836,7 @@ test("selecting a connection uses a path halo without a rectangular outline, and
   ).toBeVisible();
   const reversed = await page.evaluate(
     async () =>
-      (await (await import("/src/storage.ts")).readBoard())!.connections![0],
+      (await (await (window as any).__yuaTest("storage")).readBoard())!.connections![0],
   );
   expect(reversed.from).toEqual({ card: "目标", side: "w" });
   expect(reversed.to).toEqual({ card: "来源", side: "e" });
@@ -848,7 +848,7 @@ test("selecting a connection uses a path halo without a rectangular outline, and
     .poll(() =>
       page.evaluate(
         async () =>
-          (await (await import("/src/storage.ts")).readBoard())?.connections?.[0]
+          (await (await (window as any).__yuaTest("storage")).readBoard())?.connections?.[0]
             ?.from.card,
       ),
     )
@@ -957,7 +957,7 @@ test("connection supports switching selection effect between highlight and flow,
     buffer: bytes,
   });
   await page.getByRole("button", { name: "确认替换" }).click();
-  await expect(page.getByRole("button", { name: "确认替换" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "确认导入" })).toHaveCount(0);
   await expect(path).toHaveClass(/flowing/);
 
   // Turning off 始终流动 stops unselected flow and supports undo.

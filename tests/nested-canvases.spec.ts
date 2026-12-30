@@ -31,7 +31,7 @@ async function snapshot(page: Page) {
   await saved(page);
   return page.evaluate(async () => {
     const { readBoard, readNavigation, exportBoard } =
-      await import("/src/storage.ts");
+      await (window as any).__yuaTest("storage");
     return {
       board: JSON.parse(await exportBoard((await readBoard())!)),
       navigation: await readNavigation(),
@@ -391,7 +391,7 @@ test("creating a parent wraps once, disallows another parent and undoes without 
   expect(redoneView).toEqual(wrappedView);
 });
 
-test("canvas duplication and JSON restore independent complete subtrees, original file bytes, task IDs and local connections", async ({
+test("canvas duplication and JSON restore independent complete subtrees, original file bytes, task IDs and local connections", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

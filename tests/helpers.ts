@@ -1,5 +1,14 @@
 import { expect, type Page } from "@playwright/test";
 
+import type { E2eRuntimeOverrides } from "../src/runtimeConfig";
+
+export async function setE2eConfig(page: Page, config: E2eRuntimeOverrides) {
+  await page.addInitScript((overrides) => {
+    const win = window as Window & { __YUA_E2E_CONFIG__?: E2eRuntimeOverrides };
+    win.__YUA_E2E_CONFIG__ = { ...win.__YUA_E2E_CONFIG__, ...overrides };
+  }, config);
+}
+
 export async function openTextEditor(page: Page) {
   await expect(
     page.getByRole("button", { name: "添加任务", exact: true }),

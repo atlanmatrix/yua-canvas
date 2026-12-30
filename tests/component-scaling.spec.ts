@@ -316,8 +316,8 @@ test("Markdown presets use the reading width and retain each manual size through
   ).toBeVisible();
   const restored = await page.evaluate(async () => {
     const { readBoard, exportBoard, importBoard } =
-      await import("/src/storage.ts");
-    const { cardRect } = await import("/src/geometry.ts");
+      await (window as any).__yuaTest("storage");
+    const { cardRect } = await (window as any).__yuaTest("geometry");
     const board = await readBoard();
     const json = await importBoard(await exportBoard(board));
     return {

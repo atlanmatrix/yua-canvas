@@ -226,7 +226,7 @@ test("double-tapping empty canvas creates exactly one text and touch ports make 
   ).toBeVisible();
   const links = await page.evaluate(
     async () =>
-      (await (await import("/src/storage.ts")).readBoard())!.connections,
+      (await (await (window as any).__yuaTest("storage")).readBoard())!.connections,
   );
   expect(links).toHaveLength(1);
   expect(links![0].to.card).toBe(await third.getAttribute("data-card-id"));

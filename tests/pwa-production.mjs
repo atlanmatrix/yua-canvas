@@ -25,9 +25,11 @@ const mime = {
   ".webmanifest": "application/manifest+json",
 };
 before(async () => {
-  execFileSync("npm", ["run", "build", "--", "--base", buildBase], {
-    stdio: "pipe",
-  });
+  if (!process.env.PWA_SKIP_BUILD) {
+    execFileSync("npm", ["run", "build", "--", "--base", buildBase], {
+      stdio: "pipe",
+    });
+  }
   server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname.startsWith("/api/")) {

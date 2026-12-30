@@ -18,4 +18,11 @@
 @import "./features/settings-dialog.css";
 @import "./features/file-tree.css";
 @import "./features/spotlight.css";
+@import "./features/flowchart.css";
+@import "./features/schedule.css";
+@import "./features/gallery.css";
+@import "./features/office.css";
+@import "./features/xlsx.css";
+@import "./features/pdf.css";
+@import "./features/image-preview.css";
 @import "./card-shell.css";

@@ -6,8 +6,8 @@ async function gallery(page: Page) {
     page.locator('.save-indicator[data-state="已保存至本地"]'),
   ).toBeVisible();
   await page.evaluate(async () => {
-    const { saveBoard } = await import("/src/storage.ts");
-    const { createLockProfile, lockCard } = await import("/src/encryption.ts");
+    const { saveBoard } = await (window as any).__yuaTest("storage");
+    const { createLockProfile, lockCard } = await (window as any).__yuaTest("encryption");
     const image = (id: string, width = 160, height = 90) => ({
       id,
       kind: "image" as const,

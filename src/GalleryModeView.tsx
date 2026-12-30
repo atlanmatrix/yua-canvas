@@ -16,7 +16,6 @@ import {
   X,
 } from "./icons";
 import type { GalleryModeController } from "./useGalleryMode";
-import "./styles/features/gallery.css";
 
 const STACK_IDLE_ANGLES = [0, -3.5, 4, -2];
 

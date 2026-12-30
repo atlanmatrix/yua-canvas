@@ -1233,7 +1233,7 @@ test("node display styles: toolbar, bulk bar, top menu, card preview, reload, an
   ).toBeVisible();
 });
 
-test("flowchart fixes: default edge style, curve draft preview, marquee edges, copy/cut/paste, blur auto-commit, and full non-truncated edge labels", async ({
+test("flowchart fixes: default edge style, curve draft preview, marquee edges, copy/cut/paste, blur auto-commit, and full non-truncated edge labels", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

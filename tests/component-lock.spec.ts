@@ -32,7 +32,7 @@ async function submit(page: Page, first = false, value = password) {
 async function stored(page: Page) {
   await saved(page);
   return page.evaluate(async () => {
-    const { readBoard, exportBoard } = await import("/src/storage.ts");
+    const { readBoard, exportBoard } = await (window as any).__yuaTest("storage");
     const root = (await readBoard())!;
     return { raw: await exportBoard(root), root };
   });
@@ -147,8 +147,8 @@ test("removing a canvas lock preserves independently encrypted descendants, sibl
       removeEncryption,
       releaseUnusedKeys,
       inheritProtection,
-    } = await import("/src/encryption.ts");
-    const { exportBoard } = await import("/src/storage.ts");
+    } = await (window as any).__yuaTest("encryption");
+    const { exportBoard } = await (window as any).__yuaTest("storage");
     const profile = await createLockProfile(password);
     const note = (id: string, text: string) =>
       ({
@@ -369,8 +369,8 @@ test("a read-only encrypted share asks for the password and its downloaded snaps
   await page.goto("/");
   await saved(page);
   const packed = await page.evaluate(async (password) => {
-    const { createLockProfile, lockCard } = await import("/src/encryption.ts");
-    const { packCloud } = await import("/src/cloud.ts");
+    const { createLockProfile, lockCard } = await (window as any).__yuaTest("encryption");
+    const { packCloud } = await (window as any).__yuaTest("cloud");
     const profile = await createLockProfile(password);
     const card = await lockCard(
       {
@@ -431,7 +431,7 @@ test("a read-only encrypted share asks for the password and its downloaded snaps
   await expect(page.locator(".component-locked")).toBeVisible();
 });
 
-test("copying through the system clipboard never writes plaintext and pasting uses a new component key", async ({
+test("copying through the system clipboard never writes plaintext and pasting uses a new component key", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {
@@ -470,7 +470,7 @@ test("repeated encrypted backup imports isolate hidden canvas IDs and keys befor
       unlockIsolated,
       forgetCard,
       sealBoard,
-    } = await import("/src/encryption.ts");
+    } = await (window as any).__yuaTest("encryption");
     const profile = await createLockProfile(password);
     const locked = await lockCard(
       {
@@ -538,10 +538,10 @@ test("locking clears old PDF and tool caches and unlocked protected content cann
   await saved(page);
   const result = await page.evaluate(async (password) => {
     const { savePdfBitmap, readPdfBitmap } =
-      await import("/src/previewDisk.ts");
-    const { saveToolCache } = await import("/src/toolData.ts");
+      await (window as any).__yuaTest("previewDisk");
+    const { saveToolCache } = await (window as any).__yuaTest("toolData");
     const { lockCard, createLockProfile, unlockCard } =
-      await import("/src/encryption.ts");
+      await (window as any).__yuaTest("encryption");
     const bitmap = {
       blob: new Blob(["private preview"]),
       page: 1,
@@ -671,9 +671,9 @@ test("encrypted Todo edits update public task references and deleted tasks prune
   await saved(page);
   const result = await page.evaluate(async (password) => {
     const { createLockProfile, lockCard, unlockCard } =
-      await import("/src/encryption.ts");
-    const { exportBoard, importBoard } = await import("/src/storage.ts");
-    const { pruneConnections } = await import("/src/connections.ts");
+      await (window as any).__yuaTest("encryption");
+    const { exportBoard, importBoard } = await (window as any).__yuaTest("storage");
+    const { pruneConnections } = await (window as any).__yuaTest("connections");
     const base = {
       id: "todo",
       kind: "todo",
@@ -748,9 +748,9 @@ test("file and canvas envelopes round trip JSON and cloud without plaintext or u
   await saved(page);
   const result = await page.evaluate(async (password) => {
     const { lockCard, unlockCard, sealBoard, createLockProfile } =
-      await import("/src/encryption.ts");
-    const { importBoard, exportBoard } = await import("/src/storage.ts");
-    const { packCloud } = await import("/src/cloud.ts");
+      await (window as any).__yuaTest("encryption");
+    const { importBoard, exportBoard } = await (window as any).__yuaTest("storage");
+    const { packCloud } = await (window as any).__yuaTest("cloud");
     const profile = await createLockProfile(password);
     const plain = {
       id: "file",
@@ -825,13 +825,13 @@ test("protected child-canvas exports and selections remain encrypted and a deep 
   await saved(page);
   const result = await page.evaluate(async (password) => {
     const { createLockProfile, lockCard, unlockCard, sealBoard } =
-      await import("/src/encryption.ts");
+      await (window as any).__yuaTest("encryption");
     const { exportBoard, saveBoard, readNavigation } =
-      await import("/src/storage.ts");
+      await (window as any).__yuaTest("storage");
     const { exportWorkspace, readCanvasImport } =
-      await import("/src/workspaceBackup.ts");
-    const { selectedFragment } = await import("/src/fragments.ts");
-    const { packCloud } = await import("/src/cloud.ts");
+      await (window as any).__yuaTest("workspaceBackup");
+    const { selectedFragment } = await (window as any).__yuaTest("fragments");
+    const { packCloud } = await (window as any).__yuaTest("cloud");
     const profile = await createLockProfile(password);
     const inner = {
       id: "inner-note",
@@ -938,8 +938,8 @@ test("every editable component kind encrypts and restores; malformed envelopes a
   await saved(page);
   const result = await page.evaluate(async (password) => {
     const { createLockProfile, lockCard, unlockCard } =
-      await import("/src/encryption.ts");
-    const { exportBoard, importBoard } = await import("/src/storage.ts");
+      await (window as any).__yuaTest("encryption");
+    const { exportBoard, importBoard } = await (window as any).__yuaTest("storage");
     const profile = await createLockProfile(password);
     const base = {
       id: "test",

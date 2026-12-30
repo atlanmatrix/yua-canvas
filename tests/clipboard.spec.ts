@@ -12,7 +12,7 @@ async function note(page: Page, text: string) {
   await page.getByRole("textbox", { name: "文件内容" }).fill(text);
   await page.keyboard.press("ControlOrMeta+Enter");
 }
-test("selected notes copy plain text to the system clipboard and paste into an editor", async ({
+test("selected notes copy plain text to the system clipboard and paste into an editor", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {
@@ -51,7 +51,7 @@ test("selected notes copy plain text to the system clipboard and paste into an e
     "原生编辑器文本",
   );
 });
-test("selected JPEG is copied as a decoded PNG and can paste as an image", async ({
+test("selected JPEG is copied as a decoded PNG and can paste as an image", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {
@@ -101,7 +101,7 @@ test("selected JPEG is copied as a decoded PNG and can paste as an image", async
     )
     .toBe(12);
 });
-test("text attachments copy file contents and binary attachments offer the original download", async ({
+test("text attachments copy file contents and binary attachments offer the original download", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {
@@ -140,7 +140,7 @@ test("text attachments copy file contents and binary attachments offer the origi
   for await (const c of stream!) chunks.push(c);
   expect(Buffer.concat(chunks)).toEqual(Buffer.from([0, 1, 2, 255]));
 });
-test("clipboard denial shows failure instead of a copied notification", async ({
+test("clipboard denial shows failure instead of a copied notification", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {
@@ -158,7 +158,7 @@ test("clipboard denial shows failure instead of a copied notification", async ({
   await expect(page.getByRole("status")).not.toContainText("已复制");
 });
 
-test("text attachments copy identical plain and rich content, and download original bytes", async ({
+test("text attachments copy identical plain and rich content, and download original bytes", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {
@@ -191,7 +191,7 @@ test("text attachments copy identical plain and rich content, and download origi
   for await (const c of stream!) chunks.push(c);
   expect(Buffer.concat(chunks)).toEqual(bytes);
 });
-test("UTF-16 text files copy readable content and retain their original encoding on download", async ({
+test("UTF-16 text files copy readable content and retain their original encoding on download", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

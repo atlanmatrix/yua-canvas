@@ -258,7 +258,7 @@ test("automatically cleans agent, miniature, and unknown invalid card kinds from
 
   // Also verify pruneInvalidCardKinds directly clears group activeCard referencing removed cards
   const clearedActiveCard = await page.evaluate(async () => {
-    const { pruneInvalidCardKinds } = await import("/src/storage.ts");
+    const { pruneInvalidCardKinds } = await (window as any).__yuaTest("storage");
     const cleaned = pruneInvalidCardKinds({
       version: 1,
       cards: [

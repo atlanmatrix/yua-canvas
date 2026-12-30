@@ -4,7 +4,7 @@ const saved = (p: Page) =>
 async function data(p: Page) {
   await saved(p);
   return p.evaluate(async () => {
-    const mod = await import("/src/storage.ts" as string);
+    const mod = await (window as any).__yuaTest("storage");
     return mod.readBoard();
   });
 }
@@ -168,32 +168,33 @@ test("TODO double-click on empty header space or blank space adds and focuses a 
   await page.keyboard.press("ControlOrMeta+Enter");
   expect((await data(page)).cards[0].tasks).toHaveLength(3);
 });
-for (const [width, height, scale] of [
-  [800, 600, 1],
-  [2560, 1440, 1],
-  [2561, 1000, 0.5],
-  [1200, 1441, 0.5],
-  [3000, 1800, 0.5],
-])
-  test(`image paste displays ${width}x${height} at ${scale * 100}% and retains original pixels`, async ({
-    page,
-  }) => {
-    await page.goto("/");
-    await saved(page);
+test("image paste displays sizes above 2560x1440 at 50% and smaller sizes at 100% while retaining original pixels", async ({
+  page,
+}) => {
+  const cases = [
+    [800, 600, 1],
+    [2560, 1440, 1],
+    [2561, 1000, 0.5],
+    [1200, 1441, 0.5],
+    [3000, 1800, 0.5],
+  ] as const;
+  await page.goto("/");
+  await saved(page);
+  for (const [index, [width, height, scale]] of cases.entries()) {
     await page.evaluate(
-      ({ width, height }) => {
+      ({ width, height, index }) => {
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="red"/></svg>`;
         const data = new DataTransfer();
         data.items.add(
-          new File([svg], "pasted.svg", { type: "image/svg+xml" }),
+          new File([svg], `pasted-${index}.svg`, { type: "image/svg+xml" }),
         );
         window.dispatchEvent(
           new ClipboardEvent("paste", { clipboardData: data }),
         );
       },
-      { width, height },
+      { width, height, index },
     );
-    const card = page.locator(".card-image");
+    const card = page.locator(`.card-image[aria-label="pasted-${index}.svg"]`);
     await expect(card).toHaveCSS("width", `${width * scale}px`);
     await expect(card).toHaveCSS("height", `${height * scale}px`);
     const image = card.locator("img");
@@ -201,11 +202,29 @@ for (const [width, height, scale] of [
       .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
       .toBe(width);
     const snapshot = await data(page);
-    expect(snapshot.cards[0].displayMode).toBe("large");
-    await page.reload();
+    expect(
+      snapshot.cards.find((c: any) => c.title === `pasted-${index}.svg`)
+        .displayMode,
+    ).toBe("large");
+    // Remove intermediate sizes so reload checks both unscaled (2560x1440) and scaled (2561x1000, 1200x1441)
+    if (index === 0 || index === 4) {
+      await card.click();
+      await page.keyboard.press("Delete");
+      await expect(card).toHaveCount(0);
+    }
+  }
+  await saved(page);
+  await page.reload();
+  for (const [index, width, height, scale] of [
+    [1, 2560, 1440, 1],
+    [2, 2561, 1000, 0.5],
+    [3, 1200, 1441, 0.5],
+  ] as const) {
+    const card = page.locator(`.card-image[aria-label="pasted-${index}.svg"]`);
     await expect(card).toHaveCSS("width", `${width * scale}px`);
     await expect(card).toHaveCSS("height", `${height * scale}px`);
-  });
+  }
+});
 test("TODO list previews preserve the clicked task and caret when opening their editor", async ({
   page,
 }) => {

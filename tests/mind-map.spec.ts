@@ -177,7 +177,7 @@ test("workspace JSON and ZIP restore the same styled and partially checked tree"
   ).toBeVisible();
   const result = await page.evaluate(async () => {
     const { readBoard, exportBoard, importBoard } =
-      await import("/src/storage.ts");
+      await (window as any).__yuaTest("storage");
     const board = await readBoard();
     const raw = await exportBoard(board);
     const json = await importBoard(raw);

@@ -32,7 +32,7 @@ async function noOverlap(page: Page) {
     );
   });
 }
-test("plain text pastes as a title-free 80-character block with persistent border resizing", async ({
+test("plain text pastes as a title-free 80-character block with persistent border resizing", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {
@@ -76,7 +76,7 @@ test("plain text pastes as a title-free 80-character block with persistent borde
   ).toBeCloseTo(width);
   await expect(card.locator(".file-content-thumbnail")).toHaveText(text);
 });
-test("pasted images retain aspect ratio without chrome and new copies may overlap without displacing originals", async ({
+test("pasted images retain aspect ratio without chrome and new copies may overlap without displacing originals", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

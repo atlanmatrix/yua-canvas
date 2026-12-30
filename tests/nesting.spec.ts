@@ -5,7 +5,7 @@ test("explicit legacy parents survive partial overlap and blank groups survive m
 }) => {
   await page.goto("/");
   const result = await page.evaluate(async () => {
-    const { importBoard } = await import("/src/storage.ts");
+    const { importBoard } = await (window as any).__yuaTest("storage");
     const migrated = await importBoard(
       JSON.stringify({
         version: 1,
@@ -71,7 +71,7 @@ test("equal legacy frames remain siblings, including when a card reuses a group 
 }) => {
   await page.goto("/");
   const data = await page.evaluate(async () => {
-    const { importBoard, exportBoard } = await import("/src/storage.ts");
+    const { importBoard, exportBoard } = await (window as any).__yuaTest("storage");
     const bounds = { x: 0, y: 0, width: 400, height: 400 };
     const board = await importBoard(
       JSON.stringify({

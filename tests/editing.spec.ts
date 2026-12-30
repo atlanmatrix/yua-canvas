@@ -29,7 +29,7 @@ const note = (id: string, x: number, y: number, group?: string) => ({
   group,
   color: "#fffdf5",
 });
-test("copying and pasting a migrated canvas remaps nested IDs, files and tasks and is undoable", async ({
+test("copying and pasting a migrated canvas remaps nested IDs, files and tasks and is undoable", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {
@@ -95,7 +95,7 @@ test("copying and pasting a migrated canvas remaps nested IDs, files and tasks a
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect(page.getByTestId("card")).toHaveCount(2);
 });
-test("binary card duplicates internally; external clipboard changes do not reuse stale copies", async ({
+test("binary card duplicates internally; external clipboard changes do not reuse stale copies", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

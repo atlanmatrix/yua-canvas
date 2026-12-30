@@ -366,7 +366,7 @@ test("Official auto-sync sends baseRevision for server 3-way auto-merge and appl
 
   await page.goto("/");
   await page.evaluate(async (b) => {
-    const mod = await import("/src/storage.ts");
+    const mod = await (window as any).__yuaTest("storage");
     await mod.saveBoard(b as any);
     localStorage.setItem("yua-cloud-token:https://yua.im", "tok-merge");
     localStorage.setItem(
@@ -576,7 +576,7 @@ test("unmergeable 409 opens split-screen ConflictResolver for root and nested su
 
   await page.goto("/");
   await page.evaluate(async (b) => {
-    const mod = await import("/src/storage.ts");
+    const mod = await (window as any).__yuaTest("storage");
     await mod.saveBoard(b as any);
     localStorage.setItem("yua-cloud-token:https://yua.im", "tok-conflict");
     localStorage.setItem(

@@ -29,7 +29,7 @@ async function seed(p: Page, cards: any[]) {
   await saved(p);
   await p.evaluate(
     async (raw) => {
-      const mod = await import("/src/storage.ts" as string);
+      const mod = await (window as any).__yuaTest("storage");
       const board = await mod.importBoard(raw);
       await mod.saveBoard(
         board,
@@ -44,7 +44,7 @@ async function seed(p: Page, cards: any[]) {
 }
 async function metrics(p: Page) {
   return p.evaluate(async () => {
-    const mod = await import("/src/previewCache.ts" as string);
+    const mod = await (window as any).__yuaTest("previewCache");
     return {
       ...mod.previewMetrics,
       pdfRunning: mod.pdfQueue.running,
@@ -175,7 +175,7 @@ test("PDF pages reuse memory and persistent bitmaps after panning and reload, pr
   expect(reloaded.pdfLoads).toBe(0);
   expect(reloaded.pdfDiskHits).toBeGreaterThan(0);
   const source = await page.evaluate(async () => {
-    const mod = await import("/src/storage.ts" as string);
+    const mod = await (window as any).__yuaTest("storage");
     const board = await mod.readBoard();
     return {
       page: board.cards[0].pdfPage,
@@ -234,8 +234,8 @@ test("render queues cancel pending work, deduplicate shared PDF requests and enf
   await page.goto("/");
   await saved(page);
   const result = await page.evaluate(async (base64) => {
-    const mod = await import("/src/previewCache.ts" as string),
-      pdf = await import("/src/pdfPreviewCache.ts" as string);
+    const mod = await (window as any).__yuaTest("previewCache"),
+      pdf = await (window as any).__yuaTest("pdfPreviewCache");
     const queue = new mod.PreviewQueue(2);
     let running = 0,
       maximum = 0;

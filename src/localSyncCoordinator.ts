@@ -424,12 +424,20 @@ class LocalSyncCoordinator {
             current === base ||
             semanticMergeEqual(current, base, blobs);
           if (unchangedLocally) {
+            if (handlers.getCurrentBoard() !== current) {
+              queued = true;
+              return;
+            }
             this.markBoardAdopted(diskBoard, meta.localVersion);
             handlers.onAdopt(diskBoard, meta.localVersion);
             return;
           }
 
           if (semanticMergeEqual(current, diskBoard, blobs)) {
+            if (handlers.getCurrentBoard() !== current) {
+              queued = true;
+              return;
+            }
             this.markBoardAdopted(diskBoard, meta.localVersion);
             handlers.onAdopt(diskBoard, meta.localVersion);
             return;
@@ -438,6 +446,10 @@ class LocalSyncCoordinator {
           const diffed = await diffAndMergeBoards(base, diskBoard, current, {
             autoMergeDisjoint: true,
           });
+          if (handlers.getCurrentBoard() !== current) {
+            queued = true;
+            return;
+          }
           if (diffed.conflicts.length > 0) {
             await saveRecoverySnapshot(current, "local-tab-conflict");
             this.knownVersion = meta.localVersion;

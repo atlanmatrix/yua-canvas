@@ -1,3 +1,4 @@
+import { getCloudRetryDelayMs, getCloudSyncDebounceMs } from "./runtimeConfig";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { locale, t as tr } from "./i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -836,7 +837,7 @@ export function CloudPanel({
             return;
           }
           const ok = await sleepAbortable(
-            attempt === 0 ? 600 : 1200,
+            getCloudRetryDelayMs(attempt),
             controller.current.signal,
           );
           if (!active || !ok) return;
@@ -990,7 +991,7 @@ export function CloudPanel({
       void lock(() =>
         engine.reconcile(user.owner_id, false, state.current.conflict),
       );
-    }, 1500);
+    }, getCloudSyncDebounceMs());
     return () => clearTimeout(timer);
   }, [board, selected, user, ready, engine]);
   const download = async (b: Board, name: string) => {

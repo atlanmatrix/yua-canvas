@@ -9,7 +9,6 @@ import {
 } from "./icons";
 import { t as tr } from "./i18n";
 import type { Board, Card } from "./storage";
-import "./styles/features/image-preview.css";
 
 export type PreviewableImage = Pick<
   Card,

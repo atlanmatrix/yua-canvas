@@ -22,7 +22,6 @@ import {
   createFlowGeometryResolver,
   flowEdgeGeometry,
 } from "./flowchartGeometry";
-import "./styles/features/flowchart.css";
 
 type ToneVisuals = {
   fill: string;

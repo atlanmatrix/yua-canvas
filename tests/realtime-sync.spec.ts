@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { test, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { setE2eConfig } from "./helpers";
 
 function sha256Text(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
@@ -509,8 +510,7 @@ test("WebSocket authenticates via first frame without token in URL and triggers 
 
   await page.goto("/");
   await page.evaluate(async () => {
-    // @ts-expect-error Vite serves source modules in test browser
-    const storage = await import("/src/storage.ts");
+    const storage = await (window as any).__yuaTest("storage");
     const doc = new File(["Initial Workspace Text"], "initial.txt", {
       type: "text/plain",
     });
@@ -605,8 +605,7 @@ test("gracefully falls back to HTTP /head when WebSocket fails without breaking 
 
   await page.goto("/");
   await page.evaluate(async () => {
-    // @ts-expect-error Vite serves source modules in test browser
-    const storage = await import("/src/storage.ts");
+    const storage = await (window as any).__yuaTest("storage");
     const doc = new File(["initial fallback line"], "fallback.txt", {
       type: "text/plain",
     });
@@ -658,6 +657,7 @@ test("gracefully falls back to HTTP /head when WebSocket fails without breaking 
 test("/session retries transient 503 with backoff and recovers cleanly", async ({
   page,
 }) => {
+  await setE2eConfig(page, { cloudRetryDelaysMs: [600, 1200] });
   const server = createRealtimeV2MockServer({
     origin: "https://yua.im",
     token: "tok-retry",

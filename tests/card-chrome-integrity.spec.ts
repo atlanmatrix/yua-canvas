@@ -500,27 +500,26 @@ test("CARD_FIXTURES covers 100% of Card['kind'] definitions in storage/tools", (
   expect(missing).toEqual([]);
 });
 
-test("every card kind preserves visible overflow, isolated viewport, selection outline/halo, ports, toolbar, and resize handles", async ({
-  page,
-}) => {
-  test.setTimeout(90_000);
-  const batches: string[][] = [
-    ["image", "file", "todo", "canvas"],
-    ["mindmap", "mermaid", "flowchart", "vscode"],
-    ["iterm2", "matter", "calculator", "weather"],
-    ["distance", "temperature", "currency", "gallery"],
-  ];
+const CHROME_CONTRACT_BATCHES: readonly (readonly string[])[] = [
+  ["image", "file", "todo", "canvas"],
+  ["mindmap", "mermaid", "flowchart", "vscode"],
+  ["iterm2", "matter", "calculator", "weather"],
+  ["distance", "temperature", "currency", "gallery"],
+];
 
-  const slots = [
-    { x: 0, y: 0 },
-    { x: 340, y: 0 },
-    { x: 0, y: 230 },
-    { x: 340, y: 230 },
-  ];
+const CHROME_CONTRACT_SLOTS = [
+  { x: 0, y: 0 },
+  { x: 340, y: 0 },
+  { x: 0, y: 230 },
+  { x: 340, y: 230 },
+];
 
-  for (const batch of batches) {
+for (const [batchIndex, batch] of CHROME_CONTRACT_BATCHES.entries()) {
+  test(`card chrome contract batch ${batchIndex + 1} (${batch.join(", ")}) preserves visible overflow, isolated viewport, selection outline/halo, ports, toolbar, and resize handles`, async ({
+    page,
+  }) => {
     const cards = batch.map((variant, i) => {
-      const pos = batch.length === 1 ? { x: 0, y: 0 } : slots[i];
+      const pos = batch.length === 1 ? { x: 0, y: 0 } : CHROME_CONTRACT_SLOTS[i];
       return CARD_FIXTURES[variant](`f-${variant}`, pos.x, pos.y);
     });
     await importCards(page, cards);
@@ -548,8 +547,8 @@ test("every card kind preserves visible overflow, isolated viewport, selection o
         cardData.kind === "todo" ? ["n", "s"] : ["n", "s", "e", "w"];
       await assertChromeHitTestable(page, card, sidePorts, true);
     }
-  }
-});
+  });
+}
 
 test("hostile inner z-index: 99999 elements inside .component-viewport cannot occlude ports, toolbar, or resize handles", async ({
   page,

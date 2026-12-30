@@ -22,10 +22,9 @@ import {
   type ScheduleItem,
   type ScheduleState,
 } from "./scheduleData";
-import {
-  ScheduleItemEditor,
-  type ScheduleItemDraftInput,
-  type ScheduleItemSavePayload,
+import type {
+  ScheduleItemDraftInput,
+  ScheduleItemSavePayload,
 } from "./ScheduleItemEditor";
 import {
   collectScheduleReminderPins,
@@ -39,15 +38,14 @@ import {
 import { collectWorkspaceScheduleEntries } from "./scheduleWorkspace";
 import {
   captureScheduleRevealOrigin,
-  SchedulePage,
   type ScheduleRevealOrigin,
-} from "./SchedulePage";
+} from "./scheduleReveal";
 import { newMindMap } from "./mindMapData";
 import { MindMapEditor } from "./MindMapEditor";
 import { CanvasCard } from "./CanvasCard";
 import type { PasswordAction } from "./MasterPasswordDialog";
 import { CloudSyncProvider } from "./CloudServers";
-import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
+import type { SettingsTab } from "./SettingsDialog";
 import { ComponentLockDialog } from "./ComponentLock";
 import {
   createLockProfile,
@@ -76,8 +74,6 @@ import { TOOL_ICONS } from "./ToolCard";
 import { ExportMenu, type ExportFormat } from "./ExportMenu";
 import { MenuButton } from "./MenuShortcut";
 import { SettingsMenu } from "./SettingsMenu";
-import { FileTreeView } from "./FileTreeView";
-import { SpotlightSearch } from "./SpotlightSearch";
 import type { SpotlightResult } from "./spotlightSearch";
 import { getPreferences, locale, setPreferences, t as tr, usePreferences } from "./i18n";
 import { detectTextFormat, splitFileName, withFileExtension } from "./textFormats";
@@ -90,6 +86,8 @@ import {
 } from "./canvasUrl";
 import { useLatestActions } from "./useLatestActions";
 import React, {
+  Suspense,
+  lazy,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -300,7 +298,6 @@ import {
   localSyncCoordinator,
   type LocalConflictSession,
 } from "./localSyncCoordinator";
-import { ConflictResolver } from "./ConflictResolver";
 import { useAnimatedView } from "./useAnimatedView";
 import { MagneticConnectionDraft } from "./MagneticConnectionDraft";
 import { ConnectionArrow } from "./ConnectionArrow";
@@ -321,7 +318,15 @@ import { installTooltips } from "./tooltips";
 import { installIconMotion } from "./iconMotion";
 import { registerPwa } from "./pwa";
 void registerPwa();
-import { ShareViewer } from "./ShareViewer";
+if (import.meta.env.MODE === "e2e") {
+  const bridgePromise = import("./e2eBridge").then((m) => m.e2eModules);
+  window.__yuaTest = async (name: string) => {
+    const mods = await bridgePromise;
+    const loader = mods[name as keyof typeof mods];
+    if (!loader) throw new Error(`Unknown e2e bridge module: ${name}`);
+    return loader();
+  };
+}
 import { GalleryDialog } from "./GalleryDialog";
 import {
   GalleryBottomDock,
@@ -332,6 +337,30 @@ import {
 import { useGalleryMode, type GalleryModeController } from "./useGalleryMode";
 import { createGalleryCard, galleryImagesFromFiles } from "./galleryData";
 import { galleryDownload } from "./downloads";
+
+const SchedulePage = lazy(() =>
+  import("./SchedulePage").then((m) => ({ default: m.SchedulePage })),
+);
+const SpotlightSearch = lazy(() =>
+  import("./SpotlightSearch").then((m) => ({ default: m.SpotlightSearch })),
+);
+const ScheduleItemEditor = lazy(() =>
+  import("./ScheduleItemEditor").then((m) => ({
+    default: m.ScheduleItemEditor,
+  })),
+);
+const FileTreeView = lazy(() =>
+  import("./FileTreeView").then((m) => ({ default: m.FileTreeView })),
+);
+const SettingsDialog = lazy(() =>
+  import("./SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
+);
+const ConflictResolver = lazy(() =>
+  import("./ConflictResolver").then((m) => ({ default: m.ConflictResolver })),
+);
+const ShareViewer = lazy(() =>
+  import("./ShareViewer").then((m) => ({ default: m.ShareViewer })),
+);
 const uid = () => crypto.randomUUID();
 const colors = ["#ffffff"];
 function App({
@@ -5160,17 +5189,19 @@ function App({
           </div>
         </div>
         {viewMode === "tree" && (
-          <FileTreeView
-            root={root}
-            activePath={path}
-            onOpenCanvas={openCanvasFromTree}
-            onLocateCard={locateCardFromTree}
-            onUnlockCard={unlockCardFromTree}
-            onRenameCard={renameCardFromTree}
-            onDeleteCard={deleteCardFromTree}
-            onDownloadCard={downloadCardFromTree}
-            onToggleTodoTask={toggleTodoTaskFromTree}
-          />
+          <Suspense fallback={null}>
+            <FileTreeView
+              root={root}
+              activePath={path}
+              onOpenCanvas={openCanvasFromTree}
+              onLocateCard={locateCardFromTree}
+              onUnlockCard={unlockCardFromTree}
+              onRenameCard={renameCardFromTree}
+              onDeleteCard={deleteCardFromTree}
+              onDownloadCard={downloadCardFromTree}
+              onToggleTodoTask={toggleTodoTaskFromTree}
+            />
+          </Suspense>
         )}
         {viewMode === "canvas" && (
           <PinBar
@@ -7274,172 +7305,179 @@ function App({
     </div>,
     scheduleOpen &&
       (ready ? (
-        <SchedulePage
-          key="schedule-page"
-          state={scheduleState}
-          onChange={(next, options) => {
-            workspace.updateRoot(
-              (r) => ({ ...r, schedule: next }),
-              options?.navigationOnly
-                ? { preserveLayout: true, recordHistory: false }
-                : undefined,
-            );
-          }}
-          onClose={closeSchedulePage}
-          onCloseStart={() => setScheduleClosing(true)}
-          resolveCloseOrigin={resolveScheduleCloseOrigin}
-          saveStatus={saveStatus}
-          notificationPermission={notificationPermission}
-          onRequestReminderPermission={requestSchedulePermission}
-          now={scheduleNow}
-          workspaceRoot={root}
-          onEditMatter={openMatterEditor}
-          onDeleteMatter={deleteMatter}
-          onToggleMatterCompleted={toggleMatterCompleted}
-          onMoveMatter={moveMatter}
-          onReorderMatters={reorderMatters}
-          onNotify={notify}
-          onBeforeOpenLink={flushSave}
-          onNavigateToCard={jumpToCardFromSchedule}
-          revealFrom={scheduleRevealRef.current}
-        />
+        <Suspense key="schedule-page" fallback={null}>
+          <SchedulePage
+            state={scheduleState}
+            onChange={(next, options) => {
+              workspace.updateRoot(
+                (r) => ({ ...r, schedule: next }),
+                options?.navigationOnly
+                  ? { preserveLayout: true, recordHistory: false }
+                  : undefined,
+              );
+            }}
+            onClose={closeSchedulePage}
+            onCloseStart={() => setScheduleClosing(true)}
+            resolveCloseOrigin={resolveScheduleCloseOrigin}
+            saveStatus={saveStatus}
+            notificationPermission={notificationPermission}
+            onRequestReminderPermission={requestSchedulePermission}
+            now={scheduleNow}
+            workspaceRoot={root}
+            onEditMatter={openMatterEditor}
+            onDeleteMatter={deleteMatter}
+            onToggleMatterCompleted={toggleMatterCompleted}
+            onMoveMatter={moveMatter}
+            onReorderMatters={reorderMatters}
+            onNotify={notify}
+            onBeforeOpenLink={flushSave}
+            onNavigateToCard={jumpToCardFromSchedule}
+            revealFrom={scheduleRevealRef.current}
+          />
+        </Suspense>
       ) : (
         <section key="loading-schedule" className="schedule-page" role="status">
           {tr("正在读取工作区…")}
         </section>
       )),
     spotlightOpen && (
-      <SpotlightSearch
-        key="spotlight-search"
-        root={root}
-        activePath={path}
-        now={scheduleNow}
-        onClose={() => setSpotlightOpen(false)}
-        onSelect={jumpFromSpotlight}
-        onExecuteApplication={(card) => {
-          setSpotlightOpen(false);
-          runApplication(card);
-        }}
-        onOpenScheduleDate={(dateIso) => {
-          setSpotlightOpen(false);
-          workspace.updateRoot(
-            (r) => ({
-              ...r,
-              schedule: {
-                ...scheduleState,
-                month: dateIso.slice(0, 7),
-                selectedDate: dateIso,
-              },
-            }),
-            { preserveLayout: true, recordHistory: false },
-          );
-          openSchedulePage();
-        }}
-        onAddWeatherCard={(place) => {
-          setSpotlightOpen(false);
-          const id = uid();
-          const point = center();
-          const card: Card = {
-            id,
-            kind: "weather",
-            createdAt: Date.now(),
-            displayMode: "medium",
-            title: "",
-            text: JSON.stringify({
-              city: place.name,
-              latitude: place.latitude,
-              longitude: place.longitude,
-            }),
-            color: colors[0],
-            width: 310,
-            height: 370,
-            ...point,
-          };
-          setBoard((b) => ({
-            ...b,
-            cards: [
-              ...b.cards,
-              { ...card, group: containingGroup(card, b.groups) },
-            ],
-          }));
-          setSelection([id]);
-          setSelectedGroup(undefined);
-        }}
-        onAddCalculatorCard={(expression) => {
-          setSpotlightOpen(false);
-          const id = uid();
-          const point = center();
-          const card: Card = {
-            id,
-            kind: "calculator",
-            createdAt: Date.now(),
-            displayMode: "medium",
-            title: "",
-            text: JSON.stringify({ expression }),
-            color: colors[0],
-            width: 300,
-            height: 380,
-            ...point,
-          };
-          setBoard((b) => ({
-            ...b,
-            cards: [
-              ...b.cards,
-              { ...card, group: containingGroup(card, b.groups) },
-            ],
-          }));
-          setSelection([id]);
-          setSelectedGroup(undefined);
-        }}
-        onNotify={notify}
-      />
+      <Suspense key="spotlight-search" fallback={null}>
+        <SpotlightSearch
+          root={root}
+          activePath={path}
+          now={scheduleNow}
+          onClose={() => setSpotlightOpen(false)}
+          onSelect={jumpFromSpotlight}
+          onExecuteApplication={(card) => {
+            setSpotlightOpen(false);
+            runApplication(card);
+          }}
+          onOpenScheduleDate={(dateIso) => {
+            setSpotlightOpen(false);
+            workspace.updateRoot(
+              (r) => ({
+                ...r,
+                schedule: {
+                  ...scheduleState,
+                  month: dateIso.slice(0, 7),
+                  selectedDate: dateIso,
+                },
+              }),
+              { preserveLayout: true, recordHistory: false },
+            );
+            openSchedulePage();
+          }}
+          onAddWeatherCard={(place) => {
+            setSpotlightOpen(false);
+            const id = uid();
+            const point = center();
+            const card: Card = {
+              id,
+              kind: "weather",
+              createdAt: Date.now(),
+              displayMode: "medium",
+              title: "",
+              text: JSON.stringify({
+                city: place.name,
+                latitude: place.latitude,
+                longitude: place.longitude,
+              }),
+              color: colors[0],
+              width: 310,
+              height: 370,
+              ...point,
+            };
+            setBoard((b) => ({
+              ...b,
+              cards: [
+                ...b.cards,
+                { ...card, group: containingGroup(card, b.groups) },
+              ],
+            }));
+            setSelection([id]);
+            setSelectedGroup(undefined);
+          }}
+          onAddCalculatorCard={(expression) => {
+            setSpotlightOpen(false);
+            const id = uid();
+            const point = center();
+            const card: Card = {
+              id,
+              kind: "calculator",
+              createdAt: Date.now(),
+              displayMode: "medium",
+              title: "",
+              text: JSON.stringify({ expression }),
+              color: colors[0],
+              width: 300,
+              height: 380,
+              ...point,
+            };
+            setBoard((b) => ({
+              ...b,
+              cards: [
+                ...b.cards,
+                { ...card, group: containingGroup(card, b.groups) },
+              ],
+            }));
+            setSelection([id]);
+            setSelectedGroup(undefined);
+          }}
+          onNotify={notify}
+        />
+      </Suspense>
     ),
     settingsDialogTab !== null && (
-      <SettingsDialog
-        key="settings-dialog"
-        tab={settingsDialogTab}
-        onTabChange={setSettingsDialogTab}
-        onClose={() => setSettingsDialogTab(null)}
-        viewMode={viewMode}
-        onViewModeChange={changeViewMode}
-        contacts={root.contacts || []}
-        onContactsChange={(contacts) =>
-          workspace.updateRoot(
-            (r) => ({ ...r, contacts }),
-            { preserveLayout: true },
-          )
-        }
-        passwordConfigured={!!findLockProfile(root)}
-        passwordVerified={hasMasterAuthorization(findLockProfile(root))}
-        onPasswordSubmit={(action, password, next) =>
-          managePassword(action, password, next)
-        }
-        onPasswordClear={() => managePassword("clear")}
-      />
+      <Suspense key="settings-dialog" fallback={null}>
+        <SettingsDialog
+          tab={settingsDialogTab}
+          onTabChange={setSettingsDialogTab}
+          onClose={() => setSettingsDialogTab(null)}
+          viewMode={viewMode}
+          onViewModeChange={changeViewMode}
+          contacts={root.contacts || []}
+          onContactsChange={(contacts) =>
+            workspace.updateRoot(
+              (r) => ({ ...r, contacts }),
+              { preserveLayout: true },
+            )
+          }
+          passwordConfigured={!!findLockProfile(root)}
+          passwordVerified={hasMasterAuthorization(findLockProfile(root))}
+          onPasswordSubmit={(action, password, next) =>
+            managePassword(action, password, next)
+          }
+          onPasswordClear={() => managePassword("clear")}
+        />
+      </Suspense>
     ),
     matterDraft && (
-      <ScheduleItemEditor
+      <Suspense
         key={
           matterDraft.id
             ? `matter-edit-${matterDraft.id}`
             : `matter-new-${matterDraft.x}-${matterDraft.y}`
         }
-        mode="matter"
-        initial={matterDraft.initial}
-        now={scheduleNow}
-        onSave={saveMatterDraft}
-        onDelete={
-          matterDraft.id
-            ? () => deleteMatter(matterDraft.id!, matterDraft.path)
-            : undefined
-        }
-        onClose={() => setMatterDraft(undefined)}
-      />
+        fallback={null}
+      >
+        <ScheduleItemEditor
+          mode="matter"
+          initial={matterDraft.initial}
+          now={scheduleNow}
+          onSave={saveMatterDraft}
+          onDelete={
+            matterDraft.id
+              ? () => deleteMatter(matterDraft.id!, matterDraft.path)
+              : undefined
+          }
+          onClose={() => setMatterDraft(undefined)}
+        />
+      </Suspense>
     ),
     localConflict && (
-      <ConflictResolver
-        key="local-conflict-resolver"
-        localBoard={localConflict.localBoard}
+      <Suspense key="local-conflict-resolver" fallback={null}>
+        <ConflictResolver
+          localBoard={localConflict.localBoard}
         remoteBoard={localConflict.remoteBoard}
         baseMerged={localConflict.baseMerged}
         conflicts={localConflict.conflicts}
@@ -7464,6 +7502,7 @@ function App({
           notify("已解决多页签冲突");
         }}
       />
+      </Suspense>
     ),
     toastState && (
       <CanvasToast
@@ -7521,7 +7560,9 @@ function Router() {
     return () => window.removeEventListener("hashchange", update);
   }, []);
   return hash.startsWith("#/s/") ? (
-    <ShareViewer key={hash} token={hash.slice(4)} />
+    <Suspense fallback={null}>
+      <ShareViewer key={hash} token={hash.slice(4)} />
+    </Suspense>
   ) : (
     <App scheduleOpen={isScheduleHash(hash)} />
   );

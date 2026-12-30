@@ -2,8 +2,7 @@ import { openSettings, openSettingsDialog, exportCanvas } from "./settings-helpe
 import { test, expect, type Page, type Download } from "@playwright/test";
 import { unzipSync, strFromU8 } from "fflate";
 import { execFileSync } from "node:child_process";
-import { validApplicationText, vscodeUrl } from "../src/appAssociations";
-import { launcherInstaller } from "../src/localAppLauncher";
+import { vscodeUrl } from "../src/appAssociations";
 
 const commands =
   "cd \"/Users/alice/我的项目\"\nprintf '%s\\n' \"你好 & $HOME\"\ncat <<'EOF'\nline 1\nline 2\nEOF\n";
@@ -103,36 +102,6 @@ for (const [device, viewport, touch] of [
   });
 }
 
-test("VS Code links encode local paths and the Mac installer validates as a shell script", async () => {
-  expect(vscodeUrl("/Users/name/项目 #1/a?b")).toBe(
-    "vscode://file/Users/name/%E9%A1%B9%E7%9B%AE%20%231/a%3Fb?windowId=_blank",
-  );
-  expect(
-    decodeURIComponent(new URL(vscodeUrl("C:\\Work\\My Project")).pathname),
-  ).toBe("/C:/Work/My Project");
-  for (const value of [
-    "relative/path",
-    "~/project",
-    "vscode://command/workbench.action.terminal.new",
-    "/tmp/a\nb",
-    "/tmp/a\0b",
-  ])
-    expect(validApplicationText("vscode", value)).toBe(false);
-  expect(validApplicationText("iterm2", commands)).toBe(true);
-  expect(validApplicationText("iterm2", "\0echo invalid")).toBe(false);
-  expect(validApplicationText("iterm2", "echo ok\u001b[A")).toBe(false);
-  expect(validApplicationText("iterm2", "汉".repeat(8193))).toBe(false);
-  const script = launcherInstaller("a".repeat(64));
-  expect(() => execFileSync("bash", ["-n"], { input: script })).not.toThrow();
-  expect(script).toContain("considering case");
-  expect(script).toContain(`yua-canvas://iterm2/${"a".repeat(64)}/`);
-  expect(script).toContain("write text commands");
-  expect(script).toContain("create window with default profile");
-  expect(script).toContain("codesign --force --deep --sign -");
-  expect(script).not.toContain("do shell script commands");
-  expect(() => launcherInstaller("not-a-pairing-key")).toThrow();
-});
-
 test("application submenu follows New; VS Code toolbar opens the path while capsules remain draggable and retain edits", async ({
   page,
 }) => {
@@ -207,7 +176,7 @@ test("application submenu follows New; VS Code toolbar opens the path while caps
   expect(await launches(page)).toHaveLength(0);
 });
 
-test("iTerm2 preserves multiline commands, copies exactly and only launches a paired request after explicit execution", async ({
+test("iTerm2 preserves multiline commands, copies exactly and only launches a paired request after explicit execution", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

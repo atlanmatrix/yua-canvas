@@ -22,7 +22,6 @@ import {
   toggleMatterCompleted,
 } from "./scheduleData";
 import type { Card } from "./storage";
-import "./styles/features/schedule.css";
 
 export function MatterCard({
   card,

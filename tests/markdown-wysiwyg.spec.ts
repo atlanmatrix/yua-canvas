@@ -498,7 +498,7 @@ test.describe("Markdown - [ ] task lists and WYSIWYG mode", () => {
     await expect(joinWysiwyg.locator("p").first()).toHaveText("AlphaBeta");
   });
 
-  test("pasting Markdown inside a file component does not create an extra canvas file", async ({
+  test("pasting Markdown inside a file component does not create an extra canvas file", { tag: "@clipboard" }, async ({
     page,
     context,
   }) => {

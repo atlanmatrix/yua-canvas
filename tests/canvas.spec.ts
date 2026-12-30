@@ -148,7 +148,7 @@ test("mobile canvas remains usable", async ({ page }) => {
   await page.screenshot({ path: "/tmp/yua-canvas-mobile.png", fullPage: true });
 });
 
-test("native clipboard image paste creates one persistent image", async ({
+test("native clipboard image paste creates one persistent image", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {
@@ -196,7 +196,7 @@ test("native clipboard image paste creates one persistent image", async ({
     .toBe(1);
 });
 
-test("pasted files support batches, preserve editable fields and ignore modal pastes", async ({
+test("pasted files support batches, preserve editable fields and ignore modal pastes", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

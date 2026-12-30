@@ -80,8 +80,7 @@ test("connecting with different local and cloud content pauses, preserves recove
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
   await page.evaluate(async () => {
-    // @ts-expect-error Vite serves source modules to the browser test.
-    const { saveBoard } = await import("/src/storage.ts");
+    const { saveBoard } = await (window as any).__yuaTest("storage");
     await saveBoard({
       version: 1,
       cards: [
@@ -113,8 +112,7 @@ test("connecting with different local and cloud content pauses, preserves recove
   await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page.getByText("来自分享的内容")).toBeVisible();
   const saved = await page.evaluate(async () => {
-    // @ts-expect-error Vite serves source modules to the browser test.
-    const { readRecovery } = await import("/src/storage.ts");
+    const { readRecovery } = await (window as any).__yuaTest("storage");
     const c = (await readRecovery()).cards[0];
     return c.blob ? await c.blob.text() : c.text;
   });
@@ -449,8 +447,7 @@ async function openManualCloud(page: import("@playwright/test").Page) {
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
   await page.evaluate(async () => {
-    // @ts-expect-error Vite serves source modules to browser tests.
-    const { saveBoard } = await import("/src/storage.ts");
+    const { saveBoard } = await (window as any).__yuaTest("storage");
     await saveBoard({
       version: 1,
       cards: [
@@ -499,8 +496,7 @@ test("manual pull works with automatic sync off, preserves a recovery copy, and 
     page.getByRole("switch", { name: "自动同步", exact: true }),
   ).not.toBeChecked();
   const saved = await page.evaluate(async () => {
-    // @ts-expect-error Vite serves source modules to browser tests.
-    const { readRecovery } = await import("/src/storage.ts");
+    const { readRecovery } = await (window as any).__yuaTest("storage");
     const card = (await readRecovery()).cards[0];
     return card.blob ? await card.blob.text() : card.text;
   });

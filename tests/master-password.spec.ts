@@ -45,7 +45,7 @@ async function closeSettings(page: Page) {
 }
 async function persisted(page: Page) {
   return page.evaluate(async () => {
-    const { readBoard, exportBoard } = await import("/src/storage.ts");
+    const { readBoard, exportBoard } = await (window as any).__yuaTest("storage");
     return exportBoard((await readBoard())!);
   });
 }
@@ -156,9 +156,9 @@ test("password rotation migrates hidden nested locks and attachments, preserves 
         changeMasterPassword,
         clearMasterAuthorization,
         hasMasterAuthorization,
-      } = await import("/src/encryption.ts");
+      } = await (window as any).__yuaTest("encryption");
       const { exportBoard, saveBoard, readBoard } =
-        await import("/src/storage.ts");
+        await (window as any).__yuaTest("storage");
       const profile = await createLockProfile(password);
       const base = {
         id: "a",

@@ -170,7 +170,7 @@ test("legacy groups become nested canvases and preserve local and crossing conne
   await page.reload();
   await expect(item(page, "b")).toBeVisible();
 });
-test("keyboard paste anchors to pointer, then centers the copied bounds outside canvas", async ({
+test("keyboard paste anchors to pointer, then centers the copied bounds outside canvas", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {
@@ -283,7 +283,7 @@ test("moving a selection together preserves spacing, remaps conflicting IDs and 
     page.locator('.save-indicator[data-state="已保存至本地"]'),
   ).toBeVisible();
   const info = await page.evaluate(async () => {
-    const board = (await import("/src/storage.ts")).readBoard();
+    const board = (await (window as any).__yuaTest("storage")).readBoard();
     const b = await board;
     const textOf = async (c: any) =>
       c?.blob ? await c.blob.text() : String(c?.text || "");

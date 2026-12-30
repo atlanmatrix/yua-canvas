@@ -115,7 +115,7 @@ function rgb(hex: string) {
   return `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
 }
 
-test("text menus copy and export the clicked text, while attachments export original bytes and names", async ({
+test("text menus copy and export the clicked text, while attachments export original bytes and names", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

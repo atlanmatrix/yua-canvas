@@ -2,6 +2,10 @@ import type { Board, Card, View, Navigation } from "./storage";
 import { cardRect } from "./geometry";
 import { protectPreviewCaches } from "./previewDisk";
 import {
+  getPbkdf2RuntimeIterations,
+  PROD_PBKDF2_ITERATIONS,
+} from "./runtimeConfig";
+import {
   validEnvelope,
   type CipherBox,
   type Envelope,
@@ -82,7 +86,7 @@ async function derive(
     {
       name: "PBKDF2",
       salt: bytes(profile.salt),
-      iterations: profile.iterations,
+      iterations: getPbkdf2RuntimeIterations(profile.iterations),
       hash: "SHA-256",
     },
     material,
@@ -127,7 +131,7 @@ export async function createLockProfile(
   password: string,
 ): Promise<LockProfile> {
   if (password.length < 8) throw Error("主密码至少需要 8 个字符");
-  const settings = { salt: b64(random(16)), iterations: 600000 as const };
+  const settings = { salt: b64(random(16)), iterations: PROD_PBKDF2_ITERATIONS };
   const key = await derive(password, settings);
   return {
     version: 1,

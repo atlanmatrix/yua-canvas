@@ -111,7 +111,6 @@ import {
   type LinkedMatterItem,
 } from "./scheduleWorkspace";
 import type { Board } from "./storage";
-import "./styles/features/schedule.css";
 
 const CELL_CREATED_GROUP_LIMIT = 4;
 const SPAN_BAR_HEIGHT = 24;
@@ -135,14 +134,13 @@ const NAV_GROW_MS = 660;
 const NAV_TRAVEL_LEAD_RATIO = 0.42;
 const NAV_GROW_OVERLAP_RATIO = 0.44;
 
-type AnchorRect = {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-  width: number;
-  height: number;
-};
+import {
+  captureScheduleRevealOrigin,
+  toAnchorRect,
+  type AnchorRect,
+  type ScheduleRevealOrigin,
+} from "./scheduleReveal";
+export { captureScheduleRevealOrigin, type ScheduleRevealOrigin };
 
 type DetailPopoverState = {
   itemId: string;
@@ -415,18 +413,6 @@ type GridFitState = {
   cells: Record<string, CellFit>;
   lanes: Record<string, number>;
 };
-
-function toAnchorRect(el: Element): AnchorRect {
-  const r = el.getBoundingClientRect();
-  return {
-    left: r.left,
-    top: r.top,
-    right: r.right,
-    bottom: r.bottom,
-    width: r.width,
-    height: r.height,
-  };
-}
 
 function easeInOutSine(t: number): number {
   const clamped = Math.max(0, Math.min(1, t));
@@ -2451,30 +2437,6 @@ const ScheduleNeighborPane = memo(function ScheduleNeighborPane({
     </div>
   );
 });
-
-export type ScheduleRevealOrigin = {
-  rect: AnchorRect;
-  radius: number;
-  background: string;
-};
-
-/** Capture the geometry/colors of the element the schedule page grows from. */
-export function captureScheduleRevealOrigin(
-  el: Element | null | undefined,
-): ScheduleRevealOrigin | null {
-  if (!el || typeof window === "undefined") return null;
-  const rect = toAnchorRect(el);
-  if (rect.width <= 0 || rect.height <= 0) return null;
-  const cs = window.getComputedStyle(el);
-  const radius = Math.min(
-    parseFloat(cs.borderTopLeftRadius) || 0,
-    rect.height / 2,
-    rect.width / 2,
-  );
-  const bg = cs.backgroundColor;
-  const transparent = !bg || bg === "transparent" || /rgba\(.*,\s*0\)$/.test(bg);
-  return { rect, radius, background: transparent ? "" : bg };
-}
 
 export function SchedulePage({
   state,

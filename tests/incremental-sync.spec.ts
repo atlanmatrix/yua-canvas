@@ -597,8 +597,7 @@ test("v2 idle /head check transfers zero manifests, objects, or assets, and push
 
   await page.goto("/");
   await page.evaluate(async (pngB64) => {
-    // @ts-expect-error Vite serves source modules in test browser
-    const storage = await import("/src/storage.ts");
+    const storage = await (window as any).__yuaTest("storage");
     const rawBytes = Uint8Array.from(atob(pngB64), (c) => c.charCodeAt(0));
     const imgFile = new File([rawBytes], "photo.png", {
       type: "image/png",
@@ -867,8 +866,7 @@ test("in-flight local edits survive delayed server auto-merge without overwrite"
 
   await page.goto("/");
   await page.evaluate(async () => {
-    // @ts-expect-error Vite serves source modules in test browser
-    const storage = await import("/src/storage.ts");
+    const storage = await (window as any).__yuaTest("storage");
     await storage.saveBoard({
       version: 1,
       id: "root",
@@ -1041,8 +1039,7 @@ test("two selected servers merge disjoint canvases and converge silently across 
 
   await page.goto("/");
   await page.evaluate(async () => {
-    // @ts-expect-error Vite serves source modules in test browser
-    const storage = await import("/src/storage.ts");
+    const storage = await (window as any).__yuaTest("storage");
     await storage.saveBoard({
       version: 1,
       id: "root",
@@ -1104,8 +1101,7 @@ test("offline bundle exported from platform assembles inline image, gallery data
 
   const result = await page.evaluate(
     async ({ b64One, b64Two }) => {
-      // @ts-expect-error Vite serves source modules in test browser
-      const { readCanvasImport } = await import("/src/workspaceBackup.ts");
+      const { readCanvasImport } = await (window as any).__yuaTest("workspaceBackup");
       const offlineBundle = {
         version: 1,
         id: "offline-root",
@@ -1258,8 +1254,7 @@ test("viewport and activePath sync on content edits without syncing pure pan/zoo
 
     await pageA.goto("/");
     await pageA.evaluate(async () => {
-      // @ts-expect-error Vite serves source modules in test browser
-      const storage = await import("/src/storage.ts");
+      const storage = await (window as any).__yuaTest("storage");
       const rootDoc = new File(["root original"], "root.txt", { type: "text/plain" });
       const childDoc = new File(["child original"], "child.txt", { type: "text/plain" });
       await storage.saveBoard({

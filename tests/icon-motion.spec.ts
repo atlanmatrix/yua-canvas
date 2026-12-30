@@ -6,18 +6,14 @@ async function gallery(page: Page) {
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
   return page.evaluate(async () => {
-    const load = (dep: string) =>
-      import(`/node_modules/.vite-e2e/deps/${dep}`).catch(
-        () => import(`/node_modules/.vite/deps/${dep}`),
-      );
-    const reactModule = await load("react.js");
+    const reactModule = await (window as any).__yuaTest("react");
     const React = reactModule.default || reactModule;
-    const domModule = await load("react-dom_client.js");
+    const domModule = await (window as any).__yuaTest("reactDomClient");
     const DOM = domModule.default || domModule;
-    const icons = await import("/src/icons.tsx");
-    const { VSCodeIcon } = await import("/src/VSCodeIcon.tsx");
+    const icons = await (window as any).__yuaTest("icons");
+    const { VSCodeIcon } = await (window as any).__yuaTest("VSCodeIcon");
     const { ExportPreviewContext } =
-      await import("/src/ExportPreviewContext.ts");
+      await (window as any).__yuaTest("ExportPreviewContext");
     const host = document.createElement("section");
     host.id = "motion-gallery";
     host.style.cssText =
@@ -270,7 +266,7 @@ test("busy feedback follows real state, pauses with camera activity and resumes;
   await expect.poll(() => count(busy)).toBeGreaterThan(0);
   await expect.poll(() => count(agent)).toBeGreaterThan(0);
   await page.evaluate(async () => {
-    const { pauseIconMotion } = await import("/src/iconMotionActivity.ts");
+    const { pauseIconMotion } = await (window as any).__yuaTest("iconMotionActivity");
     pauseIconMotion(450);
   });
   expect(await count(busy)).toBe(0);
@@ -318,7 +314,7 @@ test("PNG scenes render static icons even while interface loading animations are
 }) => {
   await gallery(page);
   const result = await page.evaluate(async () => {
-    const { exportPng } = await import("/src/exportPng.tsx");
+    const { exportPng } = await (window as any).__yuaTest("exportPng");
     let inspected = false,
       animated = 0,
       icons = 0;
@@ -540,15 +536,11 @@ test("finishing a loading state eases back to its resting icon", async ({
 }) => {
   await gallery(page);
   await page.evaluate(async () => {
-    const load = (dep: string) =>
-      import(`/node_modules/.vite-e2e/deps/${dep}`).catch(
-        () => import(`/node_modules/.vite/deps/${dep}`),
-      );
-    const reactModule = await load("react.js"),
+    const reactModule = await (window as any).__yuaTest("react"),
       React = reactModule.default || reactModule;
-    const domModule = await load("react-dom_client.js"),
+    const domModule = await (window as any).__yuaTest("reactDomClient"),
       DOM = domModule.default || domModule;
-    const { RefreshCw } = await import("/src/icons.tsx");
+    const { RefreshCw } = await (window as any).__yuaTest("icons");
     const host = document.createElement("div");
     host.style.cssText = "position:fixed;left:20px;top:10px;z-index:1000";
     document.body.append(host);

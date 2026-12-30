@@ -149,8 +149,8 @@ test.describe("legacy text migration into .txt file cards", () => {
 
     // 2. Locked legacy text card payload decrypts and converts cleanly into .txt
     const legacyLockedExport = await page.evaluate(async () => {
-      const { createLockProfile, lockCard } = await import("/src/encryption.ts");
-      const { exportBoard } = await import("/src/storage.ts");
+      const { createLockProfile, lockCard } = await (window as any).__yuaTest("encryption");
+      const { exportBoard } = await (window as any).__yuaTest("storage");
       const profile = await createLockProfile("secret-pass-2026");
       const innerCard = {
         id: "locked-legacy-1",
@@ -200,7 +200,7 @@ test.describe("legacy text migration into .txt file cards", () => {
 });
 
 test.describe("inline file creation, double-click activation, and active toolbar", () => {
-  test("double-click canvas creates untitled.txt inline; single-click only selects; active toolbar tools work", async ({
+  test("double-click canvas creates untitled.txt inline; single-click only selects; active toolbar tools work", { tag: "@clipboard" }, async ({
     page,
     context,
   }) => {

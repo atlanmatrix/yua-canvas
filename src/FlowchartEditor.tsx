@@ -59,7 +59,6 @@ import {
 import { MagneticConnectionDraft } from "./MagneticConnectionDraft";
 import { MenuButton } from "./MenuShortcut";
 import type { FlowModeController } from "./useFlowchartMode";
-import "./styles/features/flowchart.css";
 
 const shapes = Object.keys(FLOW_SHAPES) as FlowShape[];
 const tones = Object.keys(FLOW_TONES) as FlowTone[];

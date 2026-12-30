@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { setE2eConfig } from "./helpers";
 import { openSettingsDialog } from "./settings-helper.mjs";
 
 test("two tabs editing disjoint cards auto-merge silently with zero overwrites", async ({
@@ -6,11 +7,12 @@ test("two tabs editing disjoint cards auto-merge silently with zero overwrites",
 }) => {
   const pageA = await context.newPage();
   const pageB = await context.newPage();
+  await setE2eConfig(pageA, { autosaveMs: 600 });
+  await setE2eConfig(pageB, { autosaveMs: 600 });
 
   await pageA.goto("/");
   await pageA.evaluate(async () => {
-    // @ts-expect-error Vite serves source modules in test browser
-    const mod = await import("/src/storage.ts");
+    const mod = await (window as any).__yuaTest("storage");
     const blob = new File(["base card"], "base.txt", { type: "text/plain" });
     await mod.saveBoard({
       version: 1,
@@ -74,11 +76,12 @@ test("two tabs modifying the same card line save recovery and open ConflictResol
 }) => {
   const pageA = await context.newPage();
   const pageB = await context.newPage();
+  await setE2eConfig(pageA, { autosaveMs: 600 });
+  await setE2eConfig(pageB, { autosaveMs: 600 });
 
   await pageA.goto("/");
   await pageA.evaluate(async () => {
-    // @ts-expect-error Vite serves source modules in test browser
-    const mod = await import("/src/storage.ts");
+    const mod = await (window as any).__yuaTest("storage");
     const blob = new File(["same line v0"], "doc.txt", { type: "text/plain" });
     await mod.saveBoard({
       version: 1,
@@ -154,8 +157,7 @@ test("two tabs modifying the same card line save recovery and open ConflictResol
 
   await expect(activeResolver).toHaveCount(0);
   const recoveryCount = await activePage.evaluate(async () => {
-    // @ts-expect-error Vite serves source modules in test browser
-    const mod = await import("/src/storage.ts");
+    const mod = await (window as any).__yuaTest("storage");
     const list = await mod.listRecoverySnapshots();
     return list.length;
   });

@@ -121,7 +121,7 @@ async function snapshot(page: Page) {
     page.locator('.save-indicator[data-state="已保存至本地"]'),
   ).toBeVisible();
   return page.evaluate(async () => {
-    const { readBoard, exportBoard } = await import("/src/storage.ts");
+    const { readBoard, exportBoard } = await (window as any).__yuaTest("storage");
     return JSON.parse(await exportBoard((await readBoard())!));
   });
 }
@@ -259,7 +259,7 @@ test("deleting a migrated canvas removes descendants and undo restores their lin
   await page.keyboard.press("ControlOrMeta+z");
   expect(await snapshot(page)).toEqual(original);
 });
-test("every component menu copies content that can be pasted independently", async ({
+test("every component menu copies content that can be pasted independently", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

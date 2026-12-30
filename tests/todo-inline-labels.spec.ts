@@ -16,7 +16,7 @@ async function load(page: Page, board: unknown) {
 async function snapshot(page: Page) {
   await saved(page);
   return page.evaluate(async () => {
-    const { readBoard, exportBoard } = await import("/src/storage.ts");
+    const { readBoard, exportBoard } = await (window as any).__yuaTest("storage");
     return JSON.parse(await exportBoard((await readBoard())!));
   });
 }

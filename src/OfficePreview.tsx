@@ -3,7 +3,6 @@ import type { OfficeKind } from "./files";
 import type { OfficeDocument } from "./officeDocument";
 import { t } from "./i18n";
 import { ChevronLeft, ChevronRight } from "./icons";
-import "./styles/features/office.css";
 
 function Picture({ blob }: { blob: Blob }) {
   const [url, setUrl] = useState("");

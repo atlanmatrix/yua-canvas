@@ -3,6 +3,7 @@ import {
   localSyncCoordinator,
   type LocalConflictSession,
 } from "./localSyncCoordinator";
+import { getAutosaveDebounceMs } from "./runtimeConfig";
 import type { Board, View, Navigation } from "./storage";
 
 // Canvas edits wait for input to settle unless immediate save is requested.
@@ -87,8 +88,7 @@ export function useAutosave(
       if (!pending) return;
       clearTimeout(timer);
       const current = ++revision;
-      setStatus("正在保存…");
-      timer = setTimeout(() => save(current), 600);
+      timer = setTimeout(() => save(current), getAutosaveDebounceMs());
     };
     const move = (e: PointerEvent) => {
       if (e.buttons) schedule();
@@ -111,6 +111,7 @@ export function useAutosave(
       capture: true,
       passive: true,
     });
+    setStatus("正在保存…");
     schedule();
     return () => {
       active = false;

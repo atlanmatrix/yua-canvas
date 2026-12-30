@@ -26,7 +26,8 @@ const commit = (
 ).slice(0, 7);
 export default defineConfig(({ mode }) => ({
   cacheDir: mode === "e2e" ? "node_modules/.vite-e2e" : undefined,
-  plugins: [react(), pdfAssets(), canvasPwa()],
+  plugins: [react(), pdfAssets(), ...(mode === "e2e" ? [] : [canvasPwa()])],
+  ...(mode === "e2e" ? { build: { minify: false } } : {}),
   define: {
     __BUILD_VERSION__: JSON.stringify(`${buildDate.slice(2).replaceAll("-", "")}.${commit}`),
     __BUILD_TIME__: JSON.stringify(`${buildDate}T${buildTime}+08:00`),

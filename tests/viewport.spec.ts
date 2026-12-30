@@ -178,8 +178,7 @@ test("intercepts browser default Cmd/Ctrl+S across canvas, dialogs, schedule, an
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        // @ts-expect-error Vite serves source modules in test browser
-        const { readBoard } = await import("/src/storage.ts");
+        const { readBoard } = await (window as any).__yuaTest("storage");
         const b = await readBoard();
         const c = b?.cards?.[0];
         return c?.blob ? await c.blob.text() : c?.text;
@@ -197,8 +196,7 @@ test("intercepts browser default Cmd/Ctrl+S across canvas, dialogs, schedule, an
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        // @ts-expect-error Vite serves source modules in test browser
-        const { readBoard } = await import("/src/storage.ts");
+        const { readBoard } = await (window as any).__yuaTest("storage");
         const b = await readBoard();
         const c = b?.cards?.[0];
         return c?.blob ? await c.blob.text() : c?.text;

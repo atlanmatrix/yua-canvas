@@ -3,7 +3,6 @@ import { ImagePlus } from "./icons";
 import { galleryIconGridLayout, isImageFile } from "./galleryData";
 import { t as tr } from "./i18n";
 import type { Card, GalleryImage } from "./storage";
-import "./styles/features/gallery.css";
 
 export function GalleryBlobImage({
   image,

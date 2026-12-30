@@ -1,6 +1,6 @@
 import { openSettings, exportCanvas } from "./settings-helper.mjs";
 import { test, expect, type Page } from "@playwright/test";
-import { openTextEditor } from "./helpers";
+import { openTextEditor, setE2eConfig } from "./helpers";
 
 function normalizeVolatile(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalizeVolatile);
@@ -19,8 +19,7 @@ async function seed(page: Page) {
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
   await page.evaluate(async () => {
-    // @ts-expect-error Vite browser source modules.
-    const { saveBoard } = await import("/src/storage.ts");
+    const { saveBoard } = await (window as any).__yuaTest("storage");
     const note = (id: string, x = 80, y = 100) => ({
       id,
       kind: "text",
@@ -201,7 +200,7 @@ async function snapshot(page: Page) {
   return page.evaluate(async () => {
     // @ts-expect-error Vite browser source modules.
     const { readBoard, readView, readNavigation, exportBoard } =
-      await import("/src/storage.ts");
+      await (window as any).__yuaTest("storage");
     return {
       board: JSON.parse(await exportBoard(await readBoard())),
       view: await readView(),
@@ -406,6 +405,7 @@ test("failed storage transaction keeps both the current canvas and saved workspa
 test("export captures an edit immediately, before autosave, and legacy canvas imports remain usable", async ({
   page,
 }) => {
+  await setE2eConfig(page, { autosaveMs: 600 });
   await page.goto("/");
   await openTextEditor(page);
   await page
@@ -455,10 +455,8 @@ test("cloud attachment transport preserves metadata needed for a later complete 
 }) => {
   await seed(page);
   const result = await page.evaluate(async () => {
-    // @ts-expect-error Vite browser source modules.
-    const { readBoard, exportBoard } = await import("/src/storage.ts");
-    // @ts-expect-error Vite browser source modules.
-    const { packCloud, unpackCloud } = await import("/src/cloud.ts");
+    const { readBoard, exportBoard } = await (window as any).__yuaTest("storage");
+    const { packCloud, unpackCloud } = await (window as any).__yuaTest("cloud");
     const board = await readBoard(),
       packed = await packCloud(board);
     const originalFetch = window.fetch;
@@ -489,6 +487,7 @@ test("cloud attachment transport preserves metadata needed for a later complete 
 test("a slow restore suspends pending autosave until the imported workspace is active", async ({
   page,
 }) => {
+  await setE2eConfig(page, { autosaveMs: 600 });
   await seed(page);
   await saved(page);
   const bytes = await backup(page);

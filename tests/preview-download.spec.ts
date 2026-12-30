@@ -12,7 +12,7 @@ async function download(page: Page, card: Locator, buttonName: string) {
   for await (const c of s!) chunks.push(c);
   return { name: d.suggestedFilename(), bytes: Buffer.concat(chunks) };
 }
-test("Markdown renders on the canvas; hovered downloads preserve originals", async ({
+test("Markdown renders on the canvas; hovered downloads preserve originals", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

@@ -730,7 +730,7 @@ test("supports schedule search, calendar listing sorted by date and importance, 
   await expect(page).toHaveURL(/#\/schedule$/);
 });
 
-test("supports weather lookup (Chinese, pinyin, English, abbr), currency/unit conversion, and calculator", async ({
+test("supports weather lookup (Chinese, pinyin, English, abbr), currency/unit conversion, and calculator", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

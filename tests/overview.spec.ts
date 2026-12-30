@@ -1,4 +1,4 @@
-import { openTextEditor } from "./helpers";
+import { openTextEditor, setE2eConfig } from "./helpers";
 import { test, expect, type Page } from "@playwright/test";
 
 async function saved(page: Page) {
@@ -19,6 +19,7 @@ test("sidebar and search are fully removed, including the old shortcut", async (
 test("autosave waits 600ms after the last interaction and persists only the latest content silently", async ({
   page,
 }) => {
+  await setE2eConfig(page, { autosaveMs: 600 });
   await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
   await page.goto("/");
   await saved(page);

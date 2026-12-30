@@ -112,7 +112,7 @@ async function background(page: Page, x = 600, y = 500) {
 test.beforeEach(async ({ context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 });
-test("keyboard cuts multiple cards, menu pastes at cursor with internal links and undo", async ({
+test("keyboard cuts multiple cards, menu pastes at cursor with internal links and undo", { tag: "@clipboard" }, async ({
   page,
 }) => {
   await setup(page);
@@ -156,7 +156,7 @@ test("keyboard cuts multiple cards, menu pastes at cursor with internal links an
     true,
   );
 });
-test("component menu cuts a subcanvas with original bytes and can paste into another canvas", async ({
+test("component menu cuts a subcanvas with original bytes and can paste into another canvas", { tag: "@clipboard" }, async ({
   page,
 }) => {
   await setup(page);
@@ -199,7 +199,7 @@ test("component menu cuts a subcanvas with original bytes and can paste into ano
     }),
   ).toBeDisabled();
 });
-test("group menu cuts and restores the complete group and descendants", async ({
+test("group menu cuts and restores the complete group and descendants", { tag: "@clipboard" }, async ({
   page,
 }) => {
   await setup(page, true);
@@ -221,7 +221,7 @@ test("group menu cuts and restores the complete group and descendants", async ({
     result.cards.find((c: any) => c.kind === "canvas").canvas.cards,
   ).toHaveLength(2);
 });
-test("clipboard write failure keeps cut source and input retains native cut behavior", async ({
+test("clipboard write failure keeps cut source and input retains native cut behavior", { tag: "@clipboard" }, async ({
   page,
 }) => {
   await setup(page);
@@ -249,7 +249,7 @@ test("clipboard write failure keeps cut source and input retains native cut beha
   await expect(input).toHaveValue("");
   expect((await snapshot(page)).cards).toHaveLength(3);
 });
-test("menu paste reads current external clipboard and denied reads do not paste stale content", async ({
+test("menu paste reads current external clipboard and denied reads do not paste stale content", { tag: "@clipboard" }, async ({
   page,
 }) => {
   await setup(page);
@@ -280,7 +280,7 @@ test("menu paste reads current external clipboard and denied reads do not paste 
   await expect(page.getByTestId("card")).toHaveCount(4);
 });
 
-test("cut survives a page reload without losing attachments", async ({
+test("cut survives a page reload without losing attachments", { tag: "@clipboard" }, async ({
   page,
 }) => {
   await setup(page);
@@ -304,7 +304,7 @@ test("cut survives a page reload without losing attachments", async ({
   ).toBe("data:application/octet-stream;base64,AAEC/w==");
 });
 
-test("async menu paste preserves edits made while waiting for clipboard permission", async ({
+test("async menu paste preserves edits made while waiting for clipboard permission", { tag: "@clipboard" }, async ({
   page,
 }) => {
   await setup(page);

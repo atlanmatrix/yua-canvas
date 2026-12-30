@@ -56,12 +56,12 @@ async function setup(page: Page) {
 const card = (page: Page) => page.locator('[data-card-id="t"]');
 async function snapshot(page: Page) {
   return page.evaluate(async () => {
-    const { exportBoard, readBoard } = await import("/src/storage.ts");
+    const { exportBoard, readBoard } = await (window as any).__yuaTest("storage");
     return JSON.parse(await exportBoard((await readBoard())!));
   });
 }
 
-test("double-click edits .txt files inline, keeps native text interactions and saves without leaving the editor", async ({
+test("double-click edits .txt files inline, keeps native text interactions and saves without leaving the editor", { tag: "@clipboard" }, async ({
   page,
   context,
 }) => {

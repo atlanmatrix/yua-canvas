@@ -14,7 +14,6 @@ import { isImageFile } from "./galleryData";
 import { t as tr } from "./i18n";
 import { ModalBackdrop } from "./ModalBackdrop";
 import type { Card, GalleryImage } from "./storage";
-import "./styles/features/gallery.css";
 
 function GalleryTileImage({ image }: { image: GalleryImage }) {
   const [url, setUrl] = useState("");

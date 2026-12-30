@@ -695,7 +695,7 @@ test("exporting from empty space in a child canvas includes its drawing and excl
           type: pdf ? "application/pdf" : "image/png",
         });
         if (pdf) {
-          const { requestPdfPreview } = await import("/src/pdfPreviewCache.ts");
+          const { requestPdfPreview } = await (window as any).__yuaTest("pdfPreviewCache");
           const bitmap = await requestPdfPreview(
             blob,
             1,
@@ -739,7 +739,7 @@ async function downloadCardPdf(page: Page, id: string) {
 async function pdfPageColors(page: Page, file: Buffer, pageNumber: number) {
   return page.evaluate(
     async ({ data, last }) => {
-      const { requestPdfPreview } = await import("/src/pdfPreviewCache.ts");
+      const { requestPdfPreview } = await (window as any).__yuaTest("pdfPreviewCache");
       const pdf = new Blob(
         [Uint8Array.from(atob(data), (c) => c.charCodeAt(0))],
         { type: "application/pdf" },

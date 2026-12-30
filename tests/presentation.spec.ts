@@ -239,7 +239,7 @@ test("freehand smooths strokes, stays above cards, undoes per stroke and survive
   await expect(paths).toHaveCount(1);
   expect((await snapshot(page)).strokes).toEqual(before.strokes);
   const json = await page.evaluate(async () => {
-    const mod = await import("/src/storage.ts" as string);
+    const mod = await (window as any).__yuaTest("storage");
     return mod.exportBoard(await mod.readBoard());
   });
   await page.getByTestId("import").setInputFiles({

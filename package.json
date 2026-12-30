@@ -8,7 +8,11 @@
     "check:chrome": "node scripts/check-card-chrome.mjs",
     "test:chrome": "node --test tests/card-chrome-check.mjs",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "playwright test",
+    "test": "npm run test:unit && node scripts/run-e2e.mjs",
+    "test:unit": "vitest run",
+    "test:smoke": "node scripts/run-e2e.mjs tests/canvas.spec.ts tests/card-chrome-integrity.spec.ts tests/clipboard.spec.ts tests/schedule-core.spec.ts tests/cloud.spec.ts",
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "test:e2e:dev": "PW_DEV_SERVER=1 playwright test",
     "check:worker": "tsc -p worker/tsconfig.json",
     "dev:cloud": "wrangler dev --port 8787",
     "db:local": "wrangler d1 migrations apply yua-canvas --local",
@@ -61,6 +65,7 @@
     "prettier": "^3.9.10",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
+    "vitest": "^5.1.2",
     "wrangler": "^4.153.0"
   }
 }
