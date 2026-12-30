@@ -131,6 +131,7 @@ test("opens file tree view from settings starting at root canvas even when insid
   await importWorkspace(page, sampleBoard);
 
   // Enter nested subcanvas first
+  await page.locator('.card[aria-label="项目 Alpha"]').click();
   await page
     .getByRole("button", { name: "进入子画布 项目 Alpha", exact: true })
     .click();

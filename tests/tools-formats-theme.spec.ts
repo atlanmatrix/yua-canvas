@@ -256,6 +256,7 @@ test("calculator conversion dock supports horizontal multi-select without checkb
     expression: "1",
   });
 
+  await calc.click({ position: { x: 20, y: 16 } });
   await distToggle.click();
   await expect(distToggle).toHaveAttribute("aria-pressed", "false");
   await expect(calc.locator(".calculator-conversion-bar")).toHaveCount(1);
@@ -321,6 +322,7 @@ test("calculator conversion dock supports horizontal multi-select without checkb
     legacyDist.getByRole("button", { name: "距离", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(legacyDist.getByLabel("转换结果")).toContainText("5.08 cm");
+  await legacyDist.click({ position: { x: 20, y: 16 } });
   await legacyDist.getByRole("textbox", { name: "计算表达式" }).fill("2 + 3");
   await expect(legacyDist.getByLabel("转换结果")).toContainText("12.7 cm");
   await expect(
@@ -355,6 +357,7 @@ test("currency uses dated live rates, reuses offline cache and reports failures 
   await page.route("https://api.frankfurter.dev/**", (route) => route.abort());
   await page.reload();
   await expect(page.getByLabel("转换结果")).toContainText("72.5");
+  await page.locator(".card-calculator").click({ position: { x: 20, y: 16 } });
   await page
     .locator('.calculator-conversion-bar[data-conversion-mode="currency"]')
     .click();
@@ -469,6 +472,7 @@ test("weather searches and saves a chosen city, renders forecast and reuses it o
   await expect(page.locator(".weather-location")).toContainText("Tokyo, Japan");
   await page.unroute("https://api.open-meteo.com/**");
   await page.route("https://api.open-meteo.com/**", (route) => route.abort());
+  await page.locator(".card-weather").click({ position: { x: 20, y: 16 } });
   await page.getByRole("button", { name: "刷新天气" }).click();
   await expect(page.getByRole("status")).toContainText("离线缓存");
   expect(JSON.parse((await exported(page)).cards[0].text)).toMatchObject({

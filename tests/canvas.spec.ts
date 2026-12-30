@@ -600,6 +600,7 @@ test("Todo tasks can be created, completed, edited and restored from a backup", 
   ).toBeVisible();
   await page.reload();
   await expect(card.getByRole("checkbox", { name: "准备资料" })).toBeChecked();
+  await card.click({ position: { x: 20, y: 16 } });
   await card.locator(".card-top").dblclick();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator(".todo-editor")).toBeVisible();
@@ -629,6 +630,7 @@ test("Todo tasks can be created, completed, edited and restored from a backup", 
   });
   await page.getByRole("button", { name: "确认替换" }).click();
   await expect(card.getByRole("checkbox", { name: "准备资料" })).toBeChecked();
+  await card.click({ position: { x: 20, y: 16 } });
   await card.getByRole("checkbox", { name: "准备资料" }).uncheck();
   await expect(
     card.getByRole("checkbox", { name: "准备资料" }),

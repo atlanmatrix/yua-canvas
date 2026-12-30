@@ -1352,6 +1352,7 @@ test("viewport and activePath sync on content edits without syncing pure pan/zoo
     expect(server.currentSnapshot()?.activePath).toBeUndefined();
 
     // Enter sub-canvas, pan/zoom, and edit a child card.
+    await pageA.locator('[data-card-id="c-sub"]').click();
     await pageA
       .getByRole("button", { name: "进入子画布 子画布 A", exact: true })
       .click();

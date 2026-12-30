@@ -190,10 +190,13 @@ test("iTerm2 preserves multiline commands, copies exactly and only launches a pa
     commands.split("\n").length,
   );
   await expect(card.locator(".card-top,footer,.card-download")).toHaveCount(0);
-  await page.mouse.move(20, 400);
   const toolbar = card.getByRole("toolbar", { name: "组件操作" });
+  await expect(toolbar).toHaveCSS("opacity", "1");
+  await page.locator(".canvas").click({ position: { x: 20, y: 400 } });
   await expect(toolbar).toHaveCSS("opacity", "0");
   await card.hover();
+  await expect(toolbar).toHaveCSS("opacity", "0");
+  await card.click();
   await expect(toolbar).toHaveCSS("opacity", "1");
   await expect(toolbar.getByRole("button", { name: "复制命令" })).toBeVisible();
   await expect(toolbar.getByRole("button", { name: "执行命令" })).toBeVisible();
@@ -240,7 +243,7 @@ test("iTerm2 preserves multiline commands, copies exactly and only launches a pa
   await page.reload();
   await expect(card.locator("pre code")).toHaveText(commands);
   expect(await launches(page)).toHaveLength(0);
-  await card.hover();
+  await card.click();
   await toolbar.getByRole("button", { name: "执行命令" }).click();
   expect(await launches(page)).toHaveLength(1);
   await expect(setup).toHaveCount(0);

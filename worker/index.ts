@@ -6,7 +6,7 @@ import {
   validPresentation,
   validStrokes,
 } from "../src/presentation";
-import { TOOL_KINDS, isToolKind, validToolText } from "../src/tools";
+import { TOOL_KINDS, isToolKind, validToolText } from "../src/toolSchema";
 import { validEnvelope, validLockProfile } from "../src/encryptionSchema";
 import { validContacts } from "../src/contactsData";
 import { validMeetingMeta, validMeetingTodoLink } from "../src/meetingMinutes";

@@ -2646,6 +2646,18 @@ function App({
   useEffect(() => {
     const onSpotlightShortcut = (e: KeyboardEvent) => {
       if (
+        spotlightOpen &&
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        e.keyCode !== 229
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSpotlightOpen(false);
+        return;
+      }
+      if (
         !(e.metaKey || e.ctrlKey) ||
         e.altKey ||
         e.shiftKey ||

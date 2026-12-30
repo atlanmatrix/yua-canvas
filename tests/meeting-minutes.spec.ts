@@ -212,6 +212,7 @@ test.describe("Personal center contacts and meeting minutes workflow", () => {
     expect(tBoxAfter.y - tBoxBefore.y).toBeGreaterThan(40);
 
     // Bidirectional sync 1: check box in TODO card -> updates parent markdown
+    await firstTodo.click({ position: { x: 20, y: 16 } });
     await firstTodo
       .locator('input[type="checkbox"][aria-label="确认灰度名单"]')
       .check();

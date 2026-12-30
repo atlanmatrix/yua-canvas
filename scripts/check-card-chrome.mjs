@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 /**
  * Dynamically extracts all Card["kind"] values from TypeScript source of truth:
- * src/storage.ts and src/tools.ts.
+ * src/storage.ts and src/toolSchema.ts.
  */
 export function extractCardKinds(rootDir) {
   const kinds = new Set();
@@ -23,7 +23,10 @@ export function extractCardKinds(rootDir) {
     kinds.add(m[1]);
   }
 
-  const toolsSrc = fs.readFileSync(path.join(rootDir, "src/tools.ts"), "utf8");
+  const toolsSrc = fs.readFileSync(
+    path.join(rootDir, "src/toolSchema.ts"),
+    "utf8",
+  );
   for (const arrayName of [
     "GENERAL_TOOL_KINDS",
     "LEGACY_CONVERSION_TOOL_KINDS",
@@ -32,7 +35,7 @@ export function extractCardKinds(rootDir) {
       new RegExp(`${arrayName}\\s*=\\s*\\[([\\s\\S]*?)\\]`),
     );
     if (!m) {
-      throw new Error(`Could not locate ${arrayName} in src/tools.ts`);
+      throw new Error(`Could not locate ${arrayName} in src/toolSchema.ts`);
     }
     for (const item of m[1].matchAll(/"([a-z0-9-]+)"/g)) {
       kinds.add(item[1]);

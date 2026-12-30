@@ -473,9 +473,9 @@ test("application associations restore offline under the Pages path and only lau
     );
     await expect(page.locator(".app-terminal pre")).toHaveText(commands);
     assert.deepEqual(await page.evaluate(() => window.__nativeLaunches), []);
-    await page.locator(".card-vscode").hover();
+    await page.locator(".card-vscode").click();
     await page.getByRole("button", { name: "在 VS Code 中打开" }).click();
-    await page.locator(".card-iterm2").hover();
+    await page.locator(".card-iterm2").click();
     await page.getByRole("button", { name: "执行命令" }).click();
     const urls = await page.evaluate(() => window.__nativeLaunches);
     assert.equal(urls.length, 2);
@@ -559,6 +559,7 @@ test("component envelopes unlock and permanently remove encryption offline at th
     await context.setOffline(true);
     await page.reload();
     await expect(page.locator(".component-locked")).toBeVisible();
+    await page.getByTestId("card").click({ position: { x: 24, y: 14 } });
     await page.getByRole("button", { name: "密码解锁", exact: true }).click();
     await page
       .getByRole("textbox", { name: "主密码", exact: true })
