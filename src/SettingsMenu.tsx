@@ -2,69 +2,49 @@ import { navigateMenu } from "./menuKeyboard";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   ChevronRight,
+  Download,
   Folder,
-  LockKeyhole,
   PanelsTopLeft,
   Settings,
   Upload,
   User,
-  Users,
   X,
 } from "./icons";
-import { CloudServers, type CloudAccountSummary } from "./CloudServers";
+import { useCloudSync } from "./CloudServers";
 import { OFFICIAL_SERVER_ID } from "./officialAuth";
-import { PreferencesControls } from "./PreferencesControls";
 import { PwaControls } from "./PwaControls";
 import { UserAvatar } from "./UserAvatar";
 import { t as tr } from "./i18n";
-import type { Board, Navigation, View } from "./storage";
-import { ExportMenu, type ExportFormat } from "./ExportMenu";
-import { MenuButton } from "./MenuShortcut";
-import type { CloudLiveSummary } from "./syncEngine";
+import { isMacPlatform } from "./MenuShortcut";
+import type { SettingsTab } from "./SettingsDialog";
 
 export function SettingsMenu({
-  board,
   ready,
-  restore,
-  getWorkspaceNav,
   saveStatus,
   beforeUpdate,
   onImport,
-  onExport,
+  onExportWorkspace,
   exporting,
-  onPassword,
-  onPersonalCenter,
+  onOpenSettings,
   viewMode,
   onViewModeChange,
 }: {
-  board: Board;
   ready: boolean;
-  restore: (board: Board, view?: View, navigation?: Navigation) => void;
-  getWorkspaceNav?: () => { view: View; navigation: Navigation };
   saveStatus: string;
   beforeUpdate: () => Promise<void>;
   onImport: () => void;
-  onExport: (format: ExportFormat) => void;
+  onExportWorkspace: () => void;
   exporting?: boolean;
-  onPassword: () => void;
-  onPersonalCenter: () => void;
+  onOpenSettings: (tab?: SettingsTab, serverId?: string) => void;
   viewMode: "canvas" | "tree";
   onViewModeChange: (mode: "canvas" | "tree") => void;
 }) {
   const id = useId(),
     panel = useRef<HTMLDivElement>(null),
     trigger = useRef<HTMLButtonElement>(null);
+  const { cloudAlert, cloudSummary, activeAccount, openServerPanel } =
+    useCloudSync();
   const [open, setOpen] = useState(false);
-  const [cloudAlert, setCloudAlert] = useState(false);
-  const [cloudSummary, setCloudSummary] = useState<CloudLiveSummary | null>(
-    null,
-  );
-  const [activeAccount, setActiveAccount] =
-    useState<CloudAccountSummary | null>(null);
-  const [openServerReq, setOpenServerReq] = useState<{
-    serverId: string;
-    seq: number;
-  } | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -79,12 +59,9 @@ export function SettingsMenu({
     panel.current?.hidePopover?.();
     if (restoreFocus) trigger.current?.focus({ preventScroll: true });
   };
-  const openServer = (serverId: string) => {
+  const openSync = (serverId: string) => {
     close();
-    setOpenServerReq((prev) => ({
-      serverId,
-      seq: (prev?.seq ?? 0) + 1,
-    }));
+    openServerPanel(serverId);
   };
   const attention =
     saveStatus === "保存失败"
@@ -122,6 +99,9 @@ export function SettingsMenu({
       ? `${activeAccount.serverName} · ${tr("自动同步")}`
       : `${activeAccount.serverName} · ${tr("已登录")}`;
   })();
+  const isMac = isMacPlatform();
+  const importTooltip = `${tr("导入")} (${isMac ? "⌘O" : "Ctrl+O"})`;
+  const exportTooltip = `${tr("导出全部画布")} (${isMac ? "⌘⇧E" : "Ctrl+Shift+E"})`;
   return (
     <div className="settings-menu save-indicator" data-state={saveStatus}>
       {cloudSummary && (
@@ -131,7 +111,7 @@ export function SettingsMenu({
           data-phase={cloudSummary.phase}
           aria-label={`${cloudSummary.serverName} · ${cloudSummary.label}`}
           title={`${cloudSummary.serverName} · ${cloudSummary.label}`}
-          onClick={() => openServer(cloudSummary.serverId)}
+          onClick={() => openSync(cloudSummary.serverId)}
         >
           <span className="cloud-live-dot" aria-hidden="true" />
           <span className="cloud-live-label">{cloudSummary.label}</span>
@@ -201,7 +181,7 @@ export function SettingsMenu({
             event.stopPropagation();
             close();
             if (key === "o") onImport();
-            else onExport("canvas");
+            else onExportWorkspace();
           }
         }}
         onKeyDown={(event) => {
@@ -216,7 +196,7 @@ export function SettingsMenu({
               type="button"
               className="settings-account-card"
               aria-label={tr("账号与同步：{0}", activeAccount.user.name)}
-              onClick={() => openServer(activeAccount.serverId)}
+              onClick={() => openSync(activeAccount.serverId)}
             >
               <UserAvatar
                 origin={activeAccount.origin}
@@ -272,7 +252,7 @@ export function SettingsMenu({
             <button
               type="button"
               className="settings-account-card is-guest"
-              onClick={() => openServer(OFFICIAL_SERVER_ID)}
+              onClick={() => openSync(OFFICIAL_SERVER_ID)}
             >
               <span className="settings-guest-avatar" aria-hidden="true">
                 <User size={16} />
@@ -295,7 +275,6 @@ export function SettingsMenu({
         )}
 
         <div className="settings-section">
-          <div className="settings-section-label">{tr("工作区")}</div>
           <button
             type="button"
             className="settings-action"
@@ -318,69 +297,45 @@ export function SettingsMenu({
             disabled={!ready}
             onClick={() => {
               close();
-              onPersonalCenter();
+              onOpenSettings("preferences");
             }}
           >
-            <Users size={16} />
-            <span>{tr("个人中心")}</span>
-            <span className="settings-action-meta" aria-hidden="true">
-              {tr("通讯录")}
-            </span>
-          </button>
-          <button
-            type="button"
-            className="settings-action"
-            disabled={!ready}
-            onClick={() => {
-              close();
-              onPassword();
-            }}
-          >
-            <LockKeyhole size={16} />
-            <span>{tr("主密码")}</span>
+            <Settings size={16} />
+            <span>{tr("设置")}</span>
           </button>
         </div>
 
         <div className="settings-section">
-          <div className="settings-section-label">{tr("数据与同步")}</div>
-          <CloudServers
-            board={board}
-            ready={ready}
-            restore={restore}
-            getWorkspaceNav={getWorkspaceNav}
-            onOpen={() => close()}
-            onAttentionChange={setCloudAlert}
-            onSummaryChange={setCloudSummary}
-            onAccountChange={setActiveAccount}
-            openServerRequest={openServerReq}
-          />
-          <MenuButton
-            type="button"
-            className="settings-action"
-            shortcut="import"
-            disabled={!ready}
-            onClick={() => {
-              close();
-              onImport();
-            }}
-          >
-            <Upload size={16} />
-            <span>{tr("导入")}</span>
-          </MenuButton>
-          <ExportMenu
-            key={open ? "open" : "closed"}
-            settings
-            disabled={!ready || exporting}
-            onExport={(format) => {
-              close();
-              onExport(format);
-            }}
-          />
-        </div>
-
-        <div className="settings-section">
-          <div className="settings-section-label">{tr("偏好设置")}</div>
-          <PreferencesControls showLabels />
+          <div className="settings-io-row">
+            <button
+              type="button"
+              className="settings-io-btn"
+              disabled={!ready}
+              data-tooltip={importTooltip}
+              onClick={() => {
+                close();
+                onImport();
+              }}
+            >
+              <Upload size={15} />
+              <span>{tr("导入")}</span>
+            </button>
+            <button
+              type="button"
+              className="settings-io-btn"
+              disabled={!ready || exporting}
+              data-tooltip={exportTooltip}
+              aria-label={tr("导出")}
+              title={tr("导出全部画布")}
+              onClick={() => {
+                close();
+                onExportWorkspace();
+              }}
+            >
+              <Download size={15} />
+              <span>{tr("导出")}</span>
+            </button>
+          </div>
         </div>
 
         <div className="settings-footer">

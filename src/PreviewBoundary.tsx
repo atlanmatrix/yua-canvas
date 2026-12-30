@@ -151,6 +151,7 @@ export const PreviewBoundary = memo(function PreviewBoundary({
   const onScreen = useRef(false);
   useLayoutEffect(() => {
     const element = host.current!;
+    const hoverHost = element.closest(".card") || element;
     let release: ReturnType<typeof setTimeout> | undefined;
     const pinned = () =>
       element.contains(document.activeElement) ||
@@ -163,7 +164,7 @@ export const PreviewBoundary = memo(function PreviewBoundary({
         chunk ||
         allowTiny ||
         hasReadableArea(element) ||
-        element.matches(":hover") ||
+        hoverHost.matches(":hover") ||
         pinned()
       );
     };
@@ -215,8 +216,8 @@ export const PreviewBoundary = memo(function PreviewBoundary({
     const enter = () => {
       if (!moving) reveal();
     };
-    element.addEventListener("pointerenter", enter);
-    element.addEventListener("pointerleave", leave);
+    hoverHost.addEventListener("pointerenter", enter);
+    hoverHost.addEventListener("pointerleave", leave);
     element.addEventListener("preview-reveal", reveal);
     element.addEventListener("focusout", blur);
     return () => {
@@ -224,18 +225,19 @@ export const PreviewBoundary = memo(function PreviewBoundary({
       clearTimeout(release);
       element.removeEventListener("focusout", blur);
       element.removeEventListener("preview-reveal", reveal);
-      element.removeEventListener("pointerenter", enter);
-      element.removeEventListener("pointerleave", leave);
+      hoverHost.removeEventListener("pointerenter", enter);
+      hoverHost.removeEventListener("pointerleave", leave);
     };
   }, [chunk, allowTiny]);
   useEffect(() => {
     if (busy || !state.visible) return;
     const element = host.current!;
+    const hoverHost = element.closest(".card") || element;
     const detailed =
       chunk ||
       allowTiny ||
       hasReadableArea(element) ||
-      element.matches(":hover") ||
+      hoverHost.matches(":hover") ||
       element.contains(document.activeElement) ||
       !!(
         document.getSelection()?.anchorNode &&

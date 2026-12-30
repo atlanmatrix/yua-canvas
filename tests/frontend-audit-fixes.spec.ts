@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openSettings } from "./settings-helper.mjs";
+import { openSettingsDialog } from "./settings-helper.mjs";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -145,11 +145,8 @@ test("context menu ArrowDown moves past submenus, menu blocks Delete shortcut, a
   await expect(page.locator('[data-card-id="n1"]')).toHaveCount(1);
   await page.keyboard.press("Escape");
 
-  // CloudPanel logout confirm dialog Tab cycling + Escape closes CloudPanel
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
-  const cloud = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  // CloudPanel logout confirm dialog Tab cycling + Escape closes Settings dialog
+  const cloud = await openSettingsDialog(page, "同步设置");
   await expect(cloud).toBeVisible();
   await cloud.getByRole("button", { name: "退出登录" }).click();
   const alert = page.getByRole("alertdialog", { name: "确认退出登录？" });
@@ -237,6 +234,7 @@ test("inset focus rings stay intact, SVG connection hit stays outline-free, marq
   // Marquee z-index layers above cards
   const box = (await page.locator(".canvas").boundingBox())!;
   await page.mouse.move(box.x + 60, box.y + 120);
+  await page.keyboard.down("Shift");
   await page.mouse.down();
   await page.mouse.move(box.x + 340, box.y + 260, { steps: 5 });
   const marqueeZ = await page
@@ -247,6 +245,7 @@ test("inset focus rings stay intact, SVG connection hit stays outline-free, marq
     .evaluate((el) => Number(getComputedStyle(el).zIndex));
   expect(marqueeZ).toBeGreaterThan(cardZ);
   await page.mouse.up();
+  await page.keyboard.up("Shift");
 });
 
 test("dark mode, custom light cards, Mermaid, PinBar non-overlap, English i18n and ShareViewer visual QA", async ({

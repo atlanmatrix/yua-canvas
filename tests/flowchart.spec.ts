@@ -255,7 +255,7 @@ test("marquee multi-select moves nodes together and aligns them", async ({
   expect(movedTask.x - alignedTask.x).toBeGreaterThan(40);
 });
 
-test("a flowchart survives a component ZIP export and import", async ({
+test("a flowchart survives a canvas JSON export and import", async ({
   page,
 }) => {
   const editor = await create(page);
@@ -276,18 +276,21 @@ test("a flowchart survives a component ZIP export and import", async ({
   const card = page.locator(".card-flowchart");
   await expect(card.locator(".flow-preview")).toContainText("审核记录");
   await openSettings(page);
-  await page.getByRole("button", { name: "导出", exact: true }).click();
   const download = page.waitForEvent("download");
-  await page.getByRole("menuitem", { name: "组件压缩包", exact: true }).click();
+  await page
+    .locator(".settings-popover")
+    .getByRole("button", { name: "导出", exact: true })
+    .click();
   const archive = await download;
   await page.getByTestId("import").setInputFiles({
     name: archive.suggestedFilename(),
-    mimeType: "application/zip",
+    mimeType: "application/json",
     buffer: await readDownload(archive),
   });
-  await expect(card).toHaveCount(2);
-  await expect(card.last().locator(".flow-preview")).toContainText("审核记录");
-  await card.last().dblclick();
+  await page.getByRole("button", { name: "确认替换" }).click();
+  await expect(card).toHaveCount(1);
+  await expect(card.first().locator(".flow-preview")).toContainText("审核记录");
+  await card.first().dblclick();
   await expect(editor).toBeVisible();
   await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
   await expect(editor.locator("[data-flow-node]")).toHaveCount(6);
@@ -1566,6 +1569,7 @@ test("flowchart right-click naming displays container-free below card and names 
   await expect(titleLabel).toHaveText("初版流程");
 
   // Double-click bottom title to re-edit + Enter commit, then Undo reverts rename
+  await card.click({ position: { x: 20, y: 20 } });
   await titleLabel.dblclick();
   await expect(nameInput).toBeFocused();
   await nameInput.fill("订单审批");
@@ -1576,6 +1580,7 @@ test("flowchart right-click naming displays container-free below card and names 
   await expect(titleLabel).toHaveText("初版流程");
 
   // Clear name removes caption, then rename back to 订单审批 for reload + exports
+  await card.click({ position: { x: 20, y: 20 } });
   await titleLabel.dblclick();
   await nameInput.fill("");
   await nameInput.press("Enter");
@@ -1625,7 +1630,7 @@ test("flowchart right-click naming displays container-free below card and names 
   await expect(reloadedTitle).toHaveText("订单审批");
 
   // JSON card download filename
-  await reloadedCard.hover();
+  await reloadedCard.click({ position: { x: 20, y: 20 } });
   const jsonDl = page.waitForEvent("download");
   await reloadedCard.locator(".card-download").click();
   expect((await jsonDl).suggestedFilename()).toMatch(

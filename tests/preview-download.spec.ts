@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Locator } from "@playwright/test";
 async function download(page: Page, card: Locator, buttonName: string) {
+  await card.click({ position: { x: 20, y: 20 } });
   await card.hover();
   const action = card.getByRole("button", { name: buttonName, exact: true });
   await expect(action).toHaveCSS("opacity", "1");

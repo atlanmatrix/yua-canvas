@@ -67,6 +67,7 @@ test("dropping on a migrated canvas at reduced zoom moves the card into that can
   await setup(page);
   await page.keyboard.press("-");
   const card = page.locator('[data-card-id="b"]');
+  await card.click();
   const target = (await page.locator('[data-card-id="outer"]').boundingBox())!;
   await drag(page, card, {
     x: target.x + target.width / 2,

@@ -62,7 +62,6 @@ import {
   MousePointer2 as BaseMousePointer2,
   Network as BaseNetwork,
   Workflow as BaseWorkflow,
-  Package as BasePackage,
   Pen as BasePaintbrush,
   Palette as BasePalette,
   PanelsLeftBottom as BasePanelsLeftBottom,
@@ -195,7 +194,6 @@ export const MoreHorizontal = animatedIcon(
 export const MousePointer2 = animatedIcon("MousePointer2", BaseMousePointer2);
 export const Network = animatedIcon("Network", BaseNetwork);
 export const Workflow = animatedIcon("Workflow", BaseWorkflow);
-export const Package = animatedIcon("Package", BasePackage);
 export const Paintbrush = animatedIcon("Paintbrush", BasePaintbrush);
 export const Palette = animatedIcon("Palette", BasePalette);
 export const PanelsLeftBottom = animatedIcon(

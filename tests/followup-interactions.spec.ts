@@ -153,6 +153,7 @@ test("TODO double-click on empty header space or blank space adds and focuses a 
 }) => {
   await seed(page);
   const todo = page.locator(".card-todo");
+  await todo.click({ position: { x: 20, y: 20 } });
   await todo.locator(".card-top").dblclick();
   const third = page.getByRole("textbox", { name: "任务内容 3" });
   await expect(third).toBeFocused();
@@ -237,7 +238,9 @@ test("TODO list previews preserve the clicked task and caret when opening their 
       },
     ],
   });
+  await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
   await page.getByRole("button", { name: "进入子画布 分组" }).click();
+  await page.locator(".card-todo").click({ position: { x: 20, y: 20 } });
   const point = await page
     .locator('.card-todo [data-task-id="one"] [data-task-text]')
     .evaluate((el) => {

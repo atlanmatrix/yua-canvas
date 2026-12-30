@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openSettings } from "./settings-helper.mjs";
+import { openSettingsDialog } from "./settings-helper.mjs";
 
 function localIso(offsetDays = 0): string {
   const dt = new Date();
@@ -1893,8 +1893,8 @@ test("entry button sits left of Settings, summarizes live today schedule states 
   await expect.poll(() => page.evaluate(() => location.hash)).toBe("");
 
   // Switching language to English updates summary text live
-  await openSettings(page);
-  await page.getByRole("slider", { name: "语言", exact: true }).press("End");
+  const dialog = await openSettingsDialog(page, "偏好设置");
+  await dialog.getByRole("slider", { name: "语言", exact: true }).press("End");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(entryButton).toContainText("Today's schedule done");
 });

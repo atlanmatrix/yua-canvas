@@ -221,38 +221,33 @@ test("real controls keep working through menus, theme changes and closing dialog
   page,
 }) => {
   await page.goto("/");
-  const settings = page.getByRole("button", { name: "设置", exact: true });
+  const settings = page.locator(".settings-trigger");
   await settings.hover();
   await expect(settings.locator("svg")).toHaveAttribute(
     "data-icon-phase",
     "hover",
   );
   await settings.click();
-  await expect(page.locator(".settings-popover")).toBeVisible();
-  const theme = page.getByRole("slider", { name: "外观", exact: true });
+  const popover = page.locator(".settings-popover");
+  await expect(popover).toBeVisible();
+  const exportBtn = popover.getByRole("button", { name: "导出", exact: true });
+  await exportBtn.hover();
+  await expect(
+    exportBtn.locator('svg[data-ui-icon="Download"]'),
+  ).toHaveAttribute("data-icon-phase", "hover");
+  await popover.getByRole("button", { name: "设置", exact: true }).click();
+  const dialog = page.locator(".settings-dialog");
+  await expect(dialog).toBeVisible();
+  const theme = dialog.getByRole("slider", { name: "外观", exact: true });
   await theme.press("Home");
   await theme.press("ArrowRight");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(
-    page.locator('.settings-popover [data-ui-icon="Moon"]'),
+    dialog.locator('[data-ui-icon="Moon"]'),
   ).toHaveAttribute("data-icon-phase", "click");
-  const exportTrigger = page.getByRole("button", { name: "导出", exact: true });
-  await exportTrigger.hover();
-  await expect(
-    exportTrigger.locator('svg[data-ui-icon="ChevronRight"]'),
-  ).toHaveAttribute("data-icon-phase", "hover");
-  await expect(
-    page.getByRole("menu", { name: "导出格式", exact: true }),
-  ).toBeVisible();
-  await page.getByRole("menuitem", { name: "组件压缩包", exact: true }).hover();
-  await expect(
-    page
-      .getByRole("menuitem", { name: "组件压缩包", exact: true })
-      .locator("svg"),
-  ).toHaveAttribute("data-icon-phase", "hover");
   await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".settings-popover")).not.toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect(popover).not.toBeVisible();
   await page.getByRole("button", { name: "使用说明", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "使用说明", exact: true }),
@@ -1159,7 +1154,7 @@ test("ImagePlus reverses orbit cleanly, Settings rotates on standalone click, an
   expect(sunReverse.afterJump.opacity).toBe(0);
 
   // Settings clicked without prior hover (e.g. touch tap) still rotates smoothly and resets cleanly
-  const settings = page.getByRole("button", { name: "设置", exact: true });
+  const settings = page.locator(".settings-trigger");
   const tapAngle = await settings.evaluate((btn) => {
     const path = btn.querySelector("svg path")!;
     btn.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));

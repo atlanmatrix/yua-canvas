@@ -161,6 +161,7 @@ test("scrollable file card keeps native vertical scrolling and traps exhausted t
   await page.getByRole("button", { name: "确认替换", exact: true }).click();
   const body = page.locator(".file-content-thumbnail");
   await expect(body).toBeVisible();
+  await page.locator('[data-card-id="scroll-note"]').click();
   await body.evaluate((n) => (n.scrollTop = 0));
   const before = await camera(page);
   await body.hover();

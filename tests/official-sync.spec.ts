@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { openSettings } from "./settings-helper.mjs";
+import { openSettingsDialog } from "./settings-helper.mjs";
 
 const api = "https://yua.im/api/canvas-sync";
 
@@ -15,12 +15,11 @@ test("Official is built in first and starts a PKCE redirect to yua.im", async ({
     return r.fulfill({ contentType: "text/html", body: "<p>authorize</p>" });
   });
   await page.goto("/");
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  const list = page.getByRole("menu", { name: "同步服务器", exact: true });
-  await expect(list.getByRole("menuitem").first()).toHaveText("Official");
-  await list.getByRole("menuitem", { name: "Official", exact: true }).click();
-  const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const dialog = await openSettingsDialog(page, "同步设置");
+  const list = dialog.locator(".settings-sync-server-list");
+  await expect(list.locator(".settings-sync-server-btn").first()).toHaveText("Official");
+  await list.getByRole("button", { name: "Official", exact: true }).click();
+  const panel = dialog.locator(".cloud-panel-embedded");
   await expect(panel.getByRole("heading")).toHaveText("Official");
   await expect(panel.getByRole("button", { name: "Github" })).toHaveCount(0);
   const login = panel.getByRole("button", { name: "使用 Yua 账号登录" });
@@ -95,7 +94,7 @@ test("returning from yua.im exchanges the code, stores the token, and syncs", as
     return callback;
   });
   await page.goto("/?yua_code=yua_canvas_code_x&yua_state=s1#keep");
-  const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const panel = page.locator(".settings-dialog .cloud-panel-embedded");
   await expect(panel.locator(".cloud-account-name")).toHaveText("Yua user");
   expect(exchanged).toEqual({
     code: "yua_canvas_code_x",
@@ -152,7 +151,7 @@ test("a callback with a mismatched state is rejected without exchanging", async 
     ),
   );
   await page.goto("/?yua_code=c&yua_state=evil");
-  const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const panel = page.locator(".settings-dialog .cloud-panel-embedded");
   await expect(panel.getByText("登录状态已失效，请重新登录")).toBeVisible();
   expect(exchanges).toBe(0);
 });
@@ -225,14 +224,10 @@ test("Official panel shows avatar, email, sync timestamps, and Yua data page lin
   }, syncedAt);
 
   await page.goto("/");
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await page
-    .getByRole("menu", { name: "同步服务器", exact: true })
-    .getByRole("menuitem", { name: "Official", exact: true })
-    .click();
+  const dialog = await openSettingsDialog(page, "同步设置");
+  await dialog.locator(".settings-sync-panel").getByRole("button", { name: "Official", exact: true }).click();
 
-  const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const panel = dialog.locator(".cloud-panel-embedded");
   await expect(panel.locator(".cloud-account-name")).toHaveText("Alice Lin");
   await expect(panel.locator(".cloud-account-email")).toHaveText("alice@yua.im");
   const avatar = panel.locator("img.cloud-avatar");
@@ -386,13 +381,9 @@ test("Official auto-sync sends baseRevision for server 3-way auto-merge and appl
   }, localBoard);
 
   await page.reload();
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await page
-    .getByRole("menu", { name: "同步服务器", exact: true })
-    .getByRole("menuitem", { name: "Official", exact: true })
-    .click();
-  const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const dialog = await openSettingsDialog(page, "同步设置");
+  await dialog.locator(".settings-sync-panel").getByRole("button", { name: "Official", exact: true }).click();
+  const panel = dialog.locator(".cloud-panel-embedded");
   await expect(panel.locator(".cloud-account-name")).toHaveText("Merge User");
   await panel.getByRole("switch", { name: "自动同步", exact: true }).click();
 
@@ -400,7 +391,7 @@ test("Official auto-sync sends baseRevision for server 3-way auto-merge and appl
   await expect(panel.getByRole("status")).toContainText("已自动合并云端更改 (r3)");
   await expect(panel.locator(".cloud-sync-meta")).toContainText("r3");
   await expect(panel.locator(".cloud-conflict")).toHaveCount(0);
-  await panel.getByRole("button", { name: "关闭云同步" }).click();
+  await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page.getByText("离线实例 B 新增")).toBeVisible();
   await expect(page.getByText("离线实例 A 新增")).toBeVisible();
 });
@@ -600,14 +591,10 @@ test("unmergeable 409 opens split-screen ConflictResolver for root and nested su
   }, localBoard);
 
   await page.reload();
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await page
-    .getByRole("menu", { name: "同步服务器", exact: true })
-    .getByRole("menuitem", { name: "Official", exact: true })
-    .click();
+  const dialog = await openSettingsDialog(page, "同步设置");
+  await dialog.locator(".settings-sync-panel").getByRole("button", { name: "Official", exact: true }).click();
 
-  const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const panel = dialog.locator(".cloud-panel-embedded");
   await expect(panel.locator(".cloud-account-name")).toHaveText("Conflict User");
   await panel.getByRole("switch", { name: "自动同步", exact: true }).click();
 

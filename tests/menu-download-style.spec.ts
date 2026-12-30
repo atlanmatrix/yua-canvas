@@ -1,5 +1,4 @@
 import { test, expect, type Page } from "@playwright/test";
-import { unzipSync, strFromU8 } from "fflate";
 const note = (id: string, x: number, y: number, group?: string) => ({
   id,
   kind: "text",
@@ -103,23 +102,24 @@ async function setup(page: Page, legacy = false) {
   await page.getByRole("button", { name: "确认替换" }).click();
   await expect(page.getByTestId("card")).toHaveCount(legacy ? 2 : 6);
 }
-async function zipFromMenu(page: Page) {
+async function jsonFromMenu(page: Page) {
   const pending = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "导出", exact: true }).click();
-  await page.getByRole("menuitem", { name: "组件压缩包", exact: true }).click();
+  await page.getByRole("menuitem", { name: "画布", exact: true }).click();
   const d = await pending;
-  expect(d.suggestedFilename()).toMatch(/\.zip$/);
+  expect(d.suggestedFilename()).toMatch(/\.json$/);
   const stream = await d.createReadStream(),
     chunks: Buffer[] = [];
   for await (const chunk of stream!) chunks.push(chunk);
-  const files = unzipSync(Buffer.concat(chunks));
+  const raw = Buffer.concat(chunks);
   return {
-    raw: Buffer.concat(chunks),
-    files,
-    meta: JSON.parse(strFromU8(files["yua-canvas.metadata.json"])),
+    raw,
+    meta: JSON.parse(raw.toString("utf8")),
   };
 }
-test("selection ZIP includes a migrated canvas with its descendants, attachments and links", async ({
+const dataUrlBytes = (url: string) =>
+  [...Buffer.from(url.split(",")[1] || "", "base64")];
+test("selection JSON includes a migrated canvas with its descendants, attachments and links", async ({
   page,
 }) => {
   await setup(page, true);
@@ -132,31 +132,32 @@ test("selection ZIP includes a migrated canvas with its descendants, attachments
   await page
     .locator('[data-card-id="outer"]')
     .click({ button: "right", position: { x: 24, y: 24 } });
-  const { files, meta, raw } = await zipFromMenu(page);
+  const { meta, raw } = await jsonFromMenu(page);
   expect(meta.cards).toHaveLength(2);
   const outer = meta.cards.find((c: any) => c.id === "outer"),
     inner = outer.canvas.cards.find((c: any) => c.id === "inner");
   expect(outer.pinColor).toBe("danger");
   expect(inner.canvas.cards[0].pinColor).toBe("info");
   expect(outer.canvas.connections).toHaveLength(1);
-  expect([
-    ...files[outer.canvas.cards.find((c: any) => c.id === "file").file],
-  ]).toEqual([0, 1, 2, 255]);
-  expect([
-    ...files[
-      outer.canvas.cards.find((c: any) => c.id === "child").canvas.cards[0].file
-    ],
-  ]).toEqual([1, 2, 3]);
+  expect(
+    dataUrlBytes(outer.canvas.cards.find((c: any) => c.id === "file").blob),
+  ).toEqual([0, 1, 2, 255]);
+  expect(
+    dataUrlBytes(
+      outer.canvas.cards.find((c: any) => c.id === "child").canvas.cards[0].blob,
+    ),
+  ).toEqual([1, 2, 3]);
   await page.getByTestId("import").setInputFiles({
-    name: "colored-pins.zip",
-    mimeType: "application/zip",
+    name: "colored-pins.json",
+    mimeType: "application/json",
     buffer: raw,
   });
+  await page.getByRole("button", { name: "确认替换" }).click();
   const pins = page
     .getByRole("navigation", { name: "Pin 定位" })
     .getByRole("button", { name: "整组 Pin", exact: true });
-  await expect(pins).toHaveCount(2);
-  await expect(pins.nth(1)).toHaveAttribute("data-pin-color", "danger");
+  await expect(pins).toHaveCount(1);
+  await expect(pins.first()).toHaveAttribute("data-pin-color", "danger");
 });
 test("multi-selected component menu downloads whole selection rather than clicked item", async ({
   page,
@@ -171,7 +172,7 @@ test("multi-selected component menu downloads whole selection rather than clicke
   await page
     .locator('[data-card-id="text"]')
     .click({ button: "right", position: { x: 20, y: 20 } });
-  const { meta } = await zipFromMenu(page);
+  const { meta } = await jsonFromMenu(page);
   expect(meta.cards.map((c: any) => c.id).sort()).toEqual(["file", "text"]);
   await expect(page.getByRole("button", { name: "批量下载" })).toHaveCount(0);
 });
@@ -188,6 +189,7 @@ test("right click on blank canvas exports the full canvas while preserving box s
     r!.x + world.x + 30 * world.z,
     r!.y + world.y + 70 * world.z,
   );
+  await page.keyboard.down("Shift");
   await page.mouse.down();
   await page.mouse.move(
     r!.x + world.x + 1080 * world.z,
@@ -195,6 +197,7 @@ test("right click on blank canvas exports the full canvas while preserving box s
     { steps: 10 },
   );
   await page.mouse.up();
+  await page.keyboard.up("Shift");
   const selected = await page
     .locator(".card.selected")
     .evaluateAll((els) => els.map((el) => el.getAttribute("data-card-id")));
@@ -202,7 +205,7 @@ test("right click on blank canvas exports the full canvas while preserving box s
   await page
     .locator(".canvas")
     .click({ button: "right", position: { x: 10, y: 10 } });
-  const { meta } = await zipFromMenu(page);
+  const { meta } = await jsonFromMenu(page);
   expect(meta.cards.map((c: any) => c.id).sort()).toEqual([
     "child",
     "file",

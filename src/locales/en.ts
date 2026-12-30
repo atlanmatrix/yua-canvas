@@ -375,11 +375,10 @@ export const english: Record<string, string> = {
   选择工具: "Selection tool",
   "屏蔽 / 取消屏蔽选中内容；未选中时平移":
     "Mask / unmask selection; pan when nothing is selected",
-  "选中连线后，拖动任一端点可换接到其它组件或 TODO 事项。右键「导出」会包含所选组件之间的连线。导出的 HTML 可离线修改文字和勾选 TODO。设置中的画布和压缩包包含整个工作区，PNG 导出当前画布。":
-    "Select a connection and drag either endpoint to another component or TODO item. Context-menu exports include connections between the selected components. The standalone HTML lets you edit text and check off tasks offline. Settings exports the entire workspace as canvas JSON or an archive, and the current canvas as PNG.",
+  "选中连线后，拖动任一端点可换接到其它组件或 TODO 事项。右键「导出」会包含所选组件之间的连线。导出的 HTML 可离线修改文字和勾选 TODO。设置中的导出包含整个工作区，右键画布可导出当前画布 PNG。":
+    "Select a connection and drag either endpoint to another component or TODO item. Context-menu exports include connections between the selected components. The standalone HTML lets you edit text and check off tasks offline. Settings Export backs up the entire workspace; right-click the canvas to export a PNG of the current canvas.",
 
   导出: "Export",
-  组件压缩包: "Component archive",
   "拖动连线起点": "Drag connection start",
   "拖动连线终点": "Drag connection end",
   "HTML 网页": "HTML page",
@@ -955,18 +954,10 @@ export const english: Record<string, string> = {
   "Canvas 本地打开器.zip": "Canvas local launcher.zip",
   "Enter / 双击": "Enter / Double-click",
   "PDF 页码无效": "Invalid PDF page number",
-  "ZIP 中包含多个画布元数据文件": "ZIP contains multiple canvas metadata files",
-  "ZIP 中没有可导入的元素": "ZIP contains no importable elements",
-  "ZIP 中的任务数据无效": "Invalid task data in ZIP",
-  "ZIP 中缺少元数据引用的文件":
-    "ZIP is missing a file referenced by its metadata",
-  "ZIP 中缺少场景封面": "ZIP is missing a scene cover",
-  "ZIP 文件无效或已损坏": "ZIP file is invalid or damaged",
   "https://… 或 <iframe src=…></iframe>":
     "https://… or <iframe src=…></iframe>",
   "{0}；保存文件请下载原文件": "{0}; download the original to save a file",
   不支持的工作区备份格式: "Unsupported workspace backup format",
-  不支持的画布元数据: "Unsupported canvas metadata",
   "不是有效的 Yua 画布文件": "Not a valid Yua canvas file",
   云端请求失败: "Cloud request failed",
   任务数据无效: "Invalid task data",
@@ -998,7 +989,6 @@ export const english: Record<string, string> = {
     "Copy failed. Allow clipboard access for this site and try again.",
   "复制失败，请重试": "Copy failed. Please try again.",
   天气数据无效: "Invalid weather data",
-  子画布元数据无效: "Invalid child canvas metadata",
   子画布数据无效: "Invalid child canvas data",
   "安装 Canvas 打开器.command": "安装 Canvas 打开器.command",
   导入失败: "Import failed",
@@ -1024,7 +1014,6 @@ export const english: Record<string, string> = {
     "This browser does not support reading the clipboard",
   "当前站点未启用云服务，本地功能仍可使用":
     "Cloud services are not configured on this site. Local features remain available.",
-  打包下载失败: "Archive download failed",
   打开器配对信息无效: "Invalid launcher pairing details",
   文件导入失败: "File import failed",
   文件数据不可用: "File data unavailable",
@@ -1063,7 +1052,6 @@ export const english: Record<string, string> = {
   父画布状态无效: "Invalid parent canvas state",
   "画布仍在编辑，请稍后重新生成分享":
     "The canvas is being edited. Create the share again after saving.",
-  画布元数据无效: "Invalid canvas metadata",
   画布元素过多: "Too many canvas elements",
   "画布尚未读取完成，请稍后更新":
     "The canvas is still loading. Update after it finishes.",
@@ -1119,8 +1107,8 @@ export const english: Record<string, string> = {
     "Components default to medium previews. Use Display mode to choose Small, Medium, or Large. Small shows the type icon and component name. After dragging a border, choose Custom to restore the last manual size. These options apply to components other than child canvases. Mask hides content; Note adds text to its right. The brush button sits beside the bottom toolbar and opens a top toolbar for color, width, undo, clear, hide and exit. Strokes are smoothed and drawn above components. Select text to change its font, size, emphasis, color or highlight. The background color in the card menu applies to the whole card.",
   "进入子画布后，可通过返回按钮或缩略图旁的层级短线切换。⌘/Ctrl + ↑ 返回父画布；选中一个子画布后，⌘/Ctrl + ↓ 进入该子画布。深灰短线表示当前画布，悬浮可预览对应画布。缩略图在闲置时淡出，悬浮、缩放或拖动时恢复。每个子画布只有一个直接父画布；已有父级或已创建父画布时不能重复创建父画布。":
     "Use Back or the hierarchy markers beside the minimap to navigate child canvases. ⌘/Ctrl + ↑ opens the parent; ⌘/Ctrl + ↓ opens a selected child. The dark marker indicates the current canvas; hover to preview another. The minimap fades when idle and returns on hover, zoom or drag. Each canvas has one direct parent, and a parent cannot be created twice.",
-  "设置「导出 → 画布」会备份整个工作区，包括父级、兄弟和全部子画布、组件、原始附件、连线、Pin，以及各层缩放、平移和当前层级。导入完整备份会替换整个工作区并恢复原有标识和视图；旧版画布 JSON 仍导入当前层，选中元素的画布或 ZIP 导出用于局部迁移。Miniature 保存场景地址、最新视角和已生成的静态图片，不打包外部网站内容。":
-    "Export backs up the entire workspace, including parents, siblings, children, components, original files, connections, Pins, saved camera views and navigation. Importing a complete backup replaces the workspace and restores IDs and views. Legacy canvas JSON imports into the current canvas; selection JSON and ZIP exports support partial transfers. Miniature saves its scene URL, latest view and static preview without packaging external website content.",
+  "设置「导出」会备份整个工作区，包括父级、兄弟和全部子画布、组件、原始附件、连线、Pin，以及各层缩放、平移和当前层级。导入完整备份会替换整个工作区并恢复原有标识和视图；旧版画布 JSON 仍导入当前层，选中元素的画布导出用于局部迁移。":
+    "Export backs up the entire workspace, including parents, siblings, children, components, original files, connections, Pins, saved camera views and navigation. Importing a complete backup replaces the workspace and restores IDs and views. Legacy canvas JSON imports into the current canvas; selection canvas JSON export supports partial transfers.",
   "默认自动保存到当前浏览器的 IndexedDB，请定期导出备份。可选云同步需配置云服务并登录；剪切只有在剪贴板及本地缓存保存成功后才移除原内容。右键粘贴需要剪贴板读取权限，权限受限时可用键盘粘贴。":
     "Data is automatically saved in this browser’s IndexedDB. Export regular backups. Optional cloud sync requires a configured cloud service and sign-in. Cut removes content only after the clipboard and local cache are saved. Menu paste needs clipboard permission; keyboard paste remains available when permission is restricted.",
   "画布空白处右键「新建」，可在右击位置创建文本、图片、文件或 Miniature。「新建图表」可创建 Mermaid、流程图和思维导图。双击图表可全屏编辑，保存后返回画布。右键菜单的「画布层级」中可创建子画布。「新建工具」提供任务、事项、计算器和天气；计算器内置距离单位、摄氏度 / 华氏度和汇率转换。右上角设置左侧可查看今日日程摘要并打开独立日程页面，在月历中按住鼠标拖动起止日期可创建跨日期任务。粘贴时自动检测 Markdown、JSON、代码和配置等格式，生成可编辑文件并高亮；普通文字保持文本组件，Mermaid 直接显示图表。新建文件后点击组件编辑内容和文件名；工具栏可上传已有文件。Markdown 直接渲染内容，PDF 悬浮可翻页并记住页码。拖动边框调整尺寸，从边缘的 + 拖出连线。把组件拖到子画布上即可移入，画布也可以嵌套。右键点击组件可复制、剪切、导出、设置 Pin 和外观。右键点击画布空白处可导出当前画布及笔迹。":
@@ -1173,6 +1161,20 @@ export const english: Record<string, string> = {
   无法读取文本内容: "Unable to read text content",
   "空格 / 右键拖动 / ⌘/Ctrl + 拖动": "Space / Right-drag / ⌘/Ctrl + drag",
   "滚轮 / ⌘/Ctrl + 滚轮": "Scroll / ⌘/Ctrl + scroll",
+  "拖动空白 / 未选中组件": "Drag blank canvas / unselected card",
+  "平移画布；单击选中激活后可滚动、点击或拖动移动":
+    "Pan canvas; single-click to select and activate scrolling, clicks, or moving",
+  "Shift + 拖动 / V": "Shift + drag / V",
+  "在空白处框选组件（Esc 返回浏览平移）":
+    "Marquee-select on blank canvas (Esc returns to browse/pan)",
+  "平移画布；选中组件后可滚动内容或拖动移动":
+    "Pan canvas; select a card first to scroll its content or drag to move",
+  "框选模式（空白处拖动框选）":
+    "Marquee mode (drag blank canvas to select)",
+  "屏蔽 / 取消屏蔽选中内容；未选中时纯抓手平移":
+    "Mask / unmask selection; hand-pan mode when nothing is selected",
+  "平移 / 缩放（选中组件后滚轮滚动内容）":
+    "Pan / zoom (scroll inside selected card to scroll its content)",
   "Tab / ⌘/Ctrl + Enter": "Tab / ⌘/Ctrl + Enter",
   "加密需要 HTTPS 或 localhost 环境": "Encryption requires HTTPS or localhost",
   加密组件数据无效: "Invalid encrypted component data",
@@ -1830,4 +1832,21 @@ export const english: Record<string, string> = {
   已登录: "Signed in",
   "撤销 (⌘/Ctrl + Z)": "Undo (⌘/Ctrl + Z)",
   "重做 (⌘/Ctrl + Shift + Z)": "Redo (⌘/Ctrl + Shift + Z)",
+  设置分类: "Settings sections",
+  同步设置: "Sync",
+  密码与安全: "Password & security",
+  语言与外观: "Language & appearance",
+  文档偏好: "Document defaults",
+  默认文档格式: "Default format",
+  默认文档尺寸: "Default size",
+  视图偏好: "View defaults",
+  默认视图: "Default view",
+  "纯文本 (.txt)": "Plain text (.txt)",
+  "Markdown (.md)": "Markdown (.md)",
+  "中 (460×342)": "Medium (460×342)",
+  "大 (918×681)": "Large (918×681)",
+  "未命名.md": "untitled.md",
+  导出全部画布: "Export all canvases",
+  "主密码用于保护工作区中加密的组件与子画布，所有加密组件共用此密码。":
+    "The master password protects encrypted components and child canvases across the workspace.",
 };

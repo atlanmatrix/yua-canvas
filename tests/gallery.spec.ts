@@ -1,7 +1,5 @@
 import { deflateSync } from "node:zlib";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { unzipSync } from "fflate";
-import { downloadSelectionMenu } from "./helpers";
 import { exportCanvas, openSettings } from "./settings-helper.mjs";
 
 const CRC_TABLE = (() => {
@@ -748,7 +746,7 @@ test("gallery spread mode expands all images on canvas at distinct angles, suppo
   );
 });
 
-test("gallery survives JSON and ZIP archive round-trips without creating duplicate loose cards", async ({
+test("gallery survives JSON round-trip without creating duplicate loose cards", async ({
   page,
 }) => {
   await page.goto("/");
@@ -813,20 +811,6 @@ test("gallery survives JSON and ZIP archive round-trips without creating duplica
   const exportedJson = Buffer.concat(jsonChunks);
   await page.keyboard.press("Escape");
 
-  // Selection ZIP download -> check ZIP contains gallery folder images & metadata, then re-import into empty canvas
-  await page.locator(".canvas").click({ position: { x: 20, y: 20 } });
-  await page.keyboard.press("ControlOrMeta+a");
-  const zipPromise = page.waitForEvent("download");
-  await downloadSelectionMenu(page);
-  const zipDownload = await zipPromise;
-  const zipStream = await zipDownload.createReadStream();
-  const zipChunks: Buffer[] = [];
-  for await (const chunk of zipStream!) zipChunks.push(chunk);
-  const zipBytes = Buffer.concat(zipChunks);
-
-  const archiveEntries = unzipSync(new Uint8Array(zipBytes));
-  expect(archiveEntries["yua-canvas.metadata.json"]).toBeTruthy();
-
   // Clear board with JSON import first, then re-import JSON
   await page.getByTestId("import").setInputFiles({
     name: "roundtrip.canvas.json",
@@ -835,27 +819,6 @@ test("gallery survives JSON and ZIP archive round-trips without creating duplica
   });
   await page.getByRole("button", { name: "确认替换" }).click();
   await expect(page.getByRole("dialog", { name: "确认导入" })).toHaveCount(0);
-  await expect(page.locator(".card-gallery")).toHaveCount(1);
-  await expect(page.locator(".card-image")).toHaveCount(0);
-  await expect(page.locator(".card-gallery")).toHaveAttribute(
-    "aria-label",
-    "归档图库",
-  );
-  await expect(page.locator(".card-gallery .gallery-card")).toHaveAttribute(
-    "data-gallery-count",
-    "2",
-  );
-
-  // Re-import ZIP archive onto empty canvas and ensure gallery restores without loose image cards
-  await importBoardJson(page, { version: 1, cards: [], groups: [] });
-  await expect(page.locator(".card")).toHaveCount(0);
-
-  await page.getByTestId("import").setInputFiles({
-    name: "gallery-archive.zip",
-    mimeType: "application/zip",
-    buffer: zipBytes,
-  });
-
   await expect(page.locator(".card-gallery")).toHaveCount(1);
   await expect(page.locator(".card-image")).toHaveCount(0);
   await expect(page.locator(".card-gallery")).toHaveAttribute(

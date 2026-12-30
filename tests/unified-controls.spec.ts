@@ -417,29 +417,27 @@ test("schedule editor, unit converter, file editor, and cloud controls keep unif
 
   // 5. Cloud modals: Add Server input height matches 40px modal field contract and Official panel renders
   await page.locator(".settings-trigger").click();
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
-  const cloudDialog = page.getByRole("dialog", {
-    name: "云同步与分享",
-    exact: true,
-  });
-  await expect(cloudDialog).toBeVisible();
+  await page
+    .locator(".settings-popover")
+    .getByRole("button", { name: "设置", exact: true })
+    .click();
+  const settingsDialog = page.locator(".settings-dialog");
+  await expect(settingsDialog).toBeVisible();
+  await settingsDialog.getByRole("tab", { name: "同步设置", exact: true }).click();
+  const cloudPanel = settingsDialog.locator(".cloud-panel-embedded");
+  await expect(cloudPanel).toBeVisible();
   if (shotDir) {
-    await cloudDialog.screenshot({ path: `${shotDir}/cloud-panel.png` });
+    await settingsDialog.screenshot({ path: `${shotDir}/cloud-panel.png` });
   }
+  await settingsDialog.getByRole("button", { name: "新增服务器" }).click();
+  const addForm = settingsDialog.locator(".settings-sync-form");
+  expect(
+    (await addForm.getByLabel("服务器地址").boundingBox())!.height,
+  ).toBeCloseTo(40, 1);
   await page.keyboard.press("Escape");
-  await page.locator(".settings-trigger").click();
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await page.getByRole("menuitem", { name: "新增服务器" }).click();
-  const addDialog = page.getByRole("dialog", {
-    name: "新增服务器",
-    exact: true,
-  });
-  expect((await addDialog.getByLabel("服务器地址").boundingBox())!.height).toBeCloseTo(
-    40,
-    1,
-  );
+  await expect(addForm).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await expect(settingsDialog).toHaveCount(0);
 });
 
 test.describe("touch pointer unified controls", () => {

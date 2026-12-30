@@ -2,7 +2,16 @@ import { useSyncExternalStore } from "react";
 import { english } from "./locales/en";
 export type Language = "zh" | "en";
 export type Theme = "light" | "dark" | "system";
-type Preferences = { language: Language; theme: Theme };
+export type DefaultDocFormat = "txt" | "md";
+export type DefaultDocSize = "medium" | "large";
+export type DefaultViewMode = "canvas" | "tree";
+export type Preferences = {
+  language: Language;
+  theme: Theme;
+  defaultDocFormat: DefaultDocFormat;
+  defaultDocSize: DefaultDocSize;
+  defaultViewMode: DefaultViewMode;
+};
 const key = "yua-preferences";
 function read(): Preferences {
   const params = new URLSearchParams(location.search);
@@ -16,6 +25,9 @@ function read(): Preferences {
         theme: ["dark", "light", "system"].includes(value.theme)
           ? value.theme
           : "system",
+        defaultDocFormat: value.defaultDocFormat === "md" ? "md" : "txt",
+        defaultDocSize: value.defaultDocSize === "large" ? "large" : "medium",
+        defaultViewMode: value.defaultViewMode === "tree" ? "tree" : "canvas",
       };
   } catch {}
   return {
@@ -24,6 +36,9 @@ function read(): Preferences {
       queryTheme === "dark" || queryTheme === "light" || queryTheme === "system"
         ? queryTheme
         : "system",
+    defaultDocFormat: "txt",
+    defaultDocSize: "medium",
+    defaultViewMode: "canvas",
   };
 }
 let preferences = read();
@@ -57,6 +72,9 @@ window.addEventListener("storage", (event) => {
     listeners.forEach((fn) => fn());
   }
 });
+export function getPreferences(): Preferences {
+  return preferences;
+}
 export function setPreferences(next: Partial<Preferences>) {
   preferences = { ...preferences, ...next };
   try {

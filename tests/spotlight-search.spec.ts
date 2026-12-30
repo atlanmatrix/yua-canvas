@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { openSettings } from "./settings-helper.mjs";
+import { openSettings, openSettingsDialog } from "./settings-helper.mjs";
 
 const textBlob = (text: string) =>
   `data:text/plain;base64,${Buffer.from(text, "utf8").toString("base64")}`;
@@ -255,6 +255,7 @@ test("ranks matches by relevance score (not canvas distance) and formats paths w
   ).toBeEnabled();
   await importWorkspace(page, spotlightBoard);
 
+  await page.locator('[data-card-id="sub-a"]').click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 工作区 A", exact: true })
     .click();
@@ -305,6 +306,7 @@ test("supports default first selection, wrap-around arrow navigation, and live r
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
   await importWorkspace(page, spotlightBoard);
+  await page.locator('[data-card-id="sub-a"]').click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 工作区 A", exact: true })
     .click();
@@ -344,6 +346,7 @@ test("animates camera to same-canvas card on Enter and cross-canvas card on clic
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
   await importWorkspace(page, spotlightBoard);
+  await page.locator('[data-card-id="sub-a"]').click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 工作区 A", exact: true })
     .click();
@@ -822,6 +825,7 @@ test("hover does not refresh preview while click selects/previews and double-cli
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
   await importWorkspace(page, spotlightBoard);
+  await page.locator('[data-card-id="sub-a"]').click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 工作区 A", exact: true })
     .click();
@@ -994,12 +998,12 @@ test("supports English locale, dark theme, and leaves Markdown editor Mod-k inta
   await expect(page.getByTestId("spotlight-dialog")).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  await openSettings(page);
-  await page.getByRole("slider", { name: "语言", exact: true }).press("End");
-  await page
+  const prefsDialog = await openSettingsDialog(page, "偏好设置");
+  await prefsDialog.getByRole("slider", { name: "语言", exact: true }).press("End");
+  await prefsDialog
     .getByRole("slider", { name: "Appearance", exact: true })
     .press("Home");
-  await page
+  await prefsDialog
     .getByRole("slider", { name: "Appearance", exact: true })
     .press("ArrowRight");
   await page.keyboard.press("Escape");
@@ -1353,8 +1357,8 @@ test("scopes / tool commands and component abbreviations strictly without cross-
 
   // Switch to English locale and verify translated slash command UI
   await page.keyboard.press("Escape");
-  await openSettings(page);
-  await page.getByRole("slider", { name: "语言", exact: true }).press("End");
+  const prefsDialog = await openSettingsDialog(page, "偏好设置");
+  await prefsDialog.getByRole("slider", { name: "语言", exact: true }).press("End");
   await page.keyboard.press("Escape");
 
   await page.keyboard.press("ControlOrMeta+k");

@@ -6,15 +6,12 @@ import {
   Pencil,
   Trash2,
   UserPlus,
-  Users,
-  X,
 } from "./icons";
 import {
   normalizeContacts,
   type ContactEntry,
 } from "./contactsData";
 import { t as tr } from "./i18n";
-import { ModalBackdrop } from "./ModalBackdrop";
 
 type ContactFormState = {
   id: string;
@@ -53,14 +50,12 @@ function formFromEntry(entry: ContactEntry): ContactFormState {
   };
 }
 
-export function PersonalCenterDialog({
+export function ContactsPanel({
   contacts,
   onChange,
-  onClose,
 }: {
   contacts: ContactEntry[];
   onChange: (next: ContactEntry[]) => void;
-  onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [editingMode, setEditingMode] = useState<"new" | string | null>(null);
@@ -135,39 +130,17 @@ export function PersonalCenterDialog({
   };
 
   return (
-    <ModalBackdrop
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <div
+      className="settings-contacts-panel"
       onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && editingMode !== null) {
           e.preventDefault();
-          if (editingMode !== null) cancelForm();
-          else onClose();
+          e.stopPropagation();
+          cancelForm();
         }
       }}
     >
-      <div
-        className="modal personal-center-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={tr("个人中心")}
-        onPointerDown={(e) => e.stopPropagation()}
-        onWheel={(e) => e.stopPropagation()}
-      >
-        <div className="modal-heading">
-          <div className="personal-center-title-wrap">
-            <Users size={18} aria-hidden="true" />
-            <h2>{tr("个人中心")}</h2>
-            <span className="personal-center-section-pill">{tr("通讯录")}</span>
-          </div>
-          <button type="button" aria-label={tr("关闭")} onClick={onClose}>
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="personal-center-toolbar">
+      <div className="personal-center-toolbar">
           <input
             type="search"
             className="personal-center-search"
@@ -364,8 +337,7 @@ export function PersonalCenterDialog({
               ))
             )}
           </div>
-        </div>
       </div>
-    </ModalBackdrop>
+    </div>
   );
 }

@@ -209,11 +209,12 @@ test("clicking another card ends editing before a new drag starts", async ({
   await content(page).fill("拖动之前的修改");
   const other = page.locator('[data-card-id="other"]'),
     before = (await other.boundingBox())!;
+  await other.click({ position: { x: 60, y: 30 } });
+  await expect(content(page)).toHaveCount(0);
   await page.mouse.move(before.x + 60, before.y + 30);
   await page.mouse.down();
   await page.mouse.move(before.x + 120, before.y + 70, { steps: 5 });
   await page.mouse.up();
-  await expect(content(page)).toHaveCount(0);
   expect((await other.boundingBox())!.x).toBeCloseTo(before.x + 60, 0);
   await page.keyboard.press("ControlOrMeta+z");
   expect((await other.boundingBox())!.x).toBeCloseTo(before.x, 0);

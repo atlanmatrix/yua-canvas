@@ -1,4 +1,4 @@
-import { openSettings } from "./settings-helper.mjs";
+import { openSettingsDialog } from "./settings-helper.mjs";
 import { test, expect } from "@playwright/test";
 
 const officialApi = "https://yua.im/api/canvas-sync";
@@ -43,16 +43,14 @@ test("unavailable cloud leaves local editing usable", async ({ page }) => {
     r.fulfill({ status: 503, json: { error: { message: "unavailable" } } }),
   );
   await page.goto("/");
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享" }).click();
-  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
+  const dialog = await openSettingsDialog(page, "同步设置");
+  await dialog.locator(".settings-sync-panel").getByRole("button", { name: "Official", exact: true }).click();
+  const panel = dialog.locator(".cloud-panel-embedded");
+  await expect(panel).toContainText("Official");
   await expect(
-    page.getByRole("dialog", { name: "云同步与分享" }),
-  ).toContainText("Official");
-  await expect(
-    page.getByRole("img", { name: "三次连接失败", exact: true }),
+    panel.getByRole("img", { name: "三次连接失败", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "关闭云同步" }).click();
+  await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
@@ -102,17 +100,17 @@ test("connecting with different local and cloud content pauses, preserves recove
   });
   await page.reload();
   await expect(page.getByText("本机未上传内容")).toBeVisible();
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享" }).click();
-  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
-  await page.getByRole("switch", { name: "自动同步", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("本地和云端均有内容");
+  const dialog = await openSettingsDialog(page, "同步设置");
+  await dialog.locator(".settings-sync-panel").getByRole("button", { name: "Official", exact: true }).click();
+  const panel = dialog.locator(".cloud-panel-embedded");
+  await panel.getByRole("switch", { name: "自动同步", exact: true }).click();
+  await expect(panel.getByRole("status")).toContainText("本地和云端均有内容");
   expect(writes).toBe(0);
-  await page.getByRole("button", { name: "备份本地并采用云端" }).click();
-  await expect(page.getByRole("status")).toContainText(
+  await panel.getByRole("button", { name: "备份本地并采用云端" }).click();
+  await expect(panel.getByRole("status")).toContainText(
     "已从云端拉取，本地原内容已备份",
   );
-  await page.getByRole("button", { name: "关闭云同步" }).click();
+  await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page.getByText("来自分享的内容")).toBeVisible();
   const saved = await page.evaluate(async () => {
     // @ts-expect-error Vite serves source modules to the browser test.
@@ -137,17 +135,17 @@ test("server submenu supports adding, independent multi-selection and selecting 
   });
   await page.goto("/");
   async function menu() {
-    await openSettings(page);
-    await page.getByRole("button", { name: "云同步与分享" }).click();
+    const dialog = await openSettingsDialog(page, "同步设置");
+    return dialog.locator(".settings-sync-panel");
   }
   async function add(name: string, origin: string) {
-    await menu();
-    await page.getByRole("menuitem", { name: "新增服务器" }).click();
-    const dialog = page.getByRole("dialog", { name: "新增服务器" });
-    await dialog.getByLabel("服务器名称").fill(name);
-    await dialog.getByLabel("服务器地址").fill(origin);
-    await dialog.getByRole("button", { name: "确认", exact: true }).click();
-    await page.getByRole("button", { name: "关闭云同步" }).click();
+    const syncPanel = await menu();
+    await syncPanel.getByRole("button", { name: "新增服务器", exact: true }).click();
+    const form = syncPanel.locator("form[aria-label=\"新增服务器\"]");
+    await form.getByLabel("服务器名称").fill(name);
+    await form.getByLabel("服务器地址").fill(origin);
+    await form.getByRole("button", { name: "确认", exact: true }).click();
+    await expect(syncPanel.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await add("服务器一", "https://one.example");
   await add("服务器二", "https://two.example");
@@ -237,12 +235,11 @@ test("two selected servers sync independently and deselection stops background r
     ),
   );
   expect(baselines.map((b) => b.owner)).toEqual(["one", "two"]);
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享" }).click();
-  await page
+  const dialog = await openSettingsDialog(page, "同步设置");
+  await dialog
     .getByRole("switch", { name: "自动同步：One", exact: true })
     .click();
-  await page
+  await dialog
     .getByRole("switch", { name: "自动同步：Two", exact: true })
     .click();
   const count = [...reads.values()].reduce((a, b) => a + b, 0);
@@ -362,9 +359,8 @@ test("offline sign-in stays visible, refresh recovers, and PKCE login waits for 
     });
   });
   await page.goto("/");
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享" }).click();
-  await page.getByRole("menuitem", { name: "Remote", exact: true }).click();
+  const dialog = await openSettingsDialog(page, "同步设置");
+  await dialog.locator(".settings-sync-panel").getByRole("button", { name: "Remote", exact: true }).click();
   const login = page.getByRole("button", { name: "使用 Yua 账号登录" });
   const refresh = page.getByRole("button", { name: "刷新连接状态" });
   await expect(login).toBeVisible();
@@ -417,7 +413,8 @@ test("offline sign-in stays visible, refresh recovers, and PKCE login waits for 
 test("legacy sync baseline does not implicitly opt in the default server", async ({
   page,
 }) => {
-  let requests = 0;
+  let requests = 0,
+    canvasRequests = 0;
   await page.addInitScript(() =>
     localStorage.setItem(
       "yua-cloud-baseline:official",
@@ -430,17 +427,20 @@ test("legacy sync baseline does not implicitly opt in the default server", async
   );
   await page.route(officialApi + "/**", (route) => {
     requests++;
+    if (new URL(route.request().url()).pathname.endsWith("/canvas"))
+      canvasRequests++;
     return route.fulfill({
       json: { data: { user: { owner_id: "owner", name: "tester" } } },
     });
   });
   await page.goto("/");
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享" }).click();
-  await expect(
-    page.getByRole("switch", { name: "自动同步：Official", exact: true }),
-  ).toHaveAttribute("aria-checked", "false");
+  await page.waitForTimeout(500);
   expect(requests).toBe(0);
+  const dialog = await openSettingsDialog(page, "同步设置");
+  await expect(
+    dialog.getByRole("switch", { name: "自动同步：Official", exact: true }),
+  ).toHaveAttribute("aria-checked", "false");
+  expect(canvasRequests).toBe(0);
 });
 
 async function openManualCloud(page: import("@playwright/test").Page) {
@@ -469,11 +469,10 @@ async function openManualCloud(page: import("@playwright/test").Page) {
   });
   await page.reload();
   await expect(page.getByText("手动同步前的本地内容")).toBeVisible();
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享" }).click();
-  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
+  const dialog = await openSettingsDialog(page, "同步设置");
+  await dialog.locator(".settings-sync-panel").getByRole("button", { name: "Official", exact: true }).click();
   await expect(
-    page.getByRole("switch", { name: "自动同步", exact: true }),
+    dialog.locator(".cloud-panel-embedded").getByRole("switch", { name: "自动同步", exact: true }),
   ).not.toBeChecked();
 }
 
@@ -507,7 +506,7 @@ test("manual pull works with automatic sync off, preserves a recovery copy, and 
   });
   expect(saved).toBe("手动同步前的本地内容");
   expect(writes).toBe(0);
-  await page.getByRole("button", { name: "关闭云同步" }).click();
+  await page.locator(".settings-dialog").getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page.getByText("来自分享的内容")).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.waitForTimeout(1700);
@@ -578,7 +577,7 @@ test("manual upload confirms replacement, handles concurrent cloud edits, and ne
   await page.waitForTimeout(1700);
   expect(canvasReads).toBe(reads);
   expect(writes).toHaveLength(2);
-  await page.getByRole("button", { name: "关闭云同步" }).click();
+  await page.locator(".settings-dialog").getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page.getByText("手动同步前的本地内容")).toBeVisible();
 });
 
@@ -605,7 +604,7 @@ test("manual pull leaves local content untouched when the cloud is empty or fail
   fails = true;
   await page.getByRole("button", { name: "手动拉取", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("云端暂不可用");
-  await page.getByRole("button", { name: "关闭云同步" }).click();
+  await page.locator(".settings-dialog").getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page.getByText("手动同步前的本地内容")).toBeVisible();
 });
 
@@ -628,21 +627,20 @@ test("manual pull rejects a stale response after local editing during the reques
   await openManualCloud(page);
   await page.getByRole("button", { name: "手动拉取", exact: true }).click();
   await expect.poll(() => requested).toBe(true);
-  await page.getByRole("button", { name: "关闭云同步" }).click();
+  await page.locator(".settings-dialog").getByRole("button", { name: "关闭设置", exact: true }).click();
   await page.getByRole("button", { name: "添加任务", exact: true }).click();
   await page
     .getByRole("textbox", { name: "任务内容 1", exact: true })
     .fill("拉取期间新增的本地任务");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.getByTestId("card")).toHaveCount(2);
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享" }).click();
-  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
+  const reopen = await openSettingsDialog(page, "同步设置");
+  await reopen.locator(".settings-sync-panel").getByRole("button", { name: "Official", exact: true }).click();
   release();
-  await expect(page.getByRole("status")).toContainText(
+  await expect(reopen.locator(".cloud-panel-embedded").getByRole("status")).toContainText(
     "读取期间发生编辑，请重试",
   );
-  await page.getByRole("button", { name: "关闭云同步" }).click();
+  await reopen.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page.getByTestId("card")).toHaveCount(2);
   await expect(page.getByText("手动同步前的本地内容")).toBeVisible();
   await expect(page.getByText("来自分享的内容")).toHaveCount(0);

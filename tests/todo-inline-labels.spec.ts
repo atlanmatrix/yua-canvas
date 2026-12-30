@@ -108,6 +108,7 @@ test("Double-clicking the TODO title renames only the list", async ({ page }) =>
   const title = todo.locator(".todo-title");
   const input = todo.getByRole("textbox", { name: "待办名称" });
   await expect(title).toHaveText("TODO");
+  await todo.click({ position: { x: 20, y: 20 } });
   await title.dblclick();
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("TODO");
@@ -117,11 +118,13 @@ test("Double-clicking the TODO title renames only the list", async ({ page }) =>
   await page.keyboard.press("ControlOrMeta+z");
   await expect(title).toHaveText("TODO");
   await page.keyboard.press("ControlOrMeta+Shift+z");
+  await todo.click({ position: { x: 20, y: 20 } });
   await title.dblclick();
   await expect(input).toHaveValue("本周计划");
   await input.fill("取消修改");
   await input.press("Escape");
   await expect(title).toHaveText("本周计划");
+  await todo.click({ position: { x: 20, y: 20 } });
   await title.dblclick();
   await input.fill("下周计划");
   await page.locator(".canvas").click({ position: { x: 20, y: 110 } });
@@ -168,6 +171,7 @@ test("Todo edits inline, preserves task IDs and links, autosaves and restores th
     todo = page.locator(".card-todo"),
     editor = todo.locator(".todo-editor");
   await expect(todo.locator("footer")).toHaveCount(0);
+  await todo.click({ position: { x: 20, y: 20 } });
   await todo.getByText("第二项", { exact: true }).dblclick();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
@@ -206,6 +210,7 @@ test("Todo edits inline, preserves task IDs and links, autosaves and restores th
   expect(await snapshot(page)).toEqual(original);
   await page.keyboard.press("ControlOrMeta+Shift+z");
   expect(await snapshot(page)).toEqual(edited);
+  await todo.click({ position: { x: 20, y: 20 } });
   await todo.getByText("更新的第二项", { exact: true }).dblclick();
   await editor.getByRole("button", { name: "删除任务 1" }).click();
   await expect(
@@ -255,6 +260,7 @@ test("Todo creation is inline, cancels empty drafts, keeps focused rows visible 
   await expect(todo.getByRole("checkbox", { name: "草稿任务" })).toBeVisible();
   await page.keyboard.press("-");
   await page.keyboard.press("-");
+  await todo.click({ position: { x: 20, y: 20 } });
   await todo.locator(".card-top").dblclick();
   const editor = todo.locator(".todo-editor");
   for (let i = 1; i <= 12; i++) {
@@ -279,6 +285,7 @@ test("Todo creation is inline, cancels empty drafts, keeps focused rows visible 
   await page.keyboard.press("t");
   await page.locator(".canvas").click({ position: { x: 20, y: 110 } });
   await expect(page.getByTestId("card")).toHaveCount(1);
+  await todo.click({ position: { x: 20, y: 20 } });
   await todo.locator(".card-top").dblclick();
   await editor
     .getByRole("textbox", { name: "任务内容 1", exact: true })

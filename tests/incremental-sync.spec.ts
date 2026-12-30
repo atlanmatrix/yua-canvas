@@ -821,9 +821,9 @@ test("slow v2 transfer shows progressbar and clickable status pill, and multi-ta
     timeout: 6000,
   });
 
-  // Clicking Tab A's live pill opens Official CloudPanel with active progressbar
+  // Clicking Tab A's live pill opens Official CloudPanel inside SettingsDialog with active progressbar
   await pillA.click();
-  const panelA = pageA.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const panelA = pageA.locator(".settings-dialog .cloud-panel-embedded");
   await expect(panelA).toBeVisible();
   const progressBar = panelA.getByRole("progressbar", { name: "同步进度" });
   await expect(progressBar).toBeVisible();

@@ -97,6 +97,7 @@ test("moving a nested canvas into another preserves its subtree and is undoable"
     canvas("source", 80, [note("inside", 32, 32)]),
     canvas("destination", 520),
   ]);
+  await item(page, "source").click({ position: { x: 20, y: 20 } });
   const a = (await page
       .getByRole("button", { name: "进入子画布 source" })
       .boundingBox())!,
@@ -113,7 +114,9 @@ test("moving a nested canvas into another preserves its subtree and is undoable"
   await page.keyboard.press("Control+z");
   await expect(page.locator(".card-canvas")).toHaveCount(2);
   await page.keyboard.press("Control+Shift+z");
+  await item(page, "destination").click({ position: { x: 20, y: 20 } });
   await page.getByRole("button", { name: "进入子画布 destination" }).click();
+  await item(page, "source").click({ position: { x: 20, y: 20 } });
   await page.getByRole("button", { name: "进入子画布 source" }).click();
   await expect(item(page, "inside")).toBeVisible();
 });
@@ -155,7 +158,9 @@ test("legacy groups become nested canvases and preserve local and crossing conne
   );
   await expect(page.locator(".group-boundary")).toHaveCount(0);
   await expect(page.locator(".connection-path")).toHaveCount(1);
+  await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
   await page.getByRole("button", { name: "进入子画布 父组" }).click();
+  await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
   await page.getByRole("button", { name: "进入子画布 子组" }).click();
   await expect(item(page, "a")).toBeVisible();
   await expect(page.locator(".connection-path")).toHaveCount(1);

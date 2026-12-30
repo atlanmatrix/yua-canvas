@@ -1,5 +1,5 @@
-import { unzipSync } from "fflate";
 import { expect, test, type Page } from "@playwright/test";
+import { exportCanvas } from "./settings-helper.mjs";
 
 const saved = (page: Page) =>
   expect(
@@ -92,7 +92,7 @@ test("pasted text creates an editable .txt file with wrap/scroll toggling in act
   expect(canvasPanAfter).toBe(canvasPanBefore);
 });
 
-test("JSON and ZIP exports preserve textMode across wrap and scroll file cards", async ({
+test("JSON export preserves textMode across wrap and scroll file cards", async ({
   page,
 }) => {
   await page.goto("/");
@@ -117,11 +117,7 @@ test("JSON and ZIP exports preserve textMode across wrap and scroll file cards",
   await saved(page);
 
   // Export JSON and verify textMode
-  await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("button", { name: "导出", exact: true }).click();
-  const jsonFile = await download(page, () =>
-    page.getByRole("menuitem", { name: "画布", exact: true }).click(),
-  );
+  const jsonFile = await download(page, () => exportCanvas(page));
   await page.keyboard.press("Escape");
   const exported = JSON.parse(jsonFile.bytes.toString());
   expect(exported.cards).toHaveLength(2);
@@ -129,33 +125,6 @@ test("JSON and ZIP exports preserve textMode across wrap and scroll file cards",
     "wrap",
     "scroll",
   ]);
-
-  // Export ZIP and re-import via file input, preserving textMode
-  await page.locator(".canvas").click({ button: "right", position: { x: 8, y: 8 } });
-  await page.getByRole("menuitem", { name: "导出", exact: true }).click();
-  const zipFile = await download(page, () =>
-    page
-      .getByRole("menu", { name: "导出格式" })
-      .getByRole("menuitem", { name: "组件压缩包", exact: true })
-      .click(),
-  );
-  const meta = JSON.parse(
-    Buffer.from(unzipSync(zipFile.bytes)["yua-canvas.metadata.json"]).toString(),
-  );
-  expect(meta.cards.map((c: { textMode?: string }) => c.textMode)).toEqual([
-    "wrap",
-    "scroll",
-  ]);
-
-  await page.getByTestId("files").setInputFiles({
-    name: zipFile.name,
-    mimeType: "application/zip",
-    buffer: zipFile.bytes,
-  });
-  await expect(page.locator(".card-file")).toHaveCount(4);
-  await expect(
-    page.locator(".card-file .file-content-thumbnail.file-text-wrap"),
-  ).toHaveCount(2);
 });
 
 test("resizing a file card preserves its custom size and .card-file identity without legacy text chrome", async ({

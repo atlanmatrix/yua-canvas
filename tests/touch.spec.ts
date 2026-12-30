@@ -135,6 +135,7 @@ test("touch drags a node, double-tap edits once, and long-press opens node and b
   await setup(page);
   const touch = await touches(page),
     card = page.locator('.card[data-card-id="a"]');
+  await card.tap();
   let r = (await card.boundingBox())!;
   const start = { id: 1, x: r.x + 50, y: r.y + 25 },
     before = await layout(page),
@@ -185,6 +186,7 @@ test("double-tapping empty canvas creates exactly one text and touch ports make 
   await page.getByRole("textbox", { name: "文件内容" }).fill("新触屏文本");
   await page.touchscreen.tap(500, 200);
   await expect(page.getByRole("textbox", { name: "文件内容" })).toHaveCount(0);
+  await page.locator('.card[data-card-id="a"]').tap();
   const a = (await page
       .locator('.card[data-card-id="a"] .port-e')
       .boundingBox())!,

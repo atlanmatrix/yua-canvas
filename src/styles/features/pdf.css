@@ -78,11 +78,12 @@
     padding-right: 4px;
   }
 
-  .card:is(:hover, :focus-within, .selected) .pdf-page-controls,
+  .card[data-card-interactive="true"] .pdf-page-controls,
   .share-card:hover .pdf-page-controls,
-  .pdf-preview:focus-within .pdf-page-controls,
-  .pdf-page-controls:focus-within,
-  .touch-input .pdf-page-controls {
+  .share-card .pdf-preview:focus-within .pdf-page-controls,
+  .card[data-card-interactive="true"] .pdf-page-controls:focus-within,
+  .touch-input .card[data-card-interactive="true"] .pdf-page-controls,
+  .touch-input .share-card .pdf-page-controls {
     opacity: 1;
     pointer-events: auto;
   }
@@ -150,7 +151,8 @@
   }
 
   @media (hover: none), (pointer: coarse) {
-    .pdf-preview .pdf-page-controls {
+    .card[data-card-interactive="true"] .pdf-preview .pdf-page-controls,
+    .share-card .pdf-preview .pdf-page-controls {
       opacity: 1;
       pointer-events: auto;
     }

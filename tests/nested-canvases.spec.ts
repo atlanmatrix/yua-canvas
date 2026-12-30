@@ -1,7 +1,5 @@
 import { openSettings, exportCanvas } from "./settings-helper.mjs";
-import { downloadSelectionMenu } from "./helpers";
 import { test, expect, type Page, type Locator } from "@playwright/test";
-import { unzipSync, strFromU8 } from "fflate";
 const pixel =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 const note = (id: string, x = 100, y = 100) => ({
@@ -74,7 +72,6 @@ async function download(page: Page, name: string) {
   if (name === "导出画布") await openSettings(page);
   const pending = page.waitForEvent("download");
   if (name === "导出画布") await exportCanvas(page);
-  else if (name === "批量下载") await downloadSelectionMenu(page);
   else await page.getByRole("button", { name, exact: true }).click();
   const file = await pending,
     stream = await file.createReadStream(),
@@ -183,6 +180,7 @@ test("invalid canvas URLs fall back to the closest existing parent and escape im
       },
     ],
   });
+  await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 项目", exact: true })
     .click();
@@ -369,6 +367,7 @@ test("creating a parent wraps once, disallows another parent and undoes without 
   expect(wrappedView.y).toBeCloseTo(originalView.y, 5);
   expect(wrappedView.z).toBeCloseTo(originalView.z, 5);
   await expect(page.getByRole("button", { name: "返回父画布" })).toHaveCount(0);
+  await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 画布", exact: true })
     .click();
@@ -392,7 +391,7 @@ test("creating a parent wraps once, disallows another parent and undoes without 
   expect(redoneView).toEqual(wrappedView);
 });
 
-test("canvas duplication and ZIP restore independent complete subtrees, original file bytes, task IDs and local connections", async ({
+test("canvas duplication and JSON restore independent complete subtrees, original file bytes, task IDs and local connections", async ({
   page,
   context,
 }) => {
@@ -491,55 +490,11 @@ test("canvas duplication and ZIP restore independent complete subtrees, original
   await page.getByRole("textbox", { name: "文件内容" }).fill("只修改副本");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.getByRole("button", { name: "返回父画布" }).click();
-  await page
-    .locator(".card-canvas")
-    .first()
-    .click({ position: { x: 10, y: 10 } });
+  await page.locator(".card-canvas").first().click({ position: { x: 10, y: 10 } });
   await page.keyboard.press("ControlOrMeta+c");
   await expect(page.getByRole("status")).toContainText("已复制");
   await page.keyboard.press("ControlOrMeta+v");
   await expect(page.locator(".card-canvas")).toHaveCount(3);
-  await page.keyboard.press("ControlOrMeta+a");
-  const zip = await download(page, "批量下载"),
-    entries = unzipSync(zip.data),
-    metadata = JSON.parse(strFromU8(entries["yua-canvas.metadata.json"]));
-  expect(
-    Object.keys(entries).filter((p) => p.endsWith("data.env")),
-  ).toHaveLength(3);
-  expect(
-    Buffer.from(
-      entries[Object.keys(entries).find((p) => p.endsWith("data.env"))!],
-    ).toString(),
-  ).toBe("HELLO\r\n");
-  expect(
-    metadata.cards[0].canvas.cards.find(
-      (c: any) => (c.name || c.title) === "data.env",
-    ).blob,
-  ).toBeUndefined();
-  await page.getByTestId("files").setInputFiles({
-    name: "nested.zip",
-    mimeType: "application/zip",
-    buffer: zip.data,
-  });
-  await expect(page.locator(".card-canvas")).toHaveCount(6);
-  const restored = (await snapshot(page)).board;
-  expect(new Set(restored.cards.map((c: any) => c.canvas.id)).size).toBe(6);
-  expect(
-    restored.cards.every(
-      (c: any) =>
-        c.canvas.cards.find((f: any) => f.title === "data.env").blob ===
-        first.cards.find((f: any) => f.title === "data.env").blob,
-    ),
-  ).toBe(true);
-  expect(
-    restored.cards.every(
-      (c: any) =>
-        c.canvas.cards
-          .find((n: any) => n.kind === "canvas")
-          .canvas.cards.find((f: any) => f.kind === "file").title ===
-        "yua-canvas.metadata.json",
-    ),
-  ).toBe(true);
   const json = await download(page, "导出画布");
   await page.getByTestId("import").setInputFiles({
     name: "nested.json",
@@ -547,7 +502,7 @@ test("canvas duplication and ZIP restore independent complete subtrees, original
     buffer: json.data,
   });
   await page.getByRole("button", { name: "确认替换" }).click();
-  await expect(page.locator(".card-canvas")).toHaveCount(6);
+  await expect(page.locator(".card-canvas")).toHaveCount(3);
   const final = (await snapshot(page)).board;
   const textOf = (c: any) =>
     Buffer.from(String(c?.blob || "").split(",")[1] || "", "base64").toString(
@@ -582,6 +537,7 @@ test("deleting inside a child prunes its own links and deletion of an active can
   await expect(page.getByRole("button", { name: "返回父画布" })).toHaveCount(0);
   expect(new URL(page.url()).searchParams.get("canvas")).toBe("");
   await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
   await page.getByRole("button", { name: "进入子画布 子画布" }).click();
   await expect(page).toHaveURL(childUrl);
   await text(page, "内部元素");
@@ -666,6 +622,7 @@ test("child edits prune only child connections; deleting a canvas removes its su
     ],
   });
   const original = (await snapshot(page)).board;
+  await page.locator('[data-card-id="canvas"]').click({ position: { x: 20, y: 20 } });
   await page.getByRole("button", { name: "进入子画布 子项目" }).click();
   await page.locator('[data-card-id="inside"]').click();
   await page.keyboard.press("Delete");
@@ -715,6 +672,7 @@ test("an image upload started before creating a parent completes in its original
   await expect(page.locator(".card-canvas")).toHaveCount(1);
   await expect(page.locator(".card-image")).toHaveCount(0);
   await expect(page.locator(".card.selected")).toHaveCount(0);
+  await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 画布", exact: true })
     .click();

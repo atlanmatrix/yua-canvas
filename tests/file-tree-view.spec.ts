@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { openSettings } from "./settings-helper.mjs";
+import { openSettings, openSettingsDialog } from "./settings-helper.mjs";
 
 async function importWorkspace(page: Page, board: Record<string, unknown>) {
   await openSettings(page);
@@ -301,15 +301,18 @@ test("supports English locale and dark theme in file tree view", async ({
   await expect(
     page.getByRole("button", { name: "添加任务", exact: true }),
   ).toBeEnabled();
-  await openSettings(page);
-  await page.getByRole("slider", { name: "语言", exact: true }).press("End");
-  await page
+  const settings = await openSettingsDialog(page, "偏好设置");
+  await settings.getByRole("slider", { name: "语言", exact: true }).press("End");
+  await settings
     .getByRole("slider", { name: "Appearance", exact: true })
     .press("Home");
-  await page
+  await settings
     .getByRole("slider", { name: "Appearance", exact: true })
     .press("ArrowRight");
+  await settings.getByRole("button", { name: "Close settings", exact: true }).click();
+  await openSettings(page);
   await page
+    .locator(".settings-popover")
     .getByRole("button", { name: "File tree view", exact: true })
     .click();
 

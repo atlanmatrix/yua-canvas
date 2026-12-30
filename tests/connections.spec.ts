@@ -55,7 +55,8 @@ async function setup(page: Page, targetY = 100) {
   await expect(page.getByTestId("card")).toHaveCount(3);
 }
 async function connect(page: Page, from: Locator, to: Locator) {
-  await from.locator("..").hover();
+  await from.locator("..").click();
+  await expect(from).toHaveCSS("opacity", "1");
   const a = await from.boundingBox(),
     b = await to.boundingBox();
   await page.mouse.move(a!.x + a!.width / 2, a!.y + a!.height / 2);
@@ -205,12 +206,15 @@ test("border plus ports create persistent curves which follow moves and can be d
   await page.mouse.move(5, 5);
   await expect(source.locator(".port-e")).toHaveCSS("opacity", "0");
   await source.hover();
+  await expect(source.locator(".port-e")).toHaveCSS("opacity", "0");
+  await source.click();
   await expect(source.locator(".port-e")).toHaveCSS("opacity", "1");
   await connect(page, source.locator(".port-e"), target.locator(".port-w"));
   const path = page.locator(".connection-path:not(.draft)");
   await expect(path).toHaveCount(1);
   expect(await path.getAttribute("d")).toMatch(/^M .* C /);
   const original = await path.getAttribute("d");
+  await source.click();
   const bounds = (await source.boundingBox())!;
   await page.mouse.move(bounds.x + 28, bounds.y + 30);
   await page.mouse.down();
@@ -234,14 +238,25 @@ test("border plus ports create persistent curves which follow moves and can be d
   await page.getByRole("button", { name: "确认替换" }).click();
   await expect(path).toHaveCount(1);
   const hit = page.locator(".connection-hit");
-  const midpoint = await hit.evaluate((el) => {
-    const p = el as SVGPathElement;
-    const point = p
-      .getPointAtLength(p.getTotalLength() / 2)
-      .matrixTransform(p.getScreenCTM()!);
-    return { x: point.x, y: point.y };
-  });
+  const readMidpoint = () =>
+    hit.evaluate((el) => {
+      const p = el as SVGPathElement;
+      const point = p
+        .getPointAtLength(p.getTotalLength() / 2)
+        .matrixTransform(p.getScreenCTM()!);
+      return { x: point.x, y: point.y };
+    });
+  let midpoint = await readMidpoint();
+  await expect
+    .poll(async () => {
+      const next = await readMidpoint();
+      const delta = Math.hypot(next.x - midpoint.x, next.y - midpoint.y);
+      midpoint = next;
+      return delta;
+    })
+    .toBeLessThan(0.5);
   await page.mouse.click(midpoint.x, midpoint.y);
+  await expect(hit).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Delete");
   await expect(path).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
@@ -257,7 +272,7 @@ test("each Todo task has a border endpoint, links survive copies and task remova
     target = page.locator('.card[data-card-id="目标"]');
   for (const task of ["t1", "t2"]) {
     const port = todo.locator(`[data-port-task="${task}"][data-port-side="e"]`);
-    await todo.hover();
+    await todo.click();
     const b = await todo.boundingBox(),
       row = await todo.locator(`[data-task-id="${task}"]`).boundingBox(),
       p = await port.boundingBox();
@@ -289,6 +304,7 @@ test("each Todo task has a border endpoint, links survive copies and task remova
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.locator(".connection-path:not(.draft)")).toHaveCount(2);
   await page.getByRole("button", { name: "适应所有内容" }).click();
+  await todo.click();
   await todo.locator(".card-top").dblclick();
   await page.getByRole("button", { name: "删除任务 1" }).click();
   await page.keyboard.press("ControlOrMeta+Enter");
@@ -321,7 +337,7 @@ test("nearby target ports activate blue, snap on release and labels edit, cancel
   await setup(page);
   const source = page.locator('.card[data-card-id="来源"]');
   const target = page.locator('.card[data-card-id="目标"] .port-w');
-  await source.hover();
+  await source.click();
   const a = await source.locator(".port-e").boundingBox(),
     b = await target.boundingBox();
   await page.mouse.move(a!.x + a!.width / 2, a!.y + a!.height / 2);
@@ -385,7 +401,7 @@ test("Todo target highlights the nearest individual task border port at reduced 
   const target = page.locator(
     '.card-todo [data-port-task="t2"][data-port-side="e"]',
   );
-  await source.hover();
+  await source.click();
   const a = await source.locator(".port-w").boundingBox(),
     b = await target.boundingBox();
   await page.mouse.move(a!.x + a!.width / 2, a!.y + a!.height / 2);
@@ -407,7 +423,7 @@ test("connections and drafts use canvas-sized arrows, and the minimap has its ow
   await setup(page);
   const source = page.locator('.card[data-card-id="来源"]'),
     target = page.locator('.card[data-card-id="目标"]');
-  await source.hover();
+  await source.click();
   const a = await source.locator(".port-e").boundingBox(),
     b = await target.locator(".port-w").boundingBox();
   await page.mouse.move(a!.x + a!.width / 2, a!.y + a!.height / 2);
@@ -584,7 +600,7 @@ test("magnetic capture pulls the socket, retains it near the edge, and releases 
   const source = page.locator('.card[data-card-id="来源"]');
   const target = page.locator('.card[data-card-id="目标"] .port-w');
   const other = page.locator(".card-todo");
-  await source.hover();
+  await source.click();
   const a = await source.locator(".port-e").boundingBox();
   const b = await target.boundingBox();
   const x = b!.x + b!.width / 2,
@@ -1166,11 +1182,13 @@ test("main canvas supports multi-selecting connections, editing mixed properties
   await page.mouse.click(20, 20);
   await expect(hit1).toHaveAttribute("aria-pressed", "false");
   await page.mouse.move(Math.min(p1.x, p2.x) - 25, Math.min(p1.y, p2.y) - 20);
+  await page.keyboard.down("Shift");
   await page.mouse.down();
   await page.mouse.move(Math.max(p1.x, p2.x) + 25, Math.max(p1.y, p2.y) + 20, {
     steps: 6,
   });
   await page.mouse.up();
+  await page.keyboard.up("Shift");
   await expect(hit1).toHaveAttribute("aria-pressed", "true");
   await expect(hit2).toHaveAttribute("aria-pressed", "true");
 

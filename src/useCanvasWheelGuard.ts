@@ -28,6 +28,11 @@ export function useCanvasWheelGuard(
       let scrollable = false,
         consumes = false;
       const target = event.target instanceof Element ? event.target : null;
+      const card = target?.closest<HTMLElement>(".card");
+      if (card && card.dataset.cardInteractive !== "true") {
+        block();
+        return;
+      }
       const sheet = target?.closest<HTMLElement>(".xlsx-preview");
       if (sheet) {
         const scrollX = sheet.scrollWidth > sheet.clientWidth + 1;

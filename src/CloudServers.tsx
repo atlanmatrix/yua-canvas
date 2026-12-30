@@ -1,8 +1,14 @@
-import { ModalBackdrop } from "./ModalBackdrop";
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
-import { ContextSubmenu } from "./CanvasContextMenu";
-import { Cloud, Pencil, Plus, Trash2, X } from "./icons";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Pencil, Plus, Trash2 } from "./icons";
 import { CloudPanel } from "./CloudPanel";
 import { OFFICIAL_ORIGIN, serverOrigin } from "./cloud";
 import {
@@ -35,6 +41,37 @@ export type CloudAccountSummary = {
   selected: boolean;
   user: OfficialUser;
 };
+
+type ServerFormState =
+  | null
+  | { mode: "add" }
+  | { mode: "edit"; server: CloudServer };
+
+type CloudSyncContextValue = {
+  servers: CloudServer[];
+  progressMap: Record<string, SyncProgress>;
+  cloudAlert: boolean;
+  cloudSummary: CloudLiveSummary | null;
+  activeAccount: CloudAccountSummary | null;
+  activeServerId: string;
+  setActiveServerId: (id: string) => void;
+  toggleSelected: (id: string) => void;
+  saveServer: (
+    mode: "add" | "edit",
+    name: string,
+    address: string,
+    target?: CloudServer,
+  ) => void;
+  deleteServer: (target: CloudServer) => Promise<void>;
+  serverForm: ServerFormState;
+  setServerForm: (form: ServerFormState) => void;
+  confirmDelete: CloudServer | null;
+  setConfirmDelete: (server: CloudServer | null) => void;
+  registerSyncSlot: (node: HTMLElement | null) => void;
+  openServerPanel: (serverId: string) => void;
+};
+
+const CloudSyncContext = createContext<CloudSyncContextValue | null>(null);
 
 const KEY = "yua-cloud-servers";
 const LEGACY_WORKER_ORIGIN = "https://yua-worker.atlanmatrix.workers.dev";
@@ -136,16 +173,22 @@ function sameUser(a?: OfficialUser | null, b?: OfficialUser | null): boolean {
   );
 }
 
-export function CloudServers(props: {
+export function CloudSyncProvider({
+  board,
+  ready,
+  restore,
+  getWorkspaceNav,
+  syncTabOpen,
+  onOpenSyncSettings,
+  children,
+}: {
   board: Board;
   ready: boolean;
   restore: (b: Board, view?: View, navigation?: Navigation) => void;
   getWorkspaceNav?: () => { view: View; navigation: Navigation };
-  onOpen: () => void;
-  onAttentionChange?: (alert: boolean) => void;
-  onSummaryChange?: (summary: CloudLiveSummary | null) => void;
-  onAccountChange?: (account: CloudAccountSummary | null) => void;
-  openServerRequest?: { serverId: string; seq: number } | null;
+  syncTabOpen: boolean;
+  onOpenSyncSettings: (serverId: string) => void;
+  children: ReactNode;
 }) {
   const [servers, setServers] = useState(read);
   const [alerts, setAlerts] = useState<Record<string, boolean>>({});
@@ -153,220 +196,247 @@ export function CloudServers(props: {
   const [progressMap, setProgressMap] = useState<Record<string, SyncProgress>>(
     {},
   );
-  const [editing, setEditing] = useState<string | null>(
-    () =>
-      pendingCallbackServerId() ??
-      (location.hash === "#cloud" ? OFFICIAL_SERVER_ID : null),
+  const [activeServerId, setActiveServerId] = useState<string>(
+    () => pendingCallbackServerId() ?? OFFICIAL_SERVER_ID,
   );
-  const [serverForm, setServerForm] = useState<
-    | null
-    | { mode: "add" }
-    | { mode: "edit"; server: CloudServer }
-  >(null);
+  const [serverForm, setServerForm] = useState<ServerFormState>(null);
   const [confirmDelete, setConfirmDelete] = useState<CloudServer | null>(null);
-  const [name, setName] = useState(""),
-    [address, setAddress] = useState(""),
-    [error, setError] = useState("");
+  const [syncSlot, setSyncSlot] = useState<HTMLElement | null>(null);
+  const openSyncSettingsRef = useRef(onOpenSyncSettings);
+  openSyncSettingsRef.current = onOpenSyncSettings;
 
   useEffect(() => {
-    if (props.openServerRequest?.serverId) {
-      setEditing(props.openServerRequest.serverId);
+    const deepLink =
+      pendingCallbackServerId() ??
+      (location.hash === "#cloud" ? OFFICIAL_SERVER_ID : null);
+    if (deepLink) {
+      setActiveServerId(deepLink);
+      openSyncSettingsRef.current(deepLink);
     }
-  }, [props.openServerRequest]);
+  }, []);
 
   useEffect(() => {
-    props.onSummaryChange?.(summarizeCloudProgress(servers, progressMap));
-  }, [servers, progressMap, props.onSummaryChange]);
+    if (!syncTabOpen) {
+      setServerForm(null);
+      setConfirmDelete(null);
+    }
+  }, [syncTabOpen]);
 
-  useEffect(() => {
-    const picked =
-      servers.find((s) => s.selected && users[s.id]) ||
-      servers.find((s) => users[s.id]);
-    const pickedUser = picked ? users[picked.id] : null;
-    props.onAccountChange?.(
-      picked && pickedUser
-        ? {
-            serverId: picked.id,
-            serverName: picked.name,
-            origin: picked.origin,
-            selected: picked.selected,
-            user: pickedUser,
-          }
-        : null,
-    );
-  }, [servers, users, props.onAccountChange]);
-
-  function save(next: CloudServer[]) {
+  const persistServers = useCallback((next: CloudServer[]) => {
     localStorage.setItem(KEY, JSON.stringify(next));
     setServers(next);
-  }
+  }, []);
 
-  const reportAttention = (id: string, alert: boolean) => {
-    setAlerts((current) => {
-      if (!!current[id] === alert) return current;
-      const next = { ...current, [id]: alert };
-      props.onAttentionChange?.(Object.values(next).some(Boolean));
+  const toggleSelected = useCallback((id: string) => {
+    setServers((current) => {
+      const next = current.map((v) =>
+        v.id === id ? { ...v, selected: !v.selected } : v,
+      );
+      localStorage.setItem(KEY, JSON.stringify(next));
       return next;
     });
-  };
+  }, []);
 
-  const reportUser = (id: string, nextUser: OfficialUser | null) => {
+  const reportAttention = useCallback((id: string, alert: boolean) => {
+    setAlerts((current) => {
+      if (!!current[id] === alert) return current;
+      return { ...current, [id]: alert };
+    });
+  }, []);
+
+  const reportUser = useCallback((id: string, nextUser: OfficialUser | null) => {
     setUsers((current) => {
       if (sameUser(current[id] ?? null, nextUser)) return current;
       return { ...current, [id]: nextUser };
     });
-  };
+  }, []);
 
-  const reportServerProgress = (id: string, nextProgress: SyncProgress) => {
-    setProgressMap((current) => {
-      const prev = current[id];
-      if (
-        prev &&
-        prev.phase === nextProgress.phase &&
-        prev.completed === nextProgress.completed &&
-        prev.total === nextProgress.total &&
-        prev.serverName === nextProgress.serverName
-      ) {
-        return current;
+  const reportServerProgress = useCallback(
+    (id: string, nextProgress: SyncProgress) => {
+      setProgressMap((current) => {
+        const prev = current[id];
+        if (
+          prev &&
+          prev.phase === nextProgress.phase &&
+          prev.completed === nextProgress.completed &&
+          prev.total === nextProgress.total &&
+          prev.serverName === nextProgress.serverName
+        ) {
+          return current;
+        }
+        return { ...current, [id]: nextProgress };
+      });
+    },
+    [],
+  );
+
+  const saveServer = useCallback(
+    (
+      mode: "add" | "edit",
+      rawName: string,
+      rawAddress: string,
+      target?: CloudServer,
+    ) => {
+      const origin = serverOrigin(rawAddress);
+      const trimmed = rawName.trim();
+      if (!trimmed) throw Error("请输入服务器名称");
+      if (mode === "add") {
+        if (servers.some((s) => s.origin === origin))
+          throw Error("服务器已存在");
+        const server: CloudServer = {
+          id: crypto.randomUUID(),
+          name: trimmed,
+          origin,
+          selected: false,
+        };
+        persistServers([...servers, server]);
+        setServerForm(null);
+        setActiveServerId(server.id);
+      } else if (target) {
+        if (servers.some((s) => s.id !== target.id && s.origin === origin))
+          throw Error("服务器已存在");
+        const originChanged = target.origin !== origin;
+        const next = servers.map((s) =>
+          s.id === target.id ? { ...s, name: trimmed, origin } : s,
+        );
+        persistServers(next);
+        if (originChanged) {
+          if (!next.some((v) => v.origin === target.origin)) {
+            try {
+              localStorage.removeItem(serverTokenKey(target.origin));
+              localStorage.removeItem(serverUserCacheKey(target.origin));
+            } catch {}
+          }
+          void clearSyncState(target.id).catch(() => {});
+        }
+        setServerForm(null);
       }
-      return { ...current, [id]: nextProgress };
-    });
-  };
+    },
+    [persistServers, servers],
+  );
 
-  function openAddDialog() {
-    setName("");
-    setAddress("");
-    setError("");
-    setServerForm({ mode: "add" });
-    props.onOpen();
-  }
+  const deleteServer = useCallback(
+    async (target: CloudServer) => {
+      const next = servers.filter((v) => v.id !== target.id);
+      persistServers(next);
+      if (!next.some((v) => v.origin === target.origin)) {
+        try {
+          localStorage.removeItem(serverTokenKey(target.origin));
+          localStorage.removeItem(serverUserCacheKey(target.origin));
+        } catch {}
+      }
+      await clearSyncState(target.id).catch(() => {});
+      setAlerts((current) => {
+        if (!(target.id in current)) return current;
+        const updated = { ...current };
+        delete updated[target.id];
+        return updated;
+      });
+      setUsers((current) => {
+        if (!(target.id in current)) return current;
+        const updated = { ...current };
+        delete updated[target.id];
+        return updated;
+      });
+      setProgressMap((current) => {
+        if (!(target.id in current)) return current;
+        const updated = { ...current };
+        delete updated[target.id];
+        return updated;
+      });
+      setActiveServerId((cur) =>
+        cur === target.id ? OFFICIAL_SERVER_ID : cur,
+      );
+      setConfirmDelete(null);
+    },
+    [persistServers, servers],
+  );
 
-  function openEditDialog(server: CloudServer) {
-    setName(server.name);
-    setAddress(server.origin);
-    setError("");
-    setServerForm({ mode: "edit", server });
-    props.onOpen();
-  }
-
-  async function deleteServer(target: CloudServer) {
-    const next = servers.filter((v) => v.id !== target.id);
-    save(next);
-    if (!next.some((v) => v.origin === target.origin)) {
-      try {
-        localStorage.removeItem(serverTokenKey(target.origin));
-        localStorage.removeItem(serverUserCacheKey(target.origin));
-      } catch {}
-    }
-    await clearSyncState(target.id).catch(() => {});
-    setAlerts((current) => {
-      if (!(target.id in current)) return current;
-      const updated = { ...current };
-      delete updated[target.id];
-      props.onAttentionChange?.(Object.values(updated).some(Boolean));
-      return updated;
-    });
-    setUsers((current) => {
-      if (!(target.id in current)) return current;
-      const updated = { ...current };
-      delete updated[target.id];
-      return updated;
-    });
-    setProgressMap((current) => {
-      if (!(target.id in current)) return current;
-      const updated = { ...current };
-      delete updated[target.id];
-      return updated;
-    });
-    if (editing === target.id) setEditing(null);
+  const openServerPanel = useCallback((serverId: string) => {
+    setServerForm(null);
     setConfirmDelete(null);
-  }
+    setActiveServerId(serverId);
+    openSyncSettingsRef.current(serverId);
+  }, []);
+
+  const registerSyncSlot = useCallback((node: HTMLElement | null) => {
+    setSyncSlot(node);
+  }, []);
+
+  const cloudAlert = useMemo(
+    () => Object.values(alerts).some(Boolean),
+    [alerts],
+  );
+  const cloudSummary = useMemo(
+    () => summarizeCloudProgress(servers, progressMap),
+    [servers, progressMap],
+  );
+  const activeAccount = useMemo<CloudAccountSummary | null>(() => {
+    const picked =
+      servers.find((s) => s.selected && users[s.id]) ||
+      servers.find((s) => users[s.id]);
+    const pickedUser = picked ? users[picked.id] : null;
+    return picked && pickedUser
+      ? {
+          serverId: picked.id,
+          serverName: picked.name,
+          origin: picked.origin,
+          selected: picked.selected,
+          user: pickedUser,
+        }
+      : null;
+  }, [servers, users]);
+
+  const effectiveActiveId = servers.some((s) => s.id === activeServerId)
+    ? activeServerId
+    : OFFICIAL_SERVER_ID;
+
+  const value = useMemo<CloudSyncContextValue>(
+    () => ({
+      servers,
+      progressMap,
+      cloudAlert,
+      cloudSummary,
+      activeAccount,
+      activeServerId: effectiveActiveId,
+      setActiveServerId,
+      toggleSelected,
+      saveServer,
+      deleteServer,
+      serverForm,
+      setServerForm,
+      confirmDelete,
+      setConfirmDelete,
+      registerSyncSlot,
+      openServerPanel,
+    }),
+    [
+      servers,
+      progressMap,
+      cloudAlert,
+      cloudSummary,
+      activeAccount,
+      effectiveActiveId,
+      toggleSelected,
+      saveServer,
+      deleteServer,
+      serverForm,
+      confirmDelete,
+      registerSyncSlot,
+      openServerPanel,
+    ],
+  );
 
   return (
-    <>
-      <ContextSubmenu
-        label={tr("云同步与分享")}
-        menuLabel={tr("同步服务器")}
-        icon={<Cloud size={16} />}
-        buttonClassName="settings-action"
-        buttonRole="button"
-      >
-        {servers.map((s) => {
-          const isCustom = s.id !== OFFICIAL_SERVER_ID;
-          const sProgress = progressMap[s.id];
-          return (
-            <div key={s.id} className="cloud-server-row">
-              <button
-                role="menuitem"
-                aria-label={s.name}
-                onClick={() => {
-                  setEditing(s.id);
-                  props.onOpen();
-                }}
-              >
-                <span>{s.name}</span>
-                {sProgress && sProgress.phase !== "idle" && (
-                  <span
-                    className="cloud-server-phase"
-                    data-phase={sProgress.phase}
-                  >
-                    {tr(syncPhaseLabel(sProgress.phase))}
-                  </span>
-                )}
-              </button>
-              {isCustom && (
-                <>
-                  <button
-                    type="button"
-                    className="cloud-row-icon"
-                    aria-label={tr("编辑服务器：{0}", s.name)}
-                    title={tr("编辑服务器")}
-                    onClick={() => openEditDialog(s)}
-                  >
-                    <Pencil size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="cloud-row-icon"
-                    aria-label={tr("删除服务器：{0}", s.name)}
-                    title={tr("删除服务器")}
-                    onClick={() => {
-                      setConfirmDelete(s);
-                      props.onOpen();
-                    }}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </>
-              )}
-              <button
-                role="switch"
-                className="cloud-switch"
-                aria-label={tr("自动同步：{0}", s.name)}
-                aria-checked={s.selected}
-                onClick={() =>
-                  save(
-                    servers.map((v) =>
-                      v.id === s.id ? { ...v, selected: !v.selected } : v,
-                    ),
-                  )
-                }
-              >
-                <span aria-hidden="true" />
-              </button>
-            </div>
-          );
-        })}
-        <div role="separator" className="cloud-menu-divider" />
-        <button role="menuitem" onClick={openAddDialog}>
-          <Plus size={16} />
-          {tr("新增服务器")}
-        </button>
-      </ContextSubmenu>
+    <CloudSyncContext.Provider value={value}>
+      {children}
       {servers.map((s) => (
         <CloudPanel
           key={s.id}
-          {...props}
+          board={board}
+          ready={ready}
+          restore={restore}
+          getWorkspaceNav={getWorkspaceNav}
           server={s}
           selected={s.selected}
           onSelected={(selected) =>
@@ -378,177 +448,262 @@ export function CloudServers(props: {
               return next;
             })
           }
-          visible={editing === s.id}
-          onClose={() => setEditing(null)}
+          visible={syncTabOpen && effectiveActiveId === s.id && !serverForm && !confirmDelete}
+          embedded
+          portalTarget={syncSlot}
+          onClose={() => {}}
           onAttention={(alert) => reportAttention(s.id, alert)}
           onProgress={(p) => reportServerProgress(s.id, p)}
           onUserChange={(u) => reportUser(s.id, u)}
-          onEdit={
-            s.id !== OFFICIAL_SERVER_ID ? () => openEditDialog(s) : undefined
-          }
-          onDelete={
-            s.id !== OFFICIAL_SERVER_ID ? () => setConfirmDelete(s) : undefined
-          }
         />
       ))}
-      {serverForm &&
-        createPortal(
-          <ModalBackdrop className="modal-backdrop">
-            <form
-              className="modal compact cloud-panel"
-              role="dialog"
-              aria-modal="true"
-              aria-label={
-                serverForm.mode === "edit"
-                  ? tr("编辑服务器")
-                  : tr("新增服务器")
-              }
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setServerForm(null);
+    </CloudSyncContext.Provider>
+  );
+}
+
+export function useCloudSync() {
+  const ctx = useContext(CloudSyncContext);
+  if (!ctx) {
+    throw new Error("useCloudSync must be used inside CloudSyncProvider");
+  }
+  return ctx;
+}
+
+export function SyncSettingsPanel() {
+  const {
+    servers,
+    progressMap,
+    activeServerId,
+    setActiveServerId,
+    toggleSelected,
+    saveServer,
+    deleteServer,
+    serverForm,
+    setServerForm,
+    confirmDelete,
+    setConfirmDelete,
+    registerSyncSlot,
+  } = useCloudSync();
+  const [name, setName] = useState("");
+  const [address, setAddress] = useState("");
+  const [error, setError] = useState("");
+
+  const openAdd = () => {
+    setConfirmDelete(null);
+    setName("");
+    setAddress("");
+    setError("");
+    setServerForm({ mode: "add" });
+  };
+
+  const openEdit = (server: CloudServer) => {
+    setConfirmDelete(null);
+    setName(server.name);
+    setAddress(server.origin);
+    setError("");
+    setServerForm({ mode: "edit", server });
+  };
+
+  return (
+    <div className="settings-sync-panel">
+      <div className="settings-sync-servers">
+        <div className="settings-sync-servers-head">
+          <span>{tr("同步服务器")}</span>
+          <button
+            type="button"
+            className="settings-sync-add-btn"
+            onClick={openAdd}
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span>{tr("新增服务器")}</span>
+          </button>
+        </div>
+        <div className="settings-sync-server-list">
+          {servers.map((s) => {
+            const isCustom = s.id !== OFFICIAL_SERVER_ID;
+            const sProgress = progressMap[s.id];
+            const isActive = activeServerId === s.id && !serverForm && !confirmDelete;
+            return (
+              <div
+                key={s.id}
+                className={
+                  "cloud-server-row settings-sync-server-row" +
+                  (isActive ? " is-active" : "")
                 }
-              }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                try {
-                  const origin = serverOrigin(address);
-                  if (!name.trim()) throw Error("请输入服务器名称");
-                  if (serverForm.mode === "add") {
-                    if (servers.some((s) => s.origin === origin))
-                      throw Error("服务器已存在");
-                    const server: CloudServer = {
-                      id: crypto.randomUUID(),
-                      name: name.trim(),
-                      origin,
-                      selected: false,
-                    };
-                    save([...servers, server]);
-                    setServerForm(null);
-                    setName("");
-                    setAddress("");
-                    setError("");
-                    setEditing(server.id);
-                  } else {
-                    const target = serverForm.server;
-                    if (
-                      servers.some(
-                        (s) => s.id !== target.id && s.origin === origin,
-                      )
-                    )
-                      throw Error("服务器已存在");
-                    const originChanged = target.origin !== origin;
-                    const next = servers.map((s) =>
-                      s.id === target.id
-                        ? { ...s, name: name.trim(), origin }
-                        : s,
-                    );
-                    save(next);
-                    if (originChanged) {
-                      if (!next.some((v) => v.origin === target.origin)) {
-                        try {
-                          localStorage.removeItem(serverTokenKey(target.origin));
-                          localStorage.removeItem(
-                            serverUserCacheKey(target.origin),
-                          );
-                        } catch {}
-                      }
-                      void clearSyncState(target.id).catch(() => {});
-                    }
-                    setServerForm(null);
-                    setName("");
-                    setAddress("");
-                    setError("");
-                  }
-                } catch (e) {
-                  setError((e as Error).message);
-                }
-              }}
-            >
-              <div className="modal-heading">
-                <h2>
-                  {serverForm.mode === "edit"
-                    ? tr("编辑服务器")
-                    : tr("新增服务器")}
-                </h2>
+              >
                 <button
                   type="button"
-                  className="cloud-icon-button"
-                  aria-label={tr("关闭")}
-                  onClick={() => setServerForm(null)}
+                  className="settings-sync-server-btn"
+                  aria-pressed={activeServerId === s.id}
+                  aria-label={s.name}
+                  onClick={() => {
+                    setServerForm(null);
+                    setConfirmDelete(null);
+                    setActiveServerId(s.id);
+                  }}
                 >
-                  <X size={18} />
+                  <span className="settings-sync-server-name">{s.name}</span>
+                  {sProgress && sProgress.phase !== "idle" && (
+                    <span
+                      className="cloud-server-phase"
+                      data-phase={sProgress.phase}
+                    >
+                      {tr(syncPhaseLabel(sProgress.phase))}
+                    </span>
+                  )}
                 </button>
-              </div>
-              <label>
-                {tr("服务器地址")}
-                <input
-                  required
-                  type="url"
-                  autoComplete="url"
-                  placeholder="https://yua.example.com"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                />
-              </label>
-              <label>
-                {tr("服务器名称")}
-                <input
-                  required
-                  maxLength={80}
-                  autoComplete="off"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
-              {error && <p role="alert">{tr(error)}</p>}
-              <button
-                type="submit"
-                className="cloud-primary"
-                disabled={!name.trim() || !address.trim()}
-              >
-                {tr("确认")}
-              </button>
-            </form>
-          </ModalBackdrop>,
-          document.body,
-        )}
-      {confirmDelete &&
-        createPortal(
-          <ModalBackdrop className="modal-backdrop cloud-confirm-backdrop">
-            <section
-              className="modal compact cloud-panel"
-              role="alertdialog"
-              aria-modal="true"
-              aria-label={tr("确认删除服务器？")}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setConfirmDelete(null);
-                }
-              }}
-            >
-              <h2>{tr("确认删除服务器？")}</h2>
-              <p>
-                {tr("将移除服务器「{0}」，本地画布内容保留不受影响。", confirmDelete.name)}
-              </p>
-              <div className="cloud-actions">
-                <button autoFocus onClick={() => setConfirmDelete(null)}>
-                  {tr("取消")}
-                </button>
+                {isCustom && (
+                  <>
+                    <button
+                      type="button"
+                      className="cloud-row-icon"
+                      aria-label={tr("编辑服务器：{0}", s.name)}
+                      title={tr("编辑服务器")}
+                      onClick={() => openEdit(s)}
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="cloud-row-icon"
+                      aria-label={tr("删除服务器：{0}", s.name)}
+                      title={tr("删除服务器")}
+                      onClick={() => {
+                        setServerForm(null);
+                        setConfirmDelete(s);
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </>
+                )}
                 <button
-                  className="cloud-primary"
-                  onClick={() => void deleteServer(confirmDelete)}
+                  type="button"
+                  role="switch"
+                  className="cloud-switch"
+                  aria-label={tr("自动同步：{0}", s.name)}
+                  aria-checked={s.selected}
+                  onClick={() => toggleSelected(s.id)}
                 >
-                  {tr("确认删除")}
+                  <span aria-hidden="true" />
                 </button>
               </div>
-            </section>
-          </ModalBackdrop>,
-          document.body,
-        )}
-    </>
+            );
+          })}
+        </div>
+      </div>
+
+      {serverForm && (
+        <form
+          className="cloud-panel cloud-panel-embedded settings-sync-form"
+          aria-label={
+            serverForm.mode === "edit" ? tr("编辑服务器") : tr("新增服务器")
+          }
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setServerForm(null);
+            }
+          }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            try {
+              saveServer(
+                serverForm.mode,
+                name,
+                address,
+                serverForm.mode === "edit" ? serverForm.server : undefined,
+              );
+              setName("");
+              setAddress("");
+              setError("");
+            } catch (err) {
+              setError((err as Error).message);
+            }
+          }}
+        >
+          <h3>
+            {serverForm.mode === "edit" ? tr("编辑服务器") : tr("新增服务器")}
+          </h3>
+          <label>
+            {tr("服务器地址")}
+            <input
+              required
+              autoFocus
+              type="url"
+              autoComplete="url"
+              placeholder="https://yua.example.com"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+            />
+          </label>
+          <label>
+            {tr("服务器名称")}
+            <input
+              required
+              maxLength={80}
+              autoComplete="off"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          {error && <p role="alert">{tr(error)}</p>}
+          <div className="settings-form-actions">
+            <button type="button" onClick={() => setServerForm(null)}>
+              {tr("取消")}
+            </button>
+            <button
+              type="submit"
+              className="cloud-primary"
+              disabled={!name.trim() || !address.trim()}
+            >
+              {tr("确认")}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {confirmDelete && (
+        <section
+          className="cloud-panel cloud-panel-embedded settings-sync-confirm"
+          role="alertdialog"
+          aria-label={tr("确认删除服务器？")}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setConfirmDelete(null);
+            }
+          }}
+        >
+          <h3>{tr("确认删除服务器？")}</h3>
+          <p>
+            {tr(
+              "将移除服务器「{0}」，本地画布内容保留不受影响。",
+              confirmDelete.name,
+            )}
+          </p>
+          <div className="cloud-actions">
+            <button type="button" autoFocus onClick={() => setConfirmDelete(null)}>
+              {tr("取消")}
+            </button>
+            <button
+              type="button"
+              className="cloud-primary"
+              onClick={() => void deleteServer(confirmDelete)}
+            >
+              {tr("确认删除")}
+            </button>
+          </div>
+        </section>
+      )}
+
+      <div
+        ref={registerSyncSlot}
+        className="settings-sync-panel-slot"
+        hidden={Boolean(serverForm || confirmDelete)}
+      />
+    </div>
   );
 }

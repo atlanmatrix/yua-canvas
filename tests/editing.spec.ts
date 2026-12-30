@@ -130,6 +130,7 @@ test("migrated group titles can be renamed as canvases and undone", async ({
   page,
 }) => {
   await load(page, [{ id: "g", name: "旧组" }], [note("旧笔记", 80, 120, "g")]);
+  await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
   await page.locator(".card-canvas .attachment-title span").dblclick();
   await page.getByRole("textbox", { name: "画布名称" }).fill("新名称");
   await page.keyboard.press("Enter");
@@ -156,6 +157,7 @@ test("a complete drag into a child canvas is a single undo step", async ({
     [note("拖动", 600, 100)],
   );
   const card = page.locator('[data-card-id="拖动"]');
+  await card.click({ position: { x: 25, y: 25 } });
   const before = (await card.boundingBox())!,
     dest = (await page.locator('[data-card-id="g"]').boundingBox())!;
   await page.mouse.move(before.x + 25, before.y + 25);

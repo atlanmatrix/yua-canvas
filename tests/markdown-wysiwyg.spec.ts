@@ -618,4 +618,71 @@ test.describe("Markdown - [ ] task lists and WYSIWYG mode", () => {
     await expect(cards).toHaveCount(2);
     await expect(page.locator('.card-file[aria-label="pasted.md"]')).toHaveCount(1);
   });
+
+  test("empty task list items keep row height without overlapping adjacent headings or items and match WYSIWYG geometry", async ({
+    page,
+  }) => {
+    await ready(page);
+
+    const sample = [
+      "## 2.内部问题",
+      "",
+      "- [ ]",
+      "",
+      "## 三、需求列表",
+      "",
+      "- [ ]",
+      "- [ ] 下一项",
+      "",
+    ].join("\n");
+
+    await page.getByTestId("files").setInputFiles({
+      name: "empty-tasks.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from(sample, "utf8"),
+    });
+
+    const card = page.getByTestId("card").first();
+    const preview = card.locator(".markdown-file-preview .markdown");
+    await expect(preview).toBeVisible();
+
+    const measure = async (root: ReturnType<typeof page.locator>) => {
+      const items = root.locator("li.task-list-item");
+      await expect(items).toHaveCount(3);
+      const li0 = (await items.nth(0).boundingBox())!;
+      const cb0 = (await items.nth(0).locator('input[type="checkbox"]').boundingBox())!;
+      const cb1 = (await items.nth(1).locator('input[type="checkbox"]').boundingBox())!;
+      const cb2 = (await items.nth(2).locator('input[type="checkbox"]').boundingBox())!;
+      const h2Next = (await root.getByRole("heading", { name: "三、需求列表" }).boundingBox())!;
+      return { li0, cb0, cb1, cb2, h2Next };
+    };
+
+    const previewGeom = await measure(preview);
+    expect(previewGeom.li0.height).toBeGreaterThanOrEqual(18);
+    expect(previewGeom.cb0.y + previewGeom.cb0.height).toBeLessThanOrEqual(
+      previewGeom.h2Next.y,
+    );
+    expect(previewGeom.cb1.y + previewGeom.cb1.height).toBeLessThanOrEqual(
+      previewGeom.cb2.y,
+    );
+    const previewGap = previewGeom.h2Next.y - previewGeom.cb0.y;
+
+    await card.dblclick();
+    const wysiwyg = card.getByRole("textbox", {
+      name: "所见即所得编辑器",
+      exact: true,
+    });
+    await expect(wysiwyg).toBeVisible();
+
+    const wysiwygGeom = await measure(wysiwyg);
+    expect(wysiwygGeom.li0.height).toBeGreaterThanOrEqual(18);
+    expect(wysiwygGeom.cb0.y + wysiwygGeom.cb0.height).toBeLessThanOrEqual(
+      wysiwygGeom.h2Next.y,
+    );
+    expect(wysiwygGeom.cb1.y + wysiwygGeom.cb1.height).toBeLessThanOrEqual(
+      wysiwygGeom.cb2.y,
+    );
+    const wysiwygGap = wysiwygGeom.h2Next.y - wysiwygGeom.cb0.y;
+    expect(Math.abs(previewGap - wysiwygGap)).toBeLessThanOrEqual(4);
+  });
 });

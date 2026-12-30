@@ -150,7 +150,7 @@ test("new files edit inline via double-click, render Markdown and retain filenam
   await expect(
     card.getByRole("heading", { name: "画布上的文档" }),
   ).toBeVisible();
-  await card.hover();
+  await card.click();
   await card.locator(".connection-port").first().click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await card.click();
@@ -183,7 +183,7 @@ test("new files edit inline via double-click, render Markdown and retain filenam
   );
 });
 
-test("PDF renders its first page, shows hover controls, and remembers a different page across reloads", async ({
+test("PDF renders its first page, shows controls when selected, and remembers a different page across reloads", async ({
   page,
 }) => {
   const original = pdfFixture();
@@ -205,6 +205,8 @@ test("PDF renders its first page, shows hover controls, and remembers a differen
     .locator("canvas")
     .evaluate((c: HTMLCanvasElement) => c.toDataURL());
   await card.hover();
+  await expect(card.locator(".pdf-page-controls")).toHaveCSS("opacity", "0");
+  await card.click();
   await expect(card.locator(".pdf-page-controls")).toHaveCSS("opacity", "1");
   await expect(card.getByRole("button", { name: "上一页" })).toBeDisabled();
   await card.getByRole("button", { name: "下一页" }).click();
@@ -223,7 +225,7 @@ test("PDF renders its first page, shows hover controls, and remembers a differen
   );
   await page.reload();
   await expect(card.locator('[data-pdf-page="2"]')).toHaveCount(1);
-  await card.hover();
+  await card.click();
   await card.getByRole("button", { name: "上一页" }).click();
   await expect(card.locator('[data-pdf-page="1"]')).toHaveCount(1);
   await saved(page);
@@ -231,7 +233,7 @@ test("PDF renders its first page, shows hover controls, and remembers a differen
   await expect(card.locator('[data-pdf-page="1"]')).toHaveCount(1);
 });
 
-test("JSON and ZIP round trips retain Mermaid, PDF pages, editable files and attachment bytes", async ({
+test("JSON round trips retain Mermaid, PDF pages, editable files and attachment bytes", async ({
   page,
 }) => {
   const original = pdfFixture();
@@ -299,27 +301,11 @@ test("JSON and ZIP round trips retain Mermaid, PDF pages, editable files and att
   ).toHaveCount(1);
   await expect(page.locator('[data-pdf-page="2"]')).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "恢复的文档" })).toBeVisible();
-  await page.locator(".canvas").click({ position: { x: 10, y: 200 } });
-  await page.keyboard.press("ControlOrMeta+a");
-  await page
-    .locator(".canvas")
-    .click({ button: "right", position: { x: 10, y: 200 } });
-  const pending = page.waitForEvent("download");
-  await page.getByRole("menuitem", { name: "导出", exact: true }).click();
-  await page.getByRole("menuitem", { name: "组件压缩包", exact: true }).click();
-  const zip = await bytes(await pending);
-  await page.getByTestId("files").setInputFiles({
-    name: "documents.zip",
-    mimeType: "application/zip",
-    buffer: zip,
-  });
-  await expect(page.locator(".card-mermaid")).toHaveCount(2);
-  await expect(page.locator('[data-pdf-page="2"]')).toHaveCount(2);
   const data = JSON.parse((await exportJson(page)).toString());
   expect(
     data.cards.filter((c: any) => c.kind === "mermaid").map((c: any) => c.text),
-  ).toEqual([graph, graph]);
-  expect(data.cards.filter((c: any) => c.editableFile)).toHaveLength(2);
+  ).toEqual([graph]);
+  expect(data.cards.filter((c: any) => c.editableFile)).toHaveLength(1);
   for (const card of data.cards.filter((c: any) => c.pdfPage)) {
     expect(card.pdfPage).toBe(2);
     expect(Buffer.from(card.blob.split(",")[1], "base64")).toEqual(original);

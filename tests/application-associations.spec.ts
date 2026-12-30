@@ -1,4 +1,4 @@
-import { openSettings, exportCanvas } from "./settings-helper.mjs";
+import { openSettings, openSettingsDialog, exportCanvas } from "./settings-helper.mjs";
 import { test, expect, type Page, type Download } from "@playwright/test";
 import { unzipSync, strFromU8 } from "fflate";
 import { execFileSync } from "node:child_process";
@@ -65,11 +65,13 @@ for (const [device, viewport, touch] of [
     test("iTerm2 actions are equal in height and visible without scrolling", async ({
       page,
     }) => {
-      await openSettings(page);
-      await page
+      const settingsDialog = await openSettingsDialog(page, "偏好设置");
+      await settingsDialog
         .getByRole("slider", { name: "语言", exact: true })
         .press("End");
-      await page.keyboard.press("Escape");
+      await settingsDialog
+        .getByRole("button", { name: "Close settings", exact: true })
+        .click();
       await page
         .locator(".canvas")
         .click({ button: "right", position: { x: 55, y: 105 } });
@@ -309,7 +311,7 @@ const snapshot = {
     },
   ],
 };
-test("JSON and ZIP preserve application configurations without executing them or exporting local pairing", async ({
+test("JSON preserves application configurations without executing them or exporting local pairing", async ({
   page,
 }) => {
   const load = async (buffer: Buffer) => {
@@ -324,36 +326,20 @@ test("JSON and ZIP preserve application configurations without executing them or
   await load(Buffer.from(JSON.stringify(snapshot)));
   await load(await exportJson(page));
   await expect(page.locator(".card-iterm2 pre")).toHaveText(commands);
-  await page.locator(".canvas").click({ position: { x: 10, y: 200 } });
-  await page.keyboard.press("ControlOrMeta+a");
-  await page
-    .locator(".canvas")
-    .click({ button: "right", position: { x: 10, y: 200 } });
-  const pending = page.waitForEvent("download");
-  await page.getByRole("menuitem", { name: "导出", exact: true }).click();
-  await page.getByRole("menuitem", { name: "组件压缩包", exact: true }).click();
-  const zip = await downloadBytes(await pending);
-  await page.getByTestId("files").setInputFiles({
-    name: "applications.zip",
-    mimeType: "application/zip",
-    buffer: zip,
-  });
-  await expect(page.locator(".card-vscode")).toHaveCount(2);
-  await expect(page.locator(".card-iterm2")).toHaveCount(2);
   const data = JSON.parse((await exportJson(page)).toString());
   expect(
     data.cards.filter((c: any) => c.kind === "iterm2").map((c: any) => c.text),
-  ).toEqual([commands, commands]);
+  ).toEqual([commands]);
   expect(
     data.cards.filter((c: any) => c.kind === "vscode").map((c: any) => c.text),
-  ).toEqual(["/Users/alice/demo", "/Users/alice/demo"]);
+  ).toEqual(["/Users/alice/demo"]);
   expect(await launches(page)).toHaveLength(0);
   expect(
     await page.evaluate(() => localStorage.getItem("yua-local-launcher-key")),
   ).toBeNull();
   await saved(page);
   await page.reload();
-  await expect(page.locator(".card-iterm2")).toHaveCount(2);
+  await expect(page.locator(".card-iterm2")).toHaveCount(1);
   expect(await launches(page)).toHaveLength(0);
 });
 

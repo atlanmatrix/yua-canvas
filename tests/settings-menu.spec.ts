@@ -1,5 +1,9 @@
 import { test, expect } from "@playwright/test";
-import { openSettings, exportCanvas } from "./settings-helper.mjs";
+import {
+  openSettings,
+  openSettingsDialog,
+  exportCanvas,
+} from "./settings-helper.mjs";
 
 test("settings keeps canvas commands isolated while open, dismisses with Escape or outside input, and restores focus", async ({
   page,
@@ -12,7 +16,7 @@ test("settings keeps canvas commands isolated while open, dismisses with Escape 
   await page.getByRole("textbox", { name: "文件内容" }).fill("保留选中的节点");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.getByTestId("card").click();
-  const trigger = page.getByRole("button", { name: "设置", exact: true });
+  const trigger = page.locator(".settings-trigger");
   const entryButton = page.getByTestId("schedule-entry");
   await expect(entryButton).toBeVisible();
   await expect(page.locator(".floating-actions button:visible")).toHaveCount(2);
@@ -21,9 +25,8 @@ test("settings keeps canvas commands isolated while open, dismisses with Escape 
   expect(entryBox.x + entryBox.width).toBeLessThanOrEqual(triggerBox.x);
   await expect(page.getByRole("slider")).toHaveCount(0);
   await openSettings(page);
-  await expect(
-    page.getByRole("dialog", { name: "设置", exact: true }),
-  ).toBeVisible();
+  const popover = page.locator(".settings-popover");
+  await expect(popover).toBeVisible();
   await page.keyboard.press("Delete");
   await expect(page.getByTestId("card")).toHaveCount(1);
   await page.keyboard.press("Escape");
@@ -41,13 +44,21 @@ test("settings keeps canvas commands isolated while open, dismisses with Escape 
   await expect(page.getByRole("toolbar", { name: "绘画工具栏" })).toBeVisible();
 });
 
-test("settings imports and exports the workspace, closes for the cloud dialog, and preserves background services", async ({
+test("settings imports and exports the workspace on the same row, opens sync tab inside dialog, and preserves background services", async ({
   page,
 }) => {
   await page.goto("/");
   await openSettings(page);
+  const popover = page.locator(".settings-popover");
+  const importBtn = popover.getByRole("button", { name: "导入", exact: true });
+  const exportBtn = popover.getByRole("button", { name: "导出", exact: true });
+  const importBox = (await importBtn.boundingBox())!;
+  const exportBox = (await exportBtn.boundingBox())!;
+  expect(Math.abs(importBox.y - exportBox.y)).toBeLessThan(4);
+  expect(exportBox.x).toBeGreaterThan(importBox.x);
+
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "导入", exact: true }).click();
+  await importBtn.click();
   await (
     await chooser
   ).setFiles({
@@ -73,7 +84,7 @@ test("settings imports and exports the workspace, closes for the cloud dialog, a
       }),
     ),
   });
-  await expect(page.locator(".settings-popover")).not.toBeVisible();
+  await expect(popover).not.toBeVisible();
   await page.getByRole("button", { name: "确认替换", exact: true }).click();
   await page.getByRole("button", { name: "关闭提示", exact: true }).click();
   await expect(page.getByTestId("card")).toContainText("从设置导入的文本");
@@ -92,19 +103,80 @@ test("settings imports and exports the workspace, closes for the cloud dialog, a
       "utf8",
     ),
   ).toBe("从设置导入的文本");
-  await expect(page.locator(".settings-popover")).not.toBeVisible();
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Official", exact: true }).click();
+  await expect(popover).not.toBeVisible();
+
+  const dialog = await openSettingsDialog(page, "同步设置");
+  await expect(dialog.locator(".cloud-panel-embedded")).toBeVisible();
+  await expect(popover).not.toBeVisible();
+  await dialog.getByRole("tab", { name: "偏好设置", exact: true }).click();
   await expect(
-    page.getByRole("dialog", { name: "云同步与分享", exact: true }),
+    dialog.getByRole("slider", { name: "语言", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".settings-popover")).not.toBeVisible();
-  await page.getByRole("button", { name: "关闭云同步", exact: true }).click();
-  await openSettings(page);
+  await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
+});
+
+test("settings dialog offers four left-right tabs and persists document and view preferences", async ({
+  page,
+}) => {
+  await page.goto("/");
   await expect(
-    page.getByRole("slider", { name: "语言", exact: true }),
+    page.getByRole("button", { name: "添加任务", exact: true }),
+  ).toBeEnabled();
+
+  const dialog = await openSettingsDialog(page);
+  const tabs = dialog.getByRole("tab");
+  await expect(tabs).toHaveText(["偏好设置", "同步设置", "密码与安全", "通讯录"]);
+
+  // Verify left-right two-column layout on desktop
+  const navBox = (await dialog.getByRole("tablist").boundingBox())!;
+  const panelBox = (await dialog.getByRole("tabpanel").boundingBox())!;
+  expect(navBox.x + navBox.width).toBeLessThanOrEqual(panelBox.x + 2);
+
+  // Switch across all 4 tabs
+  await dialog.getByRole("tab", { name: "同步设置", exact: true }).click();
+  await expect(dialog.locator(".settings-sync-panel")).toBeVisible();
+  await dialog.getByRole("tab", { name: "密码与安全", exact: true }).click();
+  await expect(dialog.locator(".settings-security-panel")).toBeVisible();
+  await dialog.getByRole("tab", { name: "通讯录", exact: true }).click();
+  await expect(
+    dialog.getByRole("button", { name: "新增联系人", exact: true }),
   ).toBeVisible();
+
+  // Configure Document preferences: Markdown (.md) + Large (918×681)
+  await dialog.getByRole("tab", { name: "偏好设置", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Markdown (.md)", exact: true }).click();
+  await dialog.getByRole("radio", { name: "大 (918×681)", exact: true }).click();
+  await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
+
+  await page.keyboard.press("n");
+  const mdCard = page.locator(".card.markdown-file-card");
+  await expect(mdCard).toHaveCount(1);
+  const dims = await mdCard.evaluate((el) => ({
+    width: parseFloat((el as HTMLElement).style.width),
+    height: parseFloat((el as HTMLElement).style.height),
+  }));
+  expect(dims).toEqual({ width: 918, height: 681 });
+  await page.keyboard.press("Escape");
+
+  // Configure View preference: File tree view persists across reload
+  const reopen = await openSettingsDialog(page, "偏好设置");
+  await expect(
+    reopen.getByRole("radio", { name: "Markdown (.md)", exact: true }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(
+    reopen.getByRole("radio", { name: "大 (918×681)", exact: true }),
+  ).toHaveAttribute("aria-checked", "true");
+  await reopen.getByRole("radio", { name: "文件树视图", exact: true }).click();
+  await reopen.getByRole("button", { name: "关闭设置", exact: true }).click();
+  await expect(page.getByTestId("file-tree-view")).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByTestId("file-tree-view")).toBeVisible();
+
+  const restore = await openSettingsDialog(page, "偏好设置");
+  await restore.getByRole("radio", { name: "画布视图", exact: true }).click();
+  await restore.getByRole("button", { name: "关闭设置", exact: true }).click();
+  await expect(page.getByTestId("file-tree-view")).toHaveCount(0);
 });
 
 test("subcanvas navigation remains usable beside settings in both themes", async ({
@@ -118,12 +190,12 @@ test("subcanvas navigation remains usable beside settings in both themes", async
   await expect(page.getByRole("navigation", { name: "画布路径" })).toHaveText(
     "子画布",
   );
-  await openSettings(page);
-  await page.getByRole("slider", { name: "外观", exact: true }).press("Home");
-  await page
+  const dialog = await openSettingsDialog(page, "偏好设置");
+  await dialog.getByRole("slider", { name: "外观", exact: true }).press("Home");
+  await dialog
     .getByRole("slider", { name: "外观", exact: true })
     .press("ArrowRight");
-  await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+  await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
   await page.getByRole("button", { name: "返回父画布", exact: true }).click();
   await expect(page.locator(".card-canvas")).toHaveCount(1);
 });
@@ -134,27 +206,24 @@ test.describe("mobile cloud menu", () => {
     isMobile: true,
     viewport: { width: 390, height: 844 },
   });
-  test("a finger tap keeps the cloud submenu open and its controls usable", async ({
+  test("a finger tap opens Settings dialog sync tab and keeps inline server controls usable", async ({
     page,
   }) => {
     await page.route("https://yua.im/api/canvas-sync/session", (r) =>
       r.fulfill({ json: { data: { user: null } } }),
     );
     await page.goto("/");
-    await page.getByRole("button", { name: "设置", exact: true }).tap();
-    const trigger = page.getByRole("button", {
-      name: "云同步与分享",
-      exact: true,
-    });
-    await trigger.tap();
-    // Some mobile browsers dispatch pointerleave after the compatibility click.
-    await trigger
-      .locator("..")
-      .dispatchEvent("pointerout", { pointerType: "touch" });
-    const menu = page.getByRole("menu", { name: "同步服务器", exact: true });
-    await page.waitForTimeout(400);
-    await expect(menu).toBeVisible();
-    const officialSwitch = menu.getByRole("switch", {
+    await page.locator(".settings-trigger").tap();
+    await page
+      .locator(".settings-popover")
+      .getByRole("button", { name: "设置", exact: true })
+      .tap();
+    const dialog = page.locator(".settings-dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("tab", { name: "同步设置", exact: true }).tap();
+    const syncPanel = dialog.locator(".settings-sync-panel");
+    await expect(syncPanel).toBeVisible();
+    const officialSwitch = syncPanel.getByRole("switch", {
       name: "自动同步：Official",
       exact: true,
     });
@@ -162,24 +231,16 @@ test.describe("mobile cloud menu", () => {
     await expect(officialSwitch).toHaveAttribute("aria-checked", "true");
     await officialSwitch.tap();
     await expect(officialSwitch).toHaveAttribute("aria-checked", "false");
-    await page.waitForTimeout(400);
-    await expect(menu).toBeVisible();
-    await menu.getByRole("menuitem", { name: "Official", exact: true }).tap();
+    await syncPanel.getByRole("button", { name: "Official", exact: true }).tap();
+    await expect(dialog.locator(".cloud-panel-embedded")).toBeVisible();
+    await syncPanel.getByRole("button", { name: "新增服务器", exact: true }).tap();
     await expect(
-      page.getByRole("dialog", { name: "云同步与分享", exact: true }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "关闭云同步" }).tap();
-    await page.getByRole("button", { name: "设置", exact: true }).tap();
-    await trigger.tap();
-    await page.waitForTimeout(400);
-    await menu.getByRole("menuitem", { name: "新增服务器" }).tap();
-    await expect(
-      page.getByRole("dialog", { name: "新增服务器" }),
+      syncPanel.locator('form[aria-label="新增服务器"]'),
     ).toBeVisible();
   });
 });
 
-test("logged-out settings menu shows grouped sections and guest login entry opening Official panel", async ({
+test("logged-out settings popover shows slim actions and guest login entry opening Official sync tab", async ({
   page,
 }) => {
   await page.route("https://yua.im/api/canvas-sync/session", (r) =>
@@ -192,22 +253,32 @@ test("logged-out settings menu shows grouped sections and guest login entry open
   await expect(trigger).not.toHaveAttribute("data-signed-in", "true");
 
   await openSettings(page);
-  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
-  await expect(dialog.locator(".settings-section-label")).toHaveText([
-    "工作区",
-    "数据与同步",
-    "偏好设置",
-  ]);
-  const guestCard = dialog.locator(".settings-account-card.is-guest");
+  const popover = page.locator(".settings-popover");
+  await expect(
+    popover.getByRole("button", { name: "文件树视图", exact: true }),
+  ).toBeVisible();
+  await expect(
+    popover.getByRole("button", { name: "设置", exact: true }),
+  ).toBeVisible();
+  await expect(
+    popover.getByRole("button", { name: "导入", exact: true }),
+  ).toBeVisible();
+  await expect(
+    popover.getByRole("button", { name: "导出", exact: true }),
+  ).toBeVisible();
+  const guestCard = popover.locator(".settings-account-card.is-guest");
   await expect(guestCard).toContainText("登录 Yua 账号");
   await guestCard.click();
+  const dialog = page.locator(".settings-dialog");
+  await expect(dialog).toBeVisible();
   await expect(
-    page.getByRole("dialog", { name: "云同步与分享", exact: true }),
-  ).toBeVisible();
-  await expect(dialog).not.toBeVisible();
+    dialog.getByRole("tab", { name: "同步设置", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.locator(".cloud-panel-embedded")).toBeVisible();
+  await expect(popover).not.toBeVisible();
 });
 
-test("signed-in user shows photo avatar on trigger and account card, opens Official panel, and reverts on logout", async ({
+test("signed-in user shows photo avatar on trigger and account card, opens Official sync tab, and reverts on logout", async ({
   page,
 }) => {
   let signedIn = true;
@@ -275,8 +346,8 @@ test("signed-in user shows photo avatar on trigger and account card, opens Offic
     .toBe(true);
 
   await openSettings(page);
-  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
-  const accountCard = dialog.locator(".settings-account-card");
+  const popover = page.locator(".settings-popover");
+  const accountCard = popover.locator(".settings-account-card");
   await expect(accountCard).toContainText("Alice Lin");
   await expect(accountCard).toContainText("alice@yua.im");
   await expect(accountCard.locator("img.settings-account-avatar")).toHaveAttribute(
@@ -285,9 +356,11 @@ test("signed-in user shows photo avatar on trigger and account card, opens Offic
   );
   await accountCard.click();
 
-  const cloud = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const dialog = page.locator(".settings-dialog");
+  await expect(dialog).toBeVisible();
+  const cloud = dialog.locator(".cloud-panel-embedded");
   await expect(cloud).toBeVisible();
-  await expect(dialog).not.toBeVisible();
+  await expect(popover).not.toBeVisible();
   await cloud.getByRole("button", { name: "退出登录" }).click();
   await page
     .getByRole("alertdialog", { name: "确认退出登录？" })
@@ -333,4 +406,3 @@ test("broken or missing user avatar falls back cleanly to initials for English a
   await page.reload();
   await expect(trigger.locator(".user-avatar-initials")).toHaveText("张");
 });
-

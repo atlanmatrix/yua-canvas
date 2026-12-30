@@ -164,8 +164,15 @@ export function useCanvasTouch(options: {
       consume(e);
       return true;
     }
+    const cardHost = target.closest<HTMLElement>(".card");
+    const allowInnerScroll =
+      !cardHost ||
+      cardHost.dataset.cardInteractive === "true" ||
+      Boolean(target.closest(".canvas-editor"));
     const element =
-      !target.closest(controls) && scrollParent(target, e.currentTarget);
+      allowInnerScroll &&
+      !target.closest(controls) &&
+      scrollParent(target, e.currentTarget);
     if (element) {
       scroll.current = {
         element,

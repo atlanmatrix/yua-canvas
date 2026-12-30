@@ -57,7 +57,8 @@ async function setupImageAndNote(page: Page) {
 }
 
 async function dragConnect(page: Page, from: Locator, to: Locator) {
-  await from.locator("..").hover();
+  await from.locator("..").click();
+  await expect(from).toHaveCSS("opacity", "1");
   const a = (await from.boundingBox())!;
   const b = (await to.boundingBox())!;
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
@@ -123,6 +124,7 @@ test("image card right-click adds an anchor at the clicked point, connects to ex
   expect(Math.abs(startPoint.y - clickY)).toBeLessThan(3);
 
   // Moving the image moves both the anchor and the connection start point.
+  await photo.click({ position: { x: 180, y: 180 } });
   await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.75);
   await page.mouse.down();
   await page.mouse.move(
@@ -399,6 +401,7 @@ test("hovering, clicking, double-clicking, and right-clicking a connection insid
   // The anchor itself still accepts another inbound connection and right-click deletion.
   await dragConnect(page, note.locator(".port-s"), anchor);
   await expect(path).toHaveCount(2);
+  await photo.click({ position: { x: 10, y: 10 } });
   await anchor.click({ button: "right" });
   await expect(
     page.getByRole("menuitem", { name: "删除锚点", exact: true }),

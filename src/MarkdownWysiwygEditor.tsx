@@ -89,7 +89,7 @@ class TaskItemNodeView implements NodeView {
     this.dom.dataset.taskChecked = node.attrs.checked ? "true" : "false";
 
     const boxWrap = document.createElement("span");
-    boxWrap.className = "md-wysiwyg-task-checkbox";
+    boxWrap.className = "md-wysiwyg-task-checkbox markdown-task-checkbox-wrap";
     boxWrap.contentEditable = "false";
 
     this.checkbox = document.createElement("input");

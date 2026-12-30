@@ -75,4 +75,30 @@
   .connecting .card:has(> .connection-port.target-active) {
     z-index: var(--z-card-elevated);
   }
+
+  /* Unified non-active card shield: unselected or multi-selected cards let all
+     inner pointer/scroll/click gestures fall through to the card host so the
+     canvas can pan uniformly until a single card is selected or edited. */
+  .card:not([data-card-interactive="true"])
+    > :is(
+      .component-viewport,
+      .component-locked,
+      .component-mask,
+      .component-type-icon,
+      .component-remark,
+      .flowchart-card-title
+    ),
+  .card:not([data-card-interactive="true"])
+    > :is(
+      .component-viewport,
+      .component-locked,
+      .component-mask,
+      .component-type-icon,
+      .component-remark,
+      .flowchart-card-title
+    )
+    * {
+    pointer-events: none !important;
+    user-select: none;
+  }
 }

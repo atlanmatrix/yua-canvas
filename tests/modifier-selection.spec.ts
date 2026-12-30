@@ -190,6 +190,7 @@ test("marquee keeps its canvas anchor and follows the pointer through pan and zo
   }
 
   await page.mouse.move(x, y);
+  await page.keyboard.down("Shift");
   await page.mouse.down();
   await page.mouse.wheel(15, 50);
   await expect(file).toHaveClass(/selected/);
@@ -214,6 +215,7 @@ test("marquee keeps its canvas anchor and follows the pointer through pan and zo
   await expect(file).not.toHaveClass(/selected/);
   await expectTip(x, y);
   await page.mouse.up();
+  await page.keyboard.up("Shift");
   await expect(marquee).toHaveCount(0);
   await expect(file).not.toHaveClass(/selected/);
 });

@@ -63,6 +63,7 @@ for (const direction of ["right", "left", "down", "up"]) {
         horizontal ? target + 75 : 275,
         horizontal ? 200 : target + 50,
       );
+    await card.click({ position: { x: box!.width / 2, y: box!.height / 2 } });
     await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
     await page.mouse.down();
     await page.mouse.move(to.x, to.y, { steps: 18 });

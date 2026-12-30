@@ -35,6 +35,7 @@ import { isApplicationKind } from "./appAssociations";
 import { ApplicationCard } from "./ApplicationCard";
 import { Attachment } from "./Attachment";
 import { GalleryCard } from "./GalleryCard";
+import { isImageFile } from "./galleryData";
 import { Diagram } from "./Markdown";
 import {
   decodeTextFile,
@@ -113,6 +114,7 @@ export type CanvasCardActions = {
   openMatterEditor: (cardId: string, path: string[]) => void;
   openGalleryPreview: (cardId: string, imageId?: string) => void;
   addGalleryFiles: (cardId: string, files: File[]) => Promise<void>;
+  wasJustActivated?: (id: string) => boolean;
   updateMeetingMeta?: (
     cardId: string,
     patch: {
@@ -152,6 +154,7 @@ const emptyOffsets: Record<string, { y: number; visible: boolean }> = {};
 export const CanvasCard = memo(function CanvasCard({
   card: c,
   selected,
+  interactive = false,
   painting = false,
   menuOpen = false,
   dropTarget = false,
@@ -175,6 +178,7 @@ export const CanvasCard = memo(function CanvasCard({
 }: {
   card: Card;
   selected: boolean;
+  interactive?: boolean;
   painting?: boolean;
   menuOpen?: boolean;
   dropTarget?: boolean;
@@ -222,6 +226,7 @@ export const CanvasCard = memo(function CanvasCard({
   const [fileToolbarHost, setFileToolbarHost] = useState<HTMLDivElement | null>(
     null,
   );
+  const [galleryDragOver, setGalleryDragOver] = useState(false);
   const markdownTaskQueueRef = useRef(Promise.resolve());
   const latestBlobRef = useRef<Blob | undefined>(c.blob);
   latestBlobRef.current = c.blob;
@@ -326,12 +331,57 @@ export const CanvasCard = memo(function CanvasCard({
     />
   );
   const rect = cardRect(c);
+  const canDropGallery = c.kind === "gallery" && !c.locked && !c.masked;
+  const hasGalleryImageTransfer = (dt: DataTransfer | null) => {
+    if (!dt) return false;
+    if (dt.files.length > 0)
+      return Array.from(dt.files).some((file) => isImageFile(file));
+    return Array.from(dt.items || []).some(
+      (item) => item.kind === "file" && item.type.startsWith("image/"),
+    );
+  };
   return (
     <article
       key={c.id}
       data-testid="card"
       data-card-id={c.id}
+      data-card-interactive={interactive ? "true" : undefined}
+      data-gallery-drag={galleryDragOver ? "true" : undefined}
       data-diagram-frame={diagramFrame ? true : undefined}
+      onDragOver={
+        canDropGallery
+          ? (e) => {
+              if (!hasGalleryImageTransfer(e.dataTransfer)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = "copy";
+              if (!galleryDragOver) setGalleryDragOver(true);
+            }
+          : undefined
+      }
+      onDragLeave={
+        canDropGallery
+          ? (e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setGalleryDragOver(false);
+              }
+            }
+          : undefined
+      }
+      onDrop={
+        canDropGallery
+          ? (e) => {
+              setGalleryDragOver(false);
+              const files = Array.from(e.dataTransfer.files).filter((file) =>
+                isImageFile(file),
+              );
+              if (!files.length) return;
+              e.preventDefault();
+              e.stopPropagation();
+              void actions.addGalleryFiles(c.id, files);
+            }
+          : undefined
+      }
       data-connection-source={connectionSource || undefined}
       data-drop-target={dropTarget || undefined}
       data-menu-open={menuOpen || undefined}
@@ -421,6 +471,31 @@ export const CanvasCard = memo(function CanvasCard({
           return;
         pointerDown(e, c.id);
       }}
+      onDoubleClickCapture={(e) => {
+        if (
+          !c.locked &&
+          !c.masked &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          actions.wasJustActivated?.(c.id) &&
+          (e.target as Element).closest(
+            '.markdown-file-preview input[type="checkbox"], .todo-list input[type="checkbox"]',
+          )
+        ) {
+          e.stopPropagation();
+          if (c.kind === "todo") {
+            const focus = todoFocusAt(e, e.target as Element);
+            openCard(c, focus.task, focus.offset, !focus.task);
+          } else if (isMarkdownFile(c)) {
+            const activation = capturePreviewActivationPoint(
+              e.currentTarget,
+              e.clientX,
+              e.clientY,
+            );
+            openCard(c, undefined, undefined, false, activation);
+          }
+        }
+      }}
       onDoubleClick={(e) => {
         e.stopPropagation();
         if (c.locked) {
@@ -429,6 +504,7 @@ export const CanvasCard = memo(function CanvasCard({
         }
         if (c.masked) return;
         if (
+          !actions.wasJustActivated?.(c.id) &&
           (e.target as Element).closest(
             '.markdown-file-preview input[type="checkbox"]',
           )
@@ -671,7 +747,10 @@ export const CanvasCard = memo(function CanvasCard({
               <div
                 className="todo-list"
                 onDoubleClick={(e) => {
-                  if ((e.target as HTMLElement).closest("input"))
+                  if (
+                    !actions.wasJustActivated?.(c.id) &&
+                    (e.target as HTMLElement).closest("input")
+                  )
                     e.stopPropagation();
                 }}
               >

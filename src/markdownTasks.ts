@@ -181,6 +181,12 @@ export function rehypeTaskListLines() {
             item.type !== "text" ||
             (typeof item.value === "string" && item.value.replace(/[ \t\r\n]/g, "").length > 0),
         );
+        const checkboxWrap: AstNodeLike = {
+          type: "element",
+          tagName: "span",
+          properties: { className: ["markdown-task-checkbox-wrap"] },
+          children: [checkbox],
+        };
         if (hasVisibleContent) {
           const first = inlineSlice[0];
           if (first?.type === "text" && typeof first.value === "string") {
@@ -200,22 +206,64 @@ export function rehypeTaskListLines() {
               break;
             }
           }
-          if (inlineSlice.length > 0) {
-            const wrapped: AstNodeLike = {
-              type: "element",
-              tagName: "span",
-              properties: { className: ["task-list-item-text"] },
-              children: inlineSlice,
-            };
-            parentChildren.splice(index + 1, end - (index + 1), wrapped, ...tailNewlines);
+          const wrapped: AstNodeLike = {
+            type: "element",
+            tagName: "span",
+            properties: {
+              className:
+                inlineSlice.length > 0
+                  ? ["task-list-item-text"]
+                  : ["task-list-item-text", "is-empty"],
+            },
+            children: inlineSlice,
+          };
+          if (inlineSlice.length === 0) {
+            wrapped.properties!["aria-hidden"] = "true";
           }
+          parentChildren.splice(index, end - index, checkboxWrap, wrapped, ...tailNewlines);
+        } else {
+          const emptySpan: AstNodeLike = {
+            type: "element",
+            tagName: "span",
+            properties: {
+              className: ["task-list-item-text", "is-empty"],
+              "aria-hidden": "true",
+            },
+            children: [],
+          };
+          parentChildren.splice(index, end - index, checkboxWrap, emptySpan);
         }
       } else {
-        // Loose task list item: input sits inside <p>. Strip leading spacer text for crisp CSS positioning.
-        const afterInput = parentChildren[index + 1];
+        // Loose task list item: lift checkbox out of <p> into a leading wrapper matching WYSIWYG DOM.
+        parentChildren.splice(index, 1);
+        const afterInput = parentChildren[index];
         if (afterInput?.type === "text" && typeof afterInput.value === "string") {
           afterInput.value = afterInput.value.replace(/^[ \t]+/, "");
+          if (afterInput.value.length === 0) {
+            parentChildren.splice(index, 1);
+          }
         }
+        const firstP = node.children?.find(
+          (child) => child.type === "element" && child.tagName === "p",
+        );
+        if (firstP && (!firstP.children || firstP.children.length === 0)) {
+          firstP.properties ??= {};
+          const existing = Array.isArray(firstP.properties.className)
+            ? firstP.properties.className
+            : typeof firstP.properties.className === "string"
+              ? firstP.properties.className.split(/\s+/).filter(Boolean)
+              : [];
+          if (!existing.includes("is-empty")) existing.push("is-empty");
+          firstP.properties.className = existing;
+        }
+        const checkboxWrap: AstNodeLike = {
+          type: "element",
+          tagName: "span",
+          properties: { className: ["markdown-task-checkbox-wrap"] },
+          children: [checkbox],
+        };
+        node.children ??= [];
+        node.children.unshift(checkboxWrap);
       }
     });
   };

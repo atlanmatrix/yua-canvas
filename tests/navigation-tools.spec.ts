@@ -1,5 +1,4 @@
 import { openSettings, exportCanvas } from "./settings-helper.mjs";
-import { downloadSelectionMenu } from "./helpers";
 import { test, expect, type Page } from "@playwright/test";
 const note = (id: string, x = 80, y = 120) => ({
   id,
@@ -113,6 +112,7 @@ test("pins persist, rename directly, stay on the current canvas and locate migra
   await expect(
     rail.getByRole("button", { name: "重点", exact: true }),
   ).toBeVisible();
+  await page.locator('[data-card-id="child"]').click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 项目", exact: true })
     .click();
@@ -137,6 +137,7 @@ test("pins persist, rename directly, stay on the current canvas and locate migra
   await saved(page);
   await page.reload();
   await expect(rail.getByRole("button")).toHaveCount(2);
+  await page.locator('[data-card-id="child"]').click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 项目", exact: true })
     .click();
@@ -223,6 +224,7 @@ test("pin colors support all states, dismissal, undo and persistence for cards a
   await page.reload();
   await expect(renamed).toHaveAttribute("data-pin-color", "info");
   await expect(group).toHaveAttribute("data-pin-color", "danger");
+  await page.locator('[data-card-id="child"]').click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 项目", exact: true })
     .click();
@@ -239,6 +241,7 @@ test("pin colors support all states, dismissal, undo and persistence for cards a
   await page.getByRole("button", { name: "返回父画布", exact: true }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(renamed).toHaveAttribute("data-pin-color", "info");
+  await page.locator('[data-card-id="child"]').click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 项目", exact: true })
     .click();
@@ -303,6 +306,7 @@ test("root can create one parent and persists the restriction; undo restores ava
   await page.reload();
   await expect(await menu()).toBeDisabled();
   await page.keyboard.press("Escape");
+  await page.locator(".card-canvas").filter({ hasText: "画布" }).click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 画布", exact: true })
     .click();
@@ -325,7 +329,7 @@ test("help opens with question mark icon, lists shortcuts and closes with Escape
   await page.getByRole("button", { name: "关闭使用说明" }).click();
   await expect(help).toHaveCount(0);
 });
-test("JSON and ZIP preserve pin labels and colors, duplicate pins locate independent copies", async ({
+test("JSON preserves pin labels and colors, duplicate pins locate independent copies", async ({
   page,
 }) => {
   await setup(page);
@@ -361,26 +365,5 @@ test("JSON and ZIP preserve pin labels and colors, duplicate pins locate indepen
   await expect(
     rail.getByRole("button", { name: "根级内容", exact: true }),
   ).toHaveCount(2);
-  await page
-    .locator(".card-file")
-    .first()
-    .click({ position: { x: 20, y: 20 } });
-  await page
-    .locator(".card-file")
-    .last()
-    .click({ modifiers: ["ControlOrMeta"] });
-  const zipPromise = page.waitForEvent("download");
-  await downloadSelectionMenu(page);
-  const zip = await (await zipPromise).createReadStream(),
-    parts: Buffer[] = [];
-  for await (const c of zip!) parts.push(c);
-  await page.getByTestId("import").setInputFiles({
-    name: "pins.zip",
-    mimeType: "application/zip",
-    buffer: Buffer.concat(parts),
-  });
-  await expect(
-    rail.getByRole("button", { name: "根级内容", exact: true }),
-  ).toHaveCount(4);
-  await expect(rail.locator('[data-pin-color="info"]')).toHaveCount(2);
+  await expect(rail.locator('[data-pin-color="info"]')).toHaveCount(1);
 });

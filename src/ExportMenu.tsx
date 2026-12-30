@@ -1,7 +1,6 @@
 import {
   Download,
   PanelsTopLeft,
-  Package,
   Image,
   Code2,
   FileText,
@@ -12,7 +11,6 @@ import { MenuButton } from "./MenuShortcut";
 import { t as tr } from "./i18n";
 export type ExportFormat =
   | "canvas"
-  | "archive"
   | "png"
   | "pdf"
   | "html"
@@ -21,13 +19,11 @@ export type ExportFormat =
 export function ExportMenu({
   onExport,
   disabled,
-  settings = false,
   singleComponent = false,
   flowchartDrawio = false,
 }: {
   onExport: (format: ExportFormat) => void;
   disabled?: boolean;
-  settings?: boolean;
   singleComponent?: boolean;
   flowchartDrawio?: boolean;
 }) {
@@ -35,19 +31,20 @@ export function ExportMenu({
     <ContextSubmenu
       label={tr("导出")}
       menuLabel={tr("导出格式")}
-      icon={<Download size={settings ? 16 : 14} />}
-      buttonClassName={settings ? "settings-action" : undefined}
-      buttonRole={settings ? "button" : "menuitem"}
+      icon={<Download size={14} />}
+      buttonRole="menuitem"
       disabled={disabled}
     >
-      <MenuButton
-        role="menuitem"
-        disabled={disabled}
-        onClick={() => onExport(singleComponent ? "file" : "archive")}
-      >
-        {singleComponent ? <FileText size={14} /> : <Package size={14} />}
-        <span>{tr(singleComponent ? "文件" : "组件压缩包")}</span>
-      </MenuButton>
+      {singleComponent && (
+        <MenuButton
+          role="menuitem"
+          disabled={disabled}
+          onClick={() => onExport("file")}
+        >
+          <FileText size={14} />
+          <span>{tr("文件")}</span>
+        </MenuButton>
+      )}
       {flowchartDrawio && (
         <MenuButton
           role="menuitem"
@@ -61,7 +58,6 @@ export function ExportMenu({
       <MenuButton
         role="menuitem"
         disabled={disabled}
-        shortcut={settings ? "export" : undefined}
         onClick={() => onExport("canvas")}
       >
         <PanelsTopLeft size={14} />
@@ -75,26 +71,22 @@ export function ExportMenu({
         <Image size={14} />
         <span>{tr("PNG 图像")}</span>
       </MenuButton>
-      {!settings && (
-        <>
-          <MenuButton
-            role="menuitem"
-            disabled={disabled}
-            onClick={() => onExport("pdf")}
-          >
-            <FileText size={14} />
-            <span>{tr("PDF 文档")}</span>
-          </MenuButton>
-          <MenuButton
-            role="menuitem"
-            disabled={disabled}
-            onClick={() => onExport("html")}
-          >
-            <Code2 size={14} />
-            <span>{tr("HTML 网页")}</span>
-          </MenuButton>
-        </>
-      )}
+      <MenuButton
+        role="menuitem"
+        disabled={disabled}
+        onClick={() => onExport("pdf")}
+      >
+        <FileText size={14} />
+        <span>{tr("PDF 文档")}</span>
+      </MenuButton>
+      <MenuButton
+        role="menuitem"
+        disabled={disabled}
+        onClick={() => onExport("html")}
+      >
+        <Code2 size={14} />
+        <span>{tr("HTML 网页")}</span>
+      </MenuButton>
     </ContextSubmenu>
   );
 }

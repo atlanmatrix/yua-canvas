@@ -64,7 +64,7 @@ for (const [family, names] of Object.entries({
   settings: "Settings Settings2",
   appearance: "Sun Moon Monitor",
   transfer: "Upload Download FileUp FolderUp",
-  document: "Copy ClipboardPaste Scissors Save Package NotebookPen",
+  document: "Copy ClipboardPaste Scissors Save NotebookPen",
   viewport: "Plus Minus Maximize Square",
   navigation:
     "ArrowLeft ArrowUpRight Link2 LogOut ChevronUp ChevronDown ChevronLeft ChevronRight Hand MousePointer2",
@@ -568,10 +568,6 @@ export function iconMotionRecipe(
         list(paths, (node) => /^M17 21/.test(d(node))),
         "save-slot",
       );
-      break;
-    case "Package":
-      move(shapes, 0, -0.7, "package");
-      draw(linear(paths), "fold");
       break;
     case "Plus":
     case "Minus":

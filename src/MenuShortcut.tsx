@@ -7,6 +7,7 @@ const mac =
       navigator.platform ||
       navigator.userAgent,
   );
+export const isMacPlatform = () => mac;
 export type Shortcut =
   | "copy"
   | "cut"

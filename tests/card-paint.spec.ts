@@ -93,7 +93,7 @@ test("image widget supports widget-level brush with overflow strokes, persistenc
   await expect(reloadedCard.locator(".card-paint-strokes path")).toHaveCount(1);
 
   // Download the image card -> exported PNG expands beyond 200x140 to include overflow strokes
-  await reloadedCard.hover();
+  await reloadedCard.click({ position: { x: 20, y: 20 } });
   const downloadPromise = page.waitForEvent("download");
   await reloadedCard
     .locator(".card-toolbar .card-download")

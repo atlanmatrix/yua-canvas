@@ -1,4 +1,4 @@
-import { openSettings, exportCanvas } from "./settings-helper.mjs";
+import { openSettings, openSettingsDialog, exportCanvas } from "./settings-helper.mjs";
 import { test, expect, type Page } from "@playwright/test";
 const saved = (page: Page) =>
   expect(
@@ -153,22 +153,13 @@ test("calculator evaluates arithmetic safely and keeps its expression/history af
   );
   const snapshot = await exported(page);
   await page.evaluate(async (snapshot) => {
-    const storage = await import("/src/storage.ts" as string),
-      archive = await import("/src/archive.ts" as string);
+    const storage = await import("/src/storage.ts" as string);
     const board = await storage.importBoard(JSON.stringify(snapshot));
-    const blob = await archive.createArchive({
-      cards: board.cards,
-      groups: [],
-    });
-    const result = await archive.readArchive(new File([blob], "tools.zip"), {
-      x: 0,
-      y: 0,
-    });
     if (
-      result.cards[0].text !== board.cards[0].text ||
-      result.cards[0].kind !== "calculator"
+      board.cards[0].text !== snapshot.cards[0].text ||
+      board.cards[0].kind !== "calculator"
     )
-      throw Error("Tool state lost in ZIP");
+      throw Error("Tool state lost in JSON");
   }, snapshot);
 });
 test("calculator conversion dock supports horizontal multi-select without checkboxes, live multi-row conversion, unit bubble popovers, saved state, and legacy cards", async ({
@@ -632,8 +623,8 @@ test("English and dark/system preferences update live, preserve user content and
     "rgb(255, 255, 255)",
   );
   await expect(card).toHaveCSS("background-color", "rgb(255, 255, 255)");
-  await openSettings(page);
-  await page.getByRole("slider", { name: "语言", exact: true }).press("End");
+  const prefs = await openSettingsDialog(page, "偏好设置");
+  await prefs.getByRole("slider", { name: "语言", exact: true }).press("End");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.locator(".card-file")).toContainText("使用说明");
   await expect(page.getByTestId("schedule-entry")).toContainText(
@@ -645,6 +636,7 @@ test("English and dark/system preferences update live, preserve user content and
     .getByRole("slider", { name: "Appearance", exact: true })
     .press("ArrowLeft");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await prefs.getByRole("button", { name: "Close settings", exact: true }).click();
   await expect(page.locator(".canvas")).toHaveCSS(
     "background-color",
     "rgb(11, 17, 30)",
@@ -694,12 +686,13 @@ test("English and dark/system preferences update live, preserve user content and
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.emulateMedia({ colorScheme: "light" });
-  await openSettings(page);
-  await page.getByRole("slider", { name: "Appearance" }).press("End");
+  const reopen = await openSettingsDialog(page, "Preferences");
+  await reopen.getByRole("slider", { name: "Appearance" }).press("End");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("slider", { name: "Language" }).press("Home");
+  await reopen.getByRole("slider", { name: "Language" }).press("Home");
+  await reopen.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "使用说明", exact: true }),
   ).toBeVisible();

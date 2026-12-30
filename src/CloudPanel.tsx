@@ -129,6 +129,8 @@ export function CloudPanel({
   onUserChange,
   onEdit,
   onDelete,
+  portalTarget,
+  embedded = false,
 }: {
   board: Board;
   ready: boolean;
@@ -144,6 +146,8 @@ export function CloudPanel({
   onUserChange?: (user: OfficialUser | null) => void;
   onEdit?: () => void;
   onDelete?: () => void;
+  portalTarget?: HTMLElement | null;
+  embedded?: boolean;
 }) {
   const controller = useRef(new AbortController());
   const logoutButton = useRef<HTMLButtonElement>(null);
@@ -380,7 +384,7 @@ export function CloudPanel({
     };
   }, [server.id]);
   useEffect(() => {
-    if (!open || confirmLogout || resolverSession) return;
+    if (embedded || !open || confirmLogout || resolverSession) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
@@ -390,7 +394,7 @@ export function CloudPanel({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, confirmLogout, resolverSession, onClose]);
+  }, [embedded, open, confirmLogout, resolverSession, onClose]);
   const current = useRef(board),
     apply = useRef(restore),
     getWorkspaceNavRef = useRef(getWorkspaceNav),
@@ -1092,70 +1096,76 @@ export function CloudPanel({
     typeof progress.completed === "number" &&
     typeof progress.total === "number" &&
     progress.total > 0;
-  return (
-    <>
-      {open &&
-        createPortal(
-          <ModalBackdrop className="modal-backdrop">
-            <section
-              className="modal compact cloud-panel"
-              inert={confirmLogout}
-              role="dialog"
-              aria-modal="true"
-              aria-label={tr("云同步与分享")}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && !confirmLogout) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onClose();
-                }
-              }}
+  const renderPanelContent = (embedded: boolean) => (
+    <section
+      className={
+        embedded
+          ? "cloud-panel cloud-panel-embedded"
+          : "modal compact cloud-panel"
+      }
+      inert={confirmLogout}
+      role={embedded ? undefined : "dialog"}
+      aria-modal={embedded ? undefined : "true"}
+      aria-label={embedded ? tr("同步设置") : tr("云同步与分享")}
+      onKeyDown={
+        embedded
+          ? undefined
+          : (e) => {
+              if (e.key === "Escape" && !confirmLogout) {
+                e.preventDefault();
+                e.stopPropagation();
+                onClose();
+              }
+            }
+      }
+    >
+      <div className={embedded ? "cloud-embedded-heading" : "modal-heading"}>
+        <h2 className="cloud-server-heading" aria-live="polite">
+          <span
+            className="cloud-status-dot"
+            data-state={connection}
+            role="img"
+            aria-label={connectionLabel}
+            title={connectionLabel}
+          />
+          <span>{server.name}</span>
+        </h2>
+        {!embedded && (
+          <div className="cloud-heading-actions">
+            {onEdit && (
+              <button
+                type="button"
+                className="cloud-icon-button"
+                disabled={busy}
+                aria-label={tr("编辑服务器")}
+                title={tr("编辑服务器")}
+                onClick={onEdit}
+              >
+                <Pencil size={16} />
+              </button>
+            )}
+            {onDelete && (
+              <button
+                type="button"
+                className="cloud-icon-button"
+                disabled={busy}
+                aria-label={tr("删除服务器")}
+                title={tr("删除服务器")}
+                onClick={onDelete}
+              >
+                <Trash2 size={16} />
+              </button>
+            )}
+            <button
+              className="cloud-icon-button"
+              aria-label={tr("关闭云同步")}
+              onClick={onClose}
             >
-              <div className="modal-heading">
-                <h2 className="cloud-server-heading" aria-live="polite">
-                  <span
-                    className="cloud-status-dot"
-                    data-state={connection}
-                    role="img"
-                    aria-label={connectionLabel}
-                    title={connectionLabel}
-                  />
-                  <span>{server.name}</span>
-                </h2>
-                <div className="cloud-heading-actions">
-                  {onEdit && (
-                    <button
-                      type="button"
-                      className="cloud-icon-button"
-                      disabled={busy}
-                      aria-label={tr("编辑服务器")}
-                      title={tr("编辑服务器")}
-                      onClick={onEdit}
-                    >
-                      <Pencil size={16} />
-                    </button>
-                  )}
-                  {onDelete && (
-                    <button
-                      type="button"
-                      className="cloud-icon-button"
-                      disabled={busy}
-                      aria-label={tr("删除服务器")}
-                      title={tr("删除服务器")}
-                      onClick={onDelete}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  )}
-                  <button
-                    className="cloud-icon-button"
-                    aria-label={tr("关闭云同步")}
-                    onClick={onClose}
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
-              </div>
+              <X size={18} />
+            </button>
+          </div>
+        )}
+      </div>
               {status && (
                 <p role="status" className="cloud-operation-status">
                   {tr(status)}
@@ -1453,10 +1463,21 @@ export function CloudPanel({
                   )}
                 </div>
               )}
-            </section>
-          </ModalBackdrop>,
-          document.body,
-        )}
+    </section>
+  );
+  return (
+    <>
+      {open &&
+        (embedded
+          ? portalTarget
+            ? createPortal(renderPanelContent(true), portalTarget)
+            : null
+          : createPortal(
+              <ModalBackdrop className="modal-backdrop">
+                {renderPanelContent(false)}
+              </ModalBackdrop>,
+              document.body,
+            ))}
       {open &&
         confirmLogout &&
         createPortal(

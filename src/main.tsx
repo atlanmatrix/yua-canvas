@@ -11,7 +11,6 @@ import {
   hasActiveReminderRules,
   isRecurringItem,
   matterCardTitle,
-  mergeScheduleStates,
   moveMatterStateByDays,
   normalizeScheduleState,
   occursOnDate,
@@ -46,11 +45,9 @@ import {
 import { newMindMap } from "./mindMapData";
 import { MindMapEditor } from "./MindMapEditor";
 import { CanvasCard } from "./CanvasCard";
-import {
-  MasterPasswordDialog,
-  MasterPasswordSettingsDialog,
-  type PasswordAction,
-} from "./MasterPasswordDialog";
+import type { PasswordAction } from "./MasterPasswordDialog";
+import { CloudSyncProvider } from "./CloudServers";
+import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 import { ComponentLockDialog } from "./ComponentLock";
 import {
   createLockProfile,
@@ -82,7 +79,7 @@ import { SettingsMenu } from "./SettingsMenu";
 import { FileTreeView } from "./FileTreeView";
 import { SpotlightSearch } from "./SpotlightSearch";
 import type { SpotlightResult } from "./spotlightSearch";
-import { locale, t as tr, usePreferences } from "./i18n";
+import { getPreferences, locale, setPreferences, t as tr, usePreferences } from "./i18n";
 import { detectTextFormat, splitFileName, withFileExtension } from "./textFormats";
 import { GroupNameEditor } from "./GroupNameEditor";
 import {
@@ -163,7 +160,6 @@ import {
   exportBoard,
   type Navigation,
 } from "./storage";
-import { PersonalCenterDialog } from "./PersonalCenterDialog";
 import {
   matchContact,
   normalizeContacts,
@@ -250,7 +246,6 @@ import { ConnectionStyleMenu } from "./ConnectionStyleMenu";
 import { OfficePreview } from "./OfficePreview";
 import { XlsxPreview } from "./XlsxPreview";
 import { cardsFromFiles, fileMime, isXlsxFile, officeKind, type OfficeKind } from "./files";
-import { archiveSelection, createArchive, isZip, readArchive } from "./archive";
 import {
   clipboardCopy,
   canvasClipboard,
@@ -269,6 +264,7 @@ import {
 } from "./workspace";
 import { extractBoardNavigation } from "./workspaceViewport";
 import {
+  archiveSelection,
   selectedFragment,
   duplicateFragment,
   type Fragment,
@@ -379,9 +375,8 @@ function App({
   const [lockBusy, setLockBusy] = useState(false);
   const [localConflict, setLocalConflict] =
     useState<LocalConflictSession | null>(null);
-  const [passwordAction, setPasswordAction] = useState<
-    Exclude<PasswordAction, "clear"> | "manage" | null
-  >(null);
+  const [settingsDialogTab, setSettingsDialogTab] =
+    useState<SettingsTab | null>(null);
   const [, updateAuthorization] = useState(0);
   currentLockRequest.current = lockRequest;
   const [dragCursor, setDragCursor] = useState(false);
@@ -390,7 +385,9 @@ function App({
   );
   const [linkModifier, setLinkModifier] = useState(false);
   const [archiveBusy, setArchiveBusy] = useState(false);
-  const [viewMode, setViewMode] = useState<"canvas" | "tree">("canvas");
+  const [viewMode, setViewMode] = useState<"canvas" | "tree">(
+    () => getPreferences().defaultViewMode,
+  );
   const [spotlightOpen, setSpotlightOpen] = useState(false);
   const [canvasTransition, setCanvasTransition] = useState<
     "in" | "out" | "switch" | null
@@ -449,7 +446,7 @@ function App({
   const [ready, setReady] = useState(false),
     [saveStatus, setSaveStatus] = useState("正在读取"),
     [selection, setSelection] = useState<string[]>([]),
-    [tool, setTool] = useState<"select" | "hand" | "draw">("select"),
+    [tool, setTool] = useState<"browse" | "select" | "hand" | "draw">("browse"),
     [detail, setDetail] = useState<string>(),
     [galleryPreview, setGalleryPreview] = useState<{
       cardId: string;
@@ -462,7 +459,6 @@ function App({
     [editingTaskOffset, setEditingTaskOffset] = useState<number>(),
     [editingFileActivation, setEditingFileActivation] =
       useState<MarkdownActivationPoint>(),
-    [personalCenterOpen, setPersonalCenterOpen] = useState(false),
     [createPreview, setCreatePreview] = useState<{
       kind: Card["kind"];
       x: number;
@@ -614,6 +610,9 @@ function App({
       link?: string;
       toggleCard?: string;
       toggleConnection?: string;
+      selectCardOnUp?: string;
+      clearSelectionOnUp?: boolean;
+      narrowSelectionOnUp?: string;
       context?: {
         id: string;
         kind: "card" | "group" | "canvas" | "connection";
@@ -632,7 +631,8 @@ function App({
       startY: number;
       moved: boolean;
     } | null>(null),
-    space = useRef(false);
+    space = useRef(false),
+    cardActivatedAtRef = useRef<{ id: string; time: number } | null>(null);
   const latestBoard = useRef(board);
   latestBoard.current = board;
   const clipboardBusy = useRef(false);
@@ -954,19 +954,16 @@ function App({
         (node): node is Extract<ImportNode, { kind: "directory" }> =>
           node.kind === "directory",
       );
-      const archives = incoming.filter(isZip);
       const next = await cardsFromFiles(
-        incoming.filter((f) => !isZip(f)),
+        incoming,
         p,
         pastedImages,
         groupMultipleImages,
       );
-      const fragments = await Promise.all(
-        archives.map((file) => readArchive(file, p)),
-      );
+      const fragments: Fragment[] = [];
       if (directories.length)
-        fragments.push({
-          ...(await directoriesFragment(
+        fragments.push(
+          await directoriesFragment(
             directories,
             next.length
               ? {
@@ -977,61 +974,38 @@ function App({
                   y: p.y,
                 }
               : p,
-          )),
-          hasMetadata: false,
-        });
+          ),
+        );
       let added: string[] = [];
       let directoryGroup: string | undefined;
       let imported: Board | undefined;
-      const importedSchedules: ScheduleState[] = [];
-      setBoard(
-        (b) => {
-          let updated = {
-            ...b,
-            cards: [
-              ...b.cards,
-              ...next.map((c) => ({
-                ...c,
-                group: containingGroup(c, b.groups),
-              })),
-            ],
-          };
-          added = next.map((c) => c.id);
-          for (const fragment of fragments) {
-            if (fragment.schedule) importedSchedules.push(fragment.schedule);
-            const result = duplicateFragment(
-              updated,
-              fragment,
-              0,
-              fragment.hasMetadata,
-            );
-            updated = result.board;
-            added.push(...result.cards);
-            if (nodes.length === 1 && directories.length === 1)
-              directoryGroup = result.group;
-          }
-          imported = updated;
-          return updated;
-        },
-        { preserveLayout: fragments.some((fragment) => fragment.hasMetadata) },
-      );
-      if (importedSchedules.length > 0) {
-        workspace.updateRoot(
-          (r) => {
-            const merged = mergeScheduleStates(
-              [...(r.schedule ? [r.schedule] : []), ...importedSchedules],
-              scheduleNow,
-            );
-            return merged ? { ...r, schedule: merged } : r;
-          },
-          { preserveLayout: true, recordHistory: false },
-        );
-      }
+      setBoard((b) => {
+        let updated = {
+          ...b,
+          cards: [
+            ...b.cards,
+            ...next.map((c) => ({
+              ...c,
+              group: containingGroup(c, b.groups),
+            })),
+          ],
+        };
+        added = next.map((c) => c.id);
+        for (const fragment of fragments) {
+          const result = duplicateFragment(updated, fragment, 0);
+          updated = result.board;
+          added.push(...result.cards);
+          if (nodes.length === 1 && directories.length === 1)
+            directoryGroup = result.group;
+        }
+        imported = updated;
+        return updated;
+      });
       if (activeCanvasKey.current !== destination) return;
       setSelection(directoryGroup ? [] : added);
       setSelectedGroup(directoryGroup);
-      if ((archives.length || directories.length) && imported)
-        fit(imported.cards, imported.groups, directories.length > 0);
+      if (directories.length && imported)
+        fit(imported.cards, imported.groups, true);
       notify(`已添加 ${added.length} 个元素`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "文件导入失败");
@@ -1201,7 +1175,7 @@ function App({
         scheduleOpen ||
         viewMode === "tree" ||
         spotlightOpen ||
-        personalCenterOpen ||
+        settingsDialogTab !== null ||
         Boolean(detail) ||
         Boolean(galleryPreview) ||
         Boolean(editingCard) ||
@@ -1228,7 +1202,7 @@ function App({
     scheduleOpen,
     viewMode,
     spotlightOpen,
-    personalCenterOpen,
+    settingsDialogTab,
     detail,
     galleryPreview,
     editingCard,
@@ -1337,22 +1311,27 @@ function App({
     point?: { x: number; y: number },
     options?: { keepEmpty?: boolean },
   ) => {
+    const { defaultDocFormat, defaultDocSize } = getPreferences();
+    const isMd = defaultDocFormat === "md";
+    const isLarge = defaultDocSize === "large";
+    const mime = isMd ? "text/markdown" : "text/plain";
     editCard(
       {
         id: uid(),
         kind: "file",
         createdAt: Date.now(),
-        displayMode: "medium",
-        title: tr("未命名.txt"),
+        displayMode: defaultDocSize,
+        title: tr(isMd ? "未命名.md" : "未命名.txt"),
         text: "",
         color: colors[0],
-        width: 460,
-        height: 342,
-        mime: "text/plain",
-        blob: new Blob([""], { type: "text/plain" }),
+        width: isLarge ? 918 : 460,
+        height: isLarge ? 681 : 342,
+        mime,
+        blob: new Blob([""], { type: mime }),
         editableFile: true,
         autoTitle: true,
         textMode: "wrap",
+        ...(isMd ? { markdownMode: "wysiwyg" as const } : {}),
         ...(point || center()),
       },
       true,
@@ -2071,7 +2050,7 @@ function App({
     cancelViewAnimation();
     if (editSession.current) finishEditing(editSession.current.id);
     setEditingFileActivation(undefined);
-    setPersonalCenterOpen(false);
+    setSettingsDialogTab(null);
     cancelGesture();
     setSelection([]);
     setSelectedGroup(undefined);
@@ -2090,7 +2069,7 @@ function App({
     setRemarkDraft(undefined);
     setMatterDraft(undefined);
     setPaintingCardId(undefined);
-    setTool("select");
+    setTool("browse");
   };
   const navigateCanvas = (next: string[]) => {
     clearCanvasUI();
@@ -2330,7 +2309,7 @@ function App({
       });
     else if (card.kind === "canvas") navigateCanvas([...path, card.id]);
     else if (card.kind === "flowchart") {
-      if (tool === "draw") setTool("select");
+      if (tool === "draw") setTool("browse");
       if (paintingCardId) setPaintingCardId(undefined);
       latestGalleryMode.current?.forceClose();
       setDetail(undefined);
@@ -2358,7 +2337,7 @@ function App({
   };
   const enterGalleryMode = (card: Card) => {
     if (card.kind !== "gallery" || card.masked || card.locked) return;
-    if (tool === "draw") setTool("select");
+    if (tool === "draw") setTool("browse");
     if (paintingCardId) setPaintingCardId(undefined);
     latestFlowMode.current?.forceClose();
     setGalleryPreview(undefined);
@@ -2691,7 +2670,7 @@ function App({
   const switchViewMode = (next: "canvas" | "tree") => {
     if (next === "tree") {
       if (editSession.current) finishEditing(editSession.current.id);
-      if (tool === "draw") setTool("select");
+      if (tool === "draw") setTool("browse");
       if (paintingCardId) setPaintingCardId(undefined);
       latestFlowMode.current?.forceClose();
       latestGalleryMode.current?.forceClose();
@@ -2701,6 +2680,10 @@ function App({
       setRenamingCard(undefined);
     }
     setViewMode(next);
+  };
+  const changeViewMode = (next: "canvas" | "tree") => {
+    switchViewMode(next);
+    setPreferences({ defaultViewMode: next });
   };
   const openCanvasFromTree = (targetPath: string[]) => {
     navigateCanvas(targetPath);
@@ -3190,23 +3173,33 @@ function App({
     suppressConnectionClick.current = false;
     if (e.button === 1 || modifierPan) e.preventDefault();
     const r = surface.current!.getBoundingClientRect();
-    const pan =
-      tool === "hand" ||
-      space.current ||
-      e.button === 1 ||
-      modifierPan ||
-      (e.pointerType === "touch" && !id);
+    const explicitPan =
+      tool === "hand" || space.current || e.button === 1 || modifierPan;
+    const cardSelected = !!id && selection.includes(id);
+    const blankMarquee =
+      !explicitPan &&
+      !id &&
+      e.pointerType !== "touch" &&
+      (e.shiftKey || tool === "select");
+    const unselectedCardPan = !explicitPan && !!id && !cardSelected && !e.shiftKey;
+    const blankPan = !explicitPan && !id && !blankMarquee;
+    const pan = explicitPan || unselectedCardPan || blankPan;
     let ids = selection;
-    if (!pan && !e.shiftKey) setSelectedConnections([]);
-    if (id && !pan) {
+    let narrowSelectionOnUp: string | undefined;
+    if (!explicitPan && id && cardSelected && e.shiftKey) {
       setSelectedGroup(undefined);
-      if (e.shiftKey) {
-        ids = selection.includes(id)
-          ? selection.filter((v) => v !== id)
-          : [...selection, id];
-      } else if (!selection.includes(id)) ids = [id];
+      setSelection(selection.filter((v) => v !== id));
+      return;
+    }
+    if (!pan && !e.shiftKey) setSelectedConnections([]);
+    if (!explicitPan && id && !cardSelected && e.shiftKey) {
+      setSelectedGroup(undefined);
+      ids = [...selection, id];
       setSelection(ids);
-    } else if (!pan && !e.shiftKey) {
+    } else if (!explicitPan && id && cardSelected && !e.shiftKey) {
+      setSelectedGroup(undefined);
+      narrowSelectionOnUp = selection.length > 1 ? id : undefined;
+    } else if (blankMarquee && !e.shiftKey) {
       setSelection([]);
       setSelectedGroup(undefined);
     }
@@ -3225,6 +3218,9 @@ function App({
       kind: pan ? "pan" : id ? "move" : "select",
       button: e.button,
       link,
+      selectCardOnUp: unselectedCardPan ? id : undefined,
+      clearSelectionOnUp: blankPan && e.button === 0 && !connectionTarget,
+      narrowSelectionOnUp,
       toggleCard:
         e.button === 0 &&
         (e.ctrlKey || e.metaKey) &&
@@ -3500,7 +3496,12 @@ function App({
     }
     if (
       g.kind === "pan" &&
-      ((g.button !== 2 && !g.toggleCard && !g.toggleConnection) || g.moved)
+      ((g.button !== 2 &&
+        !g.toggleCard &&
+        !g.toggleConnection &&
+        !g.selectCardOnUp &&
+        !g.clearSelectionOnUp) ||
+        g.moved)
     )
       setView({ ...g.view, x: g.view.x + dx, y: g.view.y + dy });
     if (g.kind === "resize" && g.moved && g.cardId && g.bounds) {
@@ -3606,6 +3607,40 @@ function App({
       setSelection((ids) =>
         ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
       );
+    }
+    if (
+      g?.selectCardOnUp &&
+      !g.moved &&
+      e.type !== "pointercancel"
+    ) {
+      setSelectedGroup(undefined);
+      setSelectedConnection(undefined);
+      setSelection([g.selectCardOnUp]);
+      cardActivatedAtRef.current = {
+        id: g.selectCardOnUp,
+        time: performance.now(),
+      };
+    }
+    if (
+      g?.clearSelectionOnUp &&
+      !g.moved &&
+      e.type !== "pointercancel"
+    ) {
+      setSelection([]);
+      setSelectedGroup(undefined);
+      setSelectedConnection(undefined);
+    }
+    if (
+      g?.kind === "move" &&
+      !g.moved &&
+      g.narrowSelectionOnUp &&
+      e.type !== "pointercancel"
+    ) {
+      setSelection([g.narrowSelectionOnUp]);
+      cardActivatedAtRef.current = {
+        id: g.narrowSelectionOnUp,
+        time: performance.now(),
+      };
     }
     if (g?.toggleConnection) {
       suppressConnectionClick.current = true;
@@ -3982,9 +4017,7 @@ function App({
       }
       const snapshot: Board = Array.isArray(scope)
         ? { version: 1, ...archiveSelection(board, scope) }
-        : scope === "workspace" && format === "archive"
-          ? latestWorkspace.current.root
-          : board;
+        : board;
       const singleFlowchart =
         Array.isArray(scope) && scope.length === 1
           ? board.cards.find(
@@ -3999,8 +4032,6 @@ function App({
           new Blob([await exportBoard(snapshot)], { type: "application/json" }),
           `${name}.json`,
         );
-      } else if (format === "archive") {
-        download(await createArchive(snapshot), `${name}.zip`);
       } else if (format === "pdf") {
         const { exportPdf } = await import("./exportPdf");
         download(await exportPdf(snapshot), `${name}.pdf`);
@@ -4019,10 +4050,6 @@ function App({
   };
   const importFile = async (file?: File) => {
     if (!file || importBusy) return;
-    if (isZip(file)) {
-      await addFiles([file]);
-      return;
-    }
     const seq = ++importSeq.current;
     try {
       const destination = board.id || "";
@@ -4079,7 +4106,7 @@ function App({
           setGalleryPreview(undefined);
           return;
         }
-        if (tool === "draw") setTool("select");
+        if (tool === "draw" || tool === "select" || tool === "hand") setTool("browse");
         if (editSession.current)
           finishEditing(editSession.current.id, true);
         cancelViewAnimation();
@@ -4659,9 +4686,9 @@ function App({
           setCopyFiles([]);
         }
         clearCanvasUI();
+        setSettingsDialogTab("security");
         restore(adopted.board, snapshot.view, snapshot.navigation);
       }
-      setPasswordAction(null);
     } finally {
       setLockBusy(false);
     }
@@ -4801,7 +4828,7 @@ function App({
       toggleCardPaint: (id: string) => {
         if (editSession.current) finishEditing(editSession.current.id);
         setMenu(null);
-        setTool("select");
+        setTool("browse");
         setSelection([id]);
         setSelectedGroup(undefined);
         setSelectedConnection(undefined);
@@ -4816,6 +4843,9 @@ function App({
       },
       addGalleryFiles: (cardId: string, files: File[]) =>
         addGalleryFiles(cardId, files),
+      wasJustActivated: (id: string) =>
+        cardActivatedAtRef.current?.id === id &&
+        performance.now() - cardActivatedAtRef.current.time < 450,
       updateMeetingMeta,
       generateMeetingTodos,
       generateMeetingTodosFromCard,
@@ -4901,7 +4931,19 @@ function App({
       setMenu(context);
     },
   });
-  return [
+  return (
+    <CloudSyncProvider
+      board={root}
+      ready={ready && !lockBusy}
+      restore={restore}
+      getWorkspaceNav={() => ({
+        view: latestWorkspace.current.view,
+        navigation: latestWorkspace.current.navigation,
+      })}
+      syncTabOpen={settingsDialogTab === "sync"}
+      onOpenSyncSettings={() => setSettingsDialogTab("sync")}
+    >
+    {[
     <div
       key="canvas"
       inert={scheduleOpen}
@@ -5083,20 +5125,15 @@ function App({
                 )}
               </button>
               <SettingsMenu
-                board={root}
                 ready={ready && !lockBusy}
                 viewMode={viewMode}
-                onViewModeChange={switchViewMode}
-                onPassword={() => setPasswordAction("manage")}
-                onPersonalCenter={() => setPersonalCenterOpen(true)}
-                restore={restore}
-                getWorkspaceNav={() => ({
-                  view: latestWorkspace.current.view,
-                  navigation: latestWorkspace.current.navigation,
-                })}
+                onViewModeChange={changeViewMode}
+                onOpenSettings={(tab = "preferences") =>
+                  setSettingsDialogTab(tab)
+                }
                 saveStatus={saveStatus}
                 onImport={() => importInput.current?.click()}
-                onExport={(format) => void exportChoice(format)}
+                onExportWorkspace={() => void exportAll()}
                 exporting={archiveBusy}
                 beforeUpdate={async () => {
                   if (!ready) throw Error("画布尚未读取完成，请稍后更新");
@@ -5188,6 +5225,22 @@ function App({
               if (e.ctrlKey || e.metaKey) {
                 e.stopPropagation();
                 e.preventDefault();
+                return;
+              }
+            }
+            if (e.detail >= 2 && cardActivatedAtRef.current) {
+              const target = e.target as Element;
+              const host = target.closest<HTMLElement>("[data-card-id]");
+              if (
+                host?.dataset.cardId === cardActivatedAtRef.current.id &&
+                performance.now() - cardActivatedAtRef.current.time < 450 &&
+                !target.closest(".canvas-enter") &&
+                target.closest(
+                  ".component-viewport :is(button, input, textarea, select, a, label), .component-locked button",
+                )
+              ) {
+                e.preventDefault();
+                e.stopPropagation();
                 return;
               }
             }
@@ -5487,6 +5540,11 @@ function App({
                 key={c.id}
                 card={c}
                 selected={selection.includes(c.id)}
+                interactive={
+                  editingCard === c.id ||
+                  renamingCard === c.id ||
+                  (selection.length === 1 && selection[0] === c.id)
+                }
                 painting={paintingCard?.id === c.id}
                 dropTarget={dropTarget === c.id}
                 menuOpen={menu?.kind === "card" && menu.id === c.id}
@@ -5706,7 +5764,7 @@ function App({
               onClick={() => {
                 if (editSession.current) finishEditing(editSession.current.id);
                 setPaintingCardId(undefined);
-                setTool(tool === "draw" ? "select" : "draw");
+                setTool(tool === "draw" ? "browse" : "draw");
                 setMenu(null);
               }}
             >
@@ -5826,7 +5884,7 @@ function App({
               inert={tool !== "draw"}
               aria-hidden={tool !== "draw"}
               onClick={() => {
-                setTool("select");
+                setTool("browse");
                 requestAnimationFrame(() =>
                   document
                     .querySelector<HTMLButtonElement>(".paint-tool-toggle")
@@ -5948,7 +6006,7 @@ function App({
         ref={importInput}
         data-testid="import"
         type="file"
-        accept=".json,.zip,.drawio,application/json,application/zip,application/xml,text/xml"
+        accept=".json,.drawio,application/json,application/xml,text/xml"
         hidden
         onChange={(e) => {
           void importFile(e.target.files?.[0]);
@@ -6752,25 +6810,7 @@ function App({
           </form>
         </ModalBackdrop>
       )}
-      {passwordAction === "manage" && (
-        <MasterPasswordSettingsDialog
-          configured={!!findLockProfile(root)}
-          verified={hasMasterAuthorization(findLockProfile(root))}
-          onAction={setPasswordAction}
-          onClear={() => managePassword("clear")}
-          onClose={() => setPasswordAction(null)}
-        />
-      )}
-      {passwordAction && passwordAction !== "manage" && (
-        <MasterPasswordDialog
-          key={passwordAction}
-          mode={passwordAction}
-          onClose={() => setPasswordAction(null)}
-          onSubmit={(password, next) =>
-            managePassword(passwordAction, password, next)
-          }
-        />
-      )}
+
       {lockRequest && (
         <ComponentLockDialog
           key={lockRequest.mode + ":" + (lockRequest.id || "copy")}
@@ -7354,17 +7394,27 @@ function App({
         onNotify={notify}
       />
     ),
-    personalCenterOpen && (
-      <PersonalCenterDialog
-        key="personal-center"
+    settingsDialogTab !== null && (
+      <SettingsDialog
+        key="settings-dialog"
+        tab={settingsDialogTab}
+        onTabChange={setSettingsDialogTab}
+        onClose={() => setSettingsDialogTab(null)}
+        viewMode={viewMode}
+        onViewModeChange={changeViewMode}
         contacts={root.contacts || []}
-        onChange={(contacts) =>
+        onContactsChange={(contacts) =>
           workspace.updateRoot(
             (r) => ({ ...r, contacts }),
             { preserveLayout: true },
           )
         }
-        onClose={() => setPersonalCenterOpen(false)}
+        passwordConfigured={!!findLockProfile(root)}
+        passwordVerified={hasMasterAuthorization(findLockProfile(root))}
+        onPasswordSubmit={(action, password, next) =>
+          managePassword(action, password, next)
+        }
+        onPasswordClear={() => managePassword("clear")}
       />
     ),
     matterDraft && (
@@ -7439,7 +7489,9 @@ function App({
         onClose={() => setToastState(null)}
       />
     ),
-  ];
+    ]}
+    </CloudSyncProvider>
+  );
 }
 function isScheduleHash(hash: string): boolean {
   return hash === "#/schedule" || hash.startsWith("#/schedule?");

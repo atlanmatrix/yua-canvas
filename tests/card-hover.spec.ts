@@ -32,7 +32,7 @@ async function setup(page: Page) {
   return card;
 }
 
-test("hover reveals controls without moving the card, and the toolbar gap remains interactive", async ({
+test("selecting reveals controls without moving the card, hovering unselected stays hidden, and the toolbar gap remains interactive", async ({
   page,
 }) => {
   const card = await setup(page);
@@ -43,6 +43,8 @@ test("hover reveals controls without moving the card, and the toolbar gap remain
   );
   await page.screenshot({ path: "work/card-default.png" });
   await card.hover();
+  await expect(toolbar).toHaveCSS("opacity", "0");
+  await card.click();
   await expect(toolbar).toHaveCSS("opacity", "1");
   await expect
     .poll(() => card.evaluate((el) => getComputedStyle(el).boxShadow))
@@ -105,7 +107,7 @@ test("dark mode and reduced motion retain keyboard controls", async ({
   await page.screenshot({ path: "work/card-hover-dark.png" });
 });
 
-test("touch users can access toolbar actions without hover", async ({
+test("touch users can access toolbar actions after selecting the card", async ({
   browser,
 }) => {
   const context = await browser.newContext({
@@ -141,6 +143,8 @@ test("touch users can access toolbar actions without hover", async ({
     });
     await page.getByRole("button", { name: "确认替换" }).tap();
     const card = page.locator('[data-card-id="touch-card"]');
+    await expect(card.locator(".card-toolbar")).toHaveCSS("opacity", "0");
+    await card.tap();
     await expect(card.locator(".card-toolbar")).toHaveCSS("opacity", "1");
     const more = card.getByRole("button", { name: "更多组件操作" });
     await expect(more).toHaveCSS("width", "36px");
@@ -160,8 +164,8 @@ test("floating card toolbar keeps a fixed screen size regardless of canvas zoom 
   const zoomIn = page.getByRole("button", { name: "放大" });
   const zoomReset = page.locator(".zoom-percentage");
 
+  await card.click();
   const measureToolbar = async () => {
-    await card.hover();
     await expect(toolbar).toHaveCSS("opacity", "1");
     const box = (await toolbar.boundingBox())!;
     expect(box).not.toBeNull();

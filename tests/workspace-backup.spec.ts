@@ -303,6 +303,9 @@ test("whole-workspace restore replaces parents and siblings from any canvas and 
     .fill("备份之后新增的根内容");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page
+    .locator('.card-canvas[aria-label="兄弟画布"]')
+    .click({ position: { x: 20, y: 20 } });
+  await page
     .getByRole("button", { name: "进入子画布 兄弟画布", exact: true })
     .click();
   await saved(page);

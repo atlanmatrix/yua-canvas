@@ -320,22 +320,16 @@ test("Markdown presets use the reading width and retain each manual size through
     const { cardRect } = await import("/src/geometry.ts");
     const board = await readBoard();
     const json = await importBoard(await exportBoard(board));
-    const { createArchive, readArchive } = await import("/src/archive.ts");
-    const archive = await createArchive(board);
-    const { cards } = await readArchive(new File([archive], "cards.zip"), {
-      x: 0,
-      y: 0,
-    });
     return {
       json: cardRect(json.cards[0]),
       mode: json.cards[0].displayMode,
-      zip: cards[0].customSize,
+      customSize: json.cards[0].customSize,
     };
   });
   expect(restored.mode).toBe("custom");
   expect(restored.json.width).toBeCloseTo(custom.width, 2);
   expect(restored.json.height).toBeCloseTo(custom.height, 2);
-  expect(restored.zip).toEqual({
+  expect(restored.customSize).toEqual({
     width: restored.json.width,
     height: restored.json.height,
     base: "large",

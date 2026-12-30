@@ -1,22 +1,16 @@
 import { test, expect, type Page } from "@playwright/test";
-import { openSettings } from "./settings-helper.mjs";
+import { openSettingsDialog } from "./settings-helper.mjs";
 
 const origin = "https://yua.im";
 const apiBase = origin + "/api/canvas-sync";
 
-async function menu(page: Page) {
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  return page.getByRole("menu", { name: "同步服务器", exact: true });
+async function openSyncTab(page: Page) {
+  return openSettingsDialog(page, "同步设置");
 }
 
 async function openDefault(page: Page) {
   await page.goto("/");
-  await (
-    await menu(page)
-  )
-    .getByRole("menuitem", { name: "Official", exact: true })
-    .click();
+  return openSyncTab(page);
 }
 
 test("Official server is built in first, legacy worker servers are stripped, and add follows divider", async ({
@@ -53,29 +47,29 @@ test("Official server is built in first, legacy worker servers are stripped, and
       ),
   );
   await page.goto("/");
-  const list = await menu(page);
+  const dialog = await openSyncTab(page);
+  const list = dialog.locator(".settings-sync-server-list");
   await expect(
-    list.getByRole("menuitem", { name: "Official", exact: true }),
+    list.getByRole("button", { name: "Official", exact: true }),
   ).toHaveCount(1);
   await expect(
-    list.getByRole("menuitem", { name: "Yua Cloud", exact: true }),
+    list.getByRole("button", { name: "Yua Cloud", exact: true }),
   ).toHaveCount(0);
   await expect(
-    list.getByRole("menuitem", { name: "当前站点", exact: true }),
+    list.getByRole("button", { name: "当前站点", exact: true }),
   ).toHaveCount(0);
   await expect(
     list.getByRole("switch", { name: "自动同步：Official", exact: true }),
   ).toHaveAttribute("aria-checked", "false");
   await expect(
-    list.getByRole("menuitem", { name: "Saved", exact: true }),
+    list.getByRole("button", { name: "Saved", exact: true }),
   ).toBeVisible();
-  expect(
-    await list.evaluate((el) =>
-      Array.from(el.children).map((child) => child.getAttribute("role")),
-    ),
-  ).toEqual([null, null, "separator", "menuitem"]);
+  await expect(list.locator(".settings-sync-server-row")).toHaveCount(2);
   await expect(
-    list.getByRole("button", { name: "管理", exact: true }),
+    dialog.getByRole("button", { name: "新增服务器" }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "管理", exact: true }),
   ).toHaveCount(0);
   await list
     .getByRole("switch", { name: "自动同步：Official", exact: true })
@@ -85,11 +79,11 @@ test("Official server is built in first, legacy worker servers are stripped, and
     .getByRole("switch", { name: "自动同步：Official", exact: true })
     .click();
   await page.reload();
+  const reloaded = await openSyncTab(page);
   await expect(
-    (await menu(page)).getByRole("menuitem", {
-      name: "Official",
-      exact: true,
-    }),
+    reloaded
+      .locator(".settings-sync-server-list")
+      .getByRole("button", { name: "Official", exact: true }),
   ).toHaveCount(1);
 });
 
@@ -111,19 +105,17 @@ test("server confirmation hides fields, retries three times, and refresh recover
     return r.fulfill({ json: { data: { user: null } } });
   });
   await page.goto("/");
-  await (
-    await menu(page)
-  )
-    .getByRole("menuitem", { name: "新增服务器" })
-    .click();
-  const form = page.getByRole("dialog", { name: "新增服务器", exact: true });
+  const dialog = await openSyncTab(page);
+  await dialog.getByRole("button", { name: "新增服务器" }).click();
+  const form = dialog.locator(".settings-sync-form");
+  await expect(form).toHaveAttribute("aria-label", "新增服务器");
   await expect(form.getByRole("button", { name: "Github" })).toHaveCount(0);
   const fields = form.locator("input");
   await expect(fields.first()).toHaveAttribute("type", "url");
   await form.getByLabel("服务器地址").fill("https://new.example");
   await form.getByLabel("服务器名称").fill("New server");
   await form.getByRole("button", { name: "确认", exact: true }).click();
-  const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const panel = dialog.locator(".cloud-panel-embedded");
   await expect(panel.getByRole("heading")).toHaveText("New server");
   await expect(panel.getByRole("textbox")).toHaveCount(0);
   await expect(
@@ -180,8 +172,8 @@ test("account logout requires confirmation and restores login button", async ({
       },
     });
   });
-  await openDefault(page);
-  const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const dialog = await openDefault(page);
+  const panel = dialog.locator(".cloud-panel-embedded");
   await expect(panel.locator(".cloud-account-name")).toHaveText("Cloud user");
   await panel.getByRole("button", { name: "退出登录" }).click();
   const confirmation = page.getByRole("alertdialog", {
@@ -222,14 +214,11 @@ for (const theme of ["light", "dark"]) {
     await page.route(apiBase + "/session", (r) =>
       r.fulfill({ json: { data: { user: null } } }),
     );
-    await openDefault(page);
+    const dialog = await openDefault(page);
     await page
       .locator("html")
       .evaluate((el, theme) => el.setAttribute("data-theme", theme), theme);
-    const panel = page.getByRole("dialog", {
-      name: "云同步与分享",
-      exact: true,
-    });
+    const panel = dialog.locator(".cloud-panel-embedded");
     const login = panel.getByRole("button", {
       name: "使用 Yua 账号登录",
       exact: true,
@@ -243,13 +232,10 @@ for (const theme of ["light", "dark"]) {
     expect(colors.bg).toBe("rgb(17, 17, 17)");
     expect(colors.text).toBe("rgb(255, 255, 255)");
     expect(colors.radius).toBe("999px");
-    await panel.getByRole("button", { name: "关闭云同步" }).click();
-    await (
-      await menu(page)
-    )
-      .getByRole("menuitem", { name: "新增服务器" })
-      .click();
-    const form = page.getByRole("dialog", { name: "新增服务器", exact: true });
+    await dialog.getByRole("button", { name: "关闭设置" }).click();
+    const reopened = await openSyncTab(page);
+    await reopened.getByRole("button", { name: "新增服务器" }).click();
+    const form = reopened.locator(".settings-sync-form");
     const palette = await form.evaluate((el) => {
       const panel = getComputedStyle(el),
         input = getComputedStyle(el.querySelector("input")!);
@@ -274,7 +260,7 @@ for (const theme of ["light", "dark"]) {
       };
     });
     expect(palette.bg).toBe(
-      theme === "light" ? "rgb(255, 255, 255)" : "rgb(26, 37, 58)",
+      theme === "light" ? "rgb(255, 255, 255)" : "rgb(19, 28, 46)",
     );
     expect(palette.text).toBeGreaterThanOrEqual(4.5);
     expect(palette.borderWidth).toBe("1px");
@@ -304,15 +290,16 @@ test("cloud switches keep full track bounds without stray button borders or hove
     return r.fulfill({ json: { data: { revision: 1 } } });
   });
   await page.goto("/");
-  const list = await menu(page);
-  const menuSwitch = list.getByRole("switch", {
+  const dialog = await openSyncTab(page);
+  const list = dialog.locator(".settings-sync-server-list");
+  const listSwitch = list.getByRole("switch", {
     name: "自动同步：Official",
     exact: true,
   });
-  await menuSwitch.click();
-  await expect(menuSwitch).toHaveAttribute("aria-checked", "true");
-  await menuSwitch.hover();
-  const menuStyle = await menuSwitch.evaluate((el) => {
+  await listSwitch.click();
+  await expect(listSwitch).toHaveAttribute("aria-checked", "true");
+  await listSwitch.hover();
+  const listStyle = await listSwitch.evaluate((el) => {
     const s = getComputedStyle(el);
     const before = getComputedStyle(el, "::before");
     const rect = el.getBoundingClientRect();
@@ -325,15 +312,14 @@ test("cloud switches keep full track bounds without stray button borders or hove
       paddingLeft: s.paddingLeft,
     };
   });
-  expect(menuStyle.width).toBeGreaterThanOrEqual(40);
-  expect(menuStyle.width).toBeGreaterThanOrEqual(menuStyle.trackWidth);
-  expect(menuStyle.height).toBe(32);
-  expect(menuStyle.borderTopWidth).toBe("0px");
-  expect(menuStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
-  expect(menuStyle.paddingLeft).toBe("0px");
+  expect(listStyle.width).toBeGreaterThanOrEqual(40);
+  expect(listStyle.width).toBeGreaterThanOrEqual(listStyle.trackWidth);
+  expect(listStyle.height).toBe(32);
+  expect(listStyle.borderTopWidth).toBe("0px");
+  expect(listStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+  expect(listStyle.paddingLeft).toBe("0px");
 
-  await list.getByRole("menuitem", { name: "Official", exact: true }).click();
-  const panel = page.getByRole("dialog", { name: "云同步与分享", exact: true });
+  const panel = dialog.locator(".cloud-panel-embedded");
   const panelSwitch = panel.getByRole("switch", { name: "自动同步", exact: true });
   await expect(panelSwitch).toHaveAttribute("aria-checked", "true");
   await panelSwitch.hover();
@@ -368,25 +354,25 @@ test.describe("mobile cloud UI", () => {
       }),
     );
     await page.goto("/");
-    await page.getByRole("button", { name: "设置", exact: true }).tap();
-    await page.getByRole("button", { name: "云同步与分享", exact: true }).tap();
-    const list = page.getByRole("menu", { name: "同步服务器" });
-    await page.waitForTimeout(400);
-    await expect(list).toBeVisible();
-    await list.getByRole("menuitem", { name: "Official", exact: true }).tap();
-    const panel = page.getByRole("dialog", {
-      name: "云同步与分享",
-      exact: true,
-    });
+    await page.locator(".settings-trigger").tap();
+    await page
+      .locator(".settings-popover")
+      .getByRole("button", { name: "设置", exact: true })
+      .tap();
+    const dialog = page.locator(".settings-dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("tab", { name: "同步设置", exact: true }).tap();
+    const panel = dialog.locator(".cloud-panel-embedded");
+    await expect(panel).toBeVisible();
     for (const control of [
-      panel.getByRole("button", { name: "关闭云同步" }),
+      dialog.getByRole("button", { name: "关闭设置" }),
       panel.getByRole("button", { name: "手动拉取" }),
       panel.getByRole("button", { name: "手动上传" }),
       panel.getByRole("switch"),
     ]) {
       expect((await control.boundingBox())!.height).toBe(44);
     }
-    const bounds = (await panel.boundingBox())!;
+    const bounds = (await dialog.boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
   });

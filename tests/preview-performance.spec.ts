@@ -150,7 +150,7 @@ test("PDF pages reuse memory and persistent bitmaps after panning and reload, pr
   await expect(first.locator('[data-pdf-page="1"]')).toHaveCount(1, {
     timeout: 20000,
   });
-  await first.hover();
+  await first.click({ position: { x: 20, y: 20 } });
   await first.getByRole("button", { name: "下一页" }).click();
   await expect(first.locator('[data-pdf-page="2"]')).toHaveCount(1);
   const initial = await metrics(page);

@@ -1,4 +1,4 @@
-import { openSettings, exportCanvas } from "./settings-helper.mjs";
+import { openSettings, openSettingsDialog, exportCanvas } from "./settings-helper.mjs";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -100,11 +100,14 @@ test("tool state, English and dark preferences and cold syntax workers work offl
   const context = await browser.newContext();
   try {
     const page = await app(context);
-    await openSettings(page);
-    await page.getByRole("slider", { name: "语言", exact: true }).press("End");
-    await page
+    const dialog = await openSettingsDialog(page, "偏好设置");
+    await dialog.getByRole("slider", { name: "语言", exact: true }).press("End");
+    await dialog
       .getByRole("slider", { name: "Appearance", exact: true })
       .press("ArrowLeft");
+    await dialog
+      .getByRole("button", { name: "Close settings", exact: true })
+      .click();
     await page
       .locator(".canvas")
       .click({ button: "right", position: { x: 100, y: 100 } });
@@ -301,6 +304,7 @@ test("complete workspace backup restores all canvases and views offline at the P
       ),
     });
     await page.getByRole("button", { name: "确认替换" }).click();
+    await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
     await page
       .getByRole("button", { name: "进入子画布 子画布", exact: true })
       .click();

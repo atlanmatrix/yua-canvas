@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { openSettings } from "./settings-helper.mjs";
+import { openSettingsDialog } from "./settings-helper.mjs";
 const password = "original-master-password";
 const nextPassword = "replacement-master-password";
 async function note(page: Page, text: string) {
@@ -19,31 +19,29 @@ async function menu(page: Page, name: string, index = 0) {
   await page.getByRole("menuitem", { name, exact: true }).click();
 }
 async function openManagement(page: Page) {
-  await openSettings(page);
-  const settings = page.getByRole("dialog", { name: "设置", exact: true });
-  await expect(
-    settings.getByRole("button", { name: "设置主密码", exact: true }),
-  ).toHaveCount(0);
-  await settings.getByRole("button", { name: "主密码", exact: true }).click();
-  await expect(settings).not.toBeVisible();
-  await expect(
-    page.getByRole("dialog", { name: "主密码管理", exact: true }),
-  ).toBeVisible();
+  const dialog = await openSettingsDialog(page, "密码与安全");
+  await expect(dialog.locator(".settings-security-panel")).toBeVisible();
+  return dialog;
 }
 async function action(page: Page, name: string) {
-  await openManagement(page);
-  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = await openManagement(page);
+  await dialog.getByRole("button", { name, exact: true }).click();
 }
 async function submit(page: Page, values: Record<string, string>) {
+  const scope = page.getByRole("dialog");
   for (const [name, value] of Object.entries(values))
-    await page
-      .getByRole("dialog")
-      .getByLabel(name, { exact: true })
-      .fill(value);
-  await page.getByRole("dialog").locator("button.primary").click();
+    await scope.getByLabel(name, { exact: true }).fill(value);
+  await scope.locator("button.primary").click();
 }
 async function noDialog(page: Page) {
   await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+async function closeSettings(page: Page) {
+  const close = page
+    .locator(".settings-dialog")
+    .getByRole("button", { name: "关闭设置", exact: true });
+  if (await close.isVisible()) await close.click();
+  await noDialog(page);
 }
 async function persisted(page: Page) {
   return page.evaluate(async () => {
@@ -62,10 +60,8 @@ test("settings configures and verifies a session, encrypts directly, and revokes
   await submit(page, { 新密码: password, 确认新密码: "not-the-same" });
   await expect(page.getByRole("alert")).toHaveText("两次输入的密码不一致");
   await submit(page, { 确认新密码: password });
-  await noDialog(page);
-  await openManagement(page);
   await expect(page.getByLabel("主密码管理")).toContainText("已设置 · 已验证");
-  await page.keyboard.press("Escape");
+  await closeSettings(page);
   await note(page, "会话秘密");
   await menu(page, "密码锁定");
   await expect(page.locator(".component-locked")).toBeVisible();
@@ -78,7 +74,8 @@ test("settings configures and verifies a session, encrypts directly, and revokes
   await submit(page, { 主密码: "wrong-password" });
   await expect(page.getByRole("alert")).toHaveText("密码错误或加密数据已损坏");
   await submit(page, { 主密码: password });
-  await noDialog(page);
+  await expect(page.getByLabel("主密码管理")).toContainText("已设置 · 已验证");
+  await closeSettings(page);
   await note(page, "新组件");
   await menu(page, "密码锁定", 1);
   await expect(page.locator(".component-locked")).toHaveCount(2);
@@ -88,9 +85,8 @@ test("settings configures and verifies a session, encrypts directly, and revokes
   await expect(page.locator(".file-content-thumbnail")).toContainText("会话秘密");
   await action(page, "清除会话授权");
   await expect(page.locator(".component-locked")).toHaveCount(2);
-  await openManagement(page);
   await expect(page.getByLabel("主密码管理")).toContainText("已设置 · 未验证");
-  await page.keyboard.press("Escape");
+  await closeSettings(page);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.locator(".component-locked")).toHaveCount(2);
   await note(page, "需要再次验证");
@@ -129,7 +125,8 @@ test("changing the password checks both inputs, preserves latest open edits, and
   await submit(page, { 原密码: password, 确认新密码: "mismatch" });
   await expect(page.getByRole("alert")).toHaveText("两次输入的密码不一致");
   await submit(page, { 确认新密码: nextPassword });
-  await noDialog(page);
+  await expect(page.getByLabel("主密码管理")).toContainText("已设置 · 已验证");
+  await closeSettings(page);
   await expect(page.locator(".component-locked")).toBeVisible();
   const raw = await persisted(page);
   expect(raw).not.toContain("未丢失的最新编辑");
@@ -314,7 +311,7 @@ test("a failed IndexedDB commit leaves the original password and open edits usab
   expect(JSON.parse(await persisted(page)).lockProfile).toEqual(
     originalProfile,
   );
-  await page.keyboard.press("Escape");
+  await closeSettings(page);
   await expect(page.locator(".file-content-thumbnail")).toContainText("保存失败仍保留的内容");
   await page.reload();
   await menu(page, "密码解锁");

@@ -17,6 +17,7 @@ import {
 import { EditorView } from "prosemirror-view";
 import { keymap } from "prosemirror-keymap";
 import { history, undo, redo } from "prosemirror-history";
+import { parseMarkdownAst, type MdastNode } from "./markdownAst";
 
 export type MarkdownCommand =
   | "bold"
@@ -407,99 +408,10 @@ const ORDERED_LIST_LINE_RE = /^([ \t]*)(\d{1,9})([.)])[ \t]+(.*)$/;
 
 type TableAlign = "left" | "center" | "right" | null;
 
-function expandTabs(line: string): string {
-  return line.replace(/\t/g, "  ");
-}
-
-function leadingSpaces(line: string): number {
-  let n = 0;
-  for (let i = 0; i < line.length; i++) {
-    if (line[i] === " ") n++;
-    else if (line[i] === "\t") n += 2;
-    else break;
-  }
-  return n;
-}
-
-function stripLeadingColumns(line: string, cols: number): string {
-  let removed = 0;
-  let idx = 0;
-  while (idx < line.length && removed < cols) {
-    if (line[idx] === " ") {
-      removed += 1;
-      idx++;
-    } else if (line[idx] === "\t") {
-      removed += 2;
-      idx++;
-    } else {
-      break;
-    }
-  }
-  return line.slice(idx);
-}
-
-function splitTableRow(line: string): string[] | null {
-  if (!line.includes("|")) return null;
-  let trimmed = line.trim();
-  if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
-  if (trimmed.endsWith("|") && !trimmed.endsWith("\\|")) {
-    trimmed = trimmed.slice(0, -1);
-  }
-  const cells: string[] = [];
-  let current = "";
-  let inCode = false;
-  let codeTicks = 0;
-  for (let i = 0; i < trimmed.length; i++) {
-    const ch = trimmed[i];
-    if (ch === "\\" && !inCode && i + 1 < trimmed.length) {
-      if (trimmed[i + 1] === "|") {
-        current += "|";
-        i++;
-        continue;
-      }
-      current += ch + trimmed[i + 1];
-      i++;
-      continue;
-    }
-    if (ch === "`") {
-      let run = 1;
-      while (trimmed[i + run] === "`") run++;
-      if (!inCode) {
-        inCode = true;
-        codeTicks = run;
-      } else if (run === codeTicks) {
-        inCode = false;
-        codeTicks = 0;
-      }
-      current += trimmed.slice(i, i + run);
-      i += run - 1;
-      continue;
-    }
-    if (ch === "|" && !inCode) {
-      cells.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  cells.push(current.trim());
-  return cells.length > 0 ? cells : null;
-}
-
-function parseTableAlignRow(line: string): TableAlign[] | null {
-  const cells = splitTableRow(line);
-  if (!cells || cells.length === 0) return null;
-  const aligns: TableAlign[] = [];
-  for (const cell of cells) {
-    if (!/^:?-{1,}:?$/.test(cell)) return null;
-    const left = cell.startsWith(":");
-    const right = cell.endsWith(":");
-    aligns.push(
-      left && right ? "center" : right ? "right" : left ? "left" : null,
-    );
-  }
-  return aligns;
-}
+type MarkdownDefinition = {
+  url: string;
+  title: string | null;
+};
 
 function appendTextNode(
   out: PmNode[],
@@ -515,666 +427,328 @@ function appendTextNode(
   out.push(markdownSchema.text(text, marks));
 }
 
-function findClosingDelimiter(
-  src: string,
-  from: number,
-  delim: string,
-): number {
-  for (let i = from; i <= src.length - delim.length; i++) {
-    if (src[i] === "\\") {
-      i++;
-      continue;
+function collectDefinitions(
+  node: MdastNode,
+  out: Map<string, MarkdownDefinition>,
+): void {
+  if (node.type === "definition" && node.identifier && node.url) {
+    const key = node.identifier.trim().toLowerCase();
+    if (key && !out.has(key)) {
+      out.set(key, {
+        url: node.url,
+        title: node.title ?? null,
+      });
     }
-    if (src[i] === "`") {
-      let ticks = 1;
-      while (src[i + ticks] === "`") ticks++;
-      const close = src.indexOf("`".repeat(ticks), i + ticks);
-      if (close !== -1) {
-        i = close + ticks - 1;
-        continue;
-      }
-    }
-    if (src.startsWith(delim, i)) {
-      if (delim.length === 1 && src[i + 1] === delim) {
-        i++;
-        continue;
-      }
-      if (delim === "_" && /\w/.test(src[i - 1] || "") && /\w/.test(src[i + 1] || "")) {
-        continue;
-      }
-      if (i > from && !/^\s$/.test(src[i - 1])) {
-        return i;
-      }
-    }
+    return;
   }
-  return -1;
+  if (!node.children) return;
+  for (const child of node.children) {
+    collectDefinitions(child, out);
+  }
 }
 
-function findBalancedBrackets(src: string, openIndex: number): number {
-  let depth = 0;
-  for (let i = openIndex; i < src.length; i++) {
-    const ch = src[i];
-    if (ch === "\\") {
-      i++;
-      continue;
-    }
-    if (ch === "`") {
-      let ticks = 1;
-      while (src[i + ticks] === "`") ticks++;
-      const close = src.indexOf("`".repeat(ticks), i + ticks);
-      if (close !== -1) {
-        i = close + ticks - 1;
-        continue;
-      }
-    }
-    if (ch === "[") depth++;
-    else if (ch === "]") {
-      depth--;
-      if (depth === 0) return i;
-    }
-  }
-  return -1;
-}
-
-function parseLinkDestination(
-  src: string,
-  parenStart: number,
-): { url: string; title: string | null; endIndex: number } | null {
-  if (src[parenStart] !== "(") return null;
-  let i = parenStart + 1;
-  while (i < src.length && /[ \t\n]/.test(src[i])) i++;
-
-  let url = "";
-  if (src[i] === "<") {
-    const closeAngle = src.indexOf(">", i + 1);
-    if (closeAngle === -1) return null;
-    url = src.slice(i + 1, closeAngle);
-    i = closeAngle + 1;
-  } else {
-    let parenDepth = 0;
-    const urlStart = i;
-    while (i < src.length) {
-      const ch = src[i];
-      if (ch === "\\") {
-        i += 2;
-        continue;
-      }
-      if (/[ \t\r\n]/.test(ch)) break;
-      if (ch === "(") parenDepth++;
-      else if (ch === ")") {
-        if (parenDepth === 0) break;
-        parenDepth--;
-      }
-      i++;
-    }
-    url = src.slice(urlStart, i).replace(/\\([\\()[\]])/g, "$1");
-  }
-
-  while (i < src.length && /[ \t\r\n]/.test(src[i])) i++;
-  let title: string | null = null;
-  if (src[i] === '"' || src[i] === "'" || src[i] === "(") {
-    const quote = src[i] === "(" ? ")" : src[i];
-    i++;
-    const titleStart = i;
-    while (i < src.length && src[i] !== quote) {
-      if (src[i] === "\\") i++;
-      i++;
-    }
-    if (src[i] !== quote) return null;
-    title = src.slice(titleStart, i).replace(/\\(.)/g, "$1");
-    i++;
-    while (i < src.length && /[ \t\r\n]/.test(src[i])) i++;
-  }
-
-  if (src[i] !== ")") return null;
-  return { url, title, endIndex: i + 1 };
-}
-
-function parseInlineMarkdown(
-  src: string,
+function convertInlineNodes(
+  nodes: MdastNode[] | undefined,
+  defs: Map<string, MarkdownDefinition>,
   activeMarks: readonly Mark[] = [],
 ): PmNode[] {
   const out: PmNode[] = [];
-  let i = 0;
-  let plain = "";
-
-  const flushPlain = () => {
-    if (plain) {
-      appendTextNode(out, plain, activeMarks);
-      plain = "";
-    }
-  };
-
-  while (i < src.length) {
-    const ch = src[i];
-
-    // Hard line break: two+ spaces or backslash before \n; bare \n is a soft space
-    if (ch === "\n") {
-      plain += " ";
-      i++;
-      continue;
-    }
-
-    if (
-      (ch === "\\" && src[i + 1] === "\n") ||
-      (ch === " " && src[i + 1] === " " && /^ +\n/.test(src.slice(i)))
-    ) {
-      flushPlain();
-      const nl = src.indexOf("\n", i);
-      out.push(markdownSchema.nodes.hard_break.create());
-      i = nl + 1;
-      continue;
-    }
-
-    // Backslash escape
-    if (ch === "\\" && i + 1 < src.length && /[\\`*_~[\]()#+\-.!|>|<]/.test(src[i + 1])) {
-      plain += src[i + 1];
-      i += 2;
-      continue;
-    }
-
-    // Inline code span
-    if (ch === "`") {
-      let ticks = 1;
-      while (src[i + ticks] === "`") ticks++;
-      const fence = "`".repeat(ticks);
-      const close = src.indexOf(fence, i + ticks);
-      if (close !== -1 && (src[close + ticks] !== "`" || ticks > 1)) {
-        let content = src.slice(i + ticks, close).replace(/\n/g, " ");
-        if (
-          content.length >= 2 &&
-          content.startsWith(" ") &&
-          content.endsWith(" ") &&
-          content.trim().length > 0
-        ) {
-          content = content.slice(1, -1);
-        }
-        flushPlain();
-        const nextMarks = markdownSchema.marks.code
-          .create()
-          .addToSet(activeMarks);
-        appendTextNode(out, content, nextMarks);
-        i = close + ticks;
-        continue;
+  if (!nodes) return out;
+  for (const node of nodes) {
+    switch (node.type) {
+      case "text": {
+        const value = (node.value || "").replace(/\r?\n/g, " ");
+        appendTextNode(out, value, activeMarks);
+        break;
       }
-    }
-
-    // Image: ![alt](src "title")
-    if (ch === "!" && src[i + 1] === "[") {
-      const labelClose = findBalancedBrackets(src, i + 1);
-      if (labelClose !== -1 && src[labelClose + 1] === "(") {
-        const dest = parseLinkDestination(src, labelClose + 1);
-        if (dest) {
-          const safeSrc = sanitizeMarkdownUrl(dest.url);
-          if (safeSrc) {
-            flushPlain();
-            out.push(
-              markdownSchema.nodes.image.create({
-                src: safeSrc,
-                alt: src.slice(i + 2, labelClose),
-                title: dest.title,
-              }),
-            );
-            i = dest.endIndex;
-            continue;
-          }
-        }
-      }
-    }
-
-    // Link: [label](href "title")
-    if (ch === "[") {
-      const labelClose = findBalancedBrackets(src, i);
-      if (labelClose !== -1 && src[labelClose + 1] === "(") {
-        const dest = parseLinkDestination(src, labelClose + 1);
-        if (dest) {
-          const safeHref = sanitizeMarkdownUrl(dest.url);
-          if (safeHref) {
-            flushPlain();
-            const linkMark = markdownSchema.marks.link.create({
-              href: safeHref,
-              title: dest.title,
-            });
-            const labelNodes = parseInlineMarkdown(
-              src.slice(i + 1, labelClose),
-              linkMark.addToSet(activeMarks),
-            );
-            if (labelNodes.length > 0) {
-              out.push(...labelNodes);
-            }
-            i = dest.endIndex;
-            continue;
-          }
-        }
-      }
-    }
-
-    // Autolink: <https://...>
-    if (ch === "<") {
-      const auto = /^<(https?:\/\/[^\s>]+)>/i.exec(src.slice(i));
-      if (auto) {
-        const safeHref = sanitizeMarkdownUrl(auto[1]);
-        if (safeHref) {
-          flushPlain();
-          const linkMark = markdownSchema.marks.link.create({ href: safeHref });
-          appendTextNode(out, auto[1], linkMark.addToSet(activeMarks));
-          i += auto[0].length;
-          continue;
-        }
-      }
-    }
-
-    // Triple emphasis ***text*** or ___text___
-    if ((src.startsWith("***", i) || src.startsWith("___", i)) && src[i + 3] && !/\s/.test(src[i + 3])) {
-      const delim = src.slice(i, i + 3);
-      const close = findClosingDelimiter(src, i + 3, delim);
-      if (close !== -1) {
-        flushPlain();
-        let nextMarks = markdownSchema.marks.strong.create().addToSet(activeMarks);
-        nextMarks = markdownSchema.marks.em.create().addToSet(nextMarks);
-        out.push(...parseInlineMarkdown(src.slice(i + 3, close), nextMarks));
-        i = close + 3;
-        continue;
-      }
-    }
-
-    // Strong **text** or __text__
-    if ((src.startsWith("**", i) || src.startsWith("__", i)) && src[i + 2] && !/\s/.test(src[i + 2])) {
-      const delim = src.slice(i, i + 2);
-      const close = findClosingDelimiter(src, i + 2, delim);
-      if (close !== -1) {
-        flushPlain();
+      case "strong": {
         const nextMarks = markdownSchema.marks.strong
           .create()
           .addToSet(activeMarks);
-        out.push(...parseInlineMarkdown(src.slice(i + 2, close), nextMarks));
-        i = close + 2;
-        continue;
+        out.push(...convertInlineNodes(node.children, defs, nextMarks));
+        break;
       }
-    }
-
-    // Strikethrough ~~text~~
-    if (src.startsWith("~~", i) && src[i + 2] && !/\s/.test(src[i + 2])) {
-      const close = findClosingDelimiter(src, i + 2, "~~");
-      if (close !== -1) {
-        flushPlain();
+      case "emphasis": {
+        const nextMarks = markdownSchema.marks.em
+          .create()
+          .addToSet(activeMarks);
+        out.push(...convertInlineNodes(node.children, defs, nextMarks));
+        break;
+      }
+      case "delete": {
         const nextMarks = markdownSchema.marks.strike
           .create()
           .addToSet(activeMarks);
-        out.push(...parseInlineMarkdown(src.slice(i + 2, close), nextMarks));
-        i = close + 2;
-        continue;
+        out.push(...convertInlineNodes(node.children, defs, nextMarks));
+        break;
       }
-    }
-
-    // Italic *text* or _text_
-    if ((ch === "*" || ch === "_") && src[i + 1] && !/\s/.test(src[i + 1])) {
-      const underscoreBlocked =
-        ch === "_" && i > 0 && /\w/.test(src[i - 1] || "");
-      if (!underscoreBlocked) {
-        const close = findClosingDelimiter(src, i + 1, ch);
-        if (close !== -1) {
-          flushPlain();
-          const nextMarks = markdownSchema.marks.em
+      case "inlineCode": {
+        const value = node.value || "";
+        if (value) {
+          const nextMarks = markdownSchema.marks.code
             .create()
             .addToSet(activeMarks);
-          out.push(...parseInlineMarkdown(src.slice(i + 1, close), nextMarks));
-          i = close + 1;
-          continue;
+          appendTextNode(out, value, nextMarks);
         }
+        break;
+      }
+      case "link": {
+        const href = sanitizeMarkdownUrl(node.url || "");
+        const nextMarks = href
+          ? markdownSchema.marks.link
+              .create({ href, title: node.title ?? null })
+              .addToSet(activeMarks)
+          : activeMarks;
+        out.push(...convertInlineNodes(node.children, defs, nextMarks));
+        break;
+      }
+      case "linkReference": {
+        const def = node.identifier
+          ? defs.get(node.identifier.trim().toLowerCase())
+          : undefined;
+        const href = def ? sanitizeMarkdownUrl(def.url) : "";
+        const nextMarks = href
+          ? markdownSchema.marks.link
+              .create({ href, title: def?.title ?? null })
+              .addToSet(activeMarks)
+          : activeMarks;
+        out.push(...convertInlineNodes(node.children, defs, nextMarks));
+        break;
+      }
+      case "image":
+      case "imageReference": {
+        const def =
+          node.type === "imageReference" && node.identifier
+            ? defs.get(node.identifier.trim().toLowerCase())
+            : undefined;
+        const rawUrl = node.type === "image" ? node.url || "" : def?.url || "";
+        const safeSrc = sanitizeMarkdownUrl(rawUrl);
+        if (safeSrc) {
+          out.push(
+            markdownSchema.nodes.image.create(
+              {
+                src: safeSrc,
+                alt: node.alt || "",
+                title: (node.type === "image" ? node.title : def?.title) ?? null,
+              },
+              null,
+              activeMarks,
+            ),
+          );
+        } else if (node.alt) {
+          appendTextNode(out, node.alt, activeMarks);
+        }
+        break;
+      }
+      case "break": {
+        out.push(markdownSchema.nodes.hard_break.create());
+        break;
+      }
+      case "footnoteReference": {
+        if (node.identifier) {
+          appendTextNode(out, `[^${node.identifier}]`, activeMarks);
+        }
+        break;
+      }
+      case "html":
+        break;
+      default: {
+        if (node.children) {
+          out.push(...convertInlineNodes(node.children, defs, activeMarks));
+        } else if (node.value) {
+          appendTextNode(out, node.value, activeMarks);
+        }
+        break;
       }
     }
-
-    plain += ch;
-    i++;
   }
-
-  flushPlain();
   return out;
 }
 
-type ListKind = "task" | "bullet" | "ordered";
-
-type ParsedListLine = {
-  kind: ListKind;
-  indent: number;
-  contentIndent: number;
-  start?: number;
-  checked?: boolean;
-  text: string;
-};
-
-function matchListLine(line: string): ParsedListLine | null {
-  const expanded = expandTabs(line);
-  const task = TASK_LIST_LINE_RE.exec(expanded);
-  if (task) {
-    return {
-      kind: "task",
-      indent: task[1].length,
-      contentIndent: task[1].length + 2,
-      checked: task[4].toLowerCase() === "x",
-      text: task[5] ?? "",
-    };
+function normalizeItemContent(
+  children: MdastNode[] | undefined,
+  defs: Map<string, MarkdownDefinition>,
+): PmNode[] {
+  const blocks = convertBlockNodes(children, defs);
+  if (blocks.length === 0) {
+    return [markdownSchema.nodes.paragraph.create()];
   }
-  const bullet = BULLET_LIST_LINE_RE.exec(expanded);
-  if (bullet) {
-    return {
-      kind: "bullet",
-      indent: bullet[1].length,
-      contentIndent: bullet[1].length + 2,
-      text: bullet[3] ?? "",
-    };
+  if (blocks[0].type !== markdownSchema.nodes.paragraph) {
+    return [markdownSchema.nodes.paragraph.create(), ...blocks];
   }
-  const ordered = ORDERED_LIST_LINE_RE.exec(expanded);
-  if (ordered) {
-    return {
-      kind: "ordered",
-      indent: ordered[1].length,
-      contentIndent: ordered[1].length + ordered[2].length + 2,
-      start: Number.parseInt(ordered[2], 10) || 1,
-      text: ordered[4] ?? "",
-    };
-  }
-  return null;
+  return blocks;
 }
 
-function isBlockStart(line: string): boolean {
-  return (
-    FENCE_OPEN_RE.test(line) ||
-    ATX_HEADING_RE.test(line) ||
-    HR_RE.test(line) ||
-    BQ_RE.test(line) ||
-    matchListLine(line) !== null
-  );
-}
-
-function parseBlockLines(lines: string[]): PmNode[] {
-  const blocks: PmNode[] = [];
+function convertListNode(
+  node: MdastNode,
+  defs: Map<string, MarkdownDefinition>,
+): PmNode[] {
+  const items = node.children || [];
+  if (items.length === 0) return [];
+  const ordered = Boolean(node.ordered);
+  const baseStart =
+    typeof node.start === "number" && Number.isFinite(node.start) && node.start > 0
+      ? node.start
+      : 1;
+  const out: PmNode[] = [];
   let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i];
-
-    // Blank line
-    if (!line.trim()) {
+  while (i < items.length) {
+    const isTask = typeof items[i].checked === "boolean";
+    const group: MdastNode[] = [];
+    const groupOffset = i;
+    while (i < items.length && (typeof items[i].checked === "boolean") === isTask) {
+      group.push(items[i]);
       i++;
-      continue;
     }
-
-    // Fenced code block
-    const fence = FENCE_OPEN_RE.exec(line);
-    if (fence) {
-      const markerChar = fence[1][0];
-      const markerLen = fence[1].length;
-      const language = fence[2].trim().split(/\s+/)[0] || "";
-      const codeLines: string[] = [];
-      i++;
-      const closeRe = new RegExp(`^ {0,3}${markerChar}{${markerLen},}[ \\t]*$`);
-      while (i < lines.length && !closeRe.test(lines[i])) {
-        codeLines.push(lines[i]);
-        i++;
-      }
-      if (i < lines.length) i++;
-      const codeText = codeLines.join("\n");
-      blocks.push(
-        markdownSchema.nodes.code_block.create(
-          { language },
-          codeText ? markdownSchema.text(codeText) : undefined,
+    if (isTask) {
+      const taskNodes = group.map((item) =>
+        markdownSchema.nodes.task_item.create(
+          { checked: Boolean(item.checked) },
+          normalizeItemContent(item.children, defs),
         ),
       );
-      continue;
-    }
-
-    // Horizontal rule
-    if (HR_RE.test(line)) {
-      blocks.push(markdownSchema.nodes.horizontal_rule.create());
-      i++;
-      continue;
-    }
-
-    // ATX Heading
-    const heading = ATX_HEADING_RE.exec(line);
-    if (heading) {
-      const level = heading[1].length;
-      const text = (heading[2] || "").trim();
-      blocks.push(
-        markdownSchema.nodes.heading.create(
-          { level },
-          parseInlineMarkdown(text),
-        ),
-      );
-      i++;
-      continue;
-    }
-
-    // Blockquote
-    const bq = BQ_RE.exec(line);
-    if (bq) {
-      const bqLines: string[] = [bq[1]];
-      i++;
-      while (i < lines.length) {
-        const nextBq = BQ_RE.exec(lines[i]);
-        if (nextBq) {
-          bqLines.push(nextBq[1]);
-          i++;
-        } else if (lines[i].trim() && !isBlockStart(lines[i])) {
-          bqLines.push(lines[i]);
-          i++;
-        } else {
-          break;
-        }
-      }
-      const inner = parseBlockLines(bqLines);
-      blocks.push(
-        markdownSchema.nodes.blockquote.create(
+      out.push(markdownSchema.nodes.task_list.create(null, taskNodes));
+    } else {
+      const itemNodes = group.map((item) =>
+        markdownSchema.nodes.list_item.create(
           null,
-          inner.length > 0 ? inner : [markdownSchema.nodes.paragraph.create()],
+          normalizeItemContent(item.children, defs),
         ),
       );
-      continue;
-    }
-
-    // GFM Pipe Table
-    if (i + 1 < lines.length) {
-      const headerCells = splitTableRow(line);
-      const aligns = parseTableAlignRow(lines[i + 1]);
-      if (headerCells && aligns && headerCells.length === aligns.length) {
-        const colCount = aligns.length;
-        const rows: PmNode[] = [];
-        rows.push(
-          markdownSchema.nodes.table_row.create(
-            null,
-            aligns.map((align, col) =>
-              markdownSchema.nodes.table_header.create(
-                { align },
-                parseInlineMarkdown(headerCells[col] || ""),
-              ),
-            ),
-          ),
-        );
-        i += 2;
-        while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
-          if (isBlockStart(lines[i])) break;
-          const rowCells = splitTableRow(lines[i]);
-          if (!rowCells) break;
-          rows.push(
-            markdownSchema.nodes.table_row.create(
-              null,
-              aligns.map((align, col) =>
-                markdownSchema.nodes.table_cell.create(
-                  { align },
-                  parseInlineMarkdown(rowCells[col] || ""),
-                ),
-              ),
-            ),
-          );
-          i++;
-        }
-        blocks.push(markdownSchema.nodes.table.create(null, rows));
-        continue;
-      }
-    }
-
-    // List (task_list / bullet_list / ordered_list)
-    const firstItem = matchListLine(line);
-    if (firstItem) {
-      const listKind = firstItem.kind;
-      const baseIndent = firstItem.indent;
-      const startNum = firstItem.start ?? 1;
-      const itemNodes: PmNode[] = [];
-
-      while (i < lines.length) {
-        const curItem = matchListLine(lines[i]);
-        if (
-          !curItem ||
-          curItem.indent !== baseIndent ||
-          curItem.kind !== listKind
-        ) {
-          break;
-        }
-
-        const itemFirstLines: string[] = [curItem.text];
-        const nestedLines: string[] = [];
-        const minSubIndent = baseIndent + 2;
-        i++;
-
-        while (i < lines.length) {
-          const next = lines[i];
-          if (!next.trim()) {
-            // Peek next non-blank line to see whether it belongs inside this item or starts another sibling/block
-            let peek = i + 1;
-            while (peek < lines.length && !lines[peek].trim()) peek++;
-            if (peek >= lines.length) {
-              i = peek;
-              break;
-            }
-            const nextNonBlankIndent = leadingSpaces(lines[peek]);
-            const nextSibling = matchListLine(lines[peek]);
-            if (
-              nextNonBlankIndent >= minSubIndent ||
-              (nextSibling &&
-                nextSibling.indent === baseIndent &&
-                nextSibling.kind === listKind)
-            ) {
-              // If continuing inside this item (indented >= minSubIndent), record blank line for nested block parsing
-              if (nextNonBlankIndent >= minSubIndent) {
-                nestedLines.push("");
-                i++;
-                continue;
-              }
-              // Blank line between sibling items of this list
-              i++;
-              break;
-            }
-            break;
-          }
-
-          const nextIndent = leadingSpaces(next);
-          if (nextIndent >= minSubIndent) {
-            const stripped = stripLeadingColumns(
-              expandTabs(next),
-              Math.min(curItem.contentIndent, nextIndent),
-            );
-            if (nestedLines.length === 0 && !isBlockStart(stripped)) {
-              itemFirstLines.push(stripped);
-            } else {
-              nestedLines.push(stripped);
-            }
-            i++;
-            continue;
-          }
-
-          // Lazy continuation line (non-blank, not starting a new block, not nested)
-          if (!isBlockStart(next) && nestedLines.length === 0) {
-            itemFirstLines.push(next.trimStart());
-            i++;
-            continue;
-          }
-
-          break;
-        }
-
-        const firstParaText = itemFirstLines.join("\n");
-        const firstPara = markdownSchema.nodes.paragraph.create(
-          null,
-          parseInlineMarkdown(firstParaText),
-        );
-        const nestedBlocks = nestedLines.length
-          ? parseBlockLines(nestedLines)
-          : [];
-        const itemChildren = [firstPara, ...nestedBlocks];
-        if (listKind === "task") {
-          itemNodes.push(
-            markdownSchema.nodes.task_item.create(
-              { checked: Boolean(curItem.checked) },
-              itemChildren,
-            ),
-          );
-        } else {
-          itemNodes.push(
-            markdownSchema.nodes.list_item.create(null, itemChildren),
-          );
-        }
-      }
-
-      if (listKind === "task") {
-        blocks.push(markdownSchema.nodes.task_list.create(null, itemNodes));
-      } else if (listKind === "ordered") {
-        blocks.push(
+      if (ordered) {
+        out.push(
           markdownSchema.nodes.ordered_list.create(
-            { start: startNum },
+            { start: baseStart + groupOffset },
             itemNodes,
           ),
         );
       } else {
-        blocks.push(markdownSchema.nodes.bullet_list.create(null, itemNodes));
+        out.push(markdownSchema.nodes.bullet_list.create(null, itemNodes));
       }
-      continue;
     }
+  }
+  return out;
+}
 
-    // Paragraph (join consecutive prose lines cleanly; preserve trailing 2+ spaces / backslash hard breaks)
-    const paraParts: string[] = [line];
-    i++;
-    while (i < lines.length) {
-      const next = lines[i];
-      if (!next.trim() || isBlockStart(next)) break;
-      // Stop before a table header line followed by align row
-      if (
-        i + 1 < lines.length &&
-        splitTableRow(next) &&
-        parseTableAlignRow(lines[i + 1])
-      ) {
+function convertBlockNodes(
+  nodes: MdastNode[] | undefined,
+  defs: Map<string, MarkdownDefinition>,
+): PmNode[] {
+  const blocks: PmNode[] = [];
+  if (!nodes) return blocks;
+  for (const node of nodes) {
+    switch (node.type) {
+      case "heading": {
+        const level = Math.min(6, Math.max(1, Number(node.depth) || 1));
+        blocks.push(
+          markdownSchema.nodes.heading.create(
+            { level },
+            convertInlineNodes(node.children, defs),
+          ),
+        );
         break;
       }
-      paraParts.push(next);
-      i++;
-    }
-    let paraSrc = "";
-    for (let p = 0; p < paraParts.length; p++) {
-      const segment = paraParts[p];
-      if (p === paraParts.length - 1) {
-        paraSrc += segment;
-      } else if (/  +$/.test(segment) || segment.endsWith("\\")) {
-        paraSrc += segment + "\n";
-      } else {
-        paraSrc += segment + "\n";
+      case "paragraph": {
+        blocks.push(
+          markdownSchema.nodes.paragraph.create(
+            null,
+            convertInlineNodes(node.children, defs),
+          ),
+        );
+        break;
+      }
+      case "blockquote": {
+        const inner = convertBlockNodes(node.children, defs);
+        blocks.push(
+          markdownSchema.nodes.blockquote.create(
+            null,
+            inner.length > 0 ? inner : [markdownSchema.nodes.paragraph.create()],
+          ),
+        );
+        break;
+      }
+      case "thematicBreak": {
+        blocks.push(markdownSchema.nodes.horizontal_rule.create());
+        break;
+      }
+      case "code": {
+        const value = node.value || "";
+        blocks.push(
+          markdownSchema.nodes.code_block.create(
+            { language: node.lang || "" },
+            value ? markdownSchema.text(value) : undefined,
+          ),
+        );
+        break;
+      }
+      case "list": {
+        blocks.push(...convertListNode(node, defs));
+        break;
+      }
+      case "table": {
+        const rows = node.children || [];
+        if (rows.length === 0) break;
+        const aligns = (node.align || []).map((a) =>
+          a === "left" || a === "center" || a === "right" ? a : null,
+        );
+        const colCount = Math.max(
+          1,
+          aligns.length,
+          ...rows.map((r) => r.children?.length || 0),
+        );
+        const rowNodes = rows.map((row, rowIndex) => {
+          const cellType =
+            rowIndex === 0
+              ? markdownSchema.nodes.table_header
+              : markdownSchema.nodes.table_cell;
+          const cells = row.children || [];
+          const cellNodes: PmNode[] = [];
+          for (let col = 0; col < colCount; col++) {
+            cellNodes.push(
+              cellType.create(
+                { align: aligns[col] ?? null },
+                convertInlineNodes(cells[col]?.children, defs),
+              ),
+            );
+          }
+          return markdownSchema.nodes.table_row.create(null, cellNodes);
+        });
+        blocks.push(markdownSchema.nodes.table.create(null, rowNodes));
+        break;
+      }
+      case "definition":
+      case "footnoteDefinition":
+      case "html":
+        break;
+      default: {
+        if (node.children) {
+          blocks.push(...convertBlockNodes(node.children, defs));
+        }
+        break;
       }
     }
-    blocks.push(
-      markdownSchema.nodes.paragraph.create(null, parseInlineMarkdown(paraSrc)),
-    );
   }
-
   return blocks;
 }
 
-export function parseMarkdownToDoc(markdown: string): PmNode {
-  const normalized = markdown.replace(/\r\n?/g, "\n");
-  const blocks = normalized ? parseBlockLines(normalized.split("\n")) : [];
+function mdastToProseMirrorDoc(root: MdastNode): PmNode {
+  const defs = new Map<string, MarkdownDefinition>();
+  collectDefinitions(root, defs);
+  const blocks = convertBlockNodes(root.children, defs);
   return markdownSchema.nodes.doc.create(
     null,
     blocks.length > 0 ? blocks : [markdownSchema.nodes.paragraph.create()],
   );
+}
+
+export function parseMarkdownToDoc(markdown: string): PmNode {
+  const normalized = markdown.replace(/\r\n?/g, "\n");
+  if (!normalized) {
+    return markdownSchema.nodes.doc.create(null, [
+      markdownSchema.nodes.paragraph.create(),
+    ]);
+  }
+  return mdastToProseMirrorDoc(parseMarkdownAst(normalized));
 }
 
 function markOpenSyntax(mark: Mark): string {

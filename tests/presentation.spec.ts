@@ -147,12 +147,15 @@ test("migrated groups keep their editable content and positions after navigation
     },
   ]);
   const before = await snapshot(page);
+  await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
   await page.getByRole("button", { name: "进入子画布 资料组" }).click();
   await expect(page.getByText("完整内容甲", { exact: true })).toBeVisible();
+  await page.locator(".card-todo").click({ position: { x: 20, y: 20 } });
   const task = page.getByRole("checkbox", { name: "准备资料" });
   await task.check();
   await saved(page);
   await page.reload();
+  await page.locator(".card-todo").click({ position: { x: 20, y: 20 } });
   await expect(task).toBeChecked();
   await task.uncheck();
   const stripSync = (v: any): any =>

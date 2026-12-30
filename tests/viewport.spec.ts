@@ -1,5 +1,5 @@
 import { openTextEditor } from "./helpers";
-import { openSettings } from "./settings-helper.mjs";
+import { openSettingsDialog } from "./settings-helper.mjs";
 import { test, expect, type Page } from "@playwright/test";
 async function view(page: Page) {
   return page.locator(".world").evaluate((el) => {
@@ -231,9 +231,9 @@ test("flowchart undo/redo tooltips follow cross-platform Cmd/Ctrl convention", a
   // Exit flowchart mode, switch to English, re-enter and check English tooltips
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  await openSettings(page);
-  await page.getByRole("slider", { name: "语言", exact: true }).press("End");
-  await page.keyboard.press("Escape");
+  const dialog = await openSettingsDialog(page, "偏好设置");
+  await dialog.getByRole("slider", { name: "语言", exact: true }).press("End");
+  await dialog.getByRole("button", { name: "Close settings", exact: true }).click();
   await page.locator(".card-flowchart").dblclick();
   await expect(editor).toHaveAttribute("data-flowchart-mode", "active");
   await expect(

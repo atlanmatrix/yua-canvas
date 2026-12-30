@@ -151,15 +151,15 @@
       background-color 140ms ease-out;
   }
 
-  .card:is(:hover, :focus-within, [data-menu-open]) > .connection-port,
+  .card:is(.selected, :focus-within, [data-menu-open]) > .connection-port,
   .connecting .connection-port {
     opacity: 1;
     pointer-events: auto;
   }
 
   .connection-port.image-anchor-port {
-    opacity: 1;
-    pointer-events: auto;
+    opacity: 0;
+    pointer-events: none;
     background-color: transparent;
   }
 
@@ -188,14 +188,16 @@
       transform 140ms ease-out;
   }
 
-  .card:is(:hover, :focus-within, [data-menu-open])
+  .card:is(.selected, :focus-within, [data-menu-open])
     > .connection-port.image-anchor-port,
   .connecting .connection-port.image-anchor-port,
   .connection-port.image-anchor-port:is(:hover, :focus-visible, .target-active) {
+    opacity: 1;
+    pointer-events: auto;
     background-color: var(--accent);
   }
 
-  .card:is(:hover, :focus-within, [data-menu-open])
+  .card:is(.selected, :focus-within, [data-menu-open])
     > .connection-port.image-anchor-port::before,
   .connecting .connection-port.image-anchor-port::before,
   .connection-port.image-anchor-port:is(
@@ -207,7 +209,7 @@
     transform: translate(-50%, -50%) scale(1.4);
   }
 
-  .card:is(:hover, :focus-within, [data-menu-open])
+  .card:is(.selected, :focus-within, [data-menu-open])
     > .connection-port.image-anchor-port
     > svg,
   .connecting .connection-port.image-anchor-port > svg,
@@ -238,7 +240,7 @@
   }
 
   .connection-port:is(:hover, :focus-visible),
-  .card:is(:hover, :focus-within, [data-menu-open])
+  .card:is(.selected, :focus-within, [data-menu-open])
     > .connection-port.image-anchor-port:is(:hover, :focus-visible) {
     background-color: var(--accent-strong);
     color: var(--primary-ink);
@@ -433,7 +435,8 @@
   }
 
   @media (hover: none), (pointer: coarse) {
-    .card .connection-port {
+    .card:is(.selected, :focus-within, [data-menu-open]) > .connection-port,
+    .connecting .connection-port {
       opacity: 1;
       pointer-events: auto;
     }

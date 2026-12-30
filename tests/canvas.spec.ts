@@ -432,6 +432,7 @@ test("moving a migrated canvas at current zoom preserves member spacing", async 
   const container = page.locator('[data-card-id="group"]');
   await expect(page.getByTestId("card")).toHaveCount(2);
   await page.getByRole("button", { name: "放大", exact: true }).click();
+  await container.click();
   const box = (await container.boundingBox())!;
   await page.mouse.move(box.x + 24, box.y + 24);
   await page.mouse.down();
@@ -587,6 +588,7 @@ test("Todo tasks can be created, completed, edited and restored from a backup", 
   await page.keyboard.press("ControlOrMeta+Enter");
   const card = page.getByTestId("card");
   await expect(card).toHaveCount(1);
+  await card.click();
   await expect(
     card.getByRole("checkbox", { name: "准备资料" }),
   ).not.toBeChecked();

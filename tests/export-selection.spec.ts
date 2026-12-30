@@ -1,5 +1,4 @@
 import { test, expect, type Page } from "@playwright/test";
-import { unzipSync, strFromU8 } from "fflate";
 import { PDFDocument } from "pdf-lib";
 import { openSettings } from "./settings-helper.mjs";
 import { pdfFixture } from "./pdf-fixture.mjs";
@@ -61,7 +60,6 @@ async function contextExport(page: Page) {
   await page.getByRole("menuitem", { name: "导出", exact: true }).click();
   const menu = page.getByRole("menu", { name: "导出格式", exact: true });
   await expect(menu.getByRole("menuitem")).toHaveText([
-    "组件压缩包",
     "画布",
     "PNG 图像",
     "PDF 文档",
@@ -101,6 +99,7 @@ test("modifier and marquee selections include only internal edges; H masks a sel
   const a = (await card(page, "a").boundingBox())!,
     b = (await card(page, "b").boundingBox())!;
   await page.mouse.move(Math.min(a.x, b.x) - 25, Math.min(a.y, b.y) - 25);
+  await page.keyboard.down("Shift");
   await page.mouse.down();
   await page.mouse.move(
     Math.max(a.x + a.width, b.x + b.width) + 25,
@@ -108,6 +107,7 @@ test("modifier and marquee selections include only internal edges; H masks a sel
     { steps: 8 },
   );
   await page.mouse.up();
+  await page.keyboard.up("Shift");
   await expect(page.locator(".card.selected")).toHaveCount(2);
   await expect(
     page.locator('[data-connection-id="inside"] .connection-path'),
@@ -128,7 +128,7 @@ test("modifier and marquee selections include only internal edges; H masks a sel
   await expect(page.locator(".connection-path")).toHaveCount(0);
 });
 
-test("selected canvas and ZIP export contain selected cards and internal links; settings ZIP contains the workspace", async ({
+test("selected canvas export contains selected cards and internal links; settings excludes component archive and .zip import", async ({
   page,
 }) => {
   await setup(page);
@@ -141,27 +141,31 @@ test("selected canvas and ZIP export contain selected cards and internal links; 
   expect(snapshot.cards.map((c: any) => c.id)).toEqual(["a", "b"]);
   expect(snapshot.connections.map((c: any) => c.id)).toEqual(["inside"]);
   menu = await contextExport(page);
-  const zip = await bytes(page, () =>
-    menu.getByRole("menuitem", { name: "组件压缩包", exact: true }).click(),
-  );
-  const metadata = JSON.parse(
-    strFromU8(unzipSync(zip.data)["yua-canvas.metadata.json"]),
-  );
-  expect(metadata.cards).toHaveLength(2);
-  expect(metadata.connections).toHaveLength(1);
+  await expect(
+    menu.getByRole("menuitem", { name: "组件压缩包", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await openSettings(page);
   await expect(
     page.getByRole("menu", { name: "导出格式", exact: true }),
   ).toHaveCount(0);
-  await openSettings(page);
-  await page.getByRole("button", { name: "导出", exact: true }).click();
   const whole = await bytes(page, () =>
-    page.getByRole("menuitem", { name: "组件压缩包", exact: true }).click(),
+    page
+      .locator(".settings-popover")
+      .getByRole("button", { name: "导出", exact: true })
+      .click(),
   );
-  expect(
-    JSON.parse(strFromU8(unzipSync(whole.data)["yua-canvas.metadata.json"]))
-      .cards,
-  ).toHaveLength(3);
+  expect(JSON.parse(whole.data.toString()).cards).toHaveLength(3);
+  const accept = await page.getByTestId("import").getAttribute("accept");
+  expect(accept).not.toContain(".zip");
+  await page.getByTestId("files").setInputFiles({
+    name: "plain.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from("PK\x03\x04dummy"),
+  });
+  await expect(
+    page.locator('.card-file[aria-label="plain.zip"]'),
+  ).toHaveCount(1);
 });
 
 test("PDF downloads use a single page sized to the selected components", async ({
@@ -268,21 +272,19 @@ test("dialogs are opaque, controls are lighter, and menu shortcuts remain access
     "rgb(255, 255, 255)",
   );
   await expect(
-    page.getByRole("button", { name: "导入", exact: true }).locator("kbd"),
-  ).toHaveText(/Ctrl\+O|⌘O/);
-  await page.getByRole("button", { name: "导出", exact: true }).focus();
-  await page.keyboard.press("ArrowRight");
+    page
+      .locator(".settings-popover")
+      .getByRole("button", { name: "导入", exact: true }),
+  ).toHaveAttribute("data-tooltip", /Ctrl\+O|⌘O/);
   await expect(
-    page.getByRole("menuitem", { name: "组件压缩包", exact: true }),
-  ).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(
-    page.getByRole("menuitem", { name: "画布", exact: true }),
-  ).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(
-    page.getByRole("button", { name: "导出", exact: true }),
-  ).toBeFocused();
+    page
+      .locator(".settings-popover")
+      .getByRole("button", { name: "导出", exact: true }),
+  ).toHaveAttribute("data-tooltip", /Ctrl\+Shift\+E|⌘⇧E/);
+  await page
+    .locator(".settings-popover")
+    .getByRole("button", { name: "导出", exact: true })
+    .focus();
   await page.keyboard.press("Escape");
   await card(page, "a").click();
   await page.keyboard.press("Enter");
@@ -370,16 +372,14 @@ test.describe("touch export menu", () => {
   }) => {
     await page.goto("/");
     await openSettings(page);
-    await page.getByRole("button", { name: "导出", exact: true }).tap();
-    const menu = page.getByRole("menu", { name: "导出格式", exact: true });
-    await expect(menu.getByRole("menuitem")).toHaveCount(3);
-    const bounds = (await menu.boundingBox())!;
+    const exportBtn = page
+      .locator(".settings-popover")
+      .getByRole("button", { name: "导出", exact: true });
+    const bounds = (await exportBtn.boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(8);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(382);
     await page.screenshot({ path: "/tmp/yua-export-settings-touch.png" });
-    const backup = await bytes(page, () =>
-      menu.getByRole("menuitem", { name: "画布", exact: true }).tap(),
-    );
+    const backup = await bytes(page, () => exportBtn.tap());
     expect(JSON.parse(backup.data.toString()).cards).toHaveLength(0);
     await expect(page.locator(".settings-popover")).not.toBeVisible();
   });
@@ -443,11 +443,13 @@ test("PNG waits for cold file previews inside a migrated canvas", async ({
     ),
   });
   await page.getByRole("button", { name: "确认替换", exact: true }).click();
+  await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
   await page.getByRole("button", { name: "进入子画布 List" }).click();
-  await openSettings(page);
-  await page.getByRole("button", { name: "导出", exact: true }).click();
+  await page.locator(".canvas").click({ button: "right", position: { x: 40, y: 200 } });
+  await page.getByRole("menuitem", { name: "导出", exact: true }).click();
+  const exportMenu = page.getByRole("menu", { name: "导出格式", exact: true });
   const image = await bytes(page, () =>
-    page.getByRole("menuitem", { name: "PNG 图像", exact: true }).click(),
+    exportMenu.getByRole("menuitem", { name: "PNG 图像", exact: true }).click(),
   );
   const red = await page.evaluate(async (b64) => {
     const img = new Image();
@@ -661,6 +663,7 @@ test("exporting from empty space in a child canvas includes its drawing and excl
       },
     },
   ]);
+  await card(page, "child").click({ position: { x: 20, y: 20 } });
   await page.getByRole("button", { name: "进入子画布 子画布" }).click();
   await expect(card(page, "child-note")).toBeVisible();
   await expect(page.locator(".card.selected")).toHaveCount(0);
@@ -679,12 +682,6 @@ test("exporting from empty space in a child canvas includes its drawing and excl
     "child-note",
   ]);
   expect(json.strokes).toEqual([stroke]);
-  const zip = unzipSync((await fromCanvas("组件压缩包")).data);
-  const metadata = JSON.parse(strFromU8(zip["yua-canvas.metadata.json"]));
-  expect(metadata.cards.map((item: { id: string }) => item.id)).toEqual([
-    "child-note",
-  ]);
-  expect(metadata.strokes).toEqual([stroke]);
   const html = (await fromCanvas("HTML 网页")).data.toString();
   expect(html).toContain('data-stroke-id="ink"');
   expect(html).toContain("child-note");

@@ -38,6 +38,22 @@ export function selectedFragment(
     groups: board.groups.filter((g) => family.has(g.id)),
   };
 }
+export function archiveSelection(
+  board: Board,
+  selection: string[],
+  group?: string,
+): Fragment {
+  const fragment = selectedFragment(board, selection, group);
+  const ids = new Set(fragment.groups.map((g) => g.id));
+  for (const card of fragment.cards) {
+    let id = card.group;
+    while (id && !ids.has(id)) {
+      ids.add(id);
+      id = board.groups.find((g) => g.id === id)?.parent;
+    }
+  }
+  return { ...fragment, groups: board.groups.filter((g) => ids.has(g.id)) };
+}
 export function duplicateFragment(
   board: Board,
   fragment: Fragment,

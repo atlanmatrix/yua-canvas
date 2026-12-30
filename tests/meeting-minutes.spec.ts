@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openSettings } from "./settings-helper.mjs";
+import { openSettingsDialog } from "./settings-helper.mjs";
 
 const saved = (page: Page) =>
   expect(
@@ -20,9 +20,7 @@ test.describe("Personal center contacts and meeting minutes workflow", () => {
   }) => {
     await ready(page);
 
-    await openSettings(page);
-    await page.getByRole("button", { name: "个人中心", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "个人中心", exact: true });
+    const dialog = await openSettingsDialog(page, "通讯录");
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("通讯录");
 
@@ -58,16 +56,14 @@ test.describe("Personal center contacts and meeting minutes workflow", () => {
     await dialog.getByRole("button", { name: "删除 王五", exact: true }).click();
     await expect(list.getByRole("listitem")).toHaveCount(1);
 
-    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+    await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await saved(page);
 
     // Persists after reload
     await page.reload();
     await saved(page);
-    await openSettings(page);
-    await page.getByRole("button", { name: "个人中心", exact: true }).click();
-    const afterDialog = page.getByRole("dialog", { name: "个人中心", exact: true });
+    const afterDialog = await openSettingsDialog(page, "通讯录");
     await expect(afterDialog).toContainText("张三");
     await expect(afterDialog).toContainText("首席架构师");
     await expect(afterDialog).toContainText("zhangsan@example.com");
@@ -79,9 +75,7 @@ test.describe("Personal center contacts and meeting minutes workflow", () => {
     await ready(page);
 
     // Pre-seed one contact in Personal Center
-    await openSettings(page);
-    await page.getByRole("button", { name: "个人中心", exact: true }).click();
-    const pc = page.getByRole("dialog", { name: "个人中心", exact: true });
+    const pc = await openSettingsDialog(page, "通讯录");
     await pc.getByRole("button", { name: "新增联系人", exact: true }).click();
     await pc.getByLabel("姓名", { exact: true }).fill("李四");
     await pc.getByLabel("英文名", { exact: true }).fill("Li Si");
@@ -89,7 +83,7 @@ test.describe("Personal center contacts and meeting minutes workflow", () => {
     await pc.getByLabel("职位", { exact: true }).fill("PM");
     await pc.getByLabel("邮箱", { exact: true }).fill("lisi@example.com");
     await pc.getByRole("button", { name: "保存", exact: true }).click();
-    await pc.getByRole("button", { name: "关闭", exact: true }).click();
+    await pc.getByRole("button", { name: "关闭设置", exact: true }).click();
 
     // Right-click canvas -> 新建 -> 会议纪要
     await page.locator(".canvas").click({ button: "right", position: { x: 240, y: 200 } });
@@ -241,12 +235,10 @@ test.describe("Personal center contacts and meeting minutes workflow", () => {
     await saved(page);
 
     // Verify manual attendee was synced into Personal Center -> Contacts
-    await openSettings(page);
-    await page.getByRole("button", { name: "个人中心", exact: true }).click();
-    const pcAfter = page.getByRole("dialog", { name: "个人中心", exact: true });
+    const pcAfter = await openSettingsDialog(page, "通讯录");
     await expect(pcAfter).toContainText("赵六");
     await expect(pcAfter).toContainText("zhaoliu@example.com");
-    await pcAfter.getByRole("button", { name: "关闭", exact: true }).click();
+    await pcAfter.getByRole("button", { name: "关闭设置", exact: true }).click();
 
     // Verify Schedule has the auto-created linked meeting item with Topic title and Attendees details
     await page.getByTestId("schedule-entry").click();
@@ -271,9 +263,7 @@ test.describe("Personal center contacts and meeting minutes workflow", () => {
     await ready(page);
 
     // Seed two contacts
-    await openSettings(page);
-    await page.getByRole("button", { name: "个人中心", exact: true }).click();
-    const pc = page.getByRole("dialog", { name: "个人中心", exact: true });
+    const pc = await openSettingsDialog(page, "通讯录");
 
     await pc.getByRole("button", { name: "新增联系人", exact: true }).click();
     await pc.getByLabel("姓名", { exact: true }).fill("张三");
@@ -286,7 +276,7 @@ test.describe("Personal center contacts and meeting minutes workflow", () => {
     await pc.getByLabel("组织", { exact: true }).fill("产品部");
     await pc.getByRole("button", { name: "保存", exact: true }).click();
 
-    await pc.getByRole("button", { name: "关闭", exact: true }).click();
+    await pc.getByRole("button", { name: "关闭设置", exact: true }).click();
 
     // Create a meeting minutes card
     await page.locator(".canvas").click({ button: "right", position: { x: 120, y: 120 } });
@@ -380,9 +370,7 @@ test.describe("Personal center contacts and meeting minutes workflow", () => {
     await saved(page);
 
     // Confirm quick-added 陈七 was saved to Personal Center contacts
-    await openSettings(page);
-    await page.getByRole("button", { name: "个人中心", exact: true }).click();
-    const pcAfter = page.getByRole("dialog", { name: "个人中心", exact: true });
+    const pcAfter = await openSettingsDialog(page, "通讯录");
     await expect(pcAfter).toContainText("陈七");
   });
 

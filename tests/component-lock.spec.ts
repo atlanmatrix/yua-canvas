@@ -113,6 +113,7 @@ test("removing encryption from an open component verifies the password and keeps
   await expect(page.locator(".file-content-thumbnail")).toHaveText(
     "加密前的文本",
   );
+  await page.getByTestId("card").click();
   await page.locator(".file-content-thumbnail").dblclick();
   await page
     .getByRole("textbox", { name: "文件内容", exact: true })
@@ -264,7 +265,7 @@ test("password locks are encrypted at rest, reject a wrong password, edit only i
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const card = page.getByTestId("card");
   const placeholder = card.locator(".component-locked");
-  await placeholder.click({ position: { x: 24, y: 14 } });
+  await card.click({ position: { x: 24, y: 14 } });
   await expect(card).toHaveClass(/\bselected\b/);
   await expect(card).toHaveCSS("border-top-color", "rgb(37, 99, 235)");
   await expect(placeholder).toHaveCSS(
@@ -289,6 +290,7 @@ test("password locks are encrypted at rest, reject a wrong password, edit only i
   await expect(page.locator(".file-content-thumbnail")).toHaveText(
     "私密文本-绝不能保存明文",
   );
+  await card.click();
   await page.locator(".file-content-thumbnail").dblclick();
   await page
     .getByRole("textbox", { name: "文件内容", exact: true })
@@ -602,6 +604,7 @@ test("new and imported content inside an unlocked encrypted canvas inherits prot
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await menu(page, "密码解锁");
   await submit(page);
+  await page.locator(".card-canvas").click({ position: { x: 20, y: 20 } });
   await page
     .getByRole("button", { name: "进入子画布 子画布", exact: true })
     .click();
@@ -738,7 +741,7 @@ test("encrypted Todo edits update public task references and deleted tasks prune
   expect(result.taskIds).toEqual(["new-task"]);
 });
 
-test("file and canvas envelopes round trip JSON, ZIP and cloud without plaintext or unencrypted assets; tampering fails atomically", async ({
+test("file and canvas envelopes round trip JSON and cloud without plaintext or unencrypted assets; tampering fails atomically", async ({
   page,
 }) => {
   await page.goto("/");
@@ -747,7 +750,6 @@ test("file and canvas envelopes round trip JSON, ZIP and cloud without plaintext
     const { lockCard, unlockCard, sealBoard, createLockProfile } =
       await import("/src/encryption.ts");
     const { importBoard, exportBoard } = await import("/src/storage.ts");
-    const { createArchive, readArchive } = await import("/src/archive.ts");
     const { packCloud } = await import("/src/cloud.ts");
     const profile = await createLockProfile(password);
     const plain = {
@@ -776,12 +778,6 @@ test("file and canvas envelopes round trip JSON, ZIP and cloud without plaintext
     const raw = await exportBoard(board);
     const restored = await importBoard(raw);
     const decoded = await unlockCard(restored.cards[0], password);
-    const zip = await createArchive(board);
-    const archive = await readArchive(
-      new File([zip], "locked.zip", { type: "application/zip" }),
-      { x: 0, y: 0 },
-    );
-    const zipBoard = archive;
     const packed = await packCloud(board);
     const asset = [...packed.assets.values()][0];
     let tamperRejected = false;
@@ -806,8 +802,6 @@ test("file and canvas envelopes round trip JSON, ZIP and cloud without plaintext
       modified: (decoded.blob as File).lastModified,
       packed: JSON.stringify(packed.snapshot),
       assetText: await asset.text(),
-      zipCards: zipBoard.cards.length,
-      zipLock: zipBoard.cards[0].locked,
       tamperRejected,
       stable: (await exportBoard(same)) === (await exportBoard(again)),
     };
@@ -820,8 +814,6 @@ test("file and canvas envelopes round trip JSON, ZIP and cloud without plaintext
   expect(result.fileName).toBe("original.json");
   expect(result.modified).toBe(1234);
   expect(result.bytes).toContain("私密附件");
-  expect(result.zipCards).toBe(1);
-  expect(result.zipLock).toBe(true);
   expect(result.tamperRejected).toBe(true);
   expect(result.stable).toBe(true);
 });

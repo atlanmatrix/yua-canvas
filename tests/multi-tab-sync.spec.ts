@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openSettings } from "./settings-helper.mjs";
+import { openSettingsDialog } from "./settings-helper.mjs";
 
 test("two tabs editing disjoint cards auto-merge silently with zero overwrites", async ({
   context,
@@ -169,75 +169,74 @@ test("target server list defaults only to Official and supports full add, edit, 
     r.fulfill({ json: { data: { user: null } } }),
   );
   await page.goto("/");
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  const menu = page.getByRole("menu", { name: "同步服务器", exact: true });
+  const dialog = await openSettingsDialog(page, "同步设置");
+  const syncPanel = dialog.locator(".settings-sync-panel");
 
   await expect(
-    menu.getByRole("menuitem", { name: "Official", exact: true }),
+    syncPanel.getByRole("button", { name: "Official", exact: true }),
   ).toBeVisible();
   await expect(
-    menu.getByRole("menuitem", { name: "Yua Cloud", exact: true }),
+    syncPanel.getByRole("button", { name: "Yua Cloud", exact: true }),
   ).toHaveCount(0);
   await expect(
-    menu.getByRole("menuitem", { name: "当前站点", exact: true }),
+    syncPanel.getByRole("button", { name: "当前站点", exact: true }),
   ).toHaveCount(0);
   await expect(
-    menu.getByRole("button", { name: "删除服务器：Official" }),
+    syncPanel.getByRole("button", { name: "删除服务器：Official" }),
   ).toHaveCount(0);
   await expect(
-    menu.getByRole("button", { name: "编辑服务器：Official" }),
+    syncPanel.getByRole("button", { name: "编辑服务器：Official" }),
   ).toHaveCount(0);
 
   // Create first custom server
-  await menu.getByRole("menuitem", { name: "新增服务器" }).click();
-  const addDialog = page.getByRole("dialog", { name: "新增服务器" });
-  await addDialog.getByLabel("服务器地址").fill("https://team-a.example");
-  await addDialog.getByLabel("服务器名称").fill("Team Server A");
-  await addDialog.getByRole("button", { name: "确认", exact: true }).click();
-  await page.getByRole("button", { name: "关闭云同步" }).click();
+  await syncPanel.getByRole("button", { name: "新增服务器", exact: true }).click();
+  const addForm = syncPanel.locator('form[aria-label="新增服务器"]');
+  await addForm.getByLabel("服务器地址").fill("https://team-a.example");
+  await addForm.getByLabel("服务器名称").fill("Team Server A");
+  await addForm.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(
+    syncPanel.getByRole("button", { name: "Team Server A", exact: true }),
+  ).toBeVisible();
 
   // Duplicate origin must be rejected when adding
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await menu.getByRole("menuitem", { name: "新增服务器" }).click();
-  await addDialog.getByLabel("服务器地址").fill("https://team-a.example");
-  await addDialog.getByLabel("服务器名称").fill("Duplicate A");
-  await addDialog.getByRole("button", { name: "确认", exact: true }).click();
-  await expect(addDialog.getByRole("alert")).toHaveText("服务器已存在");
-  await addDialog.getByRole("button", { name: "关闭" }).click();
+  await syncPanel.getByRole("button", { name: "新增服务器", exact: true }).click();
+  await addForm.getByLabel("服务器地址").fill("https://team-a.example");
+  await addForm.getByLabel("服务器名称").fill("Duplicate A");
+  await addForm.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(addForm.getByRole("alert")).toHaveText("服务器已存在");
+  await addForm.getByRole("button", { name: "取消", exact: true }).click();
 
   // Edit custom server name and origin
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
-  await menu.getByRole("button", { name: "编辑服务器：Team Server A" }).click();
-  const editDialog = page.getByRole("dialog", { name: "编辑服务器" });
-  await expect(editDialog.getByLabel("服务器名称")).toHaveValue("Team Server A");
-  await editDialog.getByLabel("服务器名称").fill("Team Server B");
-  await editDialog.getByLabel("服务器地址").fill("https://team-b.example");
-  await editDialog.getByRole("button", { name: "确认", exact: true }).click();
+  await syncPanel.getByRole("button", { name: "编辑服务器：Team Server A" }).click();
+  const editForm = syncPanel.locator('form[aria-label="编辑服务器"]');
+  await expect(editForm.getByLabel("服务器名称")).toHaveValue("Team Server A");
+  await editForm.getByLabel("服务器名称").fill("Team Server B");
+  await editForm.getByLabel("服务器地址").fill("https://team-b.example");
+  await editForm.getByRole("button", { name: "确认", exact: true }).click();
 
   await page.reload();
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
+  const reopened = await openSettingsDialog(page, "同步设置");
+  const reopenedPanel = reopened.locator(".settings-sync-panel");
   await expect(
-    menu.getByRole("menuitem", { name: "Team Server B", exact: true }),
+    reopenedPanel.getByRole("button", { name: "Team Server B", exact: true }),
   ).toBeVisible();
   await expect(
-    menu.getByRole("menuitem", { name: "Team Server A", exact: true }),
+    reopenedPanel.getByRole("button", { name: "Team Server A", exact: true }),
   ).toHaveCount(0);
 
-  // Delete custom server via confirmation dialog
-  await menu.getByRole("button", { name: "删除服务器：Team Server B" }).click();
-  const confirmDel = page.getByRole("alertdialog", { name: "确认删除服务器？" });
+  // Delete custom server via inline confirmation
+  await reopenedPanel
+    .getByRole("button", { name: "删除服务器：Team Server B" })
+    .click();
+  const confirmDel = reopenedPanel.getByRole("alertdialog", {
+    name: "确认删除服务器？",
+  });
   await confirmDel.getByRole("button", { name: "确认删除", exact: true }).click();
 
-  await openSettings(page);
-  await page.getByRole("button", { name: "云同步与分享", exact: true }).click();
   await expect(
-    menu.getByRole("menuitem", { name: "Team Server B", exact: true }),
+    reopenedPanel.getByRole("button", { name: "Team Server B", exact: true }),
   ).toHaveCount(0);
   await expect(
-    menu.getByRole("menuitem", { name: "Official", exact: true }),
+    reopenedPanel.getByRole("button", { name: "Official", exact: true }),
   ).toBeVisible();
 });

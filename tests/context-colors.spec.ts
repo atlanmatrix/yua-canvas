@@ -1,7 +1,5 @@
-import { downloadSelectionMenu } from "./helpers";
 import { openSettings, exportCanvas } from "./settings-helper.mjs";
 import { test, expect, type Page, type Locator } from "@playwright/test";
-import { unzipSync, strFromU8 } from "fflate";
 const palette = [
   ["白色", "#ffffff"],
   ["浅粉", "#ffe4e6"],
@@ -100,7 +98,6 @@ async function bytes(page: Page, action: string, rightMenu = false) {
   if (action === "导出画布") await openSettings(page);
   const pending = page.waitForEvent("download");
   if (action === "导出画布") await exportCanvas(page);
-  else if (action === "批量下载") await downloadSelectionMenu(page);
   else
     await page
       .getByRole(rightMenu ? "menuitem" : "button", {
@@ -168,7 +165,7 @@ test("text menus copy and export the clicked text, while attachments export orig
   ).toHaveCount(1);
 });
 
-test("seven horizontal pastel choices color every card type, preserve edges, undo and round-trip through JSON and ZIP", async ({
+test("seven horizontal pastel choices color every card type, preserve edges, undo and round-trip through JSON", async ({
   page,
 }) => {
   await setup(page);

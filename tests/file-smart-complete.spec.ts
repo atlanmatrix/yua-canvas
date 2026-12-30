@@ -1,5 +1,4 @@
 import { test, expect, type Page } from "@playwright/test";
-import { strToU8, zipSync } from "fflate";
 
 const saved = (page: Page) =>
   expect(
@@ -148,43 +147,7 @@ test.describe("legacy text migration into .txt file cards", () => {
       "来自 JSON 的文本",
     );
 
-    // 2. ZIP archive import with legacy kind: "text"
-    const zipBytes = zipSync({
-      "yua-canvas.metadata.json": strToU8(
-        JSON.stringify({
-          format: "yua-canvas",
-          version: 1,
-          groups: [],
-          cards: [
-            {
-              id: "zip-legacy-1",
-              kind: "text",
-              name: "旧归档笔记",
-              x: 520,
-              y: 120,
-              width: 300,
-              height: 160,
-              color: "#fffdf5",
-              file: "files/zip-legacy.txt",
-            },
-          ],
-        }),
-      ),
-      "files/zip-legacy.txt": strToU8("来自 ZIP 的旧文本"),
-    });
-    await page.getByTestId("files").setInputFiles({
-      name: "legacy-note.zip",
-      mimeType: "application/zip",
-      buffer: Buffer.from(zipBytes),
-    });
-    await expect(page.locator(".card-file")).toHaveCount(2);
-    const zipCard = page.locator(".card-file").last();
-    await expect(zipCard.locator(".attachment-title")).toHaveText("旧归档笔记.txt");
-    await expect(zipCard.locator(".file-content-thumbnail")).toContainText(
-      "来自 ZIP 的旧文本",
-    );
-
-    // 3. Locked legacy text card payload decrypts and converts cleanly into .txt
+    // 2. Locked legacy text card payload decrypts and converts cleanly into .txt
     const legacyLockedExport = await page.evaluate(async () => {
       const { createLockProfile, lockCard } = await import("/src/encryption.ts");
       const { exportBoard } = await import("/src/storage.ts");
@@ -223,6 +186,7 @@ test.describe("legacy text migration into .txt file cards", () => {
     await page.getByRole("button", { name: "确认替换" }).click();
     const lockedCard = page.locator('.card-file[data-card-id="locked-legacy-1"]');
     await expect(lockedCard.locator(".component-locked")).toBeVisible();
+    await lockedCard.click({ position: { x: 20, y: 20 } });
     await lockedCard.getByRole("button", { name: "密码解锁" }).click();
     await page
       .getByRole("textbox", { name: "主密码", exact: true })

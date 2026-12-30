@@ -163,6 +163,7 @@ test("moving a migrated container leaves overlapping neighbours stationary", asy
   await page.getByRole("button", { name: "确认替换" }).click();
   const a = page.getByTestId("card").filter({ hasText: "容器" });
   await expect(a).toBeVisible();
+  await a.click();
   await move(page, a, await point(page, 400, 140));
   expect(await noOverlap(page)).toBe(true);
   await move(page, a, await point(page, 730, 140));
@@ -178,6 +179,7 @@ test("moving a migrated container leaves overlapping neighbours stationary", asy
   await page.keyboard.press("ControlOrMeta+z");
   await expect(a).toHaveAttribute("data-group-name", "");
   await page.keyboard.press("ControlOrMeta+z");
+  await a.click();
   await a.getByRole("button", { name: "进入子画布 容器" }).click();
   await expect(page.getByTestId("card")).toHaveText(/甲/);
   expect(await noOverlap(page)).toBe(true);
