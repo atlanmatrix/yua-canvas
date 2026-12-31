@@ -144,4 +144,35 @@ describe("CloudSyncManager", () => {
       manager.dispose();
     }
   });
+
+  test("survives StrictMode start -> stop -> start lifecycle without dropping subscribers", () => {
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: createMemoryStorage(),
+    });
+    const manager = new CloudSyncManager({
+      getBoard: () => emptyBoard,
+      isReady: () => false,
+      restore: () => {},
+    });
+    const listener = vi.fn();
+    const unsub = manager.subscribe(listener);
+
+    try {
+      manager.start();
+      manager.stop();
+      manager.start();
+
+      manager.saveServer("add", "Strict Host", "https://strict.example.com");
+      expect(listener).toHaveBeenCalled();
+      expect(
+        manager
+          .getSnapshot()
+          .servers.some((s) => s.origin === "https://strict.example.com"),
+      ).toBe(true);
+    } finally {
+      unsub();
+      manager.dispose();
+    }
+  });
 });

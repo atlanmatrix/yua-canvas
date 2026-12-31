@@ -1,8 +1,8 @@
 import { defineConfig } from "vite";
 import { execFileSync } from "node:child_process";
 import react from "@vitejs/plugin-react";
-import { canvasPwa } from "./scripts/pwa";
-import { pdfAssets } from "./scripts/pdfAssets";
+import { canvasPwa } from "./scripts/pwa.ts";
+import { pdfAssets } from "./scripts/pdfAssets.ts";
 const dateParts = new Intl.DateTimeFormat("en", {
   timeZone: "Asia/Shanghai",
   year: "numeric",

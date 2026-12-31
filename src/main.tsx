@@ -905,7 +905,7 @@ function App({
           : embedded.navigation;
         const effectiveView = savedView ?? embedded.view;
         const targetPath = resolvedCardPath ?? urlPath;
-        restore(
+        const appliedInitial = restore(
           initialRoot,
           targetPath === undefined ||
             JSON.stringify(targetPath) ===
@@ -916,6 +916,7 @@ function App({
             ? effectiveNavigation
             : { path: targetPath, views: effectiveNavigation?.views || {} },
         );
+        localSyncCoordinator.syncNormalizedBoard(appliedInitial, initialRoot);
         if (urlCardId && resolvedCardPath)
           setPendingCardJump({ path: resolvedCardPath, cardId: urlCardId });
         setReady(true);
@@ -934,11 +935,12 @@ function App({
     navigation,
     {
       onMerged: (merged) => {
-        adoptSyncedBoard(
+        const applied = adoptSyncedBoard(
           merged,
           latestWorkspace.current.view,
           latestWorkspace.current.navigation,
         );
+        localSyncCoordinator.syncNormalizedBoard(applied, merged);
       },
       onConflict: (session) => {
         setLocalConflict(session);
@@ -953,11 +955,12 @@ function App({
       getCurrentView: () => latestWorkspace.current.view,
       getCurrentNavigation: () => latestWorkspace.current.navigation,
       onAdopt: (adopted) => {
-        adoptSyncedBoard(
+        const applied = adoptSyncedBoard(
           adopted,
           latestWorkspace.current.view,
           latestWorkspace.current.navigation,
         );
+        localSyncCoordinator.syncNormalizedBoard(applied, adopted);
         setSaveStatus("已保存至本地");
       },
       onConflict: (session) => {
@@ -2920,11 +2923,12 @@ function App({
       .then((res) => {
         if (res.status === "conflict") setLocalConflict(res);
         else if (res.status === "merged") {
-          adoptSyncedBoard(
+          const applied = adoptSyncedBoard(
             res.board,
             latestWorkspace.current.view,
             latestWorkspace.current.navigation,
           );
+          localSyncCoordinator.syncNormalizedBoard(applied, res.board);
         }
       });
   };
@@ -5813,11 +5817,12 @@ function App({
             latestWorkspace.current.navigation,
           );
           setLocalConflict(null);
-          restore(
+          const applied = restore(
             saved,
             latestWorkspace.current.view,
             latestWorkspace.current.navigation,
           );
+          localSyncCoordinator.syncNormalizedBoard(applied, saved);
           setSaveStatus("已保存至本地");
           notify("已解决多页签冲突");
         }}

@@ -2,10 +2,14 @@
 // scoped styles must keep working when another copy leaves the viewport.
 export function instantiateSvg(source: string, prefix: string) {
   if (!source) return "";
-  const root = new DOMParser().parseFromString(
-    source,
-    "image/svg+xml",
-  ).documentElement;
+  const doc = new DOMParser().parseFromString(source, "image/svg+xml");
+  if (
+    doc.querySelector("parsererror") ||
+    doc.documentElement.nodeName.toLowerCase() !== "svg"
+  ) {
+    return "";
+  }
+  const root = doc.documentElement;
   const ids = new Map<string, string>();
   for (const element of [root, ...root.querySelectorAll("[id]")]) {
     const id = element.getAttribute("id");

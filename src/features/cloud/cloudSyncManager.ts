@@ -119,8 +119,12 @@ export type CloudManagerSnapshot = {
 export type CloudWorkspaceHost = {
   getBoard: () => Board;
   isReady: () => boolean;
-  restore: (b: Board, view?: View, navigation?: Navigation) => void;
-  adoptSynced?: (b: Board, view?: View, navigation?: Navigation) => void;
+  restore: (b: Board, view?: View, navigation?: Navigation) => Board | void;
+  adoptSynced?: (
+    b: Board,
+    view?: View,
+    navigation?: Navigation,
+  ) => Board | void;
   getWorkspaceNav?: () => { view: View; navigation: Navigation } | undefined;
   onOpenSyncSettings?: (serverId: string) => void;
 };
@@ -327,6 +331,8 @@ class ServerSyncSession {
   private pollActive = false;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private realtimeClient: CanvasSyncRealtimeClient | null = null;
+  private started = false;
+  private oauthChecked = false;
   private snapshot: ServerSessionSnapshot;
 
   constructor(
@@ -377,7 +383,10 @@ class ServerSyncSession {
           mode === "replace"
             ? this.host.restore
             : this.host.adoptSynced || this.host.restore;
-        applyFn(adopted.board, resolved.view, resolved.navigation);
+        const applied = applyFn(adopted.board, resolved.view, resolved.navigation);
+        if (applied) {
+          localSyncCoordinator.syncNormalizedBoard(applied, adopted.board);
+        }
         return adopted.board;
       },
       getLegacyBaseline: () => readBaseline(this.metaKey),
@@ -421,11 +430,25 @@ class ServerSyncSession {
       },
     });
     this.snapshot = this.buildSnapshot();
+  }
+
+  start() {
+    if (this.started) return;
+    this.started = true;
+    this.disposed = false;
+    if (this.controller.signal.aborted) {
+      this.controller = new AbortController();
+    }
 
     // Complete returning OAuth login redirect even before Settings opens.
-    if (typeof window !== "undefined" && pendingCallbackServerId() === server.id) {
+    if (
+      !this.oauthChecked &&
+      typeof window !== "undefined" &&
+      pendingCallbackServerId() === this.server.id
+    ) {
+      this.oauthChecked = true;
       this.loggingIn = true;
-      void completeServerLogin(server.id)
+      void completeServerLogin(this.server.id)
         .then((res) => {
           if (this.disposed || !res?.user) return;
           this.applyUser(res.user);
@@ -444,6 +467,8 @@ class ServerSyncSession {
             this.emit();
           }
         });
+    } else {
+      this.oauthChecked = true;
     }
 
     this.ensureSessionProbeIfNeeded();
@@ -1413,14 +1438,25 @@ class ServerSyncSession {
     });
   }
 
-  dispose() {
+  stop() {
+    this.started = false;
     this.disposed = true;
     this.clearPollTimer();
-    if (this.debounceTimer) clearTimeout(this.debounceTimer);
-    if (this.remoteWaitingTimer) clearTimeout(this.remoteWaitingTimer);
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    if (this.remoteWaitingTimer) {
+      clearTimeout(this.remoteWaitingTimer);
+      this.remoteWaitingTimer = null;
+    }
     this.realtimeClient?.stop();
     this.realtimeClient = null;
     this.controller.abort();
+  }
+
+  dispose() {
+    this.stop();
     this.listeners.clear();
   }
 }
@@ -1436,6 +1472,7 @@ export class CloudSyncManager {
   private snapshot: CloudManagerSnapshot;
   private lastBoard: Board | undefined;
   private disposed = false;
+  private started = false;
   private pendingDeepLink: string | null = null;
   private unsubProgress: (() => void) | null = null;
   private onOnline = () => {
@@ -1463,6 +1500,22 @@ export class CloudSyncManager {
     this.lastBoard = host.getBoard();
 
     if (typeof window !== "undefined") {
+      const deepLink =
+        pendingCallbackServerId() ??
+        (location.hash === "#cloud" ? OFFICIAL_SERVER_ID : null);
+      if (deepLink) {
+        this.activeServerId = deepLink;
+        this.pendingDeepLink = deepLink;
+        this.snapshot = this.buildSnapshot();
+      }
+    }
+  }
+
+  start() {
+    if (this.started) return;
+    this.started = true;
+    this.disposed = false;
+    if (typeof window !== "undefined") {
       window.addEventListener("online", this.onOnline);
       window.addEventListener("offline", this.onOffline);
       window.addEventListener("focus", this.onFocus);
@@ -1472,14 +1525,26 @@ export class CloudSyncManager {
           for (const s of this.sessions.values()) s.handleRemoteProgress(payload);
         },
       );
-      const deepLink =
-        pendingCallbackServerId() ??
-        (location.hash === "#cloud" ? OFFICIAL_SERVER_ID : null);
-      if (deepLink) {
-        this.activeServerId = deepLink;
-        this.pendingDeepLink = deepLink;
-        this.snapshot = this.buildSnapshot();
-      }
+    }
+    for (const session of this.sessions.values()) {
+      session.start();
+    }
+  }
+
+  stop() {
+    if (!this.started) return;
+    this.started = false;
+    this.disposed = true;
+    this.unsubProgress?.();
+    this.unsubProgress = null;
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", this.onOnline);
+      window.removeEventListener("offline", this.onOffline);
+      window.removeEventListener("focus", this.onFocus);
+      window.removeEventListener("storage", this.onStorage);
+    }
+    for (const session of this.sessions.values()) {
+      session.stop();
     }
   }
 
@@ -1501,10 +1566,11 @@ export class CloudSyncManager {
       const existing = this.sessions.get(server.id);
       if (existing) existing.updateServer(server);
       else {
-        this.sessions.set(
-          server.id,
-          new ServerSyncSession(server, this.host, () => this.emit()),
+        const session = new ServerSyncSession(server, this.host, () =>
+          this.emit(),
         );
+        this.sessions.set(server.id, session);
+        if (this.started) session.start();
       }
     }
   }
@@ -1701,15 +1767,8 @@ export class CloudSyncManager {
   };
 
   dispose() {
+    this.stop();
     this.disposed = true;
-    this.unsubProgress?.();
-    this.unsubProgress = null;
-    if (typeof window !== "undefined") {
-      window.removeEventListener("online", this.onOnline);
-      window.removeEventListener("offline", this.onOffline);
-      window.removeEventListener("focus", this.onFocus);
-      window.removeEventListener("storage", this.onStorage);
-    }
     for (const session of this.sessions.values()) {
       session.dispose();
     }

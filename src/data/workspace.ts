@@ -269,13 +269,19 @@ export function useCanvasWorkspace() {
     setView,
     navigation,
     setBoard,
-    restore: (root: Board, view?: View, navigation?: Navigation) => {
-      history.reset(root);
-      restoreNavigation(root, view, navigation);
+    restore: (root: Board, view?: View, navigation?: Navigation): Board => {
+      const normalized = history.reset(root);
+      restoreNavigation(normalized, view, navigation);
+      return normalized;
     },
-    adoptSyncedBoard: (root: Board, view?: View, navigation?: Navigation) => {
-      history.adopt(root);
-      restoreNavigation(root, view, navigation);
+    adoptSyncedBoard: (
+      root: Board,
+      view?: View,
+      navigation?: Navigation,
+    ): Board => {
+      const normalized = history.adopt(root);
+      restoreNavigation(normalized, view, navigation);
+      return normalized;
     },
     importSnapshot: ({ board, view, navigation }: WorkspaceSnapshot) => {
       history.end();

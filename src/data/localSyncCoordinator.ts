@@ -251,6 +251,13 @@ class LocalSyncCoordinator {
     this.knownVersion = localVersion;
   }
 
+  syncNormalizedBoard(normalized: Board, raw: Board) {
+    if (normalized === raw) return;
+    if (this.knownBoard === raw || this.savedSourceBoard === raw) {
+      this.savedSourceBoard = normalized;
+    }
+  }
+
   isBoardAlreadySaved(board: Board): boolean {
     return board === this.knownBoard || board === this.savedSourceBoard;
   }

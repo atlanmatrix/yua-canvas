@@ -419,6 +419,7 @@ export async function readRecoverySnapshot(
 
 export async function deleteRecoverySnapshot(id: string): Promise<void> {
   await idbDelete("recovery_history", id);
+  void gcUnreferencedBlobs().catch(() => {});
 }
 
 // Kept separately from the active workspace so adopting cloud content is recoverable.
@@ -461,6 +462,7 @@ export async function readSyncBase(
 
 export async function clearSyncBase(serverId: string): Promise<void> {
   await idbDelete("boards", "cloud-base:" + serverId);
+  void gcUnreferencedBlobs().catch(() => {});
 }
 
 export async function readSyncState(
@@ -634,6 +636,7 @@ export async function saveCanvasClipboard(value: CanvasClipboard): Promise<void>
 
 export async function clearCanvasClipboard(): Promise<void> {
   await idbDelete("boards", "cut-clipboard");
+  void gcUnreferencedBlobs().catch(() => {});
 }
 
 export async function readCanvasClipboard(): Promise<
@@ -657,15 +660,47 @@ export async function gcUnreferencedBlobs(
 ): Promise<number> {
   const db = await openDatabase();
   const referenced = new Set<string>();
+  let deleted = 0;
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(
-      ["boards", "sync_state", "recovery_history"],
-      "readonly",
+      ["boards", "sync_state", "recovery_history", "blobs"],
+      "readwrite",
     );
+    let pendingScans = 3;
+    let settled = false;
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      try {
+        tx.abort();
+      } catch {}
+      reject(err);
+    };
+    const onScanDone = () => {
+      if (--pendingScans > 0 || settled) return;
+      const cutoff = Date.now() - graceMs;
+      const blobCursorReq = tx.objectStore("blobs").openCursor();
+      blobCursorReq.onsuccess = () => {
+        const cursor = blobCursorReq.result;
+        if (!cursor) return;
+        const record = cursor.value as StoredBlobRecord | undefined;
+        const hash = String(cursor.key);
+        if (!referenced.has(hash) && (record?.updatedAt || 0) <= cutoff) {
+          cursor.delete();
+          deleted++;
+        }
+        cursor.continue();
+      };
+      blobCursorReq.onerror = () => fail(blobCursorReq.error);
+    };
+
     const boardsCursor = tx.objectStore("boards").openCursor();
     boardsCursor.onsuccess = () => {
       const cursor = boardsCursor.result;
-      if (!cursor) return;
+      if (!cursor) {
+        onScanDone();
+        return;
+      }
       const key = String(cursor.key);
       if (
         key === "main" ||
@@ -681,50 +716,45 @@ export async function gcUnreferencedBlobs(
       }
       cursor.continue();
     };
+    boardsCursor.onerror = () => fail(boardsCursor.error);
+
     const syncCursor = tx.objectStore("sync_state").openCursor();
     syncCursor.onsuccess = () => {
       const cursor = syncCursor.result;
-      if (!cursor) return;
+      if (!cursor) {
+        onScanDone();
+        return;
+      }
       collectBoardBlobHashes(
         (cursor.value as ServerSyncState | undefined)?.baseBoard,
         referenced,
       );
       cursor.continue();
     };
+    syncCursor.onerror = () => fail(syncCursor.error);
+
     const recCursor = tx.objectStore("recovery_history").openCursor();
     recCursor.onsuccess = () => {
       const cursor = recCursor.result;
-      if (!cursor) return;
+      if (!cursor) {
+        onScanDone();
+        return;
+      }
       collectBoardBlobHashes(
         (cursor.value as RecoveryEntry | undefined)?.board,
         referenced,
       );
       cursor.continue();
     };
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
-  });
+    recCursor.onerror = () => fail(recCursor.error);
 
-  const cutoff = Date.now() - graceMs;
-  let deleted = 0;
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("blobs", "readwrite");
-    const cursorReq = tx.objectStore("blobs").openCursor();
-    cursorReq.onsuccess = () => {
-      const cursor = cursorReq.result;
-      if (!cursor) return;
-      const record = cursor.value as StoredBlobRecord | undefined;
-      const hash = String(cursor.key);
-      if (!referenced.has(hash) && (record?.updatedAt || 0) <= cutoff) {
-        cursor.delete();
-        deleted++;
-      }
-      cursor.continue();
-    };
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
+    tx.onerror = () => {
+      if (!settled) reject(tx.error);
+    };
+    tx.onabort = () => {
+      if (!settled) reject(tx.error);
+    };
   });
   return deleted;
 }

@@ -87,18 +87,19 @@ export function useBoardHistory(attachMeta?: (board: Board) => Board) {
     transaction.current = null;
     setState(current.current);
   };
-  const reset = (raw: Board) => {
+  const reset = (raw: Board): Board => {
     const b = normalize(raw);
     past.current = [];
     future.current = [];
     transaction.current = null;
     current.current = b;
     setState(b);
+    return b;
   };
-  const adopt = (raw: Board) => {
+  const adopt = (raw: Board): Board => {
     const previous = current.current;
     const b = normalize(raw);
-    if (b === previous) return;
+    if (b === previous) return b;
     past.current = past.current.map((snap) =>
       rebaseBoardSnapshot(snap, previous, b),
     );
@@ -114,6 +115,7 @@ export function useBoardHistory(attachMeta?: (board: Board) => Board) {
     }
     current.current = b;
     setState(b);
+    return b;
   };
   const undo = () => {
     end();

@@ -114,7 +114,10 @@ export function CloudSyncProvider({
   }
   const manager = managerRef.current;
 
-  useEffect(() => () => manager.dispose(), [manager]);
+  useEffect(() => {
+    manager.start();
+    return () => manager.stop();
+  }, [manager]);
 
   useEffect(() => {
     const deepLink = manager.consumeInitialDeepLink();

@@ -7,6 +7,8 @@ import {
 } from "../../src/data/blobStore";
 import type { Board, Card } from "../../src/data/boardModel";
 import { rebaseBoardSnapshot } from "../../src/data/historyRebase";
+import { localSyncCoordinator } from "../../src/data/localSyncCoordinator";
+import { instantiateSvg } from "../../src/features/editors/svgPreview";
 
 function makeCard(id: string, overrides: Partial<Card> = {}): Card {
   return {
@@ -173,5 +175,67 @@ describe("historyRebase", () => {
     expect(sub.cards.find((c) => c.id === "n1")?.text).toBe("local-old");
     expect(sub.cards.find((c) => c.id === "n2")?.text).toBe("remote-new");
     expect(rebased.cards.find((c) => c.id === "X")?.text).toBe("user-undo");
+  });
+});
+
+describe("syncNormalizedBoard", () => {
+  it("marks normalized adopted board as already saved without overwriting unrelated boards", () => {
+    const raw = makeBoard("raw", [makeCard("a")]);
+    const normalized = makeBoard("raw", [makeCard("a")]);
+    const other = makeBoard("other", [makeCard("b")]);
+
+    localSyncCoordinator.init(undefined, 0);
+    localSyncCoordinator.markBoardAdopted(raw, 1);
+    expect(localSyncCoordinator.isBoardAlreadySaved(normalized)).toBe(false);
+
+    localSyncCoordinator.syncNormalizedBoard(normalized, raw);
+    expect(localSyncCoordinator.isBoardAlreadySaved(normalized)).toBe(true);
+    expect(localSyncCoordinator.isBoardAlreadySaved(raw)).toBe(true);
+    expect(localSyncCoordinator.isBoardAlreadySaved(other)).toBe(false);
+
+    // Must not associate unrelated boards.
+    const unrelated = makeBoard("unrelated", []);
+    localSyncCoordinator.syncNormalizedBoard(unrelated, other);
+    expect(localSyncCoordinator.isBoardAlreadySaved(unrelated)).toBe(false);
+
+    localSyncCoordinator.init(undefined, 0);
+  });
+});
+
+describe("instantiateSvg parsererror guard", () => {
+  it("returns empty string when DOMParser produces a parsererror or non-svg root", () => {
+    const originalDOMParser = globalThis.DOMParser;
+    class MockDOMParser {
+      parseFromString(src: string) {
+        if (src.includes("broken")) {
+          return {
+            querySelector: (sel: string) =>
+              sel === "parsererror" ? {} : null,
+            documentElement: { nodeName: "parsererror" },
+          };
+        }
+        return {
+          querySelector: () => null,
+          documentElement: { nodeName: "html" },
+        };
+      }
+    }
+    Object.defineProperty(globalThis, "DOMParser", {
+      configurable: true,
+      value: MockDOMParser,
+    });
+    try {
+      expect(instantiateSvg("<svg><broken", "p1")).toBe("");
+      expect(instantiateSvg("<html><body>nope</body></html>", "p1")).toBe("");
+    } finally {
+      if (originalDOMParser === undefined) {
+        delete (globalThis as { DOMParser?: typeof DOMParser }).DOMParser;
+      } else {
+        Object.defineProperty(globalThis, "DOMParser", {
+          configurable: true,
+          value: originalDOMParser,
+        });
+      }
+    }
   });
 });

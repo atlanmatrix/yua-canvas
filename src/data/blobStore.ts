@@ -142,6 +142,7 @@ function restoreBlobFromRecord(
 ): Blob {
   const fallbackType = ref.type || "";
   if (!record || !(record.blob instanceof Blob)) {
+    console.warn("[blobStore] missing blob record for hash:", ref.hash);
     return new Blob([], { type: fallbackType });
   }
   let restored: Blob;
