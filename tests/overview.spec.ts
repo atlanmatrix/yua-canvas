@@ -26,28 +26,56 @@ test("autosave waits 600ms after the last interaction and persists only the late
   await page.clock.pauseAt(new Date("2026-01-01T00:01:00Z"));
   await page.evaluate(() => {
     const writes: unknown[] = [];
+    const blobs = new Map<string, Blob>();
     (window as any).__writes = writes;
+    (window as any).__blobs = blobs;
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (value, key) {
       if (this.name === "boards" && key === "main")
         writes.push(structuredClone(value));
+      else if (this.name === "blobs" && typeof key === "string" && value?.blob instanceof Blob)
+        blobs.set(key, value.blob);
       return put.call(this, value, key!);
     };
   });
   const writes = () =>
-    page.evaluate(async () =>
-      Promise.all(
+    page.evaluate(async () => {
+      const capturedBlobs: Map<string, Blob> = (window as any).__blobs;
+      const readBlob = async (ref: any): Promise<string> => {
+        if (ref && typeof ref.text === "function") return ref.text();
+        if (ref?.__yuaBlobRef === 1 && typeof ref.hash === "string") {
+          const hit = capturedBlobs.get(ref.hash);
+          if (hit) return hit.text();
+          const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = indexedDB.open("yua-canvas");
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+          try {
+            const rec = await new Promise<any>((resolve, reject) => {
+              const req = db.transaction("blobs").objectStore("blobs").get(ref.hash);
+              req.onsuccess = () => resolve(req.result);
+              req.onerror = () => reject(req.error);
+            });
+            return rec?.blob ? rec.blob.text() : "";
+          } finally {
+            db.close();
+          }
+        }
+        return "";
+      };
+      return Promise.all(
         (window as any).__writes.map(async (board: any) => ({
           ...board,
           cards: await Promise.all(
             board.cards.map(async (c: any) => ({
               ...c,
-              _text: c.blob ? await c.blob.text() : c.text,
+              _text: c.blob ? await readBlob(c.blob) : c.text,
             })),
           ),
         })),
-      ),
-    );
+      );
+    });
   await openTextEditor(page);
   await page.getByRole("textbox", { name: "文件内容" }).fill("自动保存内容");
   await page.keyboard.press("ControlOrMeta+Enter");

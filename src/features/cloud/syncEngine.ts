@@ -92,7 +92,7 @@ export type SyncEngineHost = {
   signal: () => AbortSignal;
   getBoard: () => Board;
   isAllowed: (manual: boolean) => boolean;
-  adoptBoard: (board: Board) => Promise<Board>;
+  adoptBoard: (board: Board, mode?: "merge" | "replace") => Promise<Board>;
   getLegacyBaseline: () => SyncBaseline | null;
   writeLegacyBaseline: (baseline: SyncBaseline) => void;
   setRemoteMeta: (
@@ -699,7 +699,7 @@ export class SyncEngine {
         "before-in-flight-merge",
         this.host.server.id,
       );
-      const adopted = await this.host.adoptBoard(merged.merged);
+      const adopted = await this.host.adoptBoard(merged.merged, "merge");
       await this.recordSyncedState({
         owner,
         revision: remote.revision,
@@ -729,7 +729,7 @@ export class SyncEngine {
       throw Error("读取期间发生编辑，请重试");
     }
 
-    const adopted = await this.host.adoptBoard(pulledBoard);
+    const adopted = await this.host.adoptBoard(pulledBoard, manual ? "replace" : "merge");
     this.host.setRemoteMeta(remote.revision, syncedAt);
     this.host.clearConflictState();
     await this.recordSyncedState({
@@ -941,7 +941,7 @@ export class SyncEngine {
           "before-in-flight-merge",
           this.host.server.id,
         );
-        await this.host.adoptBoard(secondary.merged);
+        await this.host.adoptBoard(secondary.merged, "merge");
         // Point baseline to serverMergedBoard/result.revision so next debounced cycle pushes the in-flight delta cleanly.
         await this.recordSyncedState({
           owner,
@@ -966,7 +966,7 @@ export class SyncEngine {
       if (!sourceOverride) {
         await saveRecoverySnapshot(source, "before-merge", this.host.server.id);
       }
-      const adopted = await this.host.adoptBoard(serverMergedBoard);
+      const adopted = await this.host.adoptBoard(serverMergedBoard, sourceOverride ? "replace" : "merge");
       await this.recordSyncedState({
         owner,
         revision: result.revision,
@@ -987,7 +987,7 @@ export class SyncEngine {
 
     let baseBoard = source;
     if (sourceOverride) {
-      baseBoard = await this.host.adoptBoard(sourceOverride);
+      baseBoard = await this.host.adoptBoard(sourceOverride, "replace");
     }
     const packed = await packCloud(baseBoard);
     await this.recordSyncedState({
@@ -1134,7 +1134,7 @@ export class SyncEngine {
     if (!this.host.isAllowed(manual) || this.host.getBoard() !== before) {
       throw Error("读取期间发生编辑，请重试");
     }
-    const adopted = await this.host.adoptBoard(next);
+    const adopted = await this.host.adoptBoard(next, manual ? "replace" : "merge");
     const syncedAt = remote.updated_at || new Date().toISOString();
     this.host.setRemoteMeta(remote.revision, syncedAt, remote.data_url);
     this.host.clearConflictState();
@@ -1179,11 +1179,11 @@ export class SyncEngine {
         if (!sourceOverride) {
           await saveRecoverySnapshot(source, "before-merge", this.host.server.id);
         }
-        baseBoard = await this.host.adoptBoard(unpacked);
+        baseBoard = await this.host.adoptBoard(unpacked, sourceOverride ? "replace" : "merge");
         this.host.refreshRecoveries();
       }
     } else if (sourceOverride) {
-      baseBoard = await this.host.adoptBoard(sourceOverride);
+      baseBoard = await this.host.adoptBoard(sourceOverride, "replace");
     }
     this.host.setRemoteMeta(result.revision, syncedAt, result.data_url);
     this.host.clearConflictState();

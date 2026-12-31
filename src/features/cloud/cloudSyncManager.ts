@@ -361,7 +361,7 @@ class ServerSyncSession {
         !this.disposed &&
         !this.controller.signal.aborted &&
         (manual || this.server.selected),
-      adoptBoard: async (next) => {
+      adoptBoard: async (next, mode = "merge") => {
         const currentNav = this.host.getWorkspaceNav?.();
         const resolved = resolveAdoptedNavigation(
           next,
@@ -373,7 +373,10 @@ class ServerSyncSession {
           resolved.view,
           resolved.navigation,
         );
-        const applyFn = this.host.adoptSynced || this.host.restore;
+        const applyFn =
+          mode === "replace"
+            ? this.host.restore
+            : this.host.adoptSynced || this.host.restore;
         applyFn(adopted.board, resolved.view, resolved.navigation);
         return adopted.board;
       },

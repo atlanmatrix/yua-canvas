@@ -1,4 +1,4 @@
-import { digest } from "./cloud";
+import { blobSha256 as sharedBlobSha256, sha256Bytes } from "../../data/blobHash";
 import { sealBoard } from "../../data/encryption";
 import { importBoard, type Board, type Card } from "../../data";
 
@@ -66,31 +66,17 @@ const MAX_DEPTH = 32;
 const MAX_ELEMENTS = 10000;
 const HEX_64_RE = /^[a-f0-9]{64}$/;
 const textEncoder = new TextEncoder();
-const blobDigestCache = new WeakMap<Blob, Promise<string>>();
 
 function utf8Length(text: string): number {
   return textEncoder.encode(text).length;
 }
 
 export async function sha256Text(text: string): Promise<string> {
-  return digest(textEncoder.encode(text));
+  return sha256Bytes(textEncoder.encode(text));
 }
 
 export function blobSha256(blob: Blob): Promise<string> {
-  if (blob.size > MAX_ASSET_BYTES) {
-    return Promise.reject(Error("单个附件不能超过 25 MB"));
-  }
-  const cached = blobDigestCache.get(blob);
-  if (cached) return cached;
-  const task = blob
-    .arrayBuffer()
-    .then((buf) => digest(buf))
-    .catch((err) => {
-      blobDigestCache.delete(blob);
-      throw err;
-    });
-  blobDigestCache.set(blob, task);
-  return task;
+  return sharedBlobSha256(blob, MAX_ASSET_BYTES);
 }
 
 export function canonicalJson(value: unknown): string {

@@ -1,10 +1,11 @@
 export const DB_NAME = "yua-canvas";
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 export const DB_STORES = [
   "boards",
   "sync_state",
   "sync_objects",
   "recovery_history",
+  "blobs",
 ] as const;
 export type DbStoreName = (typeof DB_STORES)[number];
 
@@ -16,8 +17,23 @@ export function openDatabase(): Promise<IDBDatabase> {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
-      for (const store of DB_STORES) {
-        if (!db.objectStoreNames.contains(store)) db.createObjectStore(store);
+      const tx = request.transaction!;
+      for (const storeName of DB_STORES) {
+        const store = db.objectStoreNames.contains(storeName)
+          ? tx.objectStore(storeName)
+          : db.createObjectStore(storeName);
+        if (
+          (storeName === "sync_objects" || storeName === "blobs") &&
+          !store.indexNames.contains("updatedAt")
+        ) {
+          store.createIndex("updatedAt", "updatedAt", { unique: false });
+        }
+        if (
+          storeName === "recovery_history" &&
+          !store.indexNames.contains("createdAt")
+        ) {
+          store.createIndex("createdAt", "createdAt", { unique: false });
+        }
       }
     };
     request.onsuccess = () => {

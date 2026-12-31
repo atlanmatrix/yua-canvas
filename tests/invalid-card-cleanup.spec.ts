@@ -10,7 +10,7 @@ test("automatically cleans agent, miniature, and unknown invalid card kinds from
 
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open("yua-canvas", 2);
+      const req = indexedDB.open("yua-canvas");
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
@@ -224,7 +224,7 @@ test("automatically cleans agent, miniature, and unknown invalid card kinds from
   // Confirm cleaned board was persisted back to IndexedDB
   const persisted = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open("yua-canvas", 2);
+      const req = indexedDB.open("yua-canvas");
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });

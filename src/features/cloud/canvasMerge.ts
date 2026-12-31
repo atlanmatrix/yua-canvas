@@ -1,4 +1,4 @@
-import { digest } from "./cloud";
+import { blobSha256 } from "../../data/blobHash";
 import { pruneConnections } from "../canvas/connections";
 import { locateBoard } from "../../data/canvasHierarchy";
 import type { ContactEntry } from "../schedule/contactsData";
@@ -73,12 +73,12 @@ export async function hashBoardBlobs(
 ): Promise<WeakMap<Blob, string>> {
   for (const card of board.cards) {
     if (card.blob && !hashes.has(card.blob)) {
-      hashes.set(card.blob, await digest(await card.blob.arrayBuffer()));
+      hashes.set(card.blob, await blobSha256(card.blob));
     }
     if (card.gallery?.length) {
       for (const item of card.gallery) {
         if (item.blob && !hashes.has(item.blob)) {
-          hashes.set(item.blob, await digest(await item.blob.arrayBuffer()));
+          hashes.set(item.blob, await blobSha256(item.blob));
         }
       }
     }

@@ -3,6 +3,7 @@ import { updateGroupMembership } from "../features/canvas/geometry";
 import { useRef, useState } from "react";
 import { emptyBoard, type Board } from ".";
 import { stampBoardChanges } from "../features/cloud/canvasSyncMeta";
+import { rebaseBoardSnapshot } from "./historyRebase";
 function normalize(board: Board, previous?: Board, layout = false): Board {
   let next = board;
   const cards = board.cards.map((card) => {
@@ -94,6 +95,26 @@ export function useBoardHistory(attachMeta?: (board: Board) => Board) {
     current.current = b;
     setState(b);
   };
+  const adopt = (raw: Board) => {
+    const previous = current.current;
+    const b = normalize(raw);
+    if (b === previous) return;
+    past.current = past.current.map((snap) =>
+      rebaseBoardSnapshot(snap, previous, b),
+    );
+    future.current = future.current.map((snap) =>
+      rebaseBoardSnapshot(snap, previous, b),
+    );
+    if (transaction.current) {
+      transaction.current = rebaseBoardSnapshot(
+        transaction.current,
+        previous,
+        b,
+      );
+    }
+    current.current = b;
+    setState(b);
+  };
   const undo = () => {
     end();
     const b = past.current.pop();
@@ -112,5 +133,5 @@ export function useBoardHistory(attachMeta?: (board: Board) => Board) {
       setState(b);
     }
   };
-  return { board, setBoard, reset, begin, end, undo, redo, cancel };
+  return { board, setBoard, reset, adopt, begin, end, undo, redo, cancel };
 }

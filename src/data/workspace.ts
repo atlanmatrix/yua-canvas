@@ -273,6 +273,10 @@ export function useCanvasWorkspace() {
       history.reset(root);
       restoreNavigation(root, view, navigation);
     },
+    adoptSyncedBoard: (root: Board, view?: View, navigation?: Navigation) => {
+      history.adopt(root);
+      restoreNavigation(root, view, navigation);
+    },
     importSnapshot: ({ board, view, navigation }: WorkspaceSnapshot) => {
       history.end();
       history.setBoard(board, { preserveLayout: true, attachMeta: false });

@@ -30,6 +30,7 @@ export function SelectField({
   compact = false,
   autoFocus = false,
   preserveFocus = false,
+  restoreFocusOnSelect = true,
   className,
   menuClassName,
 }: {
@@ -43,6 +44,7 @@ export function SelectField({
   compact?: boolean;
   autoFocus?: boolean;
   preserveFocus?: boolean;
+  restoreFocusOnSelect?: boolean;
   className?: string;
   menuClassName?: string;
 }) {
@@ -142,7 +144,7 @@ export function SelectField({
     if (!opt) return;
     onChange(opt.value);
     setOpen(false);
-    if (!preserveFocus) trigger.current?.focus();
+    if (!preserveFocus && restoreFocusOnSelect) trigger.current?.focus();
   }
 
   const showVisibleLabel = !!label && !hideLabel;

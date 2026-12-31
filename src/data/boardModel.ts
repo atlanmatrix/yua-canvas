@@ -187,6 +187,7 @@ export type RecoveryEntry = {
   createdAt: number;
   reason: string;
   serverId?: string;
+  cardCount?: number;
   board: Board;
 };
 

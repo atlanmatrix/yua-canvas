@@ -4,6 +4,13 @@ import { hasProtected } from "./encryptionSchema";
 import { protectPreviewCaches } from "./previewDisk";
 import { migrateBoard, needsBoardMigration } from "./boardMigrations";
 import {
+  collectBoardBlobHashes,
+  dehydrateBoardBlobs,
+  putBlobsInTx,
+  rehydrateBoardBlobs,
+  type StoredBlobRecord,
+} from "./blobStore";
+import {
   validView,
   type Board,
   type CachedSyncObject,
@@ -20,7 +27,6 @@ import {
   idbClear,
   idbDelete,
   idbGet,
-  idbGetAll,
   idbPut,
   openDatabase,
 } from "./idbClient";
@@ -33,45 +39,74 @@ import {
 
 const MAX_RECOVERY_SNAPSHOTS = 10;
 const MAX_CACHED_SYNC_OBJECTS = 5000;
+const DEFAULT_BLOB_GC_GRACE_MS = 60_000;
 
 async function runBoardMigrations(
   db: IDBDatabase,
   initial: Board | undefined,
+  expectedVersion?: number,
 ): Promise<Board | undefined> {
   let result = initial;
   if (result && needsBoardMigration(result)) {
-    result = await new Promise<Board | undefined>((resolve, reject) => {
-      // Re-read under the write lock so another tab's newer save cannot be overwritten.
-      const tx = db.transaction("boards", "readwrite");
-      const store = tx.objectStore("boards");
-      const r = store.get("main");
-      let board: Board | undefined;
-      r.onsuccess = () => {
-        try {
-          if (!r.result) return;
-          board = migrateBoard(r.result);
-          if (board === r.result) return;
-          store.put(board, "main");
-          const nav = store.get("navigation");
-          nav.onsuccess = () => {
-            if (Array.isArray(nav.result?.path)) {
-              store.put(
-                {
-                  ...nav.result,
-                  path: locateBoard(board!, nav.result.path).path,
-                },
-                "navigation",
-              );
+    const migrated = migrateBoard(result);
+    if (migrated !== result) {
+      const { board: dehydrated, blobs } = await dehydrateBoardBlobs(migrated);
+      const committed = await new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(["boards", "blobs"], "readwrite");
+        const store = tx.objectStore("boards");
+        const blobStore = tx.objectStore("blobs");
+        let applied = false;
+        const metaReq = store.get("main_meta");
+        metaReq.onsuccess = () => {
+          try {
+            const rawMeta = metaReq.result as LocalBoardMeta | undefined;
+            const currentVersion =
+              rawMeta && typeof rawMeta.localVersion === "number"
+                ? rawMeta.localVersion
+                : 0;
+            // Never overwrite a newer save written concurrently by another tab.
+            if (
+              expectedVersion !== undefined &&
+              currentVersion !== expectedVersion
+            ) {
+              return;
             }
-          };
-        } catch (error) {
+            if (blobs.size > 0) putBlobsInTx(blobStore, blobs);
+            store.put(dehydrated, "main");
+            applied = true;
+            const nav = store.get("navigation");
+            nav.onsuccess = () => {
+              if (Array.isArray(nav.result?.path)) {
+                store.put(
+                  {
+                    ...nav.result,
+                    path: locateBoard(migrated, nav.result.path).path,
+                  },
+                  "navigation",
+                );
+              }
+            };
+          } catch (error) {
+            tx.abort();
+            reject(error);
+          }
+        };
+        metaReq.onerror = () => {
           tx.abort();
-          reject(error);
-        }
-      };
-      tx.oncomplete = () => resolve(board);
-      tx.onabort = tx.onerror = () => reject(tx.error);
-    });
+          reject(metaReq.error);
+        };
+        tx.oncomplete = () => resolve(applied);
+        tx.onabort = tx.onerror = () => reject(tx.error);
+      });
+      if (committed) {
+        result = migrated;
+      } else {
+        const freshRaw = await idbGet<Board>("boards", "main");
+        result = freshRaw
+          ? migrateBoard(await rehydrateBoardBlobs(db, freshRaw))
+          : undefined;
+      }
+    }
   }
   if (result && (result.lockProfile || hasProtected(result))) {
     await protectPreviewCaches();
@@ -80,13 +115,8 @@ async function runBoardMigrations(
 }
 
 export async function readBoard(): Promise<Board | undefined> {
-  const db = await openDatabase();
-  const result = await new Promise<Board | undefined>((resolve, reject) => {
-    const request = db.transaction("boards").objectStore("boards").get("main");
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  return runBoardMigrations(db, result);
+  const { board } = await readBoardWithMeta();
+  return board;
 }
 
 export async function readBoardWithMeta(): Promise<{
@@ -119,7 +149,14 @@ export async function readBoardWithMeta(): Promise<{
     boardReq.onerror = metaReq.onerror = () =>
       reject(boardReq.error || metaReq.error);
   });
-  const migrated = await runBoardMigrations(db, raw.board);
+  const liveBoard = raw.board
+    ? await rehydrateBoardBlobs(db, raw.board)
+    : undefined;
+  const migrated = await runBoardMigrations(
+    db,
+    liveBoard,
+    raw.meta.localVersion,
+  );
   return { board: migrated, meta: raw.meta };
 }
 
@@ -158,11 +195,21 @@ export async function writeBoardAtomic(params: {
   | { ok: false; currentBoard: Board | undefined; currentMeta: LocalBoardMeta }
 > {
   const sealed = await sealBoard(params.board);
+  const { board: dehydrated, blobs } = await dehydrateBoardBlobs(sealed);
   const navInfo = protectedNavigation(sealed, params.view, params.navigation);
   const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction("boards", "readwrite");
+  let rawConflictBoard: Board | undefined;
+  const txResult = await new Promise<
+    | { ok: true; localVersion: number; board: Board }
+    | {
+        ok: false;
+        currentBoard: Board | undefined;
+        currentMeta: LocalBoardMeta;
+      }
+  >((resolve, reject) => {
+    const tx = db.transaction(["boards", "blobs"], "readwrite");
     const store = tx.objectStore("boards");
+    const blobStore = tx.objectStore("blobs");
     const metaReq = store.get("main_meta");
     let result:
       | { ok: true; localVersion: number; board: Board }
@@ -187,12 +234,10 @@ export async function writeBoardAtomic(params: {
           const boardReq = store.get("main");
           boardReq.onsuccess = () => {
             try {
-              const currentBoard = boardReq.result as Board | undefined;
+              rawConflictBoard = boardReq.result as Board | undefined;
               result = {
                 ok: false,
-                currentBoard: currentBoard
-                  ? migrateBoard(currentBoard)
-                  : undefined,
+                currentBoard: undefined,
                 currentMeta,
               };
             } catch (err) {
@@ -212,7 +257,8 @@ export async function writeBoardAtomic(params: {
           updatedAt: Date.now(),
           ...(params.tabId ? { lastWriterTabId: params.tabId } : {}),
         };
-        store.put(sealed, "main");
+        if (blobs.size > 0) putBlobsInTx(blobStore, blobs);
+        store.put(dehydrated, "main");
         store.put(nextMeta, "main_meta");
         if (navInfo.view) store.put(navInfo.view, "view");
         if (navInfo.navigation) store.put(navInfo.navigation, "navigation");
@@ -233,6 +279,15 @@ export async function writeBoardAtomic(params: {
       else reject(tx.error);
     };
   });
+  if (!txResult.ok && rawConflictBoard) {
+    const liveConflict = await rehydrateBoardBlobs(db, rawConflictBoard);
+    return {
+      ok: false,
+      currentBoard: migrateBoard(liveConflict),
+      currentMeta: txResult.currentMeta,
+    };
+  }
+  return txResult;
 }
 
 export async function saveViewState(
@@ -280,53 +335,86 @@ export async function saveRecoverySnapshot(
   serverId?: string,
 ): Promise<RecoveryEntry> {
   const sealed = await sealBoard(board);
-  const entry: RecoveryEntry = {
-    id: `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
-    createdAt: Date.now(),
+  const { board: dehydrated, blobs } = await dehydrateBoardBlobs(sealed);
+  const createdAt = Date.now();
+  const id = `${createdAt}-${crypto.randomUUID().slice(0, 8)}`;
+  const storedEntry: RecoveryEntry = {
+    id,
+    createdAt,
     reason,
     ...(serverId ? { serverId } : {}),
-    board: sealed,
+    cardCount: sealed.cards?.length || 0,
+    board: dehydrated,
   };
   const db = await openDatabase();
+  let pruned = false;
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(["boards", "recovery_history"], "readwrite");
-    tx.objectStore("boards").put(sealed, "cloud-recovery");
+    const tx = db.transaction(
+      ["boards", "recovery_history", "blobs"],
+      "readwrite",
+    );
+    if (blobs.size > 0) putBlobsInTx(tx.objectStore("blobs"), blobs, createdAt);
+    tx.objectStore("boards").put(dehydrated, "cloud-recovery");
     const recStore = tx.objectStore("recovery_history");
-    recStore.put(entry, entry.id);
-    const allReq = recStore.getAll();
-    allReq.onsuccess = () => {
-      const all = (allReq.result as RecoveryEntry[])
-        .slice()
-        .sort((a, b) => b.createdAt - a.createdAt);
-      for (const stale of all.slice(MAX_RECOVERY_SNAPSHOTS)) {
-        recStore.delete(stale.id);
+    recStore.put(storedEntry, storedEntry.id);
+    let kept = 0;
+    const cursorReq = recStore.index("createdAt").openCursor(null, "prev");
+    cursorReq.onsuccess = () => {
+      const cursor = cursorReq.result;
+      if (!cursor) return;
+      kept++;
+      if (kept > MAX_RECOVERY_SNAPSHOTS) {
+        pruned = true;
+        cursor.delete();
       }
+      cursor.continue();
     };
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
   });
-  return entry;
+  if (pruned) {
+    void gcUnreferencedBlobs().catch(() => {});
+  }
+  return { ...storedEntry, board: sealed };
 }
 
 export async function listRecoverySnapshots(): Promise<RecoverySummary[]> {
-  const entries = (await idbGetAll<RecoveryEntry>("recovery_history"))
-    .slice()
-    .sort((a, b) => b.createdAt - a.createdAt);
-  return entries.map((e) => ({
-    id: e.id,
-    createdAt: e.createdAt,
-    reason: e.reason,
-    ...(e.serverId ? { serverId: e.serverId } : {}),
-    cardCount: e.board?.cards?.length || 0,
-  }));
+  const db = await openDatabase();
+  return new Promise<RecoverySummary[]>((resolve, reject) => {
+    const out: RecoverySummary[] = [];
+    const tx = db.transaction("recovery_history", "readonly");
+    const cursorReq = tx
+      .objectStore("recovery_history")
+      .index("createdAt")
+      .openCursor(null, "prev");
+    cursorReq.onsuccess = () => {
+      const cursor = cursorReq.result;
+      if (!cursor) return;
+      const e = cursor.value as RecoveryEntry;
+      out.push({
+        id: e.id,
+        createdAt: e.createdAt,
+        reason: e.reason,
+        ...(e.serverId ? { serverId: e.serverId } : {}),
+        cardCount: e.cardCount ?? e.board?.cards?.length ?? 0,
+      });
+      cursor.continue();
+    };
+    cursorReq.onerror = () => reject(cursorReq.error);
+    tx.oncomplete = () => resolve(out);
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 export async function readRecoverySnapshot(
   id: string,
 ): Promise<RecoveryEntry | undefined> {
+  const db = await openDatabase();
   const entry = await idbGet<RecoveryEntry>("recovery_history", id);
-  return entry ? { ...entry, board: migrateBoard(entry.board) } : undefined;
+  if (!entry) return undefined;
+  const liveBoard = await rehydrateBoardBlobs(db, entry.board);
+  return { ...entry, board: migrateBoard(liveBoard) };
 }
 
 export async function deleteRecoverySnapshot(id: string): Promise<void> {
@@ -339,22 +427,36 @@ export async function saveRecovery(board: Board): Promise<void> {
 }
 
 export async function readRecovery(): Promise<Board | undefined> {
+  const db = await openDatabase();
   const board = await idbGet<Board>("boards", "cloud-recovery");
-  return board ? migrateBoard(board) : undefined;
+  if (!board) return undefined;
+  return migrateBoard(await rehydrateBoardBlobs(db, board));
 }
 
 export async function saveSyncBase(
   serverId: string,
   board: Board,
 ): Promise<void> {
-  await idbPut("boards", await sealBoard(board), "cloud-base:" + serverId);
+  const sealed = await sealBoard(board);
+  const { board: dehydrated, blobs } = await dehydrateBoardBlobs(sealed);
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(["boards", "blobs"], "readwrite");
+    if (blobs.size > 0) putBlobsInTx(tx.objectStore("blobs"), blobs);
+    tx.objectStore("boards").put(dehydrated, "cloud-base:" + serverId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
 }
 
 export async function readSyncBase(
   serverId: string,
 ): Promise<Board | undefined> {
+  const db = await openDatabase();
   const board = await idbGet<Board>("boards", "cloud-base:" + serverId);
-  return board ? migrateBoard(board) : undefined;
+  if (!board) return undefined;
+  return migrateBoard(await rehydrateBoardBlobs(db, board));
 }
 
 export async function clearSyncBase(serverId: string): Promise<void> {
@@ -364,11 +466,20 @@ export async function clearSyncBase(serverId: string): Promise<void> {
 export async function readSyncState(
   serverId: string,
 ): Promise<ServerSyncState | undefined> {
+  const db = await openDatabase();
   const fromDb = await idbGet<ServerSyncState>("sync_state", serverId);
   if (fromDb) {
+    if (fromDb.baseBoard) {
+      const liveBase = await rehydrateBoardBlobs(db, fromDb.baseBoard);
+      return {
+        ...fromDb,
+        baseBoard: migrateBoard(liveBase),
+      };
+    }
+    const legacyBase = await readSyncBase(serverId).catch(() => undefined);
     return {
       ...fromDb,
-      ...(fromDb.baseBoard ? { baseBoard: migrateBoard(fromDb.baseBoard) } : {}),
+      ...(legacyBase ? { baseBoard: legacyBase } : {}),
     };
   }
   const legacy = readLocalJson<{
@@ -398,20 +509,25 @@ export async function readSyncState(
 }
 
 export async function saveSyncState(state: ServerSyncState): Promise<void> {
-  const baseBoard = state.baseBoard
+  const sealedBase = state.baseBoard
     ? await sealBoard(state.baseBoard)
+    : undefined;
+  const dehydratedResult = sealedBase
+    ? await dehydrateBoardBlobs(sealedBase)
     : undefined;
   const stored: ServerSyncState = {
     ...state,
-    ...(baseBoard ? { baseBoard } : {}),
+    ...(dehydratedResult ? { baseBoard: dehydratedResult.board } : {}),
   };
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(["sync_state", "boards"], "readwrite");
-    tx.objectStore("sync_state").put(stored, state.serverId);
-    if (baseBoard) {
-      tx.objectStore("boards").put(baseBoard, "cloud-base:" + state.serverId);
+    const tx = db.transaction(["sync_state", "boards", "blobs"], "readwrite");
+    if (dehydratedResult && dehydratedResult.blobs.size > 0) {
+      putBlobsInTx(tx.objectStore("blobs"), dehydratedResult.blobs);
     }
+    tx.objectStore("sync_state").put(stored, state.serverId);
+    // Drop legacy duplicate boards["cloud-base:<serverId>"] now that sync_state stores the CAS baseBoard.
+    tx.objectStore("boards").delete("cloud-base:" + state.serverId);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
@@ -436,6 +552,7 @@ export async function clearSyncState(serverId: string): Promise<void> {
     tx.onabort = () => reject(tx.error);
   });
   removeLocalKey(LOCAL_STORE_KEYS.syncBaselinePrefix + serverId);
+  void gcUnreferencedBlobs().catch(() => {});
 }
 
 export async function getCachedObjects(
@@ -475,16 +592,15 @@ export async function putCachedObjects(
     }
     const countReq = store.count();
     countReq.onsuccess = () => {
-      if (countReq.result <= MAX_CACHED_SYNC_OBJECTS) return;
-      const allReq = store.getAll();
-      allReq.onsuccess = () => {
-        const sorted = (allReq.result as CachedSyncObject[])
-          .slice()
-          .sort((a, b) => a.updatedAt - b.updatedAt);
-        const excess = sorted.length - MAX_CACHED_SYNC_OBJECTS;
-        for (let i = 0; i < excess; i++) {
-          store.delete(sorted[i].hash);
-        }
+      let excess = countReq.result - MAX_CACHED_SYNC_OBJECTS;
+      if (excess <= 0) return;
+      const cursorReq = store.index("updatedAt").openCursor(null, "next");
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor || excess <= 0) return;
+        cursor.delete();
+        excess--;
+        if (excess > 0) cursor.continue();
       };
     };
     tx.oncomplete = () => resolve();
@@ -498,11 +614,22 @@ export async function clearCachedObjects(): Promise<void> {
 }
 
 export async function saveCanvasClipboard(value: CanvasClipboard): Promise<void> {
-  const sealed: CanvasClipboard = {
+  const sealedFragment = await sealBoard(value.fragment);
+  const { board: dehydratedFragment, blobs } =
+    await dehydrateBoardBlobs(sealedFragment);
+  const stored: CanvasClipboard = {
     ...value,
-    fragment: await sealBoard(value.fragment),
+    fragment: dehydratedFragment,
   };
-  await idbPut("boards", sealed, "cut-clipboard");
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(["boards", "blobs"], "readwrite");
+    if (blobs.size > 0) putBlobsInTx(tx.objectStore("blobs"), blobs);
+    tx.objectStore("boards").put(stored, "cut-clipboard");
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
 }
 
 export async function clearCanvasClipboard(): Promise<void> {
@@ -512,13 +639,94 @@ export async function clearCanvasClipboard(): Promise<void> {
 export async function readCanvasClipboard(): Promise<
   CanvasClipboard | undefined
 > {
+  const db = await openDatabase();
   const copy = await idbGet<CanvasClipboard>("boards", "cut-clipboard");
-  return copy
-    ? {
-        ...copy,
-        fragment: migrateBoard({ version: 1, ...copy.fragment }),
+  if (!copy) return undefined;
+  const liveFragment = await rehydrateBoardBlobs(db, {
+    version: 1 as const,
+    ...copy.fragment,
+  });
+  return {
+    ...copy,
+    fragment: migrateBoard(liveFragment),
+  };
+}
+
+export async function gcUnreferencedBlobs(
+  graceMs = DEFAULT_BLOB_GC_GRACE_MS,
+): Promise<number> {
+  const db = await openDatabase();
+  const referenced = new Set<string>();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(
+      ["boards", "sync_state", "recovery_history"],
+      "readonly",
+    );
+    const boardsCursor = tx.objectStore("boards").openCursor();
+    boardsCursor.onsuccess = () => {
+      const cursor = boardsCursor.result;
+      if (!cursor) return;
+      const key = String(cursor.key);
+      if (
+        key === "main" ||
+        key === "cloud-recovery" ||
+        key.startsWith("cloud-base:")
+      ) {
+        collectBoardBlobHashes(cursor.value, referenced);
+      } else if (key === "cut-clipboard") {
+        collectBoardBlobHashes(
+          (cursor.value as CanvasClipboard | undefined)?.fragment,
+          referenced,
+        );
       }
-    : undefined;
+      cursor.continue();
+    };
+    const syncCursor = tx.objectStore("sync_state").openCursor();
+    syncCursor.onsuccess = () => {
+      const cursor = syncCursor.result;
+      if (!cursor) return;
+      collectBoardBlobHashes(
+        (cursor.value as ServerSyncState | undefined)?.baseBoard,
+        referenced,
+      );
+      cursor.continue();
+    };
+    const recCursor = tx.objectStore("recovery_history").openCursor();
+    recCursor.onsuccess = () => {
+      const cursor = recCursor.result;
+      if (!cursor) return;
+      collectBoardBlobHashes(
+        (cursor.value as RecoveryEntry | undefined)?.board,
+        referenced,
+      );
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+
+  const cutoff = Date.now() - graceMs;
+  let deleted = 0;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("blobs", "readwrite");
+    const cursorReq = tx.objectStore("blobs").openCursor();
+    cursorReq.onsuccess = () => {
+      const cursor = cursorReq.result;
+      if (!cursor) return;
+      const record = cursor.value as StoredBlobRecord | undefined;
+      const hash = String(cursor.key);
+      if (!referenced.has(hash) && (record?.updatedAt || 0) <= cutoff) {
+        cursor.delete();
+        deleted++;
+      }
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+  return deleted;
 }
 
 export const boardRepository = {
@@ -549,4 +757,5 @@ export const boardRepository = {
   saveCanvasClipboard,
   clearCanvasClipboard,
   readCanvasClipboard,
+  gcUnreferencedBlobs,
 };

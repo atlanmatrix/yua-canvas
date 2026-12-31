@@ -1408,6 +1408,12 @@ export function InlineFileEditor({
         : defaultWrapFor(undefined, nextName, fileMime(nextName));
     setWrap(nextWrap);
     emitNow(latestDraftRef.current.text, nextName, nextWrap, nextMarkdownMode);
+    if (
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.closest(".file-edit-toolbar")
+    ) {
+      document.activeElement.blur();
+    }
     if (nextEditorMode === "wysiwyg" && nextLang === "markdown") {
       requestAnimationFrame(() => wysiwygRef.current?.focus());
     } else if (nextEditorMode === "source") {
@@ -1552,6 +1558,7 @@ export function InlineFileEditor({
             ariaLabel={tr("文件类型")}
             hideLabel
             compact
+            restoreFocusOnSelect={false}
             placement="portal"
             className="file-toolbar-type"
             menuClassName="canvas-editor"

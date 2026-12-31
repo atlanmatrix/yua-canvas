@@ -448,6 +448,7 @@ function App({
     view,
     setBoard,
     restore,
+    adoptSyncedBoard,
     begin,
     end,
     undo,
@@ -933,7 +934,7 @@ function App({
     navigation,
     {
       onMerged: (merged) => {
-        restore(
+        adoptSyncedBoard(
           merged,
           latestWorkspace.current.view,
           latestWorkspace.current.navigation,
@@ -951,7 +952,7 @@ function App({
       getCurrentView: () => latestWorkspace.current.view,
       getCurrentNavigation: () => latestWorkspace.current.navigation,
       onAdopt: (adopted) => {
-        restore(
+        adoptSyncedBoard(
           adopted,
           latestWorkspace.current.view,
           latestWorkspace.current.navigation,
@@ -2918,7 +2919,7 @@ function App({
       .then((res) => {
         if (res.status === "conflict") setLocalConflict(res);
         else if (res.status === "merged") {
-          restore(
+          adoptSyncedBoard(
             res.board,
             latestWorkspace.current.view,
             latestWorkspace.current.navigation,
@@ -4587,6 +4588,7 @@ function App({
       board={root}
       ready={ready && !lockBusy}
       restore={restore}
+      adoptSynced={adoptSyncedBoard}
       getWorkspaceNav={() => ({
         view: latestWorkspace.current.view,
         navigation: latestWorkspace.current.navigation,

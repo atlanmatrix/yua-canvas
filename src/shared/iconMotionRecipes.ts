@@ -67,21 +67,22 @@ for (const [family, names] of Object.entries({
   document: "Copy ClipboardPaste Scissors Save NotebookPen",
   viewport: "Plus Minus Maximize Square",
   navigation:
-    "ArrowLeft ArrowUpRight Link2 LogOut ChevronUp ChevronDown ChevronLeft ChevronRight Hand MousePointer2",
-  history: "Undo2 Redo2 RotateCcw RotateCw RefreshCw",
-  visibility: "Eye EyeOff LockKeyhole",
+    "ArrowLeft ArrowUpRight Link2 LogOut ChevronUp ChevronDown ChevronLeft ChevronRight ChevronsLeft ChevronsRight Hand MousePointer2",
+  history: "Undo2 Redo2 RotateCcw RotateCw RefreshCw Repeat",
+  visibility: "Eye EyeOff LockKeyhole Lock",
   remove: "Trash2 Delete X Unlink",
   drawing: "Paintbrush Pencil Palette Highlighter",
   typography: "Type Bold Italic Underline Strikethrough",
   layout:
     "PanelsTopLeft PanelsLeftBottom LayoutGrid List AlignStartHorizontal AlignCenterHorizontal AlignEndHorizontal AlignStartVertical AlignCenterVertical AlignEndVertical",
   tasks: "ListTodo ListChecks Check MoreHorizontal WrapText ArrowLeftRight",
-  assistance: "Pin MessageSquare Mail CircleHelp Info Search User UserPlus Users",
+  assistance:
+    "Pin PinOff MapPin MessageSquare Mail CircleHelp Info Search User UserPlus Users",
   agent: "Bot Send Play Terminal Code2 VSCodeIcon",
   spatial: "Box Network Workflow GitBranch Shapes Sparkles",
   files: "Image ImagePlus FileText Folder",
   tools:
-    "Calculator CalendarDays CalendarRange CalendarCheck Briefcase Building2 Thermometer Ruler CloudSun",
+    "Calculator CalendarDays CalendarRange CalendarCheck CalendarOff CalendarSync Clock ClockPlus Briefcase Building2 Thermometer Ruler CloudSun CloudFog CloudLightning CloudMoon CloudRain CloudSnow MoonStar Plane ReceiptText",
   status: "Cloud WifiOff CircleAlert FileWarning Bell BellOff",
 }))
   for (const name of names.split(" ")) iconMotionFamilies[name] = family;
