@@ -80,6 +80,8 @@ export function useAutosave(
   const lastNavigation = useRef<Navigation | undefined>(undefined);
   const failedSnapshot = useRef<AutosaveSnapshot | null>(null);
   const conflictSnapshot = useRef<AutosaveSnapshot | null>(null);
+  const inFlightBoardSaves = useRef(0);
+  const mountedRef = useRef(true);
   const [, bump] = useState(0);
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -87,12 +89,20 @@ export function useAutosave(
   setStatusRef.current = setStatus;
   const rescheduleRef = useRef<(() => void) | null>(null);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const isBoardPersisted = (candidate: Board) =>
-    localSyncCoordinator.isBoardAlreadySaved(candidate) ||
-    (!!initialBaseline.current &&
-      initialBaseline.current.board === candidate &&
-      localSyncCoordinator.getKnownVersion() ===
-        initialBaseline.current.version);
+    inFlightBoardSaves.current === 0 &&
+    (localSyncCoordinator.isBoardAlreadySaved(candidate) ||
+      (!!initialBaseline.current &&
+        initialBaseline.current.board === candidate &&
+        localSyncCoordinator.getKnownVersion() ===
+          initialBaseline.current.version));
 
   const { hasPendingSave } = evaluateAutosaveState({
     ready,
@@ -176,6 +186,8 @@ export function useAutosave(
     let revision = 0;
     let timer: ReturnType<typeof setTimeout>;
     const save = (current: number) => {
+      const isBoardSave = !viewOnly;
+      if (isBoardSave) inFlightBoardSaves.current++;
       const work = viewOnly
         ? localSyncCoordinator
             .saveViewOnly(board, view, navigation)
@@ -183,7 +195,18 @@ export function useAutosave(
         : localSyncCoordinator.saveLocalBoardSafe(board, view, navigation);
       work.then(
         (res) => {
-          if (!active || current !== revision) return;
+          if (isBoardSave) {
+            inFlightBoardSaves.current = Math.max(
+              0,
+              inFlightBoardSaves.current - 1,
+            );
+          }
+          if (!active || current !== revision) {
+            if (mountedRef.current && inFlightBoardSaves.current === 0) {
+              bump((n) => n + 1);
+            }
+            return;
+          }
           pending = false;
           if (res.status === "conflict") {
             conflictSnapshot.current = { board, view, navigation };
@@ -207,12 +230,22 @@ export function useAutosave(
           bump((n) => n + 1);
         },
         () => {
-          if (active && current === revision) {
-            pending = false;
-            failedSnapshot.current = { board, view, navigation };
-            setStatusRef.current("保存失败");
-            bump((n) => n + 1);
+          if (isBoardSave) {
+            inFlightBoardSaves.current = Math.max(
+              0,
+              inFlightBoardSaves.current - 1,
+            );
           }
+          if (!active || current !== revision) {
+            if (mountedRef.current && inFlightBoardSaves.current === 0) {
+              bump((n) => n + 1);
+            }
+            return;
+          }
+          pending = false;
+          failedSnapshot.current = { board, view, navigation };
+          setStatusRef.current("保存失败");
+          bump((n) => n + 1);
         },
       );
     };

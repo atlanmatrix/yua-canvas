@@ -90,6 +90,34 @@ describe("evaluateAutosaveState", () => {
     });
   });
 
+  test("reports hasPendingSave true while an older board save is still in flight even if board matches a previously saved snapshot", () => {
+    const saved = makeBoard("saved");
+    localSyncCoordinator.markBoardAdopted(saved, 1);
+
+    const inFlightBoardSaves = 1;
+    const boardPersisted =
+      inFlightBoardSaves === 0 && localSyncCoordinator.isBoardAlreadySaved(saved);
+
+    expect(
+      evaluateAutosaveState({
+        ready: true,
+        initialized: true,
+        boardPersisted,
+        board: saved,
+        view: baseView,
+        navigation: baseNav,
+        lastSavedView: baseView,
+        lastSavedNavigation: baseNav,
+        failedSnapshot: null,
+        conflictSnapshot: null,
+      }),
+    ).toEqual({
+      boardAlreadySaved: false,
+      viewOnly: false,
+      hasPendingSave: true,
+    });
+  });
+
   test("flags viewOnly and hasPendingSave when only view or navigation changed", () => {
     const board = makeBoard("a");
     const nextView: View = { x: 10, y: 0, zoom: 1 };
