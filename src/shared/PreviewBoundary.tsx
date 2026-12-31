@@ -9,7 +9,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ExportPreviewContext } from "../features/export/ExportPreviewContext";
+import { ExportPreviewContext } from "./ExportPreviewContext";
 import { pauseIconMotion } from "./iconMotionActivity";
 const listeners = new Set<() => void>();
 let moving = false,

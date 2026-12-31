@@ -95,8 +95,26 @@ import {
   Unlink as BaseUnlink,
   Briefcase as BaseBriefcase,
   Building2 as BaseBuilding2,
+  CalendarOff as BaseCalendarOff,
+  CalendarSync as BaseCalendarSync,
+  ChevronsLeft as BaseChevronsLeft,
+  ChevronsRight as BaseChevronsRight,
+  Clock as BaseClock,
+  ClockPlus as BaseClockPlus,
+  CloudFog as BaseCloudFog,
+  CloudLightning as BaseCloudLightning,
+  CloudMoon as BaseCloudMoon,
+  CloudRain as BaseCloudRain,
+  CloudSnow as BaseCloudSnow,
   ListChecks as BaseListChecks,
+  Lock as BaseLock,
+  MapPin as BaseMapPin,
+  MoonStar as BaseMoonStar,
   NotebookPen as BaseNotebookPen,
+  PinOff as BasePinOff,
+  Plane as BasePlane,
+  ReceiptText as BaseReceiptText,
+  Repeat as BaseRepeat,
   Upload as BaseUpload,
   User as BaseUser,
   UserPlus as BaseUserPlus,
@@ -230,8 +248,29 @@ export const Undo2 = animatedIcon("Undo2", BaseUndo2);
 export const Unlink = animatedIcon("Unlink", BaseUnlink);
 export const Briefcase = animatedIcon("Briefcase", BaseBriefcase);
 export const Building2 = animatedIcon("Building2", BaseBuilding2);
+export const CalendarOff = animatedIcon("CalendarOff", BaseCalendarOff);
+export const CalendarSync = animatedIcon("CalendarSync", BaseCalendarSync);
+export const ChevronsLeft = animatedIcon("ChevronsLeft", BaseChevronsLeft);
+export const ChevronsRight = animatedIcon("ChevronsRight", BaseChevronsRight);
+export const Clock = animatedIcon("Clock", BaseClock);
+export const ClockPlus = animatedIcon("ClockPlus", BaseClockPlus);
+export const CloudFog = animatedIcon("CloudFog", BaseCloudFog);
+export const CloudLightning = animatedIcon(
+  "CloudLightning",
+  BaseCloudLightning,
+);
+export const CloudMoon = animatedIcon("CloudMoon", BaseCloudMoon);
+export const CloudRain = animatedIcon("CloudRain", BaseCloudRain);
+export const CloudSnow = animatedIcon("CloudSnow", BaseCloudSnow);
 export const ListChecks = animatedIcon("ListChecks", BaseListChecks);
+export const Lock = animatedIcon("Lock", BaseLock);
+export const MapPin = animatedIcon("MapPin", BaseMapPin);
+export const MoonStar = animatedIcon("MoonStar", BaseMoonStar);
 export const NotebookPen = animatedIcon("NotebookPen", BaseNotebookPen);
+export const PinOff = animatedIcon("PinOff", BasePinOff);
+export const Plane = animatedIcon("Plane", BasePlane);
+export const ReceiptText = animatedIcon("ReceiptText", BaseReceiptText);
+export const Repeat = animatedIcon("Repeat", BaseRepeat);
 export const Upload = animatedIcon("Upload", BaseUpload);
 export const User = animatedIcon("User", BaseUser);
 export const UserPlus = animatedIcon("UserPlus", BaseUserPlus);

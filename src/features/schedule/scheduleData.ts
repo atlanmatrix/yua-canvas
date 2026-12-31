@@ -1,5 +1,39 @@
+import type {
+  ReimbursementAmountEntry,
+  ReimbursementStatus,
+  ReimbursementStatusChange,
+  ReimbursementType,
+  ScheduleHalfDaySlot,
+  ScheduleItem,
+  ScheduleItemKind,
+  SchedulePeriod,
+  SchedulePresetKind,
+  ScheduleReimbursement,
+  ScheduleReminderRules,
+  ScheduleReminderUnit,
+  ScheduleRepeat,
+  ScheduleState,
+  ScheduleTone,
+} from "../../core/schema";
+export type {
+  ReimbursementAmountEntry,
+  ReimbursementStatus,
+  ReimbursementStatusChange,
+  ReimbursementType,
+  ScheduleHalfDaySlot,
+  ScheduleItem,
+  ScheduleItemKind,
+  SchedulePeriod,
+  SchedulePresetKind,
+  ScheduleReimbursement,
+  ScheduleReminderRules,
+  ScheduleReminderUnit,
+  ScheduleRepeat,
+  ScheduleState,
+  ScheduleTone,
+};
+
 export const SCHEDULE_PERIODS = ["morning", "lunch", "afternoon"] as const;
-export type SchedulePeriod = (typeof SCHEDULE_PERIODS)[number];
 
 export const SCHEDULE_TONES = [
   "normal",
@@ -8,7 +42,6 @@ export const SCHEDULE_TONES = [
   "muted",
   "note",
 ] as const;
-export type ScheduleTone = (typeof SCHEDULE_TONES)[number];
 
 export const SCHEDULE_IMPORTANCE_OPTIONS = [
   "note",
@@ -25,17 +58,8 @@ export const SCHEDULE_REPEAT_MODES = [
   "monthly",
   "yearly",
 ] as const;
-export type ScheduleRepeat = (typeof SCHEDULE_REPEAT_MODES)[number];
 
 export const SCHEDULE_REMINDER_UNITS = ["minute", "hour", "day"] as const;
-export type ScheduleReminderUnit = (typeof SCHEDULE_REMINDER_UNITS)[number];
-
-export type ScheduleReminderRules = {
-  enabled: boolean;
-  advanceValue: number;
-  advanceUnit: ScheduleReminderUnit;
-  once?: boolean;
-};
 
 export const DEFAULT_SCHEDULE_REMINDER_RULES: ScheduleReminderRules = {
   enabled: true,
@@ -66,7 +90,6 @@ export const SCHEDULE_PRESET_KINDS = [
   "overtime",
   "reimbursement",
 ] as const;
-export type SchedulePresetKind = (typeof SCHEDULE_PRESET_KINDS)[number];
 
 export const SCHEDULE_ITEM_KINDS = [
   "reminder",
@@ -79,7 +102,6 @@ export const SCHEDULE_ITEM_KINDS = [
   "reimbursement",
   "trip",
 ] as const;
-export type ScheduleItemKind = (typeof SCHEDULE_ITEM_KINDS)[number];
 
 export const SWITCHABLE_SCHEDULE_KINDS = [
   "reminder",
@@ -135,7 +157,6 @@ export const SCHEDULE_KIND_LABELS: Record<ScheduleItemKind, string> = {
 };
 
 export const SCHEDULE_HALF_DAY_SLOTS = ["am", "pm"] as const;
-export type ScheduleHalfDaySlot = (typeof SCHEDULE_HALF_DAY_SLOTS)[number];
 
 export const SCHEDULE_HALF_DAY_SLOT_LABELS: Record<
   ScheduleHalfDaySlot,
@@ -157,17 +178,10 @@ export function isHalfDayScheduleKind(kind: ScheduleItemKind): boolean {
 }
 
 export const REIMBURSEMENT_TYPES = ["general", "trip"] as const;
-export type ReimbursementType = (typeof REIMBURSEMENT_TYPES)[number];
 
 export const REIMBURSEMENT_TYPE_LABELS: Record<ReimbursementType, string> = {
   general: "一般",
   trip: "出差",
-};
-
-export type ReimbursementAmountEntry = {
-  id: string;
-  label?: string;
-  amount: number;
 };
 
 export const REIMBURSEMENT_STATUSES = [
@@ -176,28 +190,12 @@ export const REIMBURSEMENT_STATUSES = [
   "revision",
   "paid",
 ] as const;
-export type ReimbursementStatus = (typeof REIMBURSEMENT_STATUSES)[number];
 
 export const REIMBURSEMENT_STATUS_LABELS: Record<ReimbursementStatus, string> = {
   unsubmitted: "未提交",
   submitted: "已提交",
   revision: "待整改",
   paid: "已发放",
-};
-
-export type ReimbursementStatusChange = {
-  date: string; // YYYY-MM-DD
-  status: ReimbursementStatus;
-};
-
-export type ScheduleReimbursement = {
-  reimbursementType?: ReimbursementType;
-  linkedTripId?: string;
-  amounts?: ReimbursementAmountEntry[];
-  amount?: number;
-  status: ReimbursementStatus;
-  history: ReimbursementStatusChange[];
-  paidDate?: string; // YYYY-MM-DD when marked paid
 };
 
 export function resolveScheduleItemKind(
@@ -222,41 +220,6 @@ export function resolveScheduleItemKind(
   if (item.meetingCardId) return "meeting";
   return "reminder";
 }
-
-export type ScheduleItem = {
-  id: string;
-  kind?: ScheduleItemKind; // Typed schedule item category
-  date: string; // YYYY-MM-DD (start date)
-  endDate?: string; // Optional inclusive YYYY-MM-DD end date for multi-day items (> date)
-  startHalf?: ScheduleHalfDaySlot; // Optional AM/PM start slot for half-day kinds
-  endHalf?: ScheduleHalfDaySlot; // Optional AM/PM end slot for half-day kinds
-  location?: string; // Optional location (used by trip)
-  time: string; // Time range, e.g. "08:30-12:00", "全天", ""
-  title: string;
-  details?: string;
-  tone?: ScheduleTone;
-  period?: SchedulePeriod; // Optional legacy field kept for backwards compatibility
-  repeat?: ScheduleRepeat;
-  repeatWeekdays?: number[]; // 0 = Sun .. 6 = Sat, optional custom weekdays when repeat === "weekly"
-  repeatUntil?: string; // Optional inclusive YYYY-MM-DD end date for recurring items
-  checkable?: boolean; // Whether the schedule item can be checked off as completed
-  completedDates?: string[]; // YYYY-MM-DD occurrence start dates marked completed
-  reminder?: ScheduleReminderRules; // Per-item advance reminder policy
-  sortOrder?: number; // Manual intra-day ordering index
-  meetingCardId?: string; // Linked meeting minutes file card ID
-  presetKind?: SchedulePresetKind; // Quick-add preset category
-  reimbursement?: ScheduleReimbursement; // Reimbursement workflow state & history
-  updatedAt?: number;
-};
-
-export type ScheduleState = {
-  version: 1;
-  month: string; // YYYY-MM
-  selectedDate: string; // YYYY-MM-DD
-  baseDate?: string;
-  items: ScheduleItem[];
-  reminderRules?: ScheduleReminderRules; // Legacy board-level fallback only
-};
 
 export const SCHEDULE_TONE_LABELS: Record<ScheduleTone, string> = {
   normal: "一般",

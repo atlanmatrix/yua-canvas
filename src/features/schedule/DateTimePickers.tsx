@@ -8,7 +8,7 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
-import { ChevronsLeft, ChevronsRight, Clock } from "lucide-react";
+import { ChevronsLeft, ChevronsRight, Clock } from "../../shared/icons";
 import { CalendarDays, ChevronLeft, ChevronRight } from "../../shared/icons";
 import { locale, t as tr, usePreferences } from "../../shared/i18n";
 import {

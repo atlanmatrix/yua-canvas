@@ -7,7 +7,7 @@ import {
   useRef,
 } from "react";
 import type { LucideIcon, LucideProps } from "lucide-react";
-import { ExportPreviewContext } from "../features/export/ExportPreviewContext";
+import { ExportPreviewContext } from "./ExportPreviewContext";
 import {
   enterIconMotion,
   playIconMotion,

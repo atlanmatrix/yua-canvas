@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Lock, Plus, Sparkles } from "lucide-react";
+import { Lock, Plus, Sparkles } from "../../shared/icons";
 import { Trash2, X } from "../../shared/icons";
 import { locale, t as tr, usePreferences } from "../../shared/i18n";
 import { DatePickerField, TimeRangePickerField } from "./DateTimePickers";

@@ -1,7 +1,7 @@
 import { t as tr } from "../../shared/i18n";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { PinOff } from "lucide-react";
+import { PinOff } from "../../shared/icons";
 import { Bell, BellOff, ChevronDown, ChevronUp, Pin } from "../../shared/icons";
 import { collectPins, type PinnedItem } from "./pins";
 import type { ScheduleReminderPin } from "../schedule/scheduleReminders";

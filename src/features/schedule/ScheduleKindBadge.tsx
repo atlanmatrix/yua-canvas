@@ -1,3 +1,4 @@
+import type { LucideIcon } from "lucide-react";
 import {
   Bell,
   CalendarOff,
@@ -8,8 +9,7 @@ import {
   Plane,
   ReceiptText,
   Users,
-  type LucideIcon,
-} from "lucide-react";
+} from "../../shared/icons";
 import { t as tr } from "../../shared/i18n";
 import { SCHEDULE_KIND_LABELS, type ScheduleItemKind } from "./scheduleData";
 

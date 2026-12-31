@@ -1,16 +1,17 @@
-import type { ContactEntry } from "../features/schedule/contactsData";
-import type { Connection } from "../features/canvas/connections";
-import type { Envelope, LockProfile } from "./encryptionSchema";
-import type { MeetingMeta, MeetingTodoLink } from "../features/schedule/meetingMinutes";
 import type {
   CardStroke,
+  Connection,
+  ContactEntry,
   DisplayMode,
   ImageAnchor,
+  MeetingMeta,
+  MeetingTodoLink,
+  ScheduleState,
   Stroke,
   TextRun,
   TextStyle,
-} from "../features/canvas/presentation";
-import type { ScheduleState } from "../features/schedule/scheduleData";
+} from "../core/schema";
+import type { Envelope, LockProfile } from "./encryptionSchema";
 import { TOOL_KINDS, type ToolKind } from "../features/tools/toolSchema";
 
 export type { ImageAnchor };

@@ -81,10 +81,16 @@ import {
 
 import {
   clearCardTarget,
+  closeScheduleRoute,
+  isScheduleHash,
+  openScheduleRoute,
+  parseShareToken,
   readCanvasPath,
   readCardTarget,
+  useAppHash,
   writeCanvasPath,
-} from "./features/canvas/canvasUrl";
+} from "./shared/router";
+import { isPrimaryMod, useShortcutScope } from "./shared/shortcutScope";
 import { useLatestActions } from "./features/canvas/useLatestActions";
 import React, {
   Suspense,
@@ -353,7 +359,9 @@ const FileTreeView = lazy(() =>
   import("./features/canvas/FileTreeView").then((m) => ({ default: m.FileTreeView })),
 );
 const SettingsDialog = lazy(() =>
-  import("./shared/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
+  import("./features/settings/WorkspaceSettingsDialog").then((m) => ({
+    default: m.WorkspaceSettingsDialog,
+  })),
 );
 const ConflictResolver = lazy(() =>
   import("./features/cloud/ConflictResolver").then((m) => ({ default: m.ConflictResolver })),
@@ -2477,13 +2485,10 @@ function App({
     scheduleRevealElRef.current = originEl ?? null;
     setScheduleClosing(false);
     scheduleRevealRef.current = captureScheduleRevealOrigin(originEl);
-    history.pushState(null, "", "#/schedule");
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    openScheduleRoute();
   };
   const closeSchedulePage = () => {
-    if (!isScheduleHash(location.hash)) return;
-    history.replaceState(null, "", location.pathname + location.search);
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    closeScheduleRoute();
   };
   const resolveScheduleCloseOrigin = () => {
     const el = scheduleRevealElRef.current?.isConnected
@@ -2630,71 +2635,60 @@ function App({
       transition: direction,
     });
   };
-  useEffect(() => {
-    const onSpotlightShortcut = (e: KeyboardEvent) => {
-      if (
-        spotlightOpen &&
-        e.key === "Escape" &&
-        !e.defaultPrevented &&
-        !e.isComposing &&
-        e.keyCode !== 229
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        setSpotlightOpen(false);
-        return;
-      }
-      if (
-        !(e.metaKey || e.ctrlKey) ||
-        e.altKey ||
-        e.shiftKey ||
-        e.key.toLowerCase() !== "k"
-      )
-        return;
-      if (
-        e.defaultPrevented ||
-        e.isComposing ||
-        e.keyCode === 229 ||
-        !ready ||
-        lockBusy ||
-        scheduleOpen ||
-        importBusy ||
-        Boolean(latestFlowMode.current?.isActive) ||
-        Boolean(latestGalleryMode.current?.isActive)
-      )
-        return;
-      if (spotlightOpen) {
-        e.preventDefault();
-        e.stopPropagation();
-        setSpotlightOpen(false);
-        return;
-      }
-      const target = e.target instanceof HTMLElement ? e.target : null;
-      if (
-        target?.isContentEditable ||
-        target?.closest(
-          'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
-        )
-      )
-        return;
-      if (
-        document.querySelector(
-          '[role="dialog"]:not(.settings-popover):not(.spotlight-dialog)',
-        )
-      )
-        return;
-      const openSettingsPopover = document.querySelector<HTMLElement>(
-        ".settings-popover:popover-open",
-      );
-      openSettingsPopover?.hidePopover?.();
-      setMenu(null);
+  useShortcutScope((e) => {
+    if (spotlightOpen && e.key === "Escape" && !e.defaultPrevented) {
       e.preventDefault();
       e.stopPropagation();
-      setSpotlightOpen(true);
-    };
-    window.addEventListener("keydown", onSpotlightShortcut);
-    return () => window.removeEventListener("keydown", onSpotlightShortcut);
-  }, [ready, lockBusy, scheduleOpen, importBusy, spotlightOpen]);
+      setSpotlightOpen(false);
+      return true;
+    }
+    if (
+      !isPrimaryMod(e) ||
+      e.altKey ||
+      e.shiftKey ||
+      e.key.toLowerCase() !== "k"
+    )
+      return;
+    if (
+      e.defaultPrevented ||
+      !ready ||
+      lockBusy ||
+      scheduleOpen ||
+      importBusy ||
+      Boolean(latestFlowMode.current?.isActive) ||
+      Boolean(latestGalleryMode.current?.isActive)
+    )
+      return;
+    if (spotlightOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSpotlightOpen(false);
+      return true;
+    }
+    const target = e.target instanceof HTMLElement ? e.target : null;
+    if (
+      target?.isContentEditable ||
+      target?.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+      )
+    )
+      return;
+    if (
+      document.querySelector(
+        '[role="dialog"]:not(.settings-popover):not(.spotlight-dialog)',
+      )
+    )
+      return;
+    const openSettingsPopover = document.querySelector<HTMLElement>(
+      ".settings-popover:popover-open",
+    );
+    openSettingsPopover?.hidePopover?.();
+    setMenu(null);
+    e.preventDefault();
+    e.stopPropagation();
+    setSpotlightOpen(true);
+    return true;
+  });
   const switchViewMode = (next: "canvas" | "tree") => {
     if (next === "tree") {
       if (editSession.current) finishEditing(editSession.current.id);
@@ -6153,36 +6147,29 @@ function App({
     </CloudSyncProvider>
   );
 }
-function isScheduleHash(hash: string): boolean {
-  return hash === "#/schedule" || hash.startsWith("#/schedule?");
-}
 function Router() {
   useEffect(installIconMotion, []);
   useEffect(installTooltips, []);
-  useEffect(() => {
-    const blockBrowserSave = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
+  useShortcutScope(
+    (e) => {
       if (
-        (e.metaKey || e.ctrlKey) &&
+        isPrimaryMod(e) &&
         !e.altKey &&
         !e.shiftKey &&
         e.key.toLowerCase() === "s"
       ) {
         e.preventDefault();
+        return true;
       }
-    };
-    window.addEventListener("keydown", blockBrowserSave, true);
-    return () => window.removeEventListener("keydown", blockBrowserSave, true);
-  }, []);
-  const [hash, setHash] = useState(location.hash);
-  useEffect(() => {
-    const update = () => setHash(location.hash);
-    window.addEventListener("hashchange", update);
-    return () => window.removeEventListener("hashchange", update);
-  }, []);
-  return hash.startsWith("#/s/") ? (
+    },
+    true,
+    { capture: true, priority: 100 },
+  );
+  const hash = useAppHash();
+  const shareToken = parseShareToken(hash);
+  return shareToken !== null ? (
     <Suspense fallback={null}>
-      <ShareViewer key={hash} token={hash.slice(4)} />
+      <ShareViewer key={hash} token={shareToken} />
     </Suspense>
   ) : (
     <App scheduleOpen={isScheduleHash(hash)} />

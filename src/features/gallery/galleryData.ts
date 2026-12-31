@@ -1,4 +1,4 @@
-import type { Card, GalleryImage, Rect } from "../../data";
+import type { Card, GalleryImage, Rect } from "../../data/boardModel";
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico)$/i;
 

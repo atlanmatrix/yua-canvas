@@ -9,7 +9,7 @@ import {
   CloudSun,
   MoonStar,
   Sun,
-} from "lucide-react";
+} from "../../shared/icons";
 import { RotateCw, Search, X } from "../../shared/icons";
 import { locale, t as tr, usePreferences } from "../../shared/i18n";
 import { readToolCache, saveToolCache, toolJson } from "./toolData";

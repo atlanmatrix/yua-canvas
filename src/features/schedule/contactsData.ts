@@ -1,13 +1,5 @@
-export type ContactEntry = {
-  id: string;
-  organization?: string;
-  name: string;
-  englishName?: string;
-  title?: string;
-  email?: string;
-  remark?: string;
-  updatedAt?: number;
-};
+import type { ContactEntry } from "../../core/schema";
+export type { ContactEntry };
 
 const CONTACT_ALLOWED_KEYS = new Set([
   "id",

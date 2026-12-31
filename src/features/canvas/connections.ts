@@ -1,38 +1,30 @@
-import type { Board, Card, ImageAnchor } from "../../data";
+import type { Board, Card } from "../../data/boardModel";
+import type {
+  Connection,
+  ConnectionArrowheads,
+  ConnectionRouting,
+  ConnectionSelectionEffect,
+  ConnectionStyle,
+  Endpoint,
+  ImageAnchor,
+  MagneticTarget,
+  Point,
+  Reconnect,
+  Side,
+} from "../../core/schema";
 import { cardRect } from "./geometry";
 import { cardContentBox } from "./presentation";
-export type Side = "n" | "e" | "s" | "w";
-type Point = { x: number; y: number };
-export type Endpoint = {
-  card: string;
-  side: Side;
-  task?: string;
-  anchor?: string;
+export type {
+  Connection,
+  ConnectionArrowheads,
+  ConnectionRouting,
+  ConnectionSelectionEffect,
+  ConnectionStyle,
+  Endpoint,
+  MagneticTarget,
+  Reconnect,
+  Side,
 };
-export type MagneticTarget = Endpoint & {
-  pullX: number;
-  pullY: number;
-  strength: number;
-};
-export type ConnectionRouting = "curve" | "elbow";
-export type ConnectionArrowheads = "none" | "end" | "both";
-export type ConnectionSelectionEffect = "highlight" | "flow";
-export type ConnectionStyle = {
-  routing?: ConnectionRouting;
-  arrowheads?: ConnectionArrowheads;
-  selectionEffect?: ConnectionSelectionEffect;
-  alwaysFlow?: boolean;
-};
-export type Connection = ConnectionStyle & {
-  id: string;
-  from: Endpoint;
-  to: Endpoint;
-  label?: string;
-  labelPosition?: number;
-  waypoints?: Point[];
-  updatedAt?: number;
-};
-export type Reconnect = { id: string; end: "from" | "to" };
 export type ConnectionGeometryResolver = {
   point: (endpoint: Endpoint) => Point;
   bounds: (

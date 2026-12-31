@@ -10,24 +10,22 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  Briefcase,
-  ChevronsLeft,
-  ChevronsRight,
-  Clock,
-  MapPin,
-  Repeat,
-} from "lucide-react";
-import {
   ArrowUpRight,
   Bell,
   BellOff,
+  Briefcase,
   CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Clock,
   Copy,
+  MapPin,
   Pencil,
   Plus,
+  Repeat,
   RotateCcw,
   Trash2,
   X,

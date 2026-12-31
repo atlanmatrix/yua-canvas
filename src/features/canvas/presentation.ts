@@ -1,21 +1,18 @@
-export type DisplayMode = "small" | "medium" | "large" | "custom";
+import type {
+  CardStroke,
+  DisplayMode,
+  ImageAnchor,
+  Stroke,
+  TextRun,
+  TextStyle,
+} from "../../core/schema";
+export type { CardStroke, DisplayMode, ImageAnchor, Stroke, TextRun, TextStyle };
 export const FONT_FAMILIES = [
   "monospace",
   "system-ui",
   "serif",
   "Georgia",
 ] as const;
-export type TextStyle = {
-  fontFamily?: string;
-  fontSize?: number;
-  bold?: boolean;
-  italic?: boolean;
-  underline?: boolean;
-  strikethrough?: boolean;
-  color?: string;
-  backgroundColor?: string;
-};
-export type TextRun = { from: number; to: number; style: TextStyle };
 export function textSegments(
   text: string,
   runs?: TextRun[],
@@ -36,16 +33,6 @@ export function textSegments(
     segments.push({ text: text.slice(offset), style: base });
   return segments;
 }
-export type Stroke = {
-  id: string;
-  color: string;
-  width: number;
-  points: { x: number; y: number }[];
-};
-export type CardStroke = Stroke & {
-  page?: number;
-  refWidth?: number;
-};
 const hex = (v: unknown) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
 const finite = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e7;
@@ -180,7 +167,6 @@ export function validCardStrokes(
     return true;
   });
 }
-export type ImageAnchor = { id: string; x: number; y: number };
 export function validImageAnchors(
   value: unknown,
   kind?: unknown,

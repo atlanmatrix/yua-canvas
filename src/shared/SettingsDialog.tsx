@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { Cloud, LockKeyhole, Settings2, Users, X } from "./icons";
 import {
@@ -10,10 +10,7 @@ import {
   type DefaultViewMode,
 } from "./i18n";
 import { PreferencesControls } from "./PreferencesControls";
-import { SyncSettingsPanel } from "../features/cloud/CloudServers";
-import { MasterPasswordPanel, type PasswordAction } from "../features/canvas/MasterPasswordDialog";
-import { ContactsPanel } from "../features/schedule/PersonalCenterDialog";
-import type { ContactEntry } from "../features/schedule/contactsData";
+import { useShortcutScope } from "./shortcutScope";
 
 export type SettingsTab = "preferences" | "sync" | "security" | "contacts";
 
@@ -43,42 +40,26 @@ export function SettingsDialog({
   onClose,
   viewMode,
   onViewModeChange,
-  contacts,
-  onContactsChange,
-  passwordConfigured,
-  passwordVerified,
-  onPasswordSubmit,
-  onPasswordClear,
+  syncPanel,
+  securityPanel,
+  contactsPanel,
 }: {
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
   onClose: () => void;
   viewMode: DefaultViewMode;
   onViewModeChange: (mode: DefaultViewMode) => void;
-  contacts: ContactEntry[];
-  onContactsChange: (next: ContactEntry[]) => void;
-  passwordConfigured: boolean;
-  passwordVerified: boolean;
-  onPasswordSubmit: (
-    action: Exclude<PasswordAction, "clear">,
-    password: string,
-    newPassword: string,
-  ) => Promise<void>;
-  onPasswordClear: () => Promise<void>;
+  syncPanel?: ReactNode;
+  securityPanel?: ReactNode;
+  contactsPanel?: ReactNode;
 }) {
   const { defaultDocFormat, defaultDocSize } = usePreferences();
   const dialogRef = useRef<HTMLDivElement>(null);
   const activeTabMeta = TABS.find((t) => t.id === tab) ?? TABS[0];
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (
-        e.key !== "Escape" ||
-        e.defaultPrevented ||
-        e.isComposing ||
-        e.keyCode === 229
-      )
-        return;
+  useShortcutScope(
+    (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       const backdrop = dialogRef.current?.closest(".modal-backdrop");
       if (
         !backdrop ||
@@ -90,10 +71,11 @@ export function SettingsDialog({
       e.preventDefault();
       e.stopPropagation();
       onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+      return true;
+    },
+    true,
+    { priority: 10 },
+  );
 
   const docFormatOptions: { value: DefaultDocFormat; label: string }[] = [
     { value: "txt", label: "纯文本 (.txt)" },
@@ -252,20 +234,11 @@ export function SettingsDialog({
               </div>
             )}
 
-            {tab === "sync" && <SyncSettingsPanel />}
+            {tab === "sync" && syncPanel}
 
-            {tab === "security" && (
-              <MasterPasswordPanel
-                configured={passwordConfigured}
-                verified={passwordVerified}
-                onSubmit={onPasswordSubmit}
-                onClear={onPasswordClear}
-              />
-            )}
+            {tab === "security" && securityPanel}
 
-            {tab === "contacts" && (
-              <ContactsPanel contacts={contacts} onChange={onContactsChange} />
-            )}
+            {tab === "contacts" && contactsPanel}
           </div>
         </div>
       </div>

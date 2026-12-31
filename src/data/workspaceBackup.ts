@@ -6,7 +6,7 @@ import {
   type Navigation,
   type View,
 } from ".";
-import { locateBoard } from "./workspace";
+import { locateBoard } from "./canvasHierarchy";
 import { sealBoard, protectedNavigation } from "./encryption";
 
 export type WorkspaceSnapshot = {

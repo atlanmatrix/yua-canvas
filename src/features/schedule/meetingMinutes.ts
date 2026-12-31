@@ -31,21 +31,8 @@ type Task = {
   done: boolean;
 };
 
-export type MeetingMeta = {
-  scheduleItemId?: string;
-  topic: string;
-  attendees: string[];
-  attendeeIds?: string[];
-  date: string;
-  time: string;
-};
-
-export type MeetingTodoLink = {
-  meetingCardId: string;
-  groupIndex: number;
-  offsetX?: number;
-  offsetY?: number;
-};
+import type { MeetingMeta, MeetingTodoLink } from "../../core/schema";
+export type { MeetingMeta, MeetingTodoLink };
 
 export type ExtractedTaskItem = {
   lineNumber: number; // 1-based line number in markdown

@@ -1,5 +1,5 @@
 import { navigateMenu } from "./menuKeyboard";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   ChevronRight,
   Download,
@@ -10,13 +10,46 @@ import {
   User,
   X,
 } from "./icons";
-import { useCloudSync } from "../features/cloud/CloudServers";
-import { OFFICIAL_SERVER_ID } from "../features/cloud/officialAuth";
 import { PwaControls } from "./PwaControls";
-import { UserAvatar } from "../features/cloud/UserAvatar";
 import { t as tr } from "./i18n";
 import { isMacPlatform } from "./MenuShortcut";
 import type { SettingsTab } from "./SettingsDialog";
+
+export type SettingsMenuCloudProps = {
+  alert: boolean;
+  summary: {
+    serverId: string;
+    serverName: string;
+    phase: string;
+    label: string;
+    completed?: number;
+    total?: number;
+  } | null;
+  account: {
+    serverId: string;
+    serverName: string;
+    selected: boolean;
+    name: string;
+    email?: string;
+    triggerAvatar?: ReactNode;
+    accountAvatar?: ReactNode;
+  } | null;
+  defaultServerId: string;
+  onOpenServer: (serverId: string) => void;
+};
+
+export type SettingsMenuProps = {
+  ready: boolean;
+  saveStatus: string;
+  beforeUpdate: () => Promise<void>;
+  onImport: () => void;
+  onExportWorkspace: () => void;
+  exporting?: boolean;
+  onOpenSettings: (tab?: SettingsTab, serverId?: string) => void;
+  viewMode: "canvas" | "tree";
+  onViewModeChange: (mode: "canvas" | "tree") => void;
+  cloud?: SettingsMenuCloudProps;
+};
 
 export function SettingsMenu({
   ready,
@@ -28,22 +61,14 @@ export function SettingsMenu({
   onOpenSettings,
   viewMode,
   onViewModeChange,
-}: {
-  ready: boolean;
-  saveStatus: string;
-  beforeUpdate: () => Promise<void>;
-  onImport: () => void;
-  onExportWorkspace: () => void;
-  exporting?: boolean;
-  onOpenSettings: (tab?: SettingsTab, serverId?: string) => void;
-  viewMode: "canvas" | "tree";
-  onViewModeChange: (mode: "canvas" | "tree") => void;
-}) {
+  cloud,
+}: SettingsMenuProps) {
   const id = useId(),
     panel = useRef<HTMLDivElement>(null),
     trigger = useRef<HTMLButtonElement>(null);
-  const { cloudAlert, cloudSummary, activeAccount, openServerPanel } =
-    useCloudSync();
+  const cloudAlert = cloud?.alert ?? false;
+  const cloudSummary = cloud?.summary ?? null;
+  const activeAccount = cloud?.account ?? null;
   const [open, setOpen] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
@@ -61,7 +86,8 @@ export function SettingsMenu({
   };
   const openSync = (serverId: string) => {
     close();
-    openServerPanel(serverId);
+    if (cloud) cloud.onOpenServer(serverId);
+    else onOpenSettings("sync", serverId);
   };
   const attention =
     saveStatus === "保存失败"
@@ -135,7 +161,7 @@ export function SettingsMenu({
         aria-label={tr("设置")}
         data-tooltip={
           activeAccount
-            ? `${activeAccount.user.name} · ${tr("设置")} · ${attentionText}`
+            ? `${activeAccount.name} · ${tr("设置")} · ${attentionText}`
             : `${tr("设置")} · ${attentionText}`
         }
         aria-haspopup="dialog"
@@ -143,13 +169,8 @@ export function SettingsMenu({
         aria-controls={id}
         popoverTarget={id}
       >
-        {activeAccount ? (
-          <UserAvatar
-            origin={activeAccount.origin}
-            user={activeAccount.user}
-            className="settings-trigger-avatar"
-            iconSize={18}
-          />
+        {activeAccount?.triggerAvatar ? (
+          activeAccount.triggerAvatar
         ) : (
           <Settings size={18} />
         )}
@@ -195,22 +216,17 @@ export function SettingsMenu({
             <button
               type="button"
               className="settings-account-card"
-              aria-label={tr("账号与同步：{0}", activeAccount.user.name)}
+              aria-label={tr("账号与同步：{0}", activeAccount.name)}
               onClick={() => openSync(activeAccount.serverId)}
             >
-              <UserAvatar
-                origin={activeAccount.origin}
-                user={activeAccount.user}
-                className="settings-account-avatar"
-                iconSize={16}
-              />
+              {activeAccount.accountAvatar}
               <span className="settings-account-info">
                 <span className="settings-account-name">
-                  {activeAccount.user.name}
+                  {activeAccount.name}
                 </span>
-                {activeAccount.user.email && (
+                {activeAccount.email && (
                   <span className="settings-account-sub">
-                    {activeAccount.user.email}
+                    {activeAccount.email}
                   </span>
                 )}
                 <span
@@ -252,7 +268,7 @@ export function SettingsMenu({
             <button
               type="button"
               className="settings-account-card is-guest"
-              onClick={() => openSync(OFFICIAL_SERVER_ID)}
+              onClick={() => openSync(cloud?.defaultServerId ?? "official")}
             >
               <span className="settings-guest-avatar" aria-hidden="true">
                 <User size={16} />

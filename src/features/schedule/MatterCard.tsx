@@ -1,4 +1,4 @@
-import { Clock, Repeat } from "lucide-react";
+import { Clock, Repeat } from "../../shared/icons";
 import {
   Bell,
   BellOff,

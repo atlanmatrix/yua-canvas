@@ -6,7 +6,7 @@ import type { summarizeTodaySchedule } from "../schedule/scheduleData";
 import { MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, type Card } from "../../data";
 import { t as tr } from "../../shared/i18n";
 import type { SettingsTab } from "../../shared/SettingsDialog";
-import { SettingsMenu } from "../../shared/SettingsMenu";
+import { CloudSettingsMenu } from "../cloud/CloudSettingsMenu";
 import {
   ArrowLeft,
   CalendarDays,
@@ -140,7 +140,7 @@ export function CanvasFloatingTop({
               <span className="schedule-entry-badge" aria-hidden="true" />
             )}
           </button>
-          <SettingsMenu
+          <CloudSettingsMenu
             ready={ready && !lockBusy}
             viewMode={viewMode}
             onViewModeChange={onViewModeChange}

@@ -1,4 +1,4 @@
-import type { Card } from "../../data";
+import type { Card } from "../../data/boardModel";
 import { languageForFile, splitFileName } from "./textFormats";
 export type ClipboardCopy = { items: ClipboardItem[]; message: string };
 export class FileClipboardUnsupported extends Error {

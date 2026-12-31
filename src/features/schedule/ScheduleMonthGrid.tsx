@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
-import { Repeat } from "lucide-react";
+import { Repeat } from "../../shared/icons";
 import {
   ArrowUpRight,
   Copy,
