@@ -215,6 +215,7 @@ test("Todo edits inline, preserves task IDs and links, autosaves and restores th
   await expect(
     editor.getByRole("textbox", { name: "任务内容 1" }),
   ).toBeFocused();
+  await saved(page);
   await page.keyboard.press("Escape");
   expect(await snapshot(page)).toEqual(edited);
   await todo.locator(".card-top").dblclick();

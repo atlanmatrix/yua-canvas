@@ -926,7 +926,7 @@ function App({
         notify("无法读取浏览器存储，请检查浏览器设置后刷新。");
       });
   }, []);
-  useAutosave(
+  const { hasPendingSave } = useAutosave(
     root,
     view,
     ready && !importBusy && !lockBusy && !localConflict,
@@ -945,6 +945,7 @@ function App({
       },
     },
   );
+  const effectiveSaveStatus = hasPendingSave ? "正在保存…" : saveStatus;
   useEffect(() => {
     if (!ready || lockBusy || importBusy || localConflict) return;
     return localSyncCoordinator.subscribeExternalUpdates({
@@ -4727,7 +4728,7 @@ function App({
           onOpenSchedule={openSchedulePage}
           ready={ready}
           lockBusy={lockBusy}
-          saveStatus={saveStatus}
+          saveStatus={effectiveSaveStatus}
           archiveBusy={archiveBusy}
           onViewModeChange={changeViewMode}
           onOpenSettings={(tab = "preferences") => setSettingsDialogTab(tab)}
@@ -5638,7 +5639,7 @@ function App({
             onClose={closeSchedulePage}
             onCloseStart={() => setScheduleClosing(true)}
             resolveCloseOrigin={resolveScheduleCloseOrigin}
-            saveStatus={saveStatus}
+            saveStatus={effectiveSaveStatus}
             notificationPermission={notificationPermission}
             onRequestReminderPermission={requestSchedulePermission}
             now={scheduleNow}

@@ -103,6 +103,7 @@ async function withLocalWriteLock<T>(fn: () => Promise<T>): Promise<T> {
 class LocalSyncCoordinator {
   private knownVersion = 0;
   private knownBoard: Board | undefined;
+  private savedSourceBoard: Board | undefined;
   private lastAdoptedBoard: Board | undefined;
   private channel: BroadcastChannel | null = null;
 
@@ -230,6 +231,7 @@ class LocalSyncCoordinator {
 
   init(board: Board | undefined, localVersion: number) {
     this.knownBoard = board;
+    this.savedSourceBoard = board;
     this.lastAdoptedBoard = board;
     this.knownVersion = localVersion;
   }
@@ -244,12 +246,13 @@ class LocalSyncCoordinator {
 
   markBoardAdopted(board: Board, localVersion: number) {
     this.knownBoard = board;
+    this.savedSourceBoard = board;
     this.lastAdoptedBoard = board;
     this.knownVersion = localVersion;
   }
 
   isBoardAlreadySaved(board: Board): boolean {
-    return board === this.knownBoard;
+    return board === this.knownBoard || board === this.savedSourceBoard;
   }
 
   async saveViewOnly(board: Board, view?: View, navigation?: Navigation): Promise<void> {
@@ -272,6 +275,7 @@ class LocalSyncCoordinator {
       if (attempt.ok) {
         this.knownVersion = attempt.localVersion;
         this.knownBoard = attempt.board;
+        this.savedSourceBoard = board;
         this.emitSignal({
           type: "board-committed",
           tabId: TAB_ID,
@@ -298,6 +302,7 @@ class LocalSyncCoordinator {
         if (!forced.ok) throw Error("写入本地工作区失败");
         this.knownVersion = forced.localVersion;
         this.knownBoard = forced.board;
+        this.savedSourceBoard = board;
         this.emitSignal({
           type: "board-committed",
           tabId: TAB_ID,
@@ -350,6 +355,7 @@ class LocalSyncCoordinator {
 
       this.knownVersion = mergedWrite.localVersion;
       this.knownBoard = mergedWrite.board;
+      this.savedSourceBoard = mergedWrite.board;
       this.lastAdoptedBoard = mergedWrite.board;
       this.emitSignal({
         type: "board-committed",
@@ -381,6 +387,7 @@ class LocalSyncCoordinator {
       });
       if (!res.ok) throw Error("保存同步画布失败");
       this.markBoardAdopted(res.board, res.localVersion);
+      this.savedSourceBoard = board;
       this.emitSignal({
         type: "board-committed",
         tabId: TAB_ID,
@@ -453,6 +460,7 @@ class LocalSyncCoordinator {
             await saveRecoverySnapshot(current, "local-tab-conflict");
             this.knownVersion = meta.localVersion;
             this.knownBoard = diskBoard;
+            this.savedSourceBoard = undefined;
             handlers.onConflict({
               status: "conflict",
               localBoard: current,
