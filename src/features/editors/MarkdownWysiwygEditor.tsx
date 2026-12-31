@@ -7,6 +7,7 @@ import {
   type Ref,
 } from "react";
 import { t as tr } from "../../shared/i18n";
+import { isPrimaryMod } from "../../shared/shortcutScope";
 import { Check, Unlink, X } from "../../shared/icons";
 import type { Node as PmNode } from "prosemirror-model";
 import { TextSelection } from "prosemirror-state";
@@ -724,7 +725,7 @@ export function MarkdownWysiwygEditor({
           }
         }
         if (
-          (event.ctrlKey || event.metaKey) &&
+          isPrimaryMod(event) &&
           !event.altKey &&
           (event.key === "/" || event.code === "Slash")
         ) {
@@ -733,7 +734,7 @@ export function MarkdownWysiwygEditor({
           onToggleModeRef.current?.();
           return true;
         }
-        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        if (isPrimaryMod(event) && event.key === "Enter") {
           event.preventDefault();
           event.stopPropagation();
           onFinishRef.current?.(false);

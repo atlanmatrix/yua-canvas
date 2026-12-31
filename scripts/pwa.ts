@@ -10,7 +10,7 @@ type OutputItem = OutputBundle[string];
 type OutputChunk = Extract<OutputItem, { type: "chunk" }>;
 
 const CORE_FACADE_RE =
-  /(?:MarkdownWysiwygEditor|WorkspaceSettingsDialog|SettingsDialog|ConnectionTargetDialog|ApplicationDialog|LocalLauncherDialog|GalleryDialog|SpotlightSearch|SchedulePage|FileTreeView)\./;
+  /(?:MarkdownWysiwygEditor|TextFileEditor|locales\/en|WorkspaceSettingsDialog|SettingsDialog|ConnectionTargetDialog|ApplicationDialog|LocalLauncherDialog|GalleryDialog|SpotlightSearch|SchedulePage|FileTreeView)\./;
 const EXTRA_CORE_FACADE_RE =
   /(?:MindMapEditor|MermaidEditor|FlowchartModeHost|FlowchartEditor|GalleryModeHost|GalleryModeView|CloudPanel|WeatherTool)\./;
 const WORKER_FILE_RE = /syntax\.worker/;

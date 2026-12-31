@@ -13,6 +13,7 @@ import {
 import { PwaControls } from "./PwaControls";
 import { t as tr } from "./i18n";
 import { isMacPlatform } from "./MenuShortcut";
+import { isPrimaryMod } from "./shortcutScope";
 import type { SettingsTab } from "./SettingsDialog";
 
 export type SettingsMenuCloudProps = {
@@ -195,7 +196,7 @@ export function SettingsMenu({
               ?.focus({ preventScroll: true });
         }}
         onKeyDownCapture={(event) => {
-          if (!(event.metaKey || event.ctrlKey)) return;
+          if (!isPrimaryMod(event)) return;
           const key = event.key.toLowerCase();
           if (ready && (key === "o" || (key === "e" && event.shiftKey))) {
             event.preventDefault();

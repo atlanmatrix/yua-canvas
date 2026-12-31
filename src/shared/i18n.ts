@@ -4,7 +4,6 @@ import {
   readLocalJson,
   writeLocalJson,
 } from "../data/localStore";
-import { english } from "./locales/en";
 export type Language = "zh" | "en";
 export type Theme = "light" | "dark" | "system";
 export type DefaultDocFormat = "txt" | "md";
@@ -50,11 +49,56 @@ function read(): Preferences {
   };
 }
 let preferences = read();
+let englishDict: Record<string, string> | null = null;
+let compiledPatterns: Array<{
+  pattern: RegExp;
+  value: string;
+  slots: number[];
+}> | null = null;
+let englishLoadPromise: Promise<void> | null = null;
+const PATTERN_CACHE_MAX = 500;
+const patternCache = new Map<
+  string,
+  { template: string; slots: number[]; match: string[] } | null
+>();
 const listeners = new Set<() => void>();
 const media =
   typeof matchMedia === "function"
     ? matchMedia("(prefers-color-scheme: dark)")
     : undefined;
+export function ensureEnglishLoaded(): Promise<void> {
+  if (englishDict) return Promise.resolve();
+  return (englishLoadPromise ||= import("./locales/en").then((m) => {
+    englishDict = m.english;
+    compiledPatterns = null;
+    patternCache.clear();
+    // Replace snapshot identity so useSyncExternalStore subscribers re-render.
+    preferences = { ...preferences };
+    listeners.forEach((fn) => fn());
+  }));
+}
+function getPatterns() {
+  if (!englishDict) return [];
+  if (!compiledPatterns) {
+    compiledPatterns = Object.entries(englishDict)
+      .filter(([entryKey]) => /\{\d+\}/.test(entryKey))
+      .map(([entryKey, value]) => {
+        const slots: number[] = [];
+        const source = entryKey
+          .split(/(\{\d+\})/g)
+          .map((part) => {
+            if (/^\{\d+\}$/.test(part)) {
+              slots.push(Number(part.slice(1, -1)));
+              return "(.*?)";
+            }
+            return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          })
+          .join("");
+        return { pattern: new RegExp("^" + source + "$"), value, slots };
+      });
+  }
+  return compiledPatterns;
+}
 function apply() {
   if (typeof document === "undefined" || !document.documentElement) return;
   document.documentElement.lang =
@@ -73,6 +117,7 @@ function apply() {
   if (meta) meta.content = resolved === "dark" ? "#0b111e" : "#efefef";
 }
 apply();
+if (preferences.language === "en") void ensureEnglishLoaded();
 media?.addEventListener("change", () => {
   apply();
   listeners.forEach((fn) => fn());
@@ -82,6 +127,9 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
     if (event.key === key) {
       preferences = read();
       apply();
+      if (preferences.language === "en" && !englishDict) {
+        void ensureEnglishLoaded();
+      }
       listeners.forEach((fn) => fn());
     }
   });
@@ -93,6 +141,9 @@ export function setPreferences(next: Partial<Preferences>) {
   preferences = { ...preferences, ...next };
   writeLocalJson(key, preferences);
   apply();
+  if (preferences.language === "en" && !englishDict) {
+    void ensureEnglishLoaded();
+  }
   listeners.forEach((fn) => fn());
 }
 function subscribe(fn: () => void) {
@@ -113,38 +164,21 @@ export function useDarkTheme() {
     () => false,
   );
 }
-const patterns = Object.entries(english)
-  .filter(([key]) => /\{\d+\}/.test(key))
-  .map(([key, value]) => {
-    const slots: number[] = [];
-    const source = key
-      .split(/(\{\d+\})/g)
-      .map((part) => {
-        if (/^\{\d+\}$/.test(part)) {
-          slots.push(Number(part.slice(1, -1)));
-          return "(.*?)";
-        }
-        return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      })
-      .join("");
-    return { pattern: new RegExp("^" + source + "$"), value, slots };
-  });
-const PATTERN_CACHE_MAX = 500;
-const patternCache = new Map<
-  string,
-  { template: string; slots: number[]; match: string[] } | null
->();
 export function t(key: string, ...values: (string | number)[]) {
-  let translated = preferences.language === "en" ? english[key] || key : key;
+  let translated =
+    preferences.language === "en" && englishDict
+      ? englishDict[key] || key
+      : key;
   if (
     preferences.language === "en" &&
-    !english[key] &&
+    englishDict &&
+    !englishDict[key] &&
     /[\u3400-\u9fff]/.test(key)
   ) {
     let cached = patternCache.get(key);
     if (cached === undefined) {
       cached = null;
-      for (const entry of patterns) {
+      for (const entry of getPatterns()) {
         const match = key.match(entry.pattern);
         if (match) {
           cached = {

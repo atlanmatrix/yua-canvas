@@ -1,7 +1,8 @@
 import { ModalBackdrop } from "./ModalBackdrop";
 import { t as tr } from "./i18n";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { CircleHelp, X } from "./icons";
+import { useShortcutScope } from "./shortcutScope";
 const shortcuts = [
   ["拖动空白 / 未选中组件", "平移画布；单击选中激活后可滚动、点击或拖动移动"],
   ["Shift + 拖动 / V", "在空白处框选组件（Esc 返回浏览平移）"],
@@ -44,8 +45,8 @@ const shortcuts = [
 export function HelpDialog() {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
+  useShortcutScope(
+    (e) => {
       if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (trigger.current?.closest("[inert]")) return;
       const target = e.target as HTMLElement;
@@ -56,15 +57,18 @@ export function HelpDialog() {
         !e.altKey &&
         !target?.closest("input,textarea,[contenteditable]") &&
         !document.querySelector('[role="dialog"]') &&
-        !document.querySelector(".schedule-page, main[data-flowchart-mode], main[data-gallery-mode]")
+        !document.querySelector(
+          ".schedule-page, main[data-flowchart-mode], main[data-gallery-mode]",
+        )
       ) {
         e.preventDefault();
         setOpen(true);
+        return true;
       }
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, []);
+    },
+    true,
+    { priority: 20 },
+  );
   return (
     <>
       <button

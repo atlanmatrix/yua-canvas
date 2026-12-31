@@ -1,4 +1,5 @@
 import { t as tr } from "../../shared/i18n";
+import { isPrimaryMod } from "../../shared/shortcutScope";
 import { useLayoutEffect, useRef } from "react";
 import { Plus, X } from "../../shared/icons";
 import type { Task } from "../../data";
@@ -87,7 +88,7 @@ export function TodoEditor({
         }
         if (
           e.key === "Escape" ||
-          (e.key === "Enter" && (e.ctrlKey || e.metaKey))
+          (e.key === "Enter" && isPrimaryMod(e))
         ) {
           e.preventDefault();
           e.stopPropagation();

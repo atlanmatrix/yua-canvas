@@ -3,7 +3,7 @@ import { MindMap } from "../editors/MindMap";
 import { cardPorts } from "./connectionPorts";
 import { MatterCard } from "../schedule/MatterCard";
 import { LockedContent } from "./ComponentLock";
-import React, { memo, useEffect, useRef, useState } from "react";
+import React, { memo, Suspense, useEffect, useRef, useState } from "react";
 import {
   FileText,
   Check,
@@ -39,9 +39,9 @@ import { Diagram } from "../editors/Markdown";
 import {
   decodeTextFile,
   encodeTextFile,
-  InlineFileEditor,
   type FileEditorPatch,
-} from "../editors/TextFileEditor";
+} from "../editors/textFileCodec";
+import { LazyInlineFileEditor } from "../editors/LazyTextFileEditor";
 import {
   capturePreviewActivationPoint,
   type MarkdownActivationPoint,
@@ -688,37 +688,39 @@ export const CanvasCard = memo(function CanvasCard({
               />
             </div>
           ) : editingFile ? (
-            <InlineFileEditor
-              key={c.id}
-              card={c}
-              toolbarHost={fileToolbarHost}
-              activationPoint={editingFileActivation}
-              contacts={contacts}
-              onRegisterFlush={actions.registerEditorFlush}
-              onChange={(patch, meta) => changeFile(c.id, patch, meta)}
-              onFinish={(cancelled) => finishEditing(c.id, cancelled)}
-              onDownload={() => void downloadCard(c)}
-              onUpdateMeetingMeta={
-                c.meeting
-                  ? (patch) => actions.updateMeetingMeta?.(c.id, patch)
-                  : undefined
-              }
-              onGenerateMeetingTodos={
-                c.meeting
-                  ? (md) => actions.generateMeetingTodos?.(c.id, md)
-                  : undefined
-              }
-              onConvertToMeeting={
-                isMarkdownFile(c) && !c.meeting && !c.locked && !c.masked
-                  ? (md) => actions.convertMarkdownToMeeting?.(c.id, md)
-                  : undefined
-              }
-              onConvertToMarkdown={
-                c.meeting && !c.locked && !c.masked
-                  ? () => actions.convertMeetingToMarkdown?.(c.id)
-                  : undefined
-              }
-            />
+            <Suspense fallback={null}>
+              <LazyInlineFileEditor
+                key={c.id}
+                card={c}
+                toolbarHost={fileToolbarHost}
+                activationPoint={editingFileActivation}
+                contacts={contacts}
+                onRegisterFlush={actions.registerEditorFlush}
+                onChange={(patch, meta) => changeFile(c.id, patch, meta)}
+                onFinish={(cancelled) => finishEditing(c.id, cancelled)}
+                onDownload={() => void downloadCard(c)}
+                onUpdateMeetingMeta={
+                  c.meeting
+                    ? (patch) => actions.updateMeetingMeta?.(c.id, patch)
+                    : undefined
+                }
+                onGenerateMeetingTodos={
+                  c.meeting
+                    ? (md) => actions.generateMeetingTodos?.(c.id, md)
+                    : undefined
+                }
+                onConvertToMeeting={
+                  isMarkdownFile(c) && !c.meeting && !c.locked && !c.masked
+                    ? (md) => actions.convertMarkdownToMeeting?.(c.id, md)
+                    : undefined
+                }
+                onConvertToMarkdown={
+                  c.meeting && !c.locked && !c.masked
+                    ? () => actions.convertMeetingToMarkdown?.(c.id)
+                    : undefined
+                }
+              />
+            </Suspense>
           ) : c.kind === "todo" ? (
             editing ? (
               <TodoEditor

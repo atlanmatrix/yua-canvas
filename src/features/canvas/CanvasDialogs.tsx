@@ -9,10 +9,8 @@ import {
 import type { CanvasLockRequest, CanvasRemarkDraft } from "./CanvasContextMenus";
 import { Attachment } from "../editors/Attachment";
 import { ImagePreview, canvasImages } from "../editors/ImagePreview";
-import {
-  InlineFileEditor,
-  type FileEditorPatch,
-} from "../editors/TextFileEditor";
+import { type FileEditorPatch } from "../editors/textFileCodec";
+import { LazyInlineFileEditor } from "../editors/LazyTextFileEditor";
 import { TodoEditor } from "../editors/TodoEditor";
 import type { MeetingMeta } from "../schedule/meetingMinutes";
 import type { ApplicationDraft } from "../tools/ApplicationDialog";
@@ -558,63 +556,65 @@ export function CanvasDialogs({
                   />
                 </div>
               ) : current.kind === "file" && isTextFile(current) ? (
-                <InlineFileEditor
-                  key={current.id}
-                  card={current}
-                  toolbarHost={null}
-                  inlineToolbar
-                  contacts={current.meeting ? root.contacts || [] : undefined}
-                  onRegisterFlush={(fn) => {
-                    flushActiveEditor.current = fn;
-                  }}
-                  onChange={(patch, meta) => {
-                    const { plainText, ...cardPatch } = patch;
-                    if (editSession.current?.id === current.id) {
-                      changeFile(current.id, patch, meta);
-                    } else {
-                      updateCards((cards) =>
-                        cards.map((card) =>
-                          card.id === current.id
-                            ? { ...card, ...cardPatch }
-                            : card,
-                        ),
-                      );
-                      if (plainText !== undefined && current.meeting) {
-                        syncAttachedTodosFromMarkdown(current.id, plainText);
-                      }
-                    }
-                  }}
-                  onUpdateMeetingMeta={
-                    current.meeting
-                      ? (patch) => updateMeetingMeta(current.id, patch)
-                      : undefined
-                  }
-                  onGenerateMeetingTodos={
-                    current.meeting
-                      ? (md) => generateMeetingTodos(current.id, md)
-                      : undefined
-                  }
-                  onConvertToMeeting={
-                    isMarkdownFile(current) &&
-                    !current.meeting &&
-                    !current.locked &&
-                    !current.masked
-                      ? (md) => {
-                          void convertMarkdownToMeeting(current.id, md);
+                <Suspense fallback={null}>
+                  <LazyInlineFileEditor
+                    key={current.id}
+                    card={current}
+                    toolbarHost={null}
+                    inlineToolbar
+                    contacts={current.meeting ? root.contacts || [] : undefined}
+                    onRegisterFlush={(fn) => {
+                      flushActiveEditor.current = fn;
+                    }}
+                    onChange={(patch, meta) => {
+                      const { plainText, ...cardPatch } = patch;
+                      if (editSession.current?.id === current.id) {
+                        changeFile(current.id, patch, meta);
+                      } else {
+                        updateCards((cards) =>
+                          cards.map((card) =>
+                            card.id === current.id
+                              ? { ...card, ...cardPatch }
+                              : card,
+                          ),
+                        );
+                        if (plainText !== undefined && current.meeting) {
+                          syncAttachedTodosFromMarkdown(current.id, plainText);
                         }
-                      : undefined
-                  }
-                  onConvertToMarkdown={
-                    current.meeting && !current.locked && !current.masked
-                      ? () => convertMeetingToMarkdown(current.id)
-                      : undefined
-                  }
-                  onFinish={(cancelled) => {
-                    finishEditing(current.id, cancelled);
-                    setDetail(undefined);
-                  }}
-                  onDownload={() => void downloadCard(current)}
-                />
+                      }
+                    }}
+                    onUpdateMeetingMeta={
+                      current.meeting
+                        ? (patch) => updateMeetingMeta(current.id, patch)
+                        : undefined
+                    }
+                    onGenerateMeetingTodos={
+                      current.meeting
+                        ? (md) => generateMeetingTodos(current.id, md)
+                        : undefined
+                    }
+                    onConvertToMeeting={
+                      isMarkdownFile(current) &&
+                      !current.meeting &&
+                      !current.locked &&
+                      !current.masked
+                        ? (md) => {
+                            void convertMarkdownToMeeting(current.id, md);
+                          }
+                        : undefined
+                    }
+                    onConvertToMarkdown={
+                      current.meeting && !current.locked && !current.masked
+                        ? () => convertMeetingToMarkdown(current.id)
+                        : undefined
+                    }
+                    onFinish={(cancelled) => {
+                      finishEditing(current.id, cancelled);
+                      setDetail(undefined);
+                    }}
+                    onDownload={() => void downloadCard(current)}
+                  />
+                </Suspense>
               ) : (
                 <>
                   <div className="detail-content">

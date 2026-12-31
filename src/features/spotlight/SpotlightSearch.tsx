@@ -8,6 +8,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import { isPrimaryMod } from "../../shared/shortcutScope";
 import {
   ArrowLeftRight,
   ArrowUpRight,
@@ -1067,7 +1068,7 @@ export function SpotlightSearch({
       return;
     }
     if (
-      (e.metaKey || e.ctrlKey) &&
+      isPrimaryMod(e) &&
       !e.altKey &&
       !e.shiftKey &&
       e.key.toLowerCase() === "k"
