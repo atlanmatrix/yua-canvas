@@ -1,5 +1,6 @@
 import { t as tr } from "../../shared/i18n";
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -86,7 +87,7 @@ function ConnectionLabelEditor({
   );
 }
 
-export function ConnectionView({
+export const ConnectionView = memo(function ConnectionView({
   connection,
   cards,
   offsets,
@@ -465,4 +466,4 @@ export function ConnectionView({
         )}
     </>
   );
-}
+});

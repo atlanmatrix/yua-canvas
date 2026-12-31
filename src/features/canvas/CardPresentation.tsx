@@ -39,8 +39,14 @@ import { surfaceColor, customColor } from "./presentation";
 import { isMarkdownFile, isTextFile, shouldHideTextCardTitle } from "./clipboard";
 import { LockedContent } from "./ComponentLock";
 
+import {
+  getCardTypeDefinition,
+  isDiagramCardKind,
+  renderCardPreview,
+} from "./cardRegistry";
+
 export function isDiagramKind(kind: Card["kind"]) {
-  return kind === "mindmap" || kind === "mermaid" || kind === "flowchart";
+  return isDiagramCardKind(kind);
 }
 
 export function diagramFrameStyle(card: Card): CSSProperties | undefined {
@@ -86,29 +92,18 @@ export function TypeIcon({
   showName?: boolean;
 }) {
   if (card.locked) return <LockedContent />;
-  const Icon = {
-    image: Image,
-    gallery: Image,
-    file: FileText,
-    todo: ListTodo,
-    canvas: PanelsTopLeft,
-    mindmap: Network,
-    mermaid: Network,
-    flowchart: Workflow,
-    vscode: Code2,
-    iterm2: Terminal,
-    matter: CalendarCheck,
-    ...TOOL_ICONS,
-  }[card.kind];
-  const typeIconLabel =
-    card.kind === "image" || shouldHideTextCardTitle(card)
-      ? ""
-      : card.title || (card.kind === "flowchart" ? tr("流程图") : "");
+  const def = getCardTypeDefinition(card.kind);
+  const Icon = def.icon;
+  const typeIconLabel = def.getTypeIconLabel
+    ? def.getTypeIconLabel(card)
+    : card.title;
   return (
     <div
       className="component-type-icon"
       aria-label={
-        card.kind === "flowchart" ? tr("流程图") : tr("{0} 组件", card.kind)
+        def.getTypeIconAriaLabel
+          ? def.getTypeIconAriaLabel(card)
+          : tr("{0} 组件", card.kind)
       }
     >
       <Icon size={24} />
@@ -246,86 +241,14 @@ export function StaticContent({
   onUnlock?: (card: Card) => void;
   onToolChange?: (card: Card, text: string) => void;
 }) {
-  if (card.locked)
-    return (
-      <LockedContent onUnlock={onUnlock ? () => onUnlock(card) : undefined} />
-    );
-  if (card.kind === "matter")
-    return (
-      <MatterCard
-        card={card}
-        onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
-      />
-    );
-  if (isToolKind(card.kind))
-    return (
-      <ToolCard
-        card={card}
-        onChange={onToolChange ? (text) => onToolChange(card, text) : undefined}
-      />
-    );
-  if (card.kind === "mindmap") return <MindMap text={card.text} />;
-  if (card.kind === "flowchart") return <FlowchartPreview text={card.text} />;
-  if (card.kind === "mermaid")
-    return (
-      <div className="mermaid-preview">
-        <Diagram source={card.text} language="mermaid" standalone />
-      </div>
-    );
-  if (card.kind === "vscode" || card.kind === "iterm2")
-    return <ApplicationCard card={card} />;
-  if (card.kind === "todo")
-    return (
-      <>
-        <TodoHeading title={card.title} />
-        <div className="todo-list">
-          {card.tasks?.map((t) => (
-            <div
-              key={t.id}
-              data-task-id={t.id}
-              className={`todo-row ${t.done ? "completed" : ""}`}
-            >
-              <input
-                type="checkbox"
-                aria-label={t.text}
-                checked={t.done}
-                readOnly={!onToggleTask}
-                onChange={() => onToggleTask?.(card, t.id)}
-              />
-              <span data-task-text>{t.text}</span>
-            </div>
-          ))}
-        </div>
-      </>
-    );
-  if (card.kind === "canvas")
-    return onOpenCanvas ? (
-      <button
-        className="group-canvas-open"
-        aria-label={tr("进入子画布 {0}", card.title)}
-        onClick={() => onOpenCanvas(card)}
-      >
-        <PanelsTopLeft size={36} />
-        {card.title}
-      </button>
-    ) : (
-      <TypeIcon card={card} />
-    );
-  if (card.kind === "gallery") {
-    const cover = card.gallery?.[0];
-    if (!cover?.blob) return <TypeIcon card={card} />;
-    return (
-      <Attachment
-        card={{ ...card, kind: "image", blob: cover.blob, mime: cover.mime }}
-      />
-    );
-  }
-  return (
-    <Attachment
-      onPdfPageChange={onPdfPageChange}
-      card={card}
-    />
-  );
+  return renderCardPreview(card, {
+    mode: "static",
+    onPdfPageChange,
+    onOpenCanvas,
+    onToggleTask,
+    onUnlock,
+    onToolChange,
+  });
 }
 export function GroupList({
   group,

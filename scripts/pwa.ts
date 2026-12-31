@@ -12,7 +12,7 @@ type OutputChunk = Extract<OutputItem, { type: "chunk" }>;
 const CORE_FACADE_RE =
   /(?:MarkdownWysiwygEditor|WorkspaceSettingsDialog|SettingsDialog|ConnectionTargetDialog|ApplicationDialog|LocalLauncherDialog|GalleryDialog|SpotlightSearch|SchedulePage|FileTreeView)\./;
 const EXTRA_CORE_FACADE_RE =
-  /(?:MindMapEditor|MermaidEditor|FlowchartEditor|GalleryModeView|WeatherTool)\./;
+  /(?:MindMapEditor|MermaidEditor|FlowchartModeHost|FlowchartEditor|GalleryModeHost|GalleryModeView|CloudPanel|WeatherTool)\./;
 const WORKER_FILE_RE = /syntax\.worker/;
 
 function collectStaticClosure(

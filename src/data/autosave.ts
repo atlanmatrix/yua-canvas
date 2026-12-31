@@ -22,8 +22,54 @@ export function useAutosave(
   const immediate = useRef(false);
   const lastView = useRef<View | undefined>(undefined);
   const lastNavigation = useRef<Navigation | undefined>(undefined);
+  const lastReportedStatus = useRef<string | null>(null);
   const optionsRef = useRef(options);
   optionsRef.current = options;
+  const setStatusRef = useRef(setStatus);
+  setStatusRef.current = setStatus;
+  const rescheduleRef = useRef<(() => void) | null>(null);
+
+  const reportStatus = (status: string) => {
+    if (lastReportedStatus.current === status) return;
+    lastReportedStatus.current = status;
+    setStatusRef.current(status);
+  };
+
+  // Register global activity listeners once while ready instead of tearing down
+  // and re-binding 7 capture listeners on every camera pan/zoom frame.
+  useEffect(() => {
+    if (!ready) return;
+    const onActivity = () => {
+      rescheduleRef.current?.();
+    };
+    const onMove = (e: PointerEvent) => {
+      if (e.buttons) rescheduleRef.current?.();
+    };
+    const events = [
+      "pointerdown",
+      "pointerup",
+      "pointercancel",
+      "keydown",
+      "input",
+      "wheel",
+    ];
+    events.forEach((event) =>
+      window.addEventListener(event, onActivity, {
+        capture: true,
+        passive: true,
+      }),
+    );
+    window.addEventListener("pointermove", onMove, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      events.forEach((event) =>
+        window.removeEventListener(event, onActivity, true),
+      );
+      window.removeEventListener("pointermove", onMove, true);
+    };
+  }, [ready]);
 
   useEffect(() => {
     if (!ready) return;
@@ -40,7 +86,8 @@ export function useAutosave(
     if (boardAlreadySaved && !viewOnly) {
       lastView.current = view;
       lastNavigation.current = navigation;
-      setStatus("已保存至本地");
+      rescheduleRef.current = null;
+      reportStatus("已保存至本地");
       return;
     }
 
@@ -59,7 +106,7 @@ export function useAutosave(
           if (!active || current !== revision) return;
           pending = false;
           if (res.status === "conflict") {
-            setStatus("发现多页签冲突");
+            reportStatus("发现多页签冲突");
             optionsRef.current?.onConflict?.(res);
             return;
           }
@@ -68,21 +115,24 @@ export function useAutosave(
           if (res.status === "merged") {
             optionsRef.current?.onMerged?.(res.board);
           }
-          setStatus("已保存至本地");
+          reportStatus("已保存至本地");
         },
         () => {
           if (active && current === revision) {
             pending = false;
-            setStatus("保存失败");
+            reportStatus("保存失败");
           }
         },
       );
     };
     if (immediate.current) {
       immediate.current = false;
-      setStatus("正在保存…");
+      rescheduleRef.current = null;
+      reportStatus("正在保存…");
       save(revision);
-      return () => { active = false; };
+      return () => {
+        active = false;
+      };
     }
     const schedule = () => {
       if (!pending) return;
@@ -90,37 +140,18 @@ export function useAutosave(
       const current = ++revision;
       timer = setTimeout(() => save(current), getAutosaveDebounceMs());
     };
-    const move = (e: PointerEvent) => {
-      if (e.buttons) schedule();
-    };
-    const events = [
-      "pointerdown",
-      "pointerup",
-      "pointercancel",
-      "keydown",
-      "input",
-      "wheel",
-    ];
-    events.forEach((event) =>
-      window.addEventListener(event, schedule, {
-        capture: true,
-        passive: true,
-      }),
-    );
-    window.addEventListener("pointermove", move, {
-      capture: true,
-      passive: true,
-    });
-    setStatus("正在保存…");
+    rescheduleRef.current = schedule;
+    reportStatus("正在保存…");
     schedule();
     return () => {
       active = false;
       clearTimeout(timer);
-      events.forEach((event) =>
-        window.removeEventListener(event, schedule, true),
-      );
-      window.removeEventListener("pointermove", move, true);
+      if (rescheduleRef.current === schedule) {
+        rescheduleRef.current = null;
+      }
     };
-  }, [board, view, ready, setStatus, navigation]);
-  return () => { immediate.current = true; };
+  }, [board, view, ready, navigation]);
+  return () => {
+    immediate.current = true;
+  };
 }

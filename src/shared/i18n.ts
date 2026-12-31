@@ -129,6 +129,11 @@ const patterns = Object.entries(english)
       .join("");
     return { pattern: new RegExp("^" + source + "$"), value, slots };
   });
+const PATTERN_CACHE_MAX = 500;
+const patternCache = new Map<
+  string,
+  { template: string; slots: number[]; match: string[] } | null
+>();
 export function t(key: string, ...values: (string | number)[]) {
   let translated = preferences.language === "en" ? english[key] || key : key;
   if (
@@ -136,16 +141,32 @@ export function t(key: string, ...values: (string | number)[]) {
     !english[key] &&
     /[\u3400-\u9fff]/.test(key)
   ) {
-    for (const entry of patterns) {
-      const match = key.match(entry.pattern);
-      if (match) {
-        translated = entry.value;
-        values = [];
-        entry.slots.forEach((slot, i) => {
-          values[slot] = match[i + 1];
-        });
-        break;
+    let cached = patternCache.get(key);
+    if (cached === undefined) {
+      cached = null;
+      for (const entry of patterns) {
+        const match = key.match(entry.pattern);
+        if (match) {
+          cached = {
+            template: entry.value,
+            slots: entry.slots,
+            match: match.slice(1),
+          };
+          break;
+        }
       }
+      if (patternCache.size >= PATTERN_CACHE_MAX) {
+        const oldest = patternCache.keys().next().value;
+        if (oldest !== undefined) patternCache.delete(oldest);
+      }
+      patternCache.set(key, cached);
+    }
+    if (cached) {
+      translated = cached.template;
+      values = [];
+      cached.slots.forEach((slot, i) => {
+        values[slot] = cached!.match[i];
+      });
     }
   }
   return translated.replace(/\{(\d+)\}/g, (_, n) =>

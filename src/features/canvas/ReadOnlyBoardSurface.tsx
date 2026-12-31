@@ -43,43 +43,7 @@ import { isPdfFile, isTextFile } from "./clipboard";
 import { ApplicationCard } from "../tools/ApplicationCard";
 import { isApplicationKind } from "../tools/appAssociations";
 
-function Asset({ card }: { card: Card }) {
-  const [url, setUrl] = useState("");
-  useEffect(() => {
-    if (!card.blob) return;
-    const u = URL.createObjectURL(card.blob);
-    setUrl(u);
-    return () => URL.revokeObjectURL(u);
-  }, [card.blob]);
-  const encryptedDownload =
-    card.lock || card.inheritedLock
-      ? (e: React.MouseEvent) => {
-          e.preventDefault();
-          void exportBoard({ version: 1, cards: [card], groups: [] })
-            .then((raw) => {
-              const u = URL.createObjectURL(
-                new Blob([raw], { type: "application/json" }),
-              );
-              const a = document.createElement("a");
-              a.href = u;
-              a.download = "encrypted-component.canvas.json";
-              a.click();
-              setTimeout(() => URL.revokeObjectURL(u), 1000);
-            })
-            .catch(() => {});
-        }
-      : undefined;
-  return card.kind === "image" ? (
-    <a href={url} download={card.title} onClick={encryptedDownload}>
-      <img src={url} alt={card.title} />
-    </a>
-  ) : (
-    <a href={url} download={card.title} onClick={encryptedDownload}>
-      {tr("下载 ")}
-      {card.title}
-    </a>
-  );
-}
+import { renderCardPreview } from "./cardRegistry";
 
 export function fitBoardRect(board: Board, el: HTMLElement): View | null {
   const rects = [
@@ -454,58 +418,11 @@ export function ReadOnlyBoardSurface({
                   <TypeIcon card={c} showName />
                 ) : (
                   <PreviewFrame card={c}>
-                    {c.kind === "matter" ? (
-                      <MatterCard card={c} />
-                    ) : isToolKind(c.kind) ? (
-                      <ToolCard card={c} />
-                    ) : isApplicationKind(c.kind) ? (
-                      <ApplicationCard card={c} />
-                    ) : c.kind === "canvas" ? (
-                      <button
-                        type="button"
-                        onClick={() => onEnterSubCanvas?.(c)}
-                      >
-                        {tr("进入 ")}
-                        {c.title}
-                      </button>
-                    ) : c.kind === "mindmap" ? (
-                      <MindMap text={c.text} />
-                    ) : c.kind === "flowchart" ? (
-                      <FlowchartPreview text={c.text} />
-                    ) : c.kind === "mermaid" ? (
-                      <div className="mermaid-preview">
-                        <Diagram
-                          source={c.text}
-                          language="mermaid"
-                          standalone
-                        />
-                      </div>
-                    ) : isPdfFile(c) ? (
-                      <PdfPreview card={c} />
-                    ) : isTextFile(c) ? (
-                      <Attachment card={c} />
-                    ) : c.kind === "todo" ? (
-                      <>
-                        <TodoHeading title={c.title} />
-                        <ul>
-                          {c.tasks?.map((t) => (
-                            <li key={t.id}>
-                              {t.done ? "☑" : "☐"} {t.text}
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    ) : c.kind === "gallery" ? (
-                      <GalleryCard card={c} readOnly />
-                    ) : (
-                      <>
-                        <Asset card={c} />
-                        {c.kind === "file" &&
-                          /markdown/.test(c.mime || "") && (
-                            <Attachment card={c} />
-                          )}
-                      </>
-                    )}
+                    {renderCardPreview(c, {
+                      mode: "readonly",
+                      onEnterSubCanvas,
+                      onUnlockCard,
+                    })}
                   </PreviewFrame>
                 )}
                 <CardStrokeLayer card={c} rect={r} />

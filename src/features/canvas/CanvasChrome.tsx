@@ -45,6 +45,7 @@ export type CanvasFloatingTopProps = {
   onExportWorkspace: () => void;
   onBeforeUpdate: () => Promise<void>;
   topModeActions?: ReactNode;
+  floatingActionsRef?: React.RefObject<HTMLDivElement | null>;
 };
 
 export function CanvasFloatingTop({
@@ -70,6 +71,7 @@ export function CanvasFloatingTop({
   onExportWorkspace,
   onBeforeUpdate,
   topModeActions,
+  floatingActionsRef,
 }: CanvasFloatingTopProps) {
   return (
     <div className="floating-top">
@@ -114,7 +116,7 @@ export function CanvasFloatingTop({
           )}
         </nav>
       )}
-      <div className="floating-actions">
+      <div className="floating-actions" ref={floatingActionsRef}>
         <div
           className="canvas-top-actions"
           inert={focusModeActive}
@@ -182,6 +184,7 @@ export type CanvasBottomDockProps = {
   onImportDirectory: () => void;
   onAddCanvas: () => void;
   bottomModeDock?: ReactNode;
+  bottomToolsRef?: React.RefObject<HTMLDivElement | null>;
 };
 
 export function CanvasBottomDock({
@@ -208,9 +211,11 @@ export function CanvasBottomDock({
   onImportDirectory,
   onAddCanvas,
   bottomModeDock,
+  bottomToolsRef,
 }: CanvasBottomDockProps) {
   return (
     <div
+      ref={bottomToolsRef}
       className="bottom-tools"
       data-drawing={tool === "draw" && !focusModeActive}
       data-flowchart={flowchartActive}

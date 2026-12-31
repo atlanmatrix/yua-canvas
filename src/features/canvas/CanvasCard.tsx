@@ -58,6 +58,7 @@ import {
   TypeIcon,
   Remark,
 } from "./CardPresentation";
+import { getCardRenameMeta } from "./cardRegistry";
 
 import { todoFocusAt } from "../editors/todoCaret";
 import { previewMetrics } from "../../data/previewCache";
@@ -297,26 +298,13 @@ export const CanvasCard = memo(function CanvasCard({
           taskOffsets[`${c.id}:${endpoint.task}`]?.visible !== false),
     )?.endpoint ?? ports[0]?.endpoint;
   const displayedName = c.title || (c.kind === "todo" ? "TODO" : "");
+  const renameMeta = getCardRenameMeta(c.kind);
   const nameEditor = renaming && (
     <GroupNameEditor
       name={displayedName}
-      label={tr(
-        c.kind === "todo"
-          ? "待办名称"
-          : c.kind === "flowchart"
-            ? "流程图名称"
-            : c.kind === "image"
-              ? "图片名称"
-              : "画布名称",
-      )}
-      placeholder={
-        c.kind === "flowchart"
-          ? tr("流程图名称")
-          : c.kind === "image"
-            ? tr("图片名称")
-            : undefined
-      }
-      allowEmpty={c.kind === "flowchart"}
+      label={tr(renameMeta.label)}
+      placeholder={renameMeta.placeholder ? tr(renameMeta.placeholder) : undefined}
+      allowEmpty={renameMeta.allowEmpty}
       onCancel={() => setRenamingCard(undefined)}
       onSave={(title) => {
         if (title !== displayedName)

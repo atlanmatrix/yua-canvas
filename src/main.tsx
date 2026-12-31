@@ -7,36 +7,16 @@ import {
 import { useCanvasTouch } from "./features/canvas/useCanvasTouch";
 import { useCanvasWheelGuard } from "./features/canvas/useCanvasWheelGuard";
 import {
-  effectiveItemReminder,
   formatClockTime,
   formatIsoDate,
-  hasActiveReminderRules,
-  isRecurringItem,
-  matterCardTitle,
-  moveMatterStateByDays,
   normalizeScheduleState,
-  occursOnDate,
-  parseMatterState,
-  parseStartMinutes,
-  summarizeTodaySchedule,
-  toggleMatterCompleted as toggleMatterItemCompleted,
-  type MatterState,
   type ScheduleItem,
 } from "./features/schedule/scheduleData";
-import type {
-  ScheduleItemDraftInput,
-  ScheduleItemSavePayload,
-} from "./features/schedule/ScheduleItemEditor";
+import { useScheduleIntegration } from "./features/schedule/useScheduleIntegration";
 import {
-  collectScheduleReminderPins,
-  dispatchScheduleNotification,
-  evaluateScheduleNotifications,
-  getNotificationPermission,
-  requestNotificationPermission,
-  type ReminderPermission,
-  type ScheduleReminderPin,
-} from "./features/schedule/scheduleReminders";
-import { collectWorkspaceScheduleEntries } from "./features/schedule/scheduleWorkspace";
+  useCanvasViewportActions,
+  type PendingCardJump,
+} from "./features/canvas/useCanvasViewportActions";
 import {
   captureScheduleRevealOrigin,
   type ScheduleRevealOrigin,
@@ -95,6 +75,7 @@ import { useLatestActions } from "./features/canvas/useLatestActions";
 import React, {
   Suspense,
   lazy,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -156,10 +137,12 @@ import {
   type FileEditorPatch,
 } from "./features/editors/TextFileEditor";
 import type { MarkdownActivationPoint } from "./features/editors/markdownCursor";
-import {
-  useFlowchartMode,
-  type FlowModeController,
-} from "./features/flowchart/useFlowchartMode";
+import type { FlowModeController } from "./features/flowchart/useFlowchartMode";
+import type {
+  FlowchartModeHostProps,
+  FocusModeUiState,
+} from "./features/flowchart/FlowchartModeHost";
+import type { GalleryModeHostProps } from "./features/gallery/GalleryModeHost";
 import { newFlowchart } from "./features/flowchart/flowchartData";
 import {
   isDrawioContent,
@@ -290,51 +273,129 @@ if (import.meta.env.MODE === "e2e") {
     return loader();
   };
 }
-import {
-  useGalleryMode,
-  type GalleryModeController,
-} from "./features/gallery/useGalleryMode";
+import type { GalleryModeController } from "./features/gallery/useGalleryMode";
 import {
   createGalleryCard,
   galleryImagesFromFiles,
 } from "./features/gallery/galleryData";
 import { galleryDownload } from "./features/canvas/downloads";
 
-let flowchartEditorPromise:
-  | Promise<typeof import("./features/flowchart/FlowchartEditor")>
-  | undefined;
-const loadFlowchartEditor = () =>
-  (flowchartEditorPromise ||= import("./features/flowchart/FlowchartEditor"));
-const FlowchartWorldStage = lazy(() =>
-  loadFlowchartEditor().then((m) => ({ default: m.FlowchartWorldStage })),
-);
-const FlowchartTopActions = lazy(() =>
-  loadFlowchartEditor().then((m) => ({ default: m.FlowchartTopActions })),
-);
-const FlowchartBottomDock = lazy(() =>
-  loadFlowchartEditor().then((m) => ({ default: m.FlowchartBottomDock })),
-);
-const FlowchartModeOverlays = lazy(() =>
-  loadFlowchartEditor().then((m) => ({ default: m.FlowchartModeOverlays })),
-);
+function lazyWithPreload<P extends object>(
+  loader: () => Promise<{ default: (props: P) => React.ReactElement | null }>,
+) {
+  let resolved: ((props: P) => React.ReactElement | null) | null = null;
+  let pending: Promise<{ default: (props: P) => React.ReactElement | null }> | null =
+    null;
+  const preload = () => {
+    if (!pending) {
+      pending = loader().then((mod) => {
+        resolved = mod.default;
+        return mod;
+      });
+    }
+    return pending;
+  };
+  const LazyComponent = lazy(preload) as React.LazyExoticComponent<
+    React.ComponentType<any>
+  >;
+  const Component = (props: P) =>
+    resolved
+      ? React.createElement(resolved, props)
+      : React.createElement(LazyComponent, props);
+  return { Component, preload };
+}
 
-let galleryModeViewPromise:
-  | Promise<typeof import("./features/gallery/GalleryModeView")>
-  | undefined;
-const loadGalleryModeView = () =>
-  (galleryModeViewPromise ||= import("./features/gallery/GalleryModeView"));
-const GalleryWorldStage = lazy(() =>
-  loadGalleryModeView().then((m) => ({ default: m.GalleryWorldStage })),
+const flowchartModeHostLazy = lazyWithPreload<FlowchartModeHostProps>(() =>
+  import("./features/flowchart/FlowchartModeHost").then((m) => ({
+    default: m.FlowchartModeHost,
+  })),
 );
-const GalleryTopActions = lazy(() =>
-  loadGalleryModeView().then((m) => ({ default: m.GalleryTopActions })),
+const FlowchartModeHost = flowchartModeHostLazy.Component;
+const galleryModeHostLazy = lazyWithPreload<GalleryModeHostProps>(() =>
+  import("./features/gallery/GalleryModeHost").then((m) => ({
+    default: m.GalleryModeHost,
+  })),
 );
-const GalleryBottomDock = lazy(() =>
-  loadGalleryModeView().then((m) => ({ default: m.GalleryBottomDock })),
-);
-const GalleryModeOverlays = lazy(() =>
-  loadGalleryModeView().then((m) => ({ default: m.GalleryModeOverlays })),
-);
+const GalleryModeHost = galleryModeHostLazy.Component;
+
+function sameTaskOffsets(
+  a: Record<string, { y: number; visible: boolean }>,
+  b: Record<string, { y: number; visible: boolean }>,
+): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    const va = a[key];
+    const vb = b[key];
+    if (!vb || va.y !== vb.y || va.visible !== vb.visible) return false;
+  }
+  return true;
+}
+
+const CanvasConnectionRow = React.memo(function CanvasConnectionRow({
+  connection,
+  cards,
+  offsets,
+  selected,
+  editing,
+  canReconnect,
+  editorLayer,
+  labelLayer,
+  anchorLayer,
+  actions,
+}: {
+  connection: NonNullable<Board["connections"]>[number];
+  cards: Card[];
+  offsets: Record<string, { y: number; visible: boolean }>;
+  selected: boolean;
+  editing: boolean;
+  canReconnect: boolean;
+  editorLayer: React.RefObject<HTMLDivElement | null>;
+  labelLayer: React.RefObject<SVGSVGElement | null>;
+  anchorLayer: SVGSVGElement | null;
+  actions: {
+    setEditing: (id: string, next: boolean) => void;
+    reconnect: (e: React.PointerEvent, c: NonNullable<Board["connections"]>[number], end: "from" | "to") => void;
+    keyboardReconnect: (c: NonNullable<Board["connections"]>[number], end: "from" | "to") => void;
+    select: (id: string, additive?: boolean) => void;
+    openMenu: (id: string, point: { x: number; y: number }) => void;
+    labelChange: (id: string, label: string) => void;
+    labelPositionChange: (id: string, position: number) => void;
+    begin: () => void;
+    end: () => void;
+    cancel: () => void;
+  };
+}) {
+  return (
+    <ConnectionView
+      connection={connection}
+      cards={cards}
+      offsets={offsets}
+      selected={selected}
+      editing={editing}
+      onEditingChange={(next) => actions.setEditing(connection.id, next)}
+      onReconnect={
+        canReconnect
+          ? (e, end) => actions.reconnect(e, connection, end)
+          : undefined
+      }
+      onKeyboardReconnect={(end) => actions.keyboardReconnect(connection, end)}
+      editorLayer={editorLayer}
+      labelLayer={labelLayer}
+      anchorLayer={anchorLayer}
+      onSelect={(additive) => actions.select(connection.id, additive)}
+      onOpenMenu={(point) => actions.openMenu(connection.id, point)}
+      onLabelChange={(label) => actions.labelChange(connection.id, label)}
+      onLabelPositionChange={(pos) =>
+        actions.labelPositionChange(connection.id, pos)
+      }
+      onLabelDragStart={actions.begin}
+      onLabelDragEnd={actions.end}
+      onLabelDragCancel={actions.cancel}
+    />
+  );
+});
 
 import {
   CanvasBottomDock,
@@ -430,19 +491,7 @@ function App({
     "in" | "out" | "switch" | null
   >(null);
   const canvasTransitionTimer = useRef<number | null>(null);
-  const [pendingCardJump, setPendingCardJump] = useState<{
-    path: string[];
-    cardId: string;
-    animate?: boolean;
-    transition?: "in" | "out" | "switch";
-  }>();
-  const [matterDraft, setMatterDraft] = useState<{
-    id?: string;
-    path: string[];
-    x: number;
-    y: number;
-    initial?: ScheduleItemDraftInput;
-  }>();
+  const [pendingCardJump, setPendingCardJump] = useState<PendingCardJump>();
   const [connectionPicker, setConnectionPicker] = useState<{
     from: Endpoint;
     reconnect?: Reconnect;
@@ -516,38 +565,47 @@ function App({
     } | null>(null);
   const [brushColor, setBrushColor] = useState("#27272a");
   const [brushWidth, setBrushWidth] = useState(4);
-  const [notificationPermission, setNotificationPermission] =
-    useState<ReminderPermission>(() => getNotificationPermission());
-  const [scheduleNow, setScheduleNow] = useState(() => new Date());
   const latestFlowMode = useRef<FlowModeController | null>(null);
   const latestGalleryMode = useRef<GalleryModeController | null>(null);
-  useEffect(() => {
-    const syncPermission = () =>
-      setNotificationPermission(getNotificationPermission());
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        syncPermission();
-        setScheduleNow(new Date());
+  const [activeFocusMode, setActiveFocusMode] = useState<{
+    kind: "flowchart" | "gallery";
+    card: Card;
+    enterSeq: number;
+  } | null>(null);
+  const [focusUi, setFocusUi] = useState<FocusModeUiState | null>(null);
+  const focusEnterSeqRef = useRef(0);
+  const mainRef = useRef<HTMLElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
+  const floatingActionsRef = useRef<HTMLDivElement>(null);
+  const bottomToolsRef = useRef<HTMLDivElement>(null);
+  const jumpToPinRef = useRef<(pin: PinnedItem) => void>(() => {});
+  const openSchedulePageRef = useRef<(originEl?: Element | null) => void>(
+    () => {},
+  );
+  const closeSchedulePageRef = useRef<() => void>(() => {});
+  const handleFocusUiState = useCallback((next: FocusModeUiState) => {
+    setFocusUi((prev) => {
+      if (
+        prev &&
+        prev.kind === next.kind &&
+        prev.isActive === next.isActive &&
+        prev.isInteractive === next.isInteractive &&
+        prev.cardId === next.cardId &&
+        prev.phase === next.phase &&
+        prev.isHandTool === next.isHandTool &&
+        prev.dragCursor === next.dragCursor &&
+        prev.isConnecting === next.isConnecting &&
+        prev.touchTapsEnabled === next.touchTapsEnabled &&
+        prev.view === next.view
+      ) {
+        return prev;
       }
-    };
-    window.addEventListener("focus", syncPermission);
-    document.addEventListener("visibilitychange", onVisibility);
-    let timer = 0;
-    const scheduleTick = () => {
-      const current = new Date();
-      const delay =
-        (60 - current.getSeconds()) * 1000 - current.getMilliseconds() + 50;
-      timer = window.setTimeout(() => {
-        setScheduleNow(new Date());
-        scheduleTick();
-      }, Math.max(250, delay));
-    };
-    scheduleTick();
-    return () => {
-      window.removeEventListener("focus", syncPermission);
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.clearTimeout(timer);
-    };
+      return next;
+    });
+  }, []);
+  const handleFocusExited = useCallback(() => {
+    setFocusUi(null);
+    setActiveFocusMode(null);
   }, []);
   const paint = usePaintActions(
     board.id || JSON.stringify(path),
@@ -706,9 +764,31 @@ function App({
     }
     if (g) end();
   };
+  const hasTodoCards = useMemo(
+    () => board.cards.some((c) => c.kind === "todo"),
+    [board.cards],
+  );
+  const hasFlowchartCards = useMemo(
+    () => board.cards.some((c) => c.kind === "flowchart"),
+    [board.cards],
+  );
+  const hasGalleryCards = useMemo(
+    () => board.cards.some((c) => c.kind === "gallery"),
+    [board.cards],
+  );
+  useEffect(() => {
+    if (hasFlowchartCards) void flowchartModeHostLazy.preload();
+  }, [hasFlowchartCards]);
+  useEffect(() => {
+    if (hasGalleryCards) void galleryModeHostLazy.preload();
+  }, [hasGalleryCards]);
   useLayoutEffect(() => {
     const el = surface.current;
-    if (!el) return;
+    if (!el || !hasTodoCards) {
+      setTaskOffsets((old) => (Object.keys(old).length === 0 ? old : {}));
+      return;
+    }
+    let raf = 0;
     const measure = () => {
       const next: Record<string, { y: number; visible: boolean }> = {};
       el.querySelectorAll<HTMLElement>(".card-todo").forEach((card) => {
@@ -728,25 +808,67 @@ function App({
           };
         });
       });
-      setTaskOffsets((old) =>
-        JSON.stringify(old) === JSON.stringify(next) ? old : next,
-      );
+      setTaskOffsets((old) => (sameTaskOffsets(old, next) ? old : next));
+    };
+    const scheduleMeasure = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        measure();
+      });
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(scheduleMeasure);
     el.querySelectorAll(".card-todo,.todo-list,[data-task-id]").forEach((row) =>
       observer.observe(row),
     );
-    el.addEventListener("scroll", measure, true);
+    el.addEventListener("scroll", scheduleMeasure, true);
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       observer.disconnect();
-      el.removeEventListener("scroll", measure, true);
+      el.removeEventListener("scroll", scheduleMeasure, true);
     };
-  }, [board.cards, view.z]);
+  }, [hasTodoCards, board.cards, view.z]);
   const notify = (message: string, tone?: CanvasToastTone) => {
     setCopyFiles([]);
     setToastState({ message, tone: tone ?? inferToastTone(message) });
   };
+  const {
+    matterDraft,
+    setMatterDraft,
+    notificationPermission,
+    scheduleNow,
+    scheduleState,
+    todayScheduleSummary,
+    schedulePermissionMissing,
+    schedulePins,
+    requestSchedulePermission,
+    openMatterEditor,
+    saveMatterDraft,
+    deleteMatter,
+    toggleMatterCompleted,
+    moveMatter,
+    reorderMatters,
+    jumpToScheduleReminder,
+  } = useScheduleIntegration({
+    root,
+    path,
+    latestRootRef: latestWorkspace,
+    scheduleOpen,
+    updateRoot: workspace.updateRoot,
+    openSchedulePage: () => openSchedulePageRef.current(),
+    closeSchedulePage: () => closeSchedulePageRef.current(),
+    jumpToPin: (pin) => jumpToPinRef.current(pin),
+    onMatterCreated: (id) => {
+      setSelection([id]);
+      setSelectedGroup(undefined);
+      setSelectedConnection(undefined);
+    },
+    onMatterDeletedOnCurrentBoard: (id) => {
+      setSelection((ids) => ids.filter((item) => item !== id));
+    },
+    notify,
+  });
   useEffect(() => {
     if (!toastState) return;
     const t = setTimeout(
@@ -965,14 +1087,24 @@ function App({
       setMenu(null);
     }
   };
-  const center = () => {
-    const r = surface.current!.getBoundingClientRect();
-    const p = {
-      x: (r.width / 2 - view.x) / view.z - 120,
-      y: (r.height / 2 - view.y) / view.z - 100,
-    };
-    return p;
-  };
+  const { center, zoom, fit } = useCanvasViewportActions({
+    surface,
+    board,
+    path,
+    view,
+    setView,
+    animateToView,
+    ready,
+    scheduleOpen,
+    viewMode,
+    pendingCardJump,
+    setPendingCardJump,
+    onSelectCard: (cardId) => {
+      setSelection([cardId]);
+      setSelectedGroup(undefined);
+      setSelectedConnection(undefined);
+    },
+  });
   const addNodes = async (
     nodes: ImportNode[],
     point?: { x: number; y: number },
@@ -2082,6 +2214,8 @@ function App({
   const clearCanvasUI = () => {
     latestFlowMode.current?.forceClose();
     latestGalleryMode.current?.forceClose();
+    setActiveFocusMode(null);
+    setFocusUi(null);
     setConnectionPicker(undefined);
     cancelViewAnimation();
     if (editSession.current) finishEditing(editSession.current.id);
@@ -2341,7 +2475,12 @@ function App({
       setSelection([]);
       setSelectedGroup(undefined);
       setSelectedConnection(undefined);
-      latestFlowMode.current?.enter(card);
+      setFocusUi(null);
+      setActiveFocusMode({
+        kind: "flowchart",
+        card,
+        enterSeq: ++focusEnterSeqRef.current,
+      });
       return;
     } else if (card.kind === "gallery") {
       if ((card.gallery?.length || 0) > 0) {
@@ -2370,7 +2509,12 @@ function App({
     setSelection([]);
     setSelectedGroup(undefined);
     setSelectedConnection(undefined);
-    latestGalleryMode.current?.enter(card);
+    setFocusUi(null);
+    setActiveFocusMode({
+      kind: "gallery",
+      card,
+      enterSeq: ++focusEnterSeqRef.current,
+    });
   };
   const saveApplication = (text: string) => {
     if (!applicationDraft) return;
@@ -2490,6 +2634,8 @@ function App({
   const closeSchedulePage = () => {
     closeScheduleRoute();
   };
+  openSchedulePageRef.current = openSchedulePage;
+  closeSchedulePageRef.current = closeSchedulePage;
   const resolveScheduleCloseOrigin = () => {
     const el = scheduleRevealElRef.current?.isConnected
       ? scheduleRevealElRef.current
@@ -2521,70 +2667,6 @@ function App({
       canvasTransitionTimer.current = null;
     }, 460);
   };
-  useEffect(() => {
-    if (
-      scheduleOpen ||
-      viewMode === "tree" ||
-      !ready ||
-      !pendingCardJump ||
-      JSON.stringify(path) !== JSON.stringify(pendingCardJump.path)
-    )
-      return;
-    const request = pendingCardJump;
-    setPendingCardJump(undefined);
-    clearCardTarget();
-    const card = board.cards.find((c) => c.id === request.cardId);
-    if (!card) return;
-    const r = cardRect(card),
-      viewport = surface.current?.getBoundingClientRect();
-    if (viewport) {
-      const z = Math.max(
-        0.2,
-        Math.min(
-          request.animate ? 1.15 : 1,
-          (viewport.width - 120) / r.width,
-          (viewport.height - 170) / r.height,
-        ),
-      );
-      const targetView = {
-        z,
-        x: viewport.width / 2 - (r.x + r.width / 2) * z,
-        y: viewport.height / 2 - (r.y + r.height / 2) * z,
-      };
-      if (request.animate) {
-        const direction = request.transition ?? "switch";
-        const fromScale =
-          direction === "in" ? 0.82 : direction === "out" ? 1.14 : 0.9;
-        const fromZ = Math.max(
-          MIN_CANVAS_ZOOM,
-          Math.min(MAX_CANVAS_ZOOM, z * fromScale),
-        );
-        const shiftX = direction === "switch" ? 36 : 0;
-        const fromView = {
-          z: fromZ,
-          x: viewport.width / 2 - (r.x + r.width / 2) * fromZ + shiftX,
-          y: viewport.height / 2 - (r.y + r.height / 2) * fromZ,
-        };
-        animateToView(targetView, {
-          viewport,
-          from: fromView,
-          duration: 480,
-        });
-      } else {
-        setView(targetView);
-      }
-    }
-    setSelection([card.id]);
-    setSelectedGroup(undefined);
-    setSelectedConnection(undefined);
-  }, [
-    scheduleOpen,
-    viewMode,
-    ready,
-    pendingCardJump,
-    board,
-    JSON.stringify(path),
-  ]);
   const jumpFromSpotlight = (result: SpotlightResult) => {
     setSpotlightOpen(false);
     const sameCanvas =
@@ -2696,6 +2778,8 @@ function App({
       if (paintingCardId) setPaintingCardId(undefined);
       latestFlowMode.current?.forceClose();
       latestGalleryMode.current?.forceClose();
+      setActiveFocusMode(null);
+      setFocusUi(null);
       setMenu(null);
       setDetail(undefined);
       setGalleryPreview(undefined);
@@ -2841,336 +2925,6 @@ function App({
           );
         }
       });
-  };
-  const openMatterEditor = (cardId: string, targetPath: string[]) => {
-    const targetBoard = locateBoard(
-      latestWorkspace.current.root,
-      targetPath,
-    ).board;
-    const card = targetBoard.cards.find(
-      (c) => c.id === cardId && c.kind === "matter" && !c.locked,
-    );
-    if (!card) return;
-    const parsed = parseMatterState(card.text, scheduleNow);
-    setMatterDraft({
-      id: card.id,
-      path: targetPath,
-      x: card.x,
-      y: card.y,
-      initial: {
-        id: card.id,
-        date: parsed.date,
-        endDate: parsed.endDate,
-        time: parsed.time,
-        title: parsed.title,
-        details: parsed.details,
-        tone: parsed.tone,
-        repeat: parsed.repeat,
-        repeatWeekdays: parsed.repeatWeekdays,
-        repeatUntil: parsed.repeatUntil,
-        checkable: parsed.checkable !== false,
-        reminder: parsed.reminder,
-      },
-    });
-  };
-  const saveMatterDraft = async (payload: ScheduleItemSavePayload) => {
-    if (!matterDraft) return;
-    const targetPath = matterDraft.path;
-    const targetId = matterDraft.id;
-    const buildState = (prev?: MatterState): MatterState => {
-      const next: MatterState = {
-        version: 1,
-        date: payload.date,
-        time: payload.time,
-        title: payload.title,
-        tone: payload.tone,
-        checkable: payload.checkable,
-        reminder: payload.reminder,
-      };
-      if (payload.details && payload.details.trim()) {
-        next.details = payload.details.trim();
-      }
-      if (payload.endDate && payload.endDate > payload.date) {
-        next.endDate = payload.endDate;
-      }
-      if (payload.repeat && payload.repeat !== "none") {
-        next.repeat = payload.repeat;
-        if (payload.repeat === "weekly" && payload.repeatWeekdays?.length) {
-          next.repeatWeekdays = payload.repeatWeekdays;
-        }
-        if (payload.repeatUntil && payload.repeatUntil >= payload.date) {
-          next.repeatUntil = payload.repeatUntil;
-        }
-      }
-      if (next.checkable) {
-        let completedDates = prev?.completedDates
-          ? [...prev.completedDates]
-          : [];
-        if (
-          prev &&
-          !isRecurringItem(prev) &&
-          !isRecurringItem(next) &&
-          prev.date !== next.date &&
-          completedDates.includes(prev.date)
-        ) {
-          completedDates = [next.date];
-        }
-        completedDates = completedDates.filter((d) => occursOnDate(next, d));
-        if (completedDates.length > 0) {
-          next.completedDates = completedDates;
-        }
-      }
-      if (
-        prev &&
-        prev.date === payload.date &&
-        typeof prev.sortOrder === "number" &&
-        Number.isFinite(prev.sortOrder)
-      ) {
-        next.sortOrder = prev.sortOrder;
-      }
-      return next;
-    };
-    if (targetId) {
-      workspace.updateRoot((r) =>
-        replaceBoard(r, targetPath, (b) => ({
-          ...b,
-          cards: b.cards.map((c) => {
-            if (c.id !== targetId || c.kind !== "matter") return c;
-            const prev = parseMatterState(c.text, scheduleNow);
-            const next = buildState(prev);
-            return {
-              ...c,
-              title: matterCardTitle(payload.title),
-              text: JSON.stringify(next),
-            };
-          }),
-        })),
-      );
-    } else {
-      const id = uid();
-      const next = buildState();
-      const card: Card = {
-        id,
-        kind: "matter",
-        createdAt: Date.now(),
-        displayMode: "medium",
-        title: matterCardTitle(payload.title),
-        text: JSON.stringify(next),
-        color: colors[0],
-        x: matterDraft.x,
-        y: matterDraft.y,
-        width: 300,
-        height: 184,
-      };
-      workspace.updateRoot((r) =>
-        replaceBoard(r, targetPath, (b) => ({
-          ...b,
-          cards: [
-            ...b.cards,
-            { ...card, group: containingGroup(card, b.groups) },
-          ],
-        })),
-      );
-      if (JSON.stringify(targetPath) === JSON.stringify(path)) {
-        setSelection([id]);
-        setSelectedGroup(undefined);
-        setSelectedConnection(undefined);
-      }
-    }
-    setMatterDraft(undefined);
-    const todayIso = formatIsoDate(scheduleNow);
-    const entryStart = parseStartMinutes(payload.time);
-    const hasUpcomingOccurrence =
-      (payload.endDate || payload.date) >= todayIso ||
-      (isRecurringItem(payload) &&
-        (!payload.repeatUntil || payload.repeatUntil >= todayIso));
-    const shouldRequestPermission =
-      hasActiveReminderRules(payload.reminder) ||
-      (notificationPermission === "default" &&
-        hasUpcomingOccurrence &&
-        entryStart !== undefined &&
-        entryStart >= 0);
-    if (shouldRequestPermission) {
-      await requestSchedulePermission(false);
-    }
-  };
-  const deleteMatter = (cardId: string, targetPath: string[]) => {
-    workspace.updateRoot((r) =>
-      replaceBoard(r, targetPath, (b) => ({
-        ...b,
-        cards: b.cards.filter(
-          (c) => !(c.id === cardId && c.kind === "matter"),
-        ),
-      })),
-    );
-    if (JSON.stringify(targetPath) === JSON.stringify(path)) {
-      setSelection((ids) => ids.filter((id) => id !== cardId));
-    }
-    if (matterDraft?.id === cardId) setMatterDraft(undefined);
-  };
-  const toggleMatterCompleted = (
-    cardId: string,
-    targetPath: string[],
-    dateIso: string,
-  ) => {
-    workspace.updateRoot((r) =>
-      replaceBoard(r, targetPath, (b) => ({
-        ...b,
-        cards: b.cards.map((c) => {
-          if (c.id !== cardId || c.kind !== "matter" || c.locked) return c;
-          const prev = parseMatterState(c.text, scheduleNow);
-          const next = toggleMatterItemCompleted(prev, dateIso);
-          return { ...c, text: JSON.stringify(next) };
-        }),
-      })),
-    );
-  };
-  const moveMatter = (
-    cardId: string,
-    targetPath: string[],
-    deltaDays: number,
-  ) => {
-    if (!deltaDays) return;
-    workspace.updateRoot((r) =>
-      replaceBoard(r, targetPath, (b) => ({
-        ...b,
-        cards: b.cards.map((c) => {
-          if (c.id !== cardId || c.kind !== "matter" || c.locked) return c;
-          const prev = parseMatterState(c.text, scheduleNow);
-          const next = moveMatterStateByDays(prev, deltaDays);
-          return { ...c, text: JSON.stringify(next) };
-        }),
-      })),
-    );
-  };
-  const reorderMatters = (
-    updates: Array<{ cardId: string; path: string[]; sortOrder: number }>,
-  ) => {
-    if (!updates.length) return;
-    workspace.updateRoot((r) => {
-      let nextRoot = r;
-      for (const u of updates) {
-        nextRoot = replaceBoard(nextRoot, u.path, (b) => ({
-          ...b,
-          cards: b.cards.map((c) => {
-            if (c.id !== u.cardId || c.kind !== "matter" || c.locked) return c;
-            const prev = parseMatterState(c.text, scheduleNow);
-            return {
-              ...c,
-              text: JSON.stringify({ ...prev, sortOrder: u.sortOrder }),
-            };
-          }),
-        }));
-      }
-      return nextRoot;
-    });
-  };
-  const zoom = (delta: number | "reset") => {
-    const r = surface.current!.getBoundingClientRect();
-    setView((v) => {
-      const z = delta === "reset" ? 1 : Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, Math.round((v.z + delta) * 100) / 100));
-      return {
-        z,
-        x: r.width / 2 - ((r.width / 2 - v.x) * z) / v.z,
-        y: r.height / 2 - ((r.height / 2 - v.y) * z) / v.z,
-      };
-    });
-  };
-  const flowMode = useFlowchartMode({
-    board,
-    surface,
-    view,
-    setView,
-    animateToView,
-    cancelViewAnimation,
-    begin,
-    end,
-    zoom,
-    onSyncCard: syncFlowchartCard,
-    onNotify: (text, tone) => notify(text, tone),
-  });
-  latestFlowMode.current = flowMode;
-  const galleryMode = useGalleryMode({
-    board,
-    surface,
-    mainView: view,
-    previewOpen: Boolean(galleryPreview),
-    manageOpen: Boolean(
-      detail &&
-        board.cards.some((c) => c.id === detail && c.kind === "gallery"),
-    ),
-    onOpenPreview: (cardId, imageId) => {
-      const target = board.cards.find((c) => c.id === cardId);
-      const id = imageId || target?.gallery?.[0]?.id;
-      if (!id) return;
-      setGalleryPreview({ cardId, imageId: id });
-    },
-    onOpenManage: (cardId) => setDetail(cardId),
-    onAddFiles: addGalleryFiles,
-    onUpdateCard: (cardId, patch) =>
-      updateCards((cards) =>
-        cards.map((card) =>
-          card.id === cardId ? { ...card, ...patch } : card,
-        ),
-      ),
-    onDownloadAll: (card) => void downloadCard(card),
-    onDownloadImage: (image) =>
-      download(image.blob, image.title || "image.png"),
-  });
-  latestGalleryMode.current = galleryMode;
-  const fit = (
-    cards = board.cards,
-    groups = board.groups,
-    includeEmpty = false,
-  ) => {
-    const grouped = cards.filter((card) => card.group);
-    const frames = groups
-      .filter(
-        (g) =>
-          g.bounds &&
-          (includeEmpty ||
-            !grouped.length ||
-            grouped.some((card) =>
-              groupTreeIds(groups, g.id).has(card.group!),
-            )),
-      )
-      .map(groupFrame);
-    const rects = [
-      ...cards.map(cardRect),
-      ...frames,
-      ...cards.flatMap((c) =>
-        !c.masked ? remarkBounds(cardRect(c), c.remark) : [],
-      ),
-      ...groups.flatMap((g) =>
-        !g.masked ? remarkBounds(groupFrame(g), g.remark) : [],
-      ),
-      ...cards.flatMap((c) => cardStrokeWorldBounds(c)),
-      ...(cards === board.cards ? strokeBounds(board.strokes) : []),
-    ];
-    if (!rects.length) {
-      setView({ x: 65, y: 55, z: 1 });
-      return;
-    }
-    const r = surface.current!.getBoundingClientRect();
-    const left = Math.min(...rects.map((c) => c.x)),
-      top = Math.min(...rects.map((c) => c.y)),
-      right = Math.max(...rects.map((c) => c.x + c.width)),
-      bottom = Math.max(...rects.map((c) => c.y + c.height));
-    const z = Math.min(
-      1.2,
-      Math.max(
-        0.2,
-        Math.min(
-          (r.width - 120) / (right - left),
-          (r.height - 150) / (bottom - top),
-        ),
-      ),
-    );
-    setView({
-      z,
-      x: (r.width - (right - left) * z) / 2 - left * z,
-      y: (r.height - (bottom - top) * z) / 2 - top * z,
-    });
   };
   const visible = board.cards.filter(
     (c) => !presentationHidden(board, c.group),
@@ -4054,8 +3808,8 @@ function App({
         viewMode === "tree" ||
         spotlightOpen ||
         importBusy ||
-        flowMode.isActive ||
-        galleryMode.isActive ||
+        Boolean(latestFlowMode.current?.isActive) ||
+        Boolean(latestGalleryMode.current?.isActive) ||
         document.querySelector(".settings-popover:popover-open")
       )
         return;
@@ -4360,141 +4114,7 @@ function App({
     if (pin.kind === "card") setSelection([pin.id]);
     else setSelectedGroup(pin.id);
   };
-  const requestSchedulePermission = async (fromPin = false) => {
-    const perm = await requestNotificationPermission();
-    setNotificationPermission(perm);
-    if (fromPin) {
-      notify(
-        perm === "granted"
-          ? "已开启日程提醒权限"
-          : "未开启提醒权限，请在浏览器设置中允许通知后重试",
-      );
-    }
-    return perm;
-  };
-  const lang = locale();
-  const scheduleTodayIso = formatIsoDate(scheduleNow);
-  const scheduleState = useMemo(
-    () => normalizeScheduleState(root.schedule, scheduleNow),
-    [root.schedule, scheduleTodayIso],
-  );
-  const workspaceScheduleEntries = useMemo(
-    () => collectWorkspaceScheduleEntries(root, scheduleNow),
-    [root, scheduleTodayIso, lang],
-  );
-  const combinedScheduleItems = useMemo(
-    () => [
-      ...scheduleState.items,
-      ...workspaceScheduleEntries.matters.map((m) => m.item),
-    ],
-    [scheduleState.items, workspaceScheduleEntries.matters],
-  );
-  const todayScheduleSummary = useMemo(
-    () => summarizeTodaySchedule(combinedScheduleItems, scheduleNow, lang),
-    [combinedScheduleItems, scheduleNow, lang],
-  );
-  const schedulePermissionMissing = useMemo(
-    () =>
-      notificationPermission !== "granted" &&
-      combinedScheduleItems.some((item) =>
-        hasActiveReminderRules(
-          effectiveItemReminder(item, scheduleState.reminderRules),
-        ),
-      ),
-    [
-      combinedScheduleItems,
-      notificationPermission,
-      scheduleState.reminderRules,
-    ],
-  );
-  const schedulePins = useMemo(
-    () =>
-      collectScheduleReminderPins(
-        root,
-        notificationPermission,
-        scheduleNow,
-      ),
-    [root, notificationPermission, scheduleNow],
-  );
-  const jumpToScheduleReminder = (pin: ScheduleReminderPin) => {
-    if (pin.source === "matter" && pin.cardId) {
-      if (scheduleOpen) closeSchedulePage();
-      jumpToPin({
-        path: pin.path,
-        id: pin.cardId,
-        kind: "card",
-        name: pin.label,
-        color: pin.color,
-      });
-      return;
-    }
-    if (pin.date) {
-      const targetDate = pin.date;
-      const nextMonth = targetDate.slice(0, 7);
-      workspace.updateRoot(
-        (r) => {
-          const current = normalizeScheduleState(r.schedule, scheduleNow);
-          if (
-            current.month === nextMonth &&
-            current.selectedDate === targetDate
-          )
-            return r;
-          return {
-            ...r,
-            schedule: {
-              ...current,
-              month: nextMonth,
-              selectedDate: targetDate,
-            },
-          };
-        },
-        { preserveLayout: true, recordHistory: false },
-      );
-    }
-    openSchedulePage();
-  };
-  const jumpToScheduleReminderRef = useRef(jumpToScheduleReminder);
-  jumpToScheduleReminderRef.current = jumpToScheduleReminder;
-  useEffect(() => {
-    if (notificationPermission !== "granted") return;
-    let timer = 0;
-    const run = () => {
-      const now = new Date();
-      const { due, nextDelayMs } = evaluateScheduleNotifications(root, now);
-      for (const event of due) {
-        dispatchScheduleNotification(event, now, () => {
-          jumpToScheduleReminderRef.current({
-            id: event.key,
-            source: event.source,
-            cardId: event.cardId,
-            path: event.path,
-            kind: "schedule-reminder",
-            label: `${event.time} ${event.title}`,
-            color: "info",
-            date: event.date,
-            itemId: event.itemId,
-          });
-        });
-      }
-      if (nextDelayMs !== null) {
-        timer = window.setTimeout(
-          run,
-          Math.max(250, Math.min(nextDelayMs + 50, 60_000)),
-        );
-      }
-    };
-    run();
-    const onWake = () => {
-      if (document.visibilityState === "visible") run();
-    };
-    window.addEventListener("focus", run);
-    document.addEventListener("visibilitychange", onWake);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("focus", run);
-      document.removeEventListener("visibilitychange", onWake);
-    };
-  }, [root, notificationPermission, scheduleNow]);
+  jumpToPinRef.current = jumpToPin;
   const menuCard =
     menu?.kind === "card"
       ? board.cards.find((card) => card.id === menu.id)
@@ -4812,39 +4432,116 @@ function App({
     },
     (board.id || "") + JSON.stringify(path),
   );
-  const focusModeActive = flowMode.isActive || galleryMode.isActive;
-  const activeZoomView = galleryMode.isActive ? galleryMode.view : view;
-  const activeZoom = galleryMode.isActive ? galleryMode.zoom : zoom;
+  const connectionActions = useLatestActions(
+    {
+      setEditing: (id: string, next: boolean) =>
+        setEditingConnection((current) =>
+          next ? id : current === id ? undefined : current,
+        ),
+      reconnect: (
+        e: React.PointerEvent,
+        c: NonNullable<Board["connections"]>[number],
+        end: "from" | "to",
+      ) => startConnection(e, c[end === "from" ? "to" : "from"], { id: c.id, end }),
+      keyboardReconnect: (
+        c: NonNullable<Board["connections"]>[number],
+        end: "from" | "to",
+      ) =>
+        chooseConnectionTarget(c[end === "from" ? "to" : "from"], {
+          id: c.id,
+          end,
+        }),
+      select: (id: string, additive?: boolean) => selectConnection(id, additive),
+      openMenu: (id: string, point: { x: number; y: number }) => {
+        if (!selectedConnectionIds.has(id)) selectConnection(id);
+        setMenu({ kind: "connection", id, x: point.x, y: point.y });
+      },
+      labelChange: (id: string, label: string) =>
+        setBoard((b) => ({
+          ...b,
+          connections: b.connections?.map((connection) =>
+            connection.id === id
+              ? {
+                  ...connection,
+                  label: label || undefined,
+                  ...(label ? {} : { labelPosition: undefined }),
+                }
+              : connection,
+          ),
+        })),
+      labelPositionChange: (id: string, labelPosition: number) =>
+        setBoard(
+          (b) => ({
+            ...b,
+            connections: b.connections?.map((connection) =>
+              connection.id === id
+                ? { ...connection, labelPosition }
+                : connection,
+            ),
+          }),
+          { preserveLayout: true },
+        ),
+      begin,
+      end,
+      cancel,
+    },
+    (board.id || "") + JSON.stringify(path),
+  );
+  const isSurfaceEvent = (e: { target: EventTarget | null }) =>
+    e.target instanceof Node && Boolean(surface.current?.contains(e.target));
+  const flowActive = focusUi?.kind === "flowchart" && focusUi.isActive;
+  const galleryActive = focusUi?.kind === "gallery" && focusUi.isActive;
+  const focusModeActive = flowActive || galleryActive;
+  const flowPhase = flowActive ? focusUi?.phase : undefined;
+  const galleryPhase = galleryActive ? focusUi?.phase : undefined;
+  const flowCardId = flowActive ? focusUi?.cardId : undefined;
+  const galleryCardId = galleryActive ? focusUi?.cardId : undefined;
+  const flowIsConnecting = Boolean(flowActive && focusUi?.isConnecting);
+  const flowDragCursor = Boolean(flowActive && focusUi?.dragCursor);
+  const galleryDragCursor = Boolean(galleryActive && focusUi?.dragCursor);
+  const flowIsHandTool = Boolean(flowActive && focusUi?.isHandTool);
+  const galleryIsHandTool = Boolean(galleryActive && focusUi?.isHandTool);
+  const flowTouchTapsEnabled = Boolean(flowActive && focusUi?.touchTapsEnabled);
+  const galleryTouchTapsEnabled = Boolean(galleryActive && focusUi?.touchTapsEnabled);
+  const activeZoomView = galleryActive && focusUi?.view ? focusUi.view : view;
+  const activeZoom = (delta: number | "reset") =>
+    latestGalleryMode.current?.isActive
+      ? latestGalleryMode.current.zoom(delta)
+      : zoom(delta);
   const touch = useCanvasTouch({
     scope:
       (board.id || "") +
       JSON.stringify(path) +
-      (galleryMode.isActive ? ":gallery" : ""),
+      (galleryActive ? ":gallery" : ""),
     surface,
     view: activeZoomView,
-    tapsEnabled: flowMode.isActive
-      ? flowMode.touchTapsEnabled
-      : galleryMode.isActive
-        ? galleryMode.touchTapsEnabled
+    tapsEnabled: flowActive
+      ? flowTouchTapsEnabled
+      : galleryActive
+        ? galleryTouchTapsEnabled
         : tool !== "draw" && !paintingCard,
-    onViewChange: galleryMode.isActive ? galleryMode.setView : setView,
+    onViewChange: (next) =>
+      latestGalleryMode.current?.isActive
+        ? latestGalleryMode.current.setView(next)
+        : setView(next),
     onCancel: () =>
-      flowMode.isActive
-        ? flowMode.cancelGesture()
-        : galleryMode.isActive
-          ? galleryMode.cancelGesture()
+      latestFlowMode.current?.isActive
+        ? latestFlowMode.current.cancelGesture()
+        : latestGalleryMode.current?.isActive
+          ? latestGalleryMode.current.cancelGesture()
           : cancelGesture(),
     onActivity: (moved) => {
       lastPointerMoved.current = moved;
-      if (flowMode.isActive) flowMode.handleTouchActivity();
+      if (latestFlowMode.current?.isActive)
+        latestFlowMode.current.handleTouchActivity();
     },
     onSelectCard: (id) => {
-      if (flowMode.isActive) {
-        flowMode.handleTouchSelect(id);
+      if (latestFlowMode.current?.isActive) {
+        latestFlowMode.current.handleTouchSelect(id);
         return;
       }
-      if (galleryMode.isActive) {
-        galleryMode.handleTouchSelect(id);
+      if (latestGalleryMode.current?.isActive) {
+        latestGalleryMode.current.handleTouchSelect(id);
         return;
       }
       setMenu(null);
@@ -4853,15 +4550,15 @@ function App({
       setSelection([id]);
     },
     onMenu: (context) => {
-      if (flowMode.isActive) {
-        flowMode.handleTouchMenu(
+      if (latestFlowMode.current?.isActive) {
+        latestFlowMode.current.handleTouchMenu(
           { x: context.x, y: context.y },
           context.kind === "card" ? context.id : undefined,
         );
         return;
       }
-      if (galleryMode.isActive) {
-        galleryMode.handleTouchMenu(
+      if (latestGalleryMode.current?.isActive) {
+        latestGalleryMode.current.handleTouchMenu(
           { x: context.x, y: context.y },
           context.kind === "card" ? context.id : undefined,
         );
@@ -4911,14 +4608,14 @@ function App({
       onPointerDownCapture={(e) => {
         pointer.current = { x: e.clientX, y: e.clientY };
         setTouchMode(e.pointerType === "touch");
-        if (flowMode.isActive) {
-          flowMode.clearExitArm();
+        if (latestFlowMode.current?.isActive) {
+          latestFlowMode.current.clearExitArm();
           if (
             !(e.target as HTMLElement).closest(
               ".flow-node-editor,.connection-label-editor",
             )
           ) {
-            flowMode.commitActiveEditing();
+            latestFlowMode.current.commitActiveEditing();
           }
         }
         // Commit inline text before a selection change can unmount its input.
@@ -4931,7 +4628,8 @@ function App({
           )
         )
           focused.blur();
-        if (galleryMode.isActive) galleryMode.cancelViewAnimation();
+        if (latestGalleryMode.current?.isActive)
+          latestGalleryMode.current.cancelViewAnimation();
         cancelViewAnimation();
         setLinkModifier(e.metaKey || e.ctrlKey);
         if (
@@ -4941,7 +4639,8 @@ function App({
           finishEditing(editSession.current.id);
       }}
       onWheelCapture={() => {
-        if (galleryMode.isActive) galleryMode.cancelViewAnimation();
+        if (latestGalleryMode.current?.isActive)
+          latestGalleryMode.current.cancelViewAnimation();
         cancelViewAnimation();
       }}
       className={
@@ -4949,54 +4648,55 @@ function App({
         (touchMode ? "touch-input " : "") +
         (scheduleOpen && !scheduleClosing ? "viewing-schedule " : "") +
         (linkModifier ? "link-modifier " : "") +
-        (linkDraft || flowMode.isConnecting ? "connecting " : "") +
-        (dragCursor || flowMode.dragCursor || galleryMode.dragCursor
+        (linkDraft || flowIsConnecting ? "connecting " : "") +
+        (dragCursor || flowDragCursor || galleryDragCursor
           ? "is-grabbing"
           : "")
       }
       onPointerMove={(e) =>
-        flowMode.isActive
-          ? flowMode.pointerMove(e)
-          : galleryMode.isActive
-            ? galleryMode.pointerMove(e)
+        latestFlowMode.current?.isActive
+          ? latestFlowMode.current.pointerMove(e)
+          : latestGalleryMode.current?.isActive
+            ? latestGalleryMode.current.pointerMove(e)
             : pointerMove(e)
       }
       onPointerUp={(e) =>
-        flowMode.isActive
-          ? flowMode.pointerUp(e)
-          : galleryMode.isActive
-            ? galleryMode.pointerUp(e)
+        latestFlowMode.current?.isActive
+          ? latestFlowMode.current.pointerUp(e)
+          : latestGalleryMode.current?.isActive
+            ? latestGalleryMode.current.pointerUp(e)
             : pointerUp(e)
       }
       onPointerCancel={() =>
-        flowMode.isActive
-          ? flowMode.cancelGesture()
-          : galleryMode.isActive
-            ? galleryMode.cancelGesture()
+        latestFlowMode.current?.isActive
+          ? latestFlowMode.current.cancelGesture()
+          : latestGalleryMode.current?.isActive
+            ? latestGalleryMode.current.cancelGesture()
             : cancelGesture()
       }
       onLostPointerCapture={() => {
-        if (flowMode.isActive) {
-          flowMode.cancelGesture();
+        if (latestFlowMode.current?.isActive) {
+          latestFlowMode.current.cancelGesture();
           return;
         }
-        if (galleryMode.isActive) {
-          galleryMode.cancelGesture();
+        if (latestGalleryMode.current?.isActive) {
+          latestGalleryMode.current.cancelGesture();
           return;
         }
         if (gesture.current) cancelGesture();
       }}
     >
       <main
+        ref={mainRef}
         inert={lockBusy}
         data-view-mode={viewMode}
-        data-flowchart-mode={flowMode.phase}
-        data-gallery-mode={galleryMode.phase}
+        data-flowchart-mode={flowPhase}
+        data-gallery-mode={galleryPhase}
         className={
-          flowMode.isActive
-            ? `flow-editor${flowMode.isConnecting ? " connecting" : ""}${flowMode.dragCursor ? " is-grabbing" : ""}`
-            : galleryMode.isActive
-              ? `gallery-editor${galleryMode.dragCursor ? " is-grabbing" : ""}`
+          flowActive
+            ? `flow-editor${flowIsConnecting ? " connecting" : ""}${flowDragCursor ? " is-grabbing" : ""}`
+            : galleryActive
+              ? `gallery-editor${galleryDragCursor ? " is-grabbing" : ""}`
               : undefined
         }
       >
@@ -5049,20 +4749,7 @@ function App({
             )
               throw Error("保存期间画布发生变化，请再次点击更新");
           }}
-          topModeActions={
-            <>
-              {flowMode.isActive && (
-                <Suspense fallback={null}>
-                  <FlowchartTopActions flow={flowMode} />
-                </Suspense>
-              )}
-              {galleryMode.isActive && (
-                <Suspense fallback={null}>
-                  <GalleryTopActions gallery={galleryMode} />
-                </Suspense>
-              )}
-            </>
-          }
+          floatingActionsRef={floatingActionsRef}
         />
         {viewMode === "tree" && (
           <Suspense fallback={null}>
@@ -5104,10 +4791,10 @@ function App({
           data-canvas-transition={canvasTransition || undefined}
           className={
             "canvas " +
-            ((flowMode.isActive
-              ? flowMode.isHandTool
-              : galleryMode.isActive
-                ? galleryMode.isHandTool
+            ((flowActive
+              ? flowIsHandTool
+              : galleryActive
+                ? galleryIsHandTool
                 : tool === "hand")
               ? "hand-tool"
               : "")
@@ -5122,11 +4809,24 @@ function App({
               "--grid-step": `${(view.z < 0.4 ? 48 : 24) * view.z}px`,
             } as React.CSSProperties
           }
-          onPointerMoveCapture={touch.move}
-          onPointerUpCapture={touch.up}
-          onPointerCancelCapture={touch.up}
-          onLostPointerCapture={touch.lostCapture}
+          onPointerMoveCapture={(e) => {
+            if (!isSurfaceEvent(e)) return;
+            touch.move(e);
+          }}
+          onPointerUpCapture={(e) => {
+            if (!isSurfaceEvent(e)) return;
+            touch.up(e);
+          }}
+          onPointerCancelCapture={(e) => {
+            if (!isSurfaceEvent(e)) return;
+            touch.up(e);
+          }}
+          onLostPointerCapture={(e) => {
+            if (!isSurfaceEvent(e)) return;
+            touch.lostCapture(e);
+          }}
           onClickCapture={(e) => {
+            if (!isSurfaceEvent(e)) return;
             if (suppressConnectionClick.current) {
               suppressConnectionClick.current = false;
               if (e.ctrlKey || e.metaKey) {
@@ -5153,9 +4853,16 @@ function App({
             }
             touch.click(e);
           }}
-          onDoubleClickCapture={touch.doubleClick}
+          onDoubleClickCapture={(e) => {
+            if (!isSurfaceEvent(e)) return;
+            touch.doubleClick(e);
+          }}
           onPointerDownCapture={(e) => {
-            if (flowMode.isActive || galleryMode.isActive) {
+            if (!isSurfaceEvent(e)) return;
+            if (
+              latestFlowMode.current?.isActive ||
+              latestGalleryMode.current?.isActive
+            ) {
               touch.down(e);
               return;
             }
@@ -5173,8 +4880,12 @@ function App({
             }
           }}
           onContextMenuCapture={(e) => {
+            if (!isSurfaceEvent(e)) return;
             if (touch.context(e)) return;
-            if (flowMode.isActive || galleryMode.isActive) {
+            if (
+              latestFlowMode.current?.isActive ||
+              latestGalleryMode.current?.isActive
+            ) {
               if (e.ctrlKey && e.button === 0) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -5194,34 +4905,36 @@ function App({
               e.stopPropagation();
             }
           }}
-          onPointerDown={(e) =>
-            flowMode.isActive
-              ? flowMode.pointerDown(e)
-              : galleryMode.isActive
-                ? galleryMode.pointerDown(e)
-                : pointerDown(e)
-          }
+          onPointerDown={(e) => {
+            if (!isSurfaceEvent(e)) return;
+            if (latestFlowMode.current?.isActive)
+              latestFlowMode.current.pointerDown(e);
+            else if (latestGalleryMode.current?.isActive)
+              latestGalleryMode.current.pointerDown(e);
+            else pointerDown(e);
+          }}
           onContextMenu={(e) => {
-            if (flowMode.isActive) {
-              flowMode.contextMenu(e);
+            if (!isSurfaceEvent(e)) return;
+            if (latestFlowMode.current?.isActive) {
+              latestFlowMode.current.contextMenu(e);
               return;
             }
-            if (galleryMode.isActive) {
-              galleryMode.contextMenu(e);
+            if (latestGalleryMode.current?.isActive) {
+              latestGalleryMode.current.contextMenu(e);
               return;
             }
             e.preventDefault();
             setMenu({ kind: "canvas", id: "", x: e.clientX, y: e.clientY });
           }}
           onWheel={(e) => {
-            if (!surface.current?.contains(e.target as Node)) return;
-            const applyActiveView = galleryMode.isActive
-              ? galleryMode.setView
+            if (!isSurfaceEvent(e)) return;
+            const applyActiveView = latestGalleryMode.current?.isActive
+              ? latestGalleryMode.current.setView
               : setView;
-            const flowRightPan = flowMode.isActive
-              ? flowMode.getRightPanGesture()
-              : galleryMode.isActive
-                ? galleryMode.getRightPanGesture()
+            const flowRightPan = latestFlowMode.current?.isActive
+              ? latestFlowMode.current.getRightPanGesture()
+              : latestGalleryMode.current?.isActive
+                ? latestGalleryMode.current.getRightPanGesture()
                 : null;
             const rightPan =
               gesture.current?.kind === "pan" && gesture.current.button === 2
@@ -5248,10 +4961,10 @@ function App({
                   rightPan.moved = true;
                 }
                 if (flowRightPan) {
-                  if (flowMode.isActive) {
-                    flowMode.syncRightPanView(next, e.clientX, e.clientY);
+                  if (latestFlowMode.current?.isActive) {
+                    latestFlowMode.current.syncRightPanView(next, e.clientX, e.clientY);
                   } else {
-                    galleryMode.syncRightPanView(next, e.clientX, e.clientY);
+                    latestGalleryMode.current?.syncRightPanView(next, e.clientX, e.clientY);
                   }
                 }
                 return next;
@@ -5264,11 +4977,12 @@ function App({
               }));
           }}
           onDoubleClick={(e) => {
-            if (flowMode.isActive) {
-              flowMode.canvasDoubleClick(e);
+            if (!isSurfaceEvent(e)) return;
+            if (latestFlowMode.current?.isActive) {
+              latestFlowMode.current.canvasDoubleClick(e);
               return;
             }
-            if (galleryMode.isActive) return;
+            if (latestGalleryMode.current?.isActive) return;
             if (e.target === surface.current && !e.ctrlKey && !e.metaKey) {
               const r = surface.current!.getBoundingClientRect();
               addFile({
@@ -5278,23 +4992,25 @@ function App({
             }
           }}
           onDragOver={(e) => {
-            if (flowMode.isActive) {
-              flowMode.dragOver(e);
+            if (!isSurfaceEvent(e)) return;
+            if (latestFlowMode.current?.isActive) {
+              latestFlowMode.current.dragOver(e);
               return;
             }
-            if (galleryMode.isActive) {
-              galleryMode.dragOver(e);
+            if (latestGalleryMode.current?.isActive) {
+              latestGalleryMode.current.dragOver(e);
               return;
             }
             e.preventDefault();
           }}
           onDrop={(e) => {
-            if (flowMode.isActive) {
-              flowMode.dropFile(e);
+            if (!isSurfaceEvent(e)) return;
+            if (latestFlowMode.current?.isActive) {
+              latestFlowMode.current.dropFile(e);
               return;
             }
-            if (galleryMode.isActive) {
-              galleryMode.dropFile(e);
+            if (latestGalleryMode.current?.isActive) {
+              latestGalleryMode.current.dropFile(e);
               return;
             }
             e.preventDefault();
@@ -5313,6 +5029,7 @@ function App({
           }}
         >
           <div
+            ref={worldRef}
             className="world"
             style={{
               transform: `translate(${view.x}px,${view.y}px) scale(${view.z})`,
@@ -5340,79 +5057,21 @@ function App({
                   color="var(--accent)"
                 />
               </defs>
-              {visibleConnections.map((c) => {
-                  return (
-                    <ConnectionView
-                      key={c.id}
-                      connection={c}
-                      cards={board.cards}
-                      offsets={taskOffsets}
-                      selected={selectedConnectionIds.has(c.id)}
-                      editing={editingConnection === c.id}
-                      onEditingChange={(next) =>
-                        setEditingConnection((current) =>
-                          next ? c.id : current === c.id ? undefined : current,
-                        )
-                      }
-                      onReconnect={
-                        singleSelectedConnection === c.id && !linkDraft
-                          ? (e, end) =>
-                              startConnection(
-                                e,
-                                c[end === "from" ? "to" : "from"],
-                                { id: c.id, end },
-                              )
-                          : undefined
-                      }
-                      onKeyboardReconnect={(end) =>
-                        chooseConnectionTarget(
-                          c[end === "from" ? "to" : "from"],
-                          { id: c.id, end },
-                        )
-                      }
-                      editorLayer={connectionEditors}
-                      labelLayer={connectionLabels}
-                      anchorLayer={connectionAnchorLayer}
-                      onSelect={(additive) => selectConnection(c.id, additive)}
-                      onOpenMenu={({ x, y }) => {
-                        if (!selectedConnectionIds.has(c.id)) {
-                          selectConnection(c.id);
-                        }
-                        setMenu({ kind: "connection", id: c.id, x, y });
-                      }}
-                      onLabelChange={(label) =>
-                        setBoard((b) => ({
-                          ...b,
-                          connections: b.connections?.map((connection) =>
-                            connection.id === c.id
-                              ? {
-                                  ...connection,
-                                  label: label || undefined,
-                                  ...(label ? {} : { labelPosition: undefined }),
-                                }
-                              : connection,
-                          ),
-                        }))
-                      }
-                      onLabelPositionChange={(labelPosition) =>
-                        setBoard(
-                          (b) => ({
-                            ...b,
-                            connections: b.connections?.map((connection) =>
-                              connection.id === c.id
-                                ? { ...connection, labelPosition }
-                                : connection,
-                            ),
-                          }),
-                          { preserveLayout: true },
-                        )
-                      }
-                      onLabelDragStart={begin}
-                      onLabelDragEnd={end}
-                      onLabelDragCancel={cancel}
-                    />
-                  );
-                })}
+              {visibleConnections.map((c) => (
+                <CanvasConnectionRow
+                  key={c.id}
+                  connection={c}
+                  cards={board.cards}
+                  offsets={taskOffsets}
+                  selected={selectedConnectionIds.has(c.id)}
+                  editing={editingConnection === c.id}
+                  canReconnect={singleSelectedConnection === c.id && !linkDraft}
+                  editorLayer={connectionEditors}
+                  labelLayer={connectionLabels}
+                  anchorLayer={connectionAnchorLayer}
+                  actions={connectionActions}
+                />
+              ))}
               {linkDraft &&
                 !hasVisibleAnchor(linkDraft.from, board.cards) &&
                 !(linkDraft.to && hasVisibleAnchor(linkDraft.to, board.cards)) && (
@@ -5465,8 +5124,8 @@ function App({
                   editingCard === c.id ? editingFileActivation : undefined
                 }
                 renaming={renamingCard === c.id}
-                flowchartSource={flowMode.cardId === c.id}
-                gallerySource={galleryMode.cardId === c.id}
+                flowchartSource={flowCardId === c.id}
+                gallerySource={galleryCardId === c.id}
                 groupName={
                   board.groups.find((g) => g.id === c.group)?.name || ""
                 }
@@ -5531,11 +5190,6 @@ function App({
                 }}
               />
             )}
-            {flowMode.isActive && (
-              <Suspense fallback={null}>
-                <FlowchartWorldStage flow={flowMode} />
-              </Suspense>
-            )}
           </div>
           <PaintLayer
             key={path.join("/")}
@@ -5555,11 +5209,6 @@ function App({
             }}
             onCommit={paint.append}
           />
-          {galleryMode.isActive && (
-            <Suspense fallback={null}>
-              <GalleryWorldStage gallery={galleryMode} />
-            </Suspense>
-          )}
           {paintingCard && (
             <CardPaintCanvas
               key={`${paintingCard.id}:${paintingPdfPage}`}
@@ -5585,6 +5234,82 @@ function App({
               onCommit={cardPaint.append}
               onExit={() => setPaintingCardId(undefined)}
             />
+          )}
+          {activeFocusMode?.kind === "flowchart" && (
+            <Suspense fallback={null}>
+              <FlowchartModeHost
+                initialCard={activeFocusMode.card}
+                enterSeq={activeFocusMode.enterSeq}
+                board={board}
+                surface={surface}
+                view={view}
+                setView={setView}
+                animateToView={animateToView}
+                cancelViewAnimation={cancelViewAnimation}
+                begin={begin}
+                end={end}
+                zoom={zoom}
+                onSyncCard={syncFlowchartCard}
+                onNotify={(text, tone) => notify(text, tone)}
+                slots={{
+                  worldEl: worldRef.current,
+                  surfaceEl: surface.current,
+                  topActionsEl: floatingActionsRef.current,
+                  bottomDockEl: bottomToolsRef.current,
+                  mainEl: mainRef.current,
+                }}
+                controllerRef={latestFlowMode}
+                onUiStateChange={handleFocusUiState}
+                onExited={handleFocusExited}
+              />
+            </Suspense>
+          )}
+          {activeFocusMode?.kind === "gallery" && (
+            <Suspense fallback={null}>
+              <GalleryModeHost
+                initialCard={activeFocusMode.card}
+                enterSeq={activeFocusMode.enterSeq}
+                board={board}
+                surface={surface}
+                mainView={view}
+                previewOpen={Boolean(galleryPreview)}
+                manageOpen={Boolean(
+                  detail &&
+                    board.cards.some(
+                      (c) => c.id === detail && c.kind === "gallery",
+                    ),
+                )}
+                onOpenPreview={(cardId, imageId) => {
+                  const target = board.cards.find((c) => c.id === cardId);
+                  const id = imageId || target?.gallery?.[0]?.id;
+                  if (!id) return;
+                  setGalleryPreview({ cardId, imageId: id });
+                }}
+                onOpenManage={(cardId) => setDetail(cardId)}
+                onAddFiles={addGalleryFiles}
+                onUpdateCard={(cardId, patch) =>
+                  updateCards((cards) =>
+                    cards.map((card) =>
+                      card.id === cardId ? { ...card, ...patch } : card,
+                    ),
+                  )
+                }
+                onDownloadAll={(card) => void downloadCard(card)}
+                onDownloadImage={(image) =>
+                  download(image.blob, image.title || "image.png")
+                }
+                slots={{
+                  worldEl: worldRef.current,
+                  surfaceEl: surface.current,
+                  topActionsEl: floatingActionsRef.current,
+                  bottomDockEl: bottomToolsRef.current,
+                  mainEl: mainRef.current,
+                }}
+                controllerRef={latestGalleryMode}
+                onUiStateChange={handleFocusUiState}
+                onExited={handleFocusExited}
+              />
+            </Suspense>
           )}
         </div>
         {paintingCard && (
@@ -5660,8 +5385,8 @@ function App({
         <CanvasBottomDock
           tool={tool}
           focusModeActive={focusModeActive}
-          flowchartActive={flowMode.isActive}
-          galleryActive={galleryMode.isActive}
+          flowchartActive={flowActive}
+          galleryActive={galleryActive}
           ready={ready}
           brushColor={brushColor}
           brushWidth={brushWidth}
@@ -5703,43 +5428,20 @@ function App({
           }}
           onImportDirectory={() => directoryInput.current?.click()}
           onAddCanvas={() => addCanvas()}
-          bottomModeDock={
-            <>
-              {flowMode.isActive && (
-                <Suspense fallback={null}>
-                  <FlowchartBottomDock flow={flowMode} />
-                </Suspense>
-              )}
-              {galleryMode.isActive && (
-                <Suspense fallback={null}>
-                  <GalleryBottomDock gallery={galleryMode} />
-                </Suspense>
-              )}
-            </>
-          }
+          bottomToolsRef={bottomToolsRef}
         />
         <CanvasZoomControls
           zoom={activeZoomView.z}
           onZoom={activeZoom}
           onFit={() =>
-            flowMode.isActive
-              ? flowMode.fitFlowchart()
-              : galleryMode.isActive
-                ? galleryMode.fitGallery()
+            latestFlowMode.current?.isActive
+              ? latestFlowMode.current.fitFlowchart()
+              : latestGalleryMode.current?.isActive
+                ? latestGalleryMode.current.fitGallery()
                 : fit()
           }
         />
           </>
-        )}
-        {flowMode.isActive && (
-          <Suspense fallback={null}>
-            <FlowchartModeOverlays flow={flowMode} />
-          </Suspense>
-        )}
-        {galleryMode.isActive && (
-          <Suspense fallback={null}>
-            <GalleryModeOverlays gallery={galleryMode} />
-          </Suspense>
         )}
         {viewMode === "canvas" && <HelpDialog />}
       </main>
@@ -6153,7 +5855,7 @@ function Router() {
   useShortcutScope(
     (e) => {
       if (
-        isPrimaryMod(e) &&
+        (e.metaKey || e.ctrlKey) &&
         !e.altKey &&
         !e.shiftKey &&
         e.key.toLowerCase() === "s"
